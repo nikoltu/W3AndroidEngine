@@ -63,6 +63,9 @@ public class MeleeUIMinimap {
 	private boolean scriptVisible = true;
 	private boolean terrainVisible = true;
 	private boolean maskedAreasPartiallyVisible;
+	// Neutral Hostile dots take MiscData's FogColorCreepNormal / FogColorCreepAllied (dark navy), not the team color.
+	private final float[] creepColor = { 0, 0, 50 / 255f };
+	private final float[] alliedCreepColor = { 0, 0, 50 / 255f };
 	private final float[] cameraFootprint = new float[8];
 	// Measured on 1.29: a remembered building's player-coloured dot in the fog is drawn at 75 % of its colour.
 	private static final float FOGGED_ICON_SHADE = 0.75f;
@@ -343,6 +346,7 @@ public class MeleeUIMinimap {
 						hero && !player.hasAlliance(fakePlayerIndex, CAllianceType.PASSIVE), simUnit, fakePlayerIndex,
 						this.allyColorFilter == null ? null
 								: this.allyColorFilter.minimapColor(game, player.getId(), fakePlayerIndex),
+						game.isNeutralAggressive(fakePlayerIndex), player.hasAlliance(fakePlayerIndex, CAllianceType.PASSIVE),
 						unit.location[0], unit.location[1], player.getId(), 1f);
 			}
 		}
@@ -356,6 +360,7 @@ public class MeleeUIMinimap {
 						fakePlayerIndex,
 						this.allyColorFilter == null ? null
 								: this.allyColorFilter.minimapColor(game, player.getId(), fakePlayerIndex),
+						game.isNeutralAggressive(fakePlayerIndex), player.hasAlliance(fakePlayerIndex, CAllianceType.PASSIVE),
 						ghost.getX(), ghost.getY(), player.getId(), FOGGED_ICON_SHADE);
 			}
 		}
@@ -380,13 +385,16 @@ public class MeleeUIMinimap {
 							unit.location[1], unit.getMinimapLandmarkKind(), pathingGrid, fogOfWar,
 							this.maskedAreasPartiallyVisible)))) {
 				final int fakePlayerIndex = frameUnits.teamPlayer[row];
-				final boolean hero = (flags & UnitFrameState.HERO) != 0;
+				final boolean hero = ((flags & UnitFrameState.HERO) != 0)
+						&& ((flags & UnitFrameState.HIDE_HERO_MINIMAP) == 0);
 				addUnitIcon(unit.getMinimapLandmarkKind(), (flags & UnitFrameState.ALT_MINIMAP_ICON) != 0,
 						(flags & UnitFrameState.BUILDING) != 0, hero,
 						hero && (((passiveWithLocal >>> fakePlayerIndex) & 1) == 0), simUnit, fakePlayerIndex,
 						this.allyColorFilter == null ? null
 								: this.allyColorFilter.minimapColorOfRelation(frameUnits.relation[row]),
-						unit.location[0], unit.location[1], localPlayer, 1f);
+						((ui.neutralAggressiveMask >>> fakePlayerIndex) & 1) != 0,
+						((passiveWithLocal >>> fakePlayerIndex) & 1) != 0, unit.location[0], unit.location[1],
+						localPlayer, 1f);
 			}
 		}
 		for (int i = 0, n = fogGhosts.size(); i < n; i++) {
@@ -399,7 +407,9 @@ public class MeleeUIMinimap {
 						this.allyColorFilter == null ? null
 								: this.allyColorFilter.minimapColorOfRelation(
 										AllyColorFilter.relation(ui, localPlayer, fakePlayerIndex)),
-						ghost.getX(), ghost.getY(), localPlayer, FOGGED_ICON_SHADE);
+						((ui.neutralAggressiveMask >>> fakePlayerIndex) & 1) != 0,
+						((passiveWithLocal >>> fakePlayerIndex) & 1) != 0, ghost.getX(), ghost.getY(), localPlayer,
+						FOGGED_ICON_SHADE);
 			}
 		}
 	}
@@ -450,7 +460,8 @@ public class MeleeUIMinimap {
 
 	private void addUnitIcon(final int landmarkKind, final boolean usesAltIcon, final boolean building,
 			final boolean hero, final boolean hostileHero, final CUnit heroUnit, final int fakePlayerIndex,
-			final float[] filteredColor, final float x, final float y, final int localPlayer, final float shade) {
+			final float[] filteredColor, final boolean creep, final boolean alliedWithTeam, final float x, final float y,
+			final int localPlayer, final float shade) {
 		int dimensions = 4;
 		float red = 1f;
 		float green = 1f;
@@ -499,6 +510,13 @@ public class MeleeUIMinimap {
 			}
 			else if (fakePlayerIndex == localPlayer) {
 				minimapIcon = this.specialIcons[5];
+			}
+			else if (creep) {
+				minimapIcon = this.specialIcons[5];
+				final float[] creepColor = alliedWithTeam ? this.alliedCreepColor : this.creepColor;
+				red = creepColor[0];
+				green = creepColor[1];
+				blue = creepColor[2];
 			}
 			else {
 				minimapIcon = this.teamColors[fakePlayerIndex];
@@ -655,6 +673,11 @@ public class MeleeUIMinimap {
 
 	public boolean isVisible() {
 		return this.visible;
+	}
+
+	public void setCreepColors(final float[] normal, final float[] allied) {
+		System.arraycopy(normal, 0, this.creepColor, 0, 3);
+		System.arraycopy(allied, 0, this.alliedCreepColor, 0, 3);
 	}
 
 	public void setMaskedAreasPartiallyVisible(final boolean maskedAreasPartiallyVisible) {

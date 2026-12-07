@@ -25,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListene
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener.CPlayerStateNotifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CEventLists;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit.QueueItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -41,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTarget
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CFogModifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 public class CPlayer extends CBasePlayer {
 	private static final War3ID HERO_TECHTREE = War3ID.fromString("HERO");
@@ -137,7 +139,7 @@ public class CPlayer extends CBasePlayer {
 		this.stateNotifier.allianceChanged(otherPlayerIndex, allianceType, value);
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_ALLIANCE_CHANGED);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				if (((CPlayerAllianceEvent) event).getAllianceType() == allianceType) {
 					event.fire(this, CommonTriggerExecutionScope.triggerPlayerScope(
 							JassGameEventsWar3.EVENT_PLAYER_ALLIANCE_CHANGED, event.getTrigger(), this));
@@ -182,6 +184,11 @@ public class CPlayer extends CBasePlayer {
 		return this.foodCapCeiling;
 	}
 
+	/** The supply the resource bar shows: what the farms give, never above the ceiling the player may use. */
+	public int getFoodCapShown() {
+		return Math.min(this.foodCap, this.foodCapCeiling);
+	}
+
 	/**
 	 * The food a player may use: the food cap state itself stays above the ceiling, as GetPlayerState shows it.
 	 */
@@ -190,6 +197,17 @@ public class CPlayer extends CBasePlayer {
 			return Integer.MAX_VALUE / 2;
 		}
 		return Math.min(this.foodCap, this.foodCapCeiling);
+	}
+
+	/**
+	 * The error for food that cannot be paid: over the ceiling no farm helps, so the game names the food limit instead
+	 * of asking for farms.
+	 */
+	public String getFoodErrorKey(final int foodNeeded) {
+		if ((this.foodUsed + foodNeeded) > this.foodCapCeiling) {
+			return CommandStringErrorKeys.UNABLE_TO_CREATE_UNIT_DUE_TO_MAXIMUM_FOOD_LIMIT;
+		}
+		return CommandStringErrorKeys.NOT_ENOUGH_FOOD;
 	}
 
 	/** A single player chat cheat in force for this player; see CReleaseCheats for the flags. */
@@ -271,6 +289,11 @@ public class CPlayer extends CBasePlayer {
 		if (raised) {
 			retryFoodWaiters();
 		}
+	}
+
+	/** The ceiling a player starts with, before any state is set or event is registered. */
+	public void initFoodCapCeiling(final int foodCapCeiling) {
+		this.foodCapCeiling = foodCapCeiling;
 	}
 
 	public void setFoodCapCeiling(final int foodCapCeiling) {
@@ -557,11 +580,6 @@ public class CPlayer extends CBasePlayer {
 		changeResources(unitType.getGoldCost(), unitType.getLumberCost());
 	}
 
-	public void refundFor(final CUpgradeType upgradeType) {
-		final int unlockCount = getTechtreeUnlocked(upgradeType.getTypeId());
-		changeResources(upgradeType.getGoldCost(unlockCount), upgradeType.getLumberCost(unlockCount));
-	}
-
 	public void refund(final int gold, final int lumber) {
 		changeResources(gold, lumber);
 	}
@@ -587,8 +605,6 @@ public class CPlayer extends CBasePlayer {
 
 	public void onHeroDeath(final CUnit hero) {
 		this.stateNotifier.heroDeath();
-		firePlayerUnitEvents(hero, CommonTriggerExecutionScope::playerHeroRevivableScope,
-				JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVABLE);
 	}
 
 	public void firePlayerUnitEvents(final CUnit hero,
@@ -596,7 +612,7 @@ public class CPlayer extends CBasePlayer {
 			final JassGameEventsWar3 eventType) {
 		final List<CPlayerEvent> eventList = getEventList(eventType);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(hero, eventScopeBuilder.create(eventType, event.getTrigger(), hero));
 			}
 		}
@@ -606,7 +622,7 @@ public class CPlayer extends CBasePlayer {
 			final JassGameEventsWar3 eventType) {
 		final List<CPlayerEvent> eventList = getEventList(eventType);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(this, eventScopeBuilder.create(eventType, event.getTrigger(), this));
 			}
 		}
@@ -629,7 +645,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireSyncEvents(final String prefix, final String data) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_SYNC_DATA);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				if (event instanceof CPlayerSyncEvent) {
 					((CPlayerSyncEvent) event).fireSync(prefix, data);
 				}
@@ -641,7 +657,7 @@ public class CPlayer extends CBasePlayer {
 		final List<CPlayerEvent> eventList = getEventList(
 				down ? JassGameEventsWar3.EVENT_PLAYER_KEY_DOWN : JassGameEventsWar3.EVENT_PLAYER_KEY_UP);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				if (event instanceof CPlayerKeyEvent) {
 					((CPlayerKeyEvent) event).fireKey(key, metaKey, down);
 				}
@@ -652,7 +668,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireChatEvents(final String message) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_CHAT);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				if (event instanceof CPlayerChatEvent) {
 					((CPlayerChatEvent) event).fireChat(message);
 				}
@@ -709,7 +725,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireUnitSummonEvents(final CUnit summoner, final CUnit summoned) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_SUMMON);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(summoned, CommonTriggerExecutionScope.unitSummonScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_SUMMON, event.getTrigger(), summoner, summoned, this));
 			}
@@ -719,7 +735,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireUnitRescuedEvents(final CUnit unit, final CUnit rescuer) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_RESCUED);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.unitRescuedScope(JassGameEventsWar3.EVENT_PLAYER_UNIT_RESCUED,
 						event.getTrigger(), unit, rescuer, this));
 			}
@@ -729,7 +745,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireUnitChangeOwnerEvents(final CUnit unit, final CPlayer previousOwner) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_CHANGE_OWNER);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.unitChangeOwnerScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_CHANGE_OWNER, event.getTrigger(), unit, this,
 						previousOwner));
@@ -738,14 +754,14 @@ public class CPlayer extends CBasePlayer {
 	}
 
 	public void fireHeroLevelEvents(final CUnit hero) {
-		firePlayerUnitEvents(hero, CommonTriggerExecutionScope::playerHeroRevivableScope,
-				JassGameEventsWar3.EVENT_PLAYER_HERO_LEVEL);
+		firePlayerUnitEvents(hero, (eventType, trigger, unit) -> CommonTriggerExecutionScope.heroLevelScope(eventType,
+				trigger, unit, this), JassGameEventsWar3.EVENT_PLAYER_HERO_LEVEL);
 	}
 
 	public void fireUnitDeathEvents(final CUnit dyingUnit, final CUnit killingUnit) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_DEATH);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(dyingUnit, CommonTriggerExecutionScope.unitDeathScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_DEATH, event.getTrigger(), dyingUnit, killingUnit, this));
 			}
@@ -755,7 +771,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireUnitDecayEvents(final CUnit decayingUnit) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_DECAY);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(decayingUnit, CommonTriggerExecutionScope.unitDecayScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_DECAY, event.getTrigger(), decayingUnit, this));
 			}
@@ -766,7 +782,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireUnitDamageEvents(final CDamageEvent damageEvent, final JassGameEventsWar3 type) {
 		final List<CPlayerEvent> eventList = getEventList(type);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(damageEvent.getTarget(),
 						CommonTriggerExecutionScope.unitDamageScope(type, event.getTrigger(), damageEvent, this));
 			}
@@ -776,7 +792,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireUnitAttackedEvents(final CUnit attackedUnit, final CUnit attacker) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ATTACKED);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(attackedUnit, CommonTriggerExecutionScope.unitAttackedScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_ATTACKED, event.getTrigger(), attackedUnit, attacker, this));
 			}
@@ -786,7 +802,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireSimpleUnitEvents(final CUnit unit, final JassGameEventsWar3 type, final CSimulation game) {
 		final List<CPlayerEvent> eventList = getEventList(type);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.simpleUnitScope(type, event.getTrigger(), unit, this));
 			}
 		}
@@ -795,7 +811,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireOrderEvents(final CUnit unit, final CSimulation game, final COrderNoTarget orderNoTarget) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit,
 						CommonTriggerExecutionScope.unitOrderScope(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER,
 								event.getTrigger(), unit, orderNoTarget.getOrderId()));
@@ -807,7 +823,7 @@ public class CPlayer extends CBasePlayer {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER);
 		if (eventList != null) {
 			final AbilityPointTarget target = order.getTarget(game);
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit,
 						CommonTriggerExecutionScope.unitOrderPointScope(
 								JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER, event.getTrigger(), unit,
@@ -820,7 +836,7 @@ public class CPlayer extends CBasePlayer {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_TARGET_ORDER);
 		if (eventList != null) {
 			final CWidget target = order.getTarget(game);
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit,
 						CommonTriggerExecutionScope.unitOrderTargetScope(
 								JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_TARGET_ORDER, event.getTrigger(), unit,
@@ -832,7 +848,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireConstructFinishEvents(final CUnit unit, final CSimulation game, final CUnit constructingUnit) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_CONSTRUCT_FINISH);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit,
 						CommonTriggerExecutionScope.unitConstructFinishScope(
 								JassGameEventsWar3.EVENT_PLAYER_UNIT_CONSTRUCT_FINISH, event.getTrigger(), unit,
@@ -844,7 +860,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireTrainFinishEvents(final CUnit unit, final CSimulation game, final CUnit trainedUnit) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_TRAIN_FINISH);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				// Measured: the filter of a train-finish event sees the trained unit, which is how the melee script
 				// recognises a trained hero and hands it its Scroll of Town Portal.
 				event.fire(trainedUnit, CommonTriggerExecutionScope.unitTrainFinishScope(
@@ -856,7 +872,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireResearchFinishEvents(final CUnit unit, final CSimulation game, final War3ID researched) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_RESEARCH_FINISH);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.unitResearchFinishScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_RESEARCH_FINISH, event.getTrigger(), unit, researched, this));
 			}
@@ -871,7 +887,7 @@ public class CPlayer extends CBasePlayer {
 			final CItem absorbingItem) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_PICKUP_ITEM);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.unitPickupItemScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_PICKUP_ITEM, event.getTrigger(), unit, item,
 						absorbingItem));
@@ -883,7 +899,7 @@ public class CPlayer extends CBasePlayer {
 			final int targetPreviousCharges) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_STACK_ITEM);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.unitStackItemScope(
 						JassGameEventsWar3.EVENT_PLAYER_UNIT_STACK_ITEM, event.getTrigger(), unit, source, target,
 						targetPreviousCharges));
@@ -894,7 +910,7 @@ public class CPlayer extends CBasePlayer {
 	public void fireItemEvents(final CUnit unit, final CItem item, final JassGameEventsWar3 eventType) {
 		final List<CPlayerEvent> eventList = getEventList(eventType);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(unit, CommonTriggerExecutionScope.unitPickupItemScope(eventType, event.getTrigger(), unit,
 						item));
 			}
@@ -989,7 +1005,7 @@ public class CPlayer extends CBasePlayer {
 		}
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_STATE_LIMIT);
 		if (eventList != null) {
-			for (final CPlayerEvent event : new ArrayList<>(eventList)) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				final CPlayerStateEvent stateEvent = (CPlayerStateEvent) event;
 				if ((stateEvent.getState() == state) && stateEvent.isMatching(after)) {
 					event.fire(this, CommonTriggerExecutionScope.playerStateLimitScope(event.getTrigger(), this,
@@ -1185,7 +1201,7 @@ public class CPlayer extends CBasePlayer {
 			final CUnit spellTargetUnit, final War3ID alias) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(spellAbilityUnit,
 						CommonTriggerExecutionScope.unitSpellTargetUnitScope(
 								JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT, event.getTrigger(), spellAbility,
@@ -1198,7 +1214,7 @@ public class CPlayer extends CBasePlayer {
 			final AbilityPointTarget abilityPointTarget, final War3ID alias) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(spellAbilityUnit,
 						CommonTriggerExecutionScope.unitSpellPointScope(
 								JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT, event.getTrigger(), spellAbility,
@@ -1211,7 +1227,7 @@ public class CPlayer extends CBasePlayer {
 			final CUnit spellAbilityUnit) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias()));
 			}
@@ -1222,7 +1238,7 @@ public class CPlayer extends CBasePlayer {
 			final CUnit spellAbilityUnit, final AbilityPointTarget abilityPointTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(spellAbilityUnit,
 						CommonTriggerExecutionScope.unitSpellPointScope(eventId, event.getTrigger(), spellAbility,
 								spellAbilityUnit, abilityPointTarget, spellAbility.getAlias()));
@@ -1234,7 +1250,7 @@ public class CPlayer extends CBasePlayer {
 			final CUnit spellAbilityUnit, final CUnit unitTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetUnitScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, unitTarget, spellAbility.getAlias()));
 			}
@@ -1245,7 +1261,7 @@ public class CPlayer extends CBasePlayer {
 			final CUnit spellAbilityUnit, final CItem itemTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetItemScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, itemTarget, spellAbility.getAlias()));
 			}
@@ -1256,7 +1272,7 @@ public class CPlayer extends CBasePlayer {
 			final CUnit spellAbilityUnit, final CDestructable destTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
-			for (final CPlayerEvent event : eventList) {
+			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
 				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetDestructableScope(eventId,
 						event.getTrigger(), spellAbility, spellAbilityUnit, destTarget, spellAbility.getAlias()));
 			}

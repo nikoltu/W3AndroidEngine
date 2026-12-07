@@ -48,7 +48,7 @@ public final class LanData {
 		public static SlotInfo read(final ByteReader r) throws LanProtocolException {
 			final SlotInfo s = new SlotInfo();
 			s.index = r.u8(LanProtocol.MAX_SLOTS - 1);
-			s.kind = r.u8(LanProtocol.SLOT_COMPUTER);
+			s.kind = r.u8(LanProtocol.SLOT_UNUSED);
 			s.participantId = r.u8();
 			s.name = r.name(LanProtocol.MAX_PLAYER_NAME);
 			s.computerLevel = r.u8(2);
@@ -151,7 +151,8 @@ public final class LanData {
 
 	public static final class MapInfo {
 		public static final int MAX_NAME = 64;
-		public static final int MAX_SIZE = 128 * 1024 * 1024;
+		/** The largest map the Reforged World Editor saves. */
+		public static final int MAX_SIZE = 512 * 1024 * 1024;
 
 		public String name = "";
 		/** The name the map gives itself in its settings; empty when it has none. */

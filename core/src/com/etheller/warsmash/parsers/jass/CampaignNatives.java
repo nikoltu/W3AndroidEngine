@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.utils.GdxRuntimeException;
 
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.function.JassFunction;
@@ -31,14 +32,15 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
-import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup;
@@ -91,8 +93,8 @@ final class CampaignNatives {
 	private final War3MapViewer viewer;
 	private final WarsmashUI ui;
 	private final CSimulation simulation;
-	/** How long reads go to the render thread after a shake starts (the script names no end for it). */
-	private static final float NOISE_SECONDS = 20f;
+	/** The shake ends when the script sets its magnitude to zero; reads go to the render thread until then. */
+	private final CameraNoiseState noise = new CameraNoiseState();
 	/** How the natives that reach the local interface do it; see {@link LocalUiLink}. */
 	private final LocalUiLink link;
 	private final SoundVoices voices;
@@ -103,7 +105,7 @@ final class CampaignNatives {
 		this.globals = program.getGlobalScope();
 		this.viewer = viewer;
 		this.ui = ui;
-		this.simulation = viewer.simulation;
+		this.simulation = viewer == null ? null : viewer.simulation;
 		this.link = LocalUiLink.of(viewer, ui);
 		this.voices = new SoundVoices(viewer, ui, this.link);
 	}
@@ -190,16 +192,54 @@ final class CampaignNatives {
 		}
 	}
 
+	/** The cache natives that keep values only: they need no running game, the lobby's script phase has them too. */
+	static void registerGameCacheStore(final JassProgram program) {
+		new CampaignNatives(program, null, null).registerGameCacheStore();
+	}
+
 	private void registerGameCache() {
-		final HandleJassType gamecacheType = type("gamecache");
+		registerGameCacheStore();
 		final HandleJassType unitType = type("unit");
-		add("InitGameCache", (arguments, globalScope, triggerScope) -> new HandleJassValue(gamecacheType,
-				new CGameCache(noneIfNull(string(arguments, 0)))));
+		add("StoreUnit", (arguments, globalScope, triggerScope) -> {
+			final CGameCache cache = object(arguments, 0);
+			final CUnit unit = object(arguments, 3);
+			if ((cache == null) || (unit == null)) {
+				return BooleanJassValue.FALSE;
+			}
+			return BooleanJassValue.of(cache.storeUnit(string(arguments, 1), string(arguments, 2), new CStoredUnit(unit)));
+		});
+		add("RestoreUnit", (arguments, globalScope, triggerScope) -> {
+			final CGameCache cache = object(arguments, 0);
+			final CPlayer player = object(arguments, 3);
+			final CStoredUnit stored = cache == null ? null : cache.getUnit(string(arguments, 1), string(arguments, 2));
+			if ((stored == null) || (player == null)) {
+				return new HandleJassValue(unitType, null);
+			}
+			return new HandleJassValue(unitType, stored.restore(this.simulation, player.getId(), real(arguments, 4),
+					real(arguments, 5), real(arguments, 6)));
+		});
+	}
+
+	private void registerGameCacheStore() {
+		final HandleJassType gamecacheType = type("gamecache");
+		add("InitGameCache", (arguments, globalScope, triggerScope) -> {
+			// Measured: a cache without a name, or with an empty one, is not made.
+			final String name = string(arguments, 0);
+			return (name == null) || name.isEmpty() ? gamecacheType.getNullValue() : new HandleJassValue(gamecacheType, new CGameCache(name));
+		});
 		add("SaveGameCache", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
 			return BooleanJassValue.of((cache != null) && cache.save());
 		});
 		add("ReloadGameCachesFromDisk", (arguments, globalScope, triggerScope) -> {
+			// Saved game caches belong to single player: maps made for multiplayer (TWRPG) end the game when a reload
+			// succeeds, to keep out single-player cheating.
+			if ((this.viewer != null) && this.viewer.isNetworkGame()) {
+				return BooleanJassValue.FALSE;
+			}
+			if (this.viewer != null) {
+				this.viewer.noteSoloProbe();
+			}
 			CGameCache.reloadAllFromDisk();
 			return BooleanJassValue.TRUE;
 		});
@@ -241,25 +281,7 @@ final class CampaignNatives {
 		add("StoreString", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
 			return BooleanJassValue.of((cache != null)
-					&& cache.storeString(string(arguments, 1), string(arguments, 2), noneIfNull(string(arguments, 3))));
-		});
-		add("StoreUnit", (arguments, globalScope, triggerScope) -> {
-			final CGameCache cache = object(arguments, 0);
-			final CUnit unit = object(arguments, 3);
-			if ((cache == null) || (unit == null)) {
-				return BooleanJassValue.FALSE;
-			}
-			return BooleanJassValue.of(cache.storeUnit(string(arguments, 1), string(arguments, 2), new CStoredUnit(unit)));
-		});
-		add("RestoreUnit", (arguments, globalScope, triggerScope) -> {
-			final CGameCache cache = object(arguments, 0);
-			final CPlayer player = object(arguments, 3);
-			final CStoredUnit stored = cache == null ? null : cache.getUnit(string(arguments, 1), string(arguments, 2));
-			if ((stored == null) || (player == null)) {
-				return new HandleJassValue(unitType, null);
-			}
-			return new HandleJassValue(unitType, stored.restore(this.simulation, player.getId(), real(arguments, 4),
-					real(arguments, 5), real(arguments, 6)));
+					&& cache.storeString(string(arguments, 1), string(arguments, 2), string(arguments, 3)));
 		});
 		add("GetStoredInteger", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
@@ -279,7 +301,8 @@ final class CampaignNatives {
 		add("GetStoredString", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
 			final String value = cache == null ? null : cache.getString(string(arguments, 1), string(arguments, 2));
-			return new StringJassValue(noneIfNull(value));
+			// Measured: a string that is not there, or was stored as null, reads as null.
+			return new StringJassValue(value);
 		});
 		add("HaveStoredInteger", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
@@ -299,7 +322,7 @@ final class CampaignNatives {
 		add("HaveStoredString", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
 			return BooleanJassValue
-					.of((cache != null) && (cache.getString(string(arguments, 1), string(arguments, 2)) != null));
+					.of((cache != null) && cache.hasString(string(arguments, 1), string(arguments, 2)));
 		});
 		add("HaveStoredUnit", (arguments, globalScope, triggerScope) -> {
 			final CGameCache cache = object(arguments, 0);
@@ -419,6 +442,7 @@ final class CampaignNatives {
 			final boolean showScoreScreen = bool(arguments, 1);
 			this.viewer.runAfterPendingSave(() -> {
 				this.viewer.getGameExit().setNextLevel(level, null);
+				this.viewer.getGameExit().setNextLevelScoreScreen(showScoreScreen);
 				this.ui.endGame(showScoreScreen);
 			});
 			return null;
@@ -430,7 +454,14 @@ final class CampaignNatives {
 			if (!source.exists()) {
 				return BooleanJassValue.FALSE;
 			}
-			source.copyTo(CSaveStorage.savedGame(noneIfNull(string(arguments, 1))));
+			try {
+				source.copyTo(CSaveStorage.savedGame(noneIfNull(string(arguments, 1))));
+			}
+			catch (final GdxRuntimeException e) {
+				// A folder that refuses the copy is a failed copy to the script, as it is in the original.
+				Log.error("CopySaveGame failed: " + e.getMessage());
+				return BooleanJassValue.FALSE;
+			}
 			return BooleanJassValue.TRUE;
 		});
 		add("RemoveSaveDirectory", (arguments, globalScope, triggerScope) -> {
@@ -446,7 +477,13 @@ final class CampaignNatives {
 			if ((source == null) || (target == null) || !source.isDirectory() || target.exists()) {
 				return BooleanJassValue.FALSE;
 			}
-			source.moveTo(target);
+			try {
+				source.moveTo(target);
+			}
+			catch (final GdxRuntimeException e) {
+				Log.error("RenameSaveDirectory failed: " + e.getMessage());
+				return BooleanJassValue.FALSE;
+			}
 			return BooleanJassValue.of(target.isDirectory());
 		});
 		addRender("SaveGame", (arguments, globalScope, triggerScope) -> {
@@ -509,7 +546,12 @@ final class CampaignNatives {
 	private boolean isCampaignMission() {
 		final String mapFile = this.viewer.getMapFileName();
 		final String mapPath = mapFile == null ? "" : mapFile.toLowerCase(Locale.ROOT).replace('/', '\\');
-		return mapPath.contains(CLASSIC_CAMPAIGN_FOLDER) || mapPath.contains(REFORGED_CAMPAIGN_FOLDER);
+		if (mapPath.contains(CLASSIC_CAMPAIGN_FOLDER) || mapPath.contains(REFORGED_CAMPAIGN_FOLDER)) {
+			return true;
+		}
+		// A map of the custom campaign being played is that campaign's mission.
+		final War3Campaign custom = War3Campaign.playing();
+		return (custom != null) && custom.hasMap(mapFile);
 	}
 
 	/** Classic Reign of Chaos maps are .w3m, The Frozen Throne and Reforged ones .w3x. */
@@ -721,28 +763,38 @@ final class CampaignNatives {
 		});
 	}
 
+	private void setSourceNoise(final float magnitude, final float velocity, final boolean verticalOnly) {
+		this.noise.setSource(magnitude);
+		this.link.sendCameraShake(() -> camera().setSourceNoise(magnitude, velocity, verticalOnly),
+				this.noise.isShaking());
+	}
+
+	private void setTargetNoise(final float magnitude, final float velocity, final boolean verticalOnly) {
+		this.noise.setTarget(magnitude);
+		this.link.sendCameraShake(() -> camera().setTargetNoise(magnitude, velocity, verticalOnly),
+				this.noise.isShaking());
+	}
+
 	private void registerCamera() {
 		final HandleJassType locationType = type("location");
 		add("CameraSetSourceNoise", (arguments, globalScope, triggerScope) -> {
 			final float magnitude = real(arguments, 0), velocity = real(arguments, 1);
-			this.link.sendCamera(() -> camera().setSourceNoise(magnitude, velocity, false), NOISE_SECONDS);
+			setSourceNoise(magnitude, velocity, false);
 			return null;
 		});
 		add("CameraSetTargetNoise", (arguments, globalScope, triggerScope) -> {
 			final float magnitude = real(arguments, 0), velocity = real(arguments, 1);
-			this.link.sendCamera(() -> camera().setTargetNoise(magnitude, velocity, false), NOISE_SECONDS);
+			setTargetNoise(magnitude, velocity, false);
 			return null;
 		});
 		add("CameraSetSourceNoiseEx", (arguments, globalScope, triggerScope) -> {
 			final float magnitude = real(arguments, 0), velocity = real(arguments, 1);
-			final boolean verticalOnly = bool(arguments, 2);
-			this.link.sendCamera(() -> camera().setSourceNoise(magnitude, velocity, verticalOnly), NOISE_SECONDS);
+			setSourceNoise(magnitude, velocity, bool(arguments, 2));
 			return null;
 		});
 		add("CameraSetTargetNoiseEx", (arguments, globalScope, triggerScope) -> {
 			final float magnitude = real(arguments, 0), velocity = real(arguments, 1);
-			final boolean verticalOnly = bool(arguments, 2);
-			this.link.sendCamera(() -> camera().setTargetNoise(magnitude, velocity, verticalOnly), NOISE_SECONDS);
+			setTargetNoise(magnitude, velocity, bool(arguments, 2));
 			return null;
 		});
 		// The camera is the player's own (the mouse, the screen size move it), so a replay keeps what scripts read.
@@ -990,18 +1042,9 @@ final class CampaignNatives {
 			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.viewer.viewSettings.waterDeforms = value);
 			return null;
 		});
-		// The old fog natives take the style, the z range and the density of SetTerrainFogEx, with no colour and one
-		// more value this engine has no use for. Terrain and units are fogged by the one world fog.
-		for (final String name : new String[] { "SetTerrainFog", "SetUnitFog" }) {
-			add(name, (arguments, globalScope, triggerScope) -> {
-				final FogSettings fog = this.viewer.worldScene.fogSettings;
-				fog.setStyleByIndex(Math.round(real(arguments, 0)) + 1);
-				fog.start = real(arguments, 1);
-				fog.end = real(arguments, 2);
-				fog.density = real(arguments, 3);
-				return null;
-			});
-		}
+		// Measured on 1.29: the old fog natives, with their five unnamed reals, change nothing on screen whatever the
+		// arguments; SetTerrainFogEx is the one that fogs.
+		ignored("SetTerrainFog", "SetUnitFog");
 		ignored("SetIntroShotText", "SetIntroShotModel");
 		ignored("SetHDWaterParamsEx", "PreloadRefresh", "PreloadEndEx");
 	}
@@ -1465,11 +1508,11 @@ final class CampaignNatives {
 		});
 		final HandleJassType unitHandle = type("unit");
 		add("GetSummonedUnit", (arguments, globalScope, triggerScope) -> new HandleJassValue(unitHandle,
-				((CommonTriggerExecutionScope) triggerScope).getSummonedUnit()));
+				CommonTriggerExecutionScope.of(triggerScope).getSummonedUnit()));
 		add("GetSummoningUnit", (arguments, globalScope, triggerScope) -> new HandleJassValue(unitHandle,
-				((CommonTriggerExecutionScope) triggerScope).getSummoningUnit()));
+				CommonTriggerExecutionScope.of(triggerScope).getSummoningUnit()));
 		add("GetRevivingUnit", (arguments, globalScope, triggerScope) -> new HandleJassValue(unitHandle,
-				((CommonTriggerExecutionScope) triggerScope).getRevivingUnit()));
+				CommonTriggerExecutionScope.of(triggerScope).getRevivingUnit()));
 		add("UnitUseItemPoint", (arguments, globalScope, triggerScope) -> {
 			final Object location = new AbilityPointTarget(real(arguments, 2), real(arguments, 3));
 			final java.util.List<JassValue> locArguments = java.util.Arrays.asList(arguments.get(0),
@@ -1498,9 +1541,9 @@ final class CampaignNatives {
 			return new HandleJassValue(eventType, event);
 		});
 		add("GetEventPlayerChatString", (arguments, globalScope, triggerScope) -> new StringJassValue(
-				noneIfNull(((CommonTriggerExecutionScope) triggerScope).getChatString())));
+				noneIfNull(CommonTriggerExecutionScope.of(triggerScope).getChatString())));
 		add("GetEventPlayerChatStringMatched", (arguments, globalScope, triggerScope) -> new StringJassValue(
-				noneIfNull(((CommonTriggerExecutionScope) triggerScope).getChatStringMatched())));
+				noneIfNull(CommonTriggerExecutionScope.of(triggerScope).getChatStringMatched())));
 		add("BlzIsUnitInvulnerable", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
 			return BooleanJassValue.of((unit != null) && unit.isInvulnerable());

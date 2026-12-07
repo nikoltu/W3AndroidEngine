@@ -105,7 +105,7 @@ public final class FrameVerifier {
 							? (float) unit.getSpeed()
 							: 0f);
 			same(name + "scale", state.scale[row], 1f);
-			same(name + "movementType", state.movementType[row], (byte) unit.getMovementType().ordinal());
+			same(name + "movementType", state.movementType[row], (byte) unit.getUnitType().getMovementType().ordinal());
 			same(name + "invisLevels", state.invisLevels[row], unit.getInvisLevels());
 			final int maxLife = unit.getMaximumLife();
 			final int maxMana = unit.getMaximumMana();
@@ -152,6 +152,8 @@ public final class FrameVerifier {
 		flags |= unit.getBuildQueueTypes()[0] != null ? UnitFrameState.BUSY : 0;
 		flags |= unit.getHeroData() != null && !unit.getHeroData().isDisabled() ? UnitFrameState.HERO : 0;
 		flags |= unit.getMovementType() == MovementType.FLY ? UnitFrameState.FLYING : 0;
+		flags |= unit.isHero() && !unit.isIllusion() && (unit.getHeroData() != null) ? UnitFrameState.HERO_BAR : 0;
+		flags |= unit.isHideHeroMinimap() ? UnitFrameState.HIDE_HERO_MINIMAP : 0;
 		flags |= unit.getClassifications().contains(CUnitClassification.SUMMONED) ? UnitFrameState.SUMMONED : 0;
 		return flags;
 	}

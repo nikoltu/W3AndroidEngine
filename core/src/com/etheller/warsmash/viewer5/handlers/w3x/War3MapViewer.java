@@ -89,6 +89,7 @@ import com.etheller.warsmash.networking.GameTurnManager;
 import com.etheller.warsmash.parsers.facefx.FaceFxLibrary;
 import com.etheller.warsmash.parsers.fdf.FrameTemplatePrefetch;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
@@ -134,6 +135,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxHandler.ShaderEnvironmentTy
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel.SplatMover;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorner;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.lightning.LightningEffectModel;
@@ -172,6 +174,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.EffectAttach
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameStartTime;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDoodadTable;
@@ -286,15 +289,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	int fastForwardSteps;
 	long fastForwardNanos;
 	public boolean anyReady;
-	public MappedData terrainData = new MappedData();
-	public MappedData cliffTypesData = new MappedData();
-	public MappedData waterData = new MappedData();
 	public boolean terrainReady;
 	public boolean cliffsReady;
 	public boolean doodadsAndDestructiblesLoaded;
-	public MappedData doodadsData = new MappedData();
-	public MappedData doodadMetaData = new MappedData();
-	public MappedData destructableMetaData = new MappedData();
 	public List<RenderDoodad> doodads = new ArrayList<>();
 	/** Whether the map's doodads are made empty and loaded where the camera first sees them (a map with very many). */
 	boolean lazyDoodads;
@@ -312,14 +309,14 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private boolean modelCinematicsEnabled = true;
 	final List<UnitIndicator> unitIndicators = new ArrayList<>();
 	public List<RenderDoodad> decals = new ArrayList<>();
-	private int fogDoodadTicks;
-	private boolean doodadFogFading;
 	public List<TerrainDoodad> terrainDoodads = new ArrayList<>();
 	public boolean doodadsReady;
 	public boolean unitsAndItemsLoaded;
-	public MappedData unitsData = new MappedData();
-	public MappedData unitMetaData = new MappedData();
 	public final WidgetList widgets = new WidgetList();
+	final PickCache pickCache = new PickCache();
+	final float[] pickKey = new float[PickCache.KEY_LENGTH];
+	/** Counts the viewer's updates: what a unit pick reads changes only in them. */
+	int pickFrame;
 	public List<RenderUnit> units = new ArrayList<>();
 	final List<RenderFogGhost> fogGhosts = new ArrayList<>();
 	/** Creeps the map placed as the game began, removed ones included: x, y, level; null once taken. */
@@ -364,8 +361,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	DataTable unitGlobalStrings;
 	public DataTable uiSoundsTable;
 	DataTable lightningDataTable;
-	Map<War3ID, LightningEffectModel> lightningTypeToModel;
+	Map<String, LightningEffectModel> lightningTypeToModel;
 	MdxComplexInstance confirmationInstance;
+	/** The ring that fades out on the target of an order, drawn from the model the Classic interface uses for it. */
+	MdxComplexInstance targetFeedbackInstance;
 	public MdxComplexInstance dncUnit;
 	public MdxComplexInstance dncTerrain;
 	public MdxComplexInstance dncTarget;
@@ -378,12 +377,13 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	final DynamicShadowManager dynamicShadowManager = new DynamicShadowManager();
 	private Vector3 shadowSunDirection;
-	private Vector3 shadowSceneryDirection;
 
 	/** Seeds the simulation; -Dwarsmash.seed fixes it so test runs repeat. Kept in saved games. */
 	private int gameSeed = chooseGameSeed();
 
 	private final Random seededRandom = new Random(this.gameSeed);
+	/** When the game started by the wall clock, for the dates of scripts; -Dwarsmash.startTime fixes it. */
+	private CGameStartTime gameStartTime = CGameStartTime.chosen();
 
 	private ReplaySession replaySession;
 	private boolean replayNotSaved;
@@ -621,7 +621,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public static War3Map beginLoadingMap(final DataSource gameDataSource, final String mapFilePath)
 			throws IOException {
-		if (MapFiles.isAbsolute(mapFilePath) || !gameDataSource.has(mapFilePath)) {
+		final War3Campaign campaign = War3Campaign.playing();
+		if (MapFiles.isAbsolute(mapFilePath)
+				|| (!War3Map.hasMap(gameDataSource, mapFilePath) && ((campaign == null) || !campaign.hasMap(mapFilePath)))) {
 			File mapFile = MapFiles.find(mapFilePath);
 			if (mapFile == null) {
 				mapFile = new File(mapFilePath);
@@ -689,9 +691,6 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		CGlobalWidgetEvent.releaseStaticReferences();
 		ArithmeticJassValueVisitor.INSTANCE.reset(null, null);
 		ArithmeticLeftHandHandleJassValueVisitor.INSTANCE.reset(null, null);
-		RecordingAbilityTargetCheckReceiver.getInstance().reset();
-		ExternStringMsgTargetCheckReceiver.getInstance().reset();
-		COrder.targetCheckReceiver.reset();
 		ArithmeticLeftHandStructJassValueVisitor.INSTANCE.reset(null, null);
 		ArithmeticLeftHandCodeJassValueVisitor.INSTANCE.reset(null, null);
 		CUnitAttackMissileBounce.releaseStaticReferences();
@@ -728,25 +727,25 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return new MapLoader(war3Map, w3iFile, localPlayerIndex);
 	}
 
-	public SimulationRenderComponentLightning createLightning(final War3ID lightningId,
+	public SimulationRenderComponentLightning createLightning(final String lightningId,
 			final RenderUnit renderPeerSource, final RenderWidget renderPeerTarget) {
 		SimThreadGuard.assertGl();
 		return MapViewerEffects.createLightning(this, lightningId, renderPeerSource, renderPeerTarget);
 	}
 
-	public SimulationRenderComponentLightning createLightning(final War3ID lightningId,
+	public SimulationRenderComponentLightning createLightning(final String lightningId,
 			final RenderUnit renderPeerSource, final RenderWidget renderPeerTarget, final Float duration) {
 		SimThreadGuard.assertGl();
 		return MapViewerEffects.createLightning(this, lightningId, renderPeerSource, renderPeerTarget, duration);
 	}
 
-	public SimulationRenderComponentLightningMovable createLightning(final War3ID lightningId, final float x1,
+	public SimulationRenderComponentLightningMovable createLightning(final String lightningId, final float x1,
 			final float y1, final float z1, final float x2, final float y2, final float z2) {
 		SimThreadGuard.assertGl();
 		return MapViewerEffects.createLightning(this, lightningId, x1, y1, z1, x2, y2, z2);
 	}
 
-	public SimulationRenderComponentLightningMovable createLightning(final War3ID lightningId, final float x1,
+	public SimulationRenderComponentLightningMovable createLightning(final String lightningId, final float x1,
 			final float y1, final float z1, final float x2, final float y2, final float z2,
 			final boolean checkVisibility) {
 		SimThreadGuard.assertGl();
@@ -754,7 +753,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	/** Whether a script lightning of this type is drawn; the types are read once, when the map loads. */
-	public boolean hasLightningType(final War3ID lightningId) {
+	public boolean hasLightningType(final String lightningId) {
 		return (this.lightningTypeToModel != null) && this.lightningTypeToModel.containsKey(lightningId);
 	}
 
@@ -991,17 +990,18 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	/** What a script's sound path plays and how long it lasts, found once for each path. */
 	public UnitSound.ScriptFile getScriptSoundFile(final String fileName) {
-		UnitSound.ScriptFile file = this.scriptSoundFiles.get(fileName);
+		final String key = fileName == null ? "" : fileName;
+		UnitSound.ScriptFile file = this.scriptSoundFiles.get(key);
 		if (file == null) {
-			file = UnitSound.scriptFile(this.mapMpq, fileName);
-			this.scriptSoundFiles.put(fileName, file);
+			file = UnitSound.scriptFile(this.mapMpq, key);
+			this.scriptSoundFiles.put(key, file);
 		}
 		return file;
 	}
 
 	/** Any thread: what {@link #getScriptSoundFile} found for the path before, null when it has not been asked for. */
 	public UnitSound.ScriptFile cachedScriptSoundFile(final String fileName) {
-		return this.scriptSoundFiles.get(fileName);
+		return this.scriptSoundFiles.get(fileName == null ? "" : fileName);
 	}
 
 	/** The files of a sound label and their lengths, found once for each label. Render thread. */
@@ -1275,6 +1275,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		this.gameSeed = gameSeed;
 	}
 
+	public CGameStartTime getGameStartTime() {
+		return this.gameStartTime;
+	}
+
+	/** A replay's or a LAN game's start time; set before the map is loaded. A saved game brings its own. */
+	public void setGameStartTime(final CGameStartTime gameStartTime) {
+		this.gameStartTime = gameStartTime;
+	}
+
 	/** A replay's game starts from the recorded seed; set before the map is loaded. */
 	public void setGameSeed(final int gameSeed) {
 		this.gameSeed = gameSeed;
@@ -1375,12 +1384,19 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		final List<RenderDestructable> destructables = new ArrayList<>();
 		public final List<RenderDestructable> active = new ArrayList<>();
 		private int recheckCursor;
+		private int version;
+
+		/** Changes whenever a widget is added or taken out. */
+		public int version() {
+			return this.version;
+		}
 
 		@Override
 		public boolean add(final RenderWidget widget) {
 			if (!super.add(widget)) {
 				return false;
 			}
+			this.version++;
 			if (widget instanceof RenderDestructable) {
 				this.destructables.add((RenderDestructable) widget);
 				((RenderDestructable) widget).wake();
@@ -1396,6 +1412,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			if (!super.remove(widget)) {
 				return false;
 			}
+			this.version++;
 			if (widget instanceof RenderDestructable) {
 				this.destructables.remove(widget);
 				this.active.remove(widget);
@@ -1409,6 +1426,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 		/** Takes the destructables the viewer let go of ({@link RenderDestructable#release}) out of every list at once. */
 		void removeReleasedDestructables() {
+			this.version++;
 			removeIf(widget -> (widget instanceof RenderDestructable) && ((RenderDestructable) widget).isReleased());
 			this.destructables.removeIf(RenderDestructable::isReleased);
 			this.active.removeIf(RenderDestructable::isReleased);
@@ -1483,6 +1501,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	@Override
 	public void update() {
 		PerfStats.frameStart();
+		this.pickFrame++;
 		if (this.anyReady) {
 			beginSimulationFrame();
 			this.successfulFrames++;
@@ -1640,7 +1659,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				final float dayRatio = timeOfDay / this.simulation.getGameplayConstants().getGameDayHours();
 				this.dncTerrain.setFrameByRatio(dayRatio);
 				this.dncTerrain.update(rawDeltaTime, null);
-				this.dynamicShadowManager.setSunLight(this.shadowSunDirection, this.shadowSceneryDirection, dayRatio);
+				this.dynamicShadowManager.setSunLight(this.shadowSunDirection, dayRatio);
 			}
 			if (this.dncUnit != null) {
 				this.dncUnit.setFrameByRatio(timeOfDay / this.simulation.getGameplayConstants().getGameDayHours());
@@ -1750,6 +1769,22 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	public void stopSimulation() {
 		if (isSimulationThreaded()) {
 			this.simThread.shutdown();
+		}
+	}
+
+	/**
+	 * Render thread: leaving the game ends the simulation thread and waits for it, but while the render thread serves a
+	 * call of that thread (a script's save or LoadGame or ChangeLevel) it waits for the call to return, so the leaving
+	 * goes on the render thread's next frame, by when the call has returned and the game has ended for the thread's
+	 * steps. Otherwise it runs at once.
+	 */
+	public void leaveGameAfterServedCall(final Runnable leave) {
+		final MapViewerSimThread thread = this.simThread;
+		if ((thread != null) && thread.isThreaded() && thread.isServingSimulationCall()) {
+			Gdx.app.postRunnable(leave);
+		}
+		else {
+			leave.run();
 		}
 	}
 
@@ -2324,6 +2359,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		MapViewerSelection.showConfirmation(this, position, red, green, blue);
 	}
 
+	/** Flashes the target ring on a widget an order was given on: yellow for trees, mines and items, green or red for units. */
+	public void showTargetFeedback(final RenderWidget widget) {
+		MapViewerSelection.showTargetFeedback(this, widget);
+	}
+
 	public RenderWidget rayPickUnit(final float x, final float y) {
 		return MapViewerSelection.rayPickUnit(this, x, y);
 	}
@@ -2335,6 +2375,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	public RenderWidget pickNearestTree(final float x, final float y, final float tolerancePx,
 			final CWidgetFilterFunction filter) {
 		return MapViewerSelection.pickNearestTree(this, x, y, tolerancePx, filter);
+	}
+
+	public RenderWidget pickNearestUnit(final float x, final float y, final float tolerancePx,
+			final CWidgetFilterFunction filter) {
+		return MapViewerSelection.pickNearestUnit(this, x, y, tolerancePx, filter);
 	}
 
 	private static final class MappedDataCallbackImplementation implements LoadGenericCallback {
@@ -2422,8 +2467,13 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private FrameTemplatePrefetch frameTemplatePrefetch;
 
 	void prefetchFrameTemplates() {
-		this.frameTemplatePrefetch = FrameTemplatePrefetch.start(this.mapMpq, MeleeUI.FRAME_DEF_TOC,
+		this.frameTemplatePrefetch = FrameTemplatePrefetch.start(this.gameDataSource, MeleeUI.FRAME_DEF_TOC,
 				MeleeUI.SMASH_FRAME_DEF_TOC);
+	}
+
+	/** The game's own files, without the map's. */
+	public DataSource getGameDataSource() {
+		return this.gameDataSource;
 	}
 
 	/** The interface's frame templates being read while the map loads, handed over once. */
@@ -2485,8 +2535,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	/**
-	 * The direction of the main light of a day and night cycle model, from the ground towards the light. The Classic
-	 * models have one light for both; the Reforged ones give units and terrain a light each, which the shadows follow.
+	 * The direction of the main light of a day and night cycle model, from the ground towards the light. The Reforged
+	 * models give units and terrain a light each; every model, trees and buildings too, is lit by the unit light and
+	 * casts its shadow away from it.
 	 */
 	private static Vector3 readSunDirection(final DataSource data, final String modelPath) {
 		final String path = mdx(modelPath);
@@ -2517,14 +2568,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public void setDayNightModels(final String terrainDNCFile, final String unitDNCFile) {
 		SimThreadGuard.assertGl();
+		// A script that never assigned the model paths leaves the day and night models as they are.
+		if ((terrainDNCFile == null) || (unitDNCFile == null)) {
+			return;
+		}
 		this.dayNightTerrainModel = terrainDNCFile;
 		this.dayNightUnitModel = unitDNCFile;
 		this.shadowSunDirection = readSunDirection(this.dataSource, unitDNCFile);
-		final Vector3 terrainDirection = readSunDirection(this.dataSource, terrainDNCFile);
-		this.shadowSceneryDirection = ((terrainDirection == null) || (this.shadowSunDirection == null)
-				|| (terrainDirection.dst2(this.shadowSunDirection) < 1e-6f)) ? null : terrainDirection;
 		if (this.shadowSunDirection == null) {
-			this.shadowSunDirection = terrainDirection;
+			this.shadowSunDirection = readSunDirection(this.dataSource, terrainDNCFile);
 		}
 		final MdxModel terrainDNCModel = loadModelMdx(terrainDNCFile);
 		this.dncTerrain = (MdxComplexInstance) terrainDNCModel.addInstance();
@@ -2611,8 +2663,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	/** The scene of the unit portrait: the only simple scene whose light SetPortraitLight replaces. */
 	public Scene addPortraitScene() {
 		final W3xScenePortraitLightManager portraitLights = newPortraitLights();
-		portraitLights.setLightOverride(() -> (this.dncPortrait == null) || this.dncPortrait.lights.isEmpty() ? null
-				: this.dncPortrait.lights.get(0));
+		portraitLights.setLightOverride(() -> (this.dncPortrait == null) || this.dncPortrait.getLights().isEmpty() ? null
+				: this.dncPortrait.getLights().get(0));
 		final Scene scene = new SimpleScene(this, portraitLights);
 		this.scenes.add(scene);
 		return scene;
@@ -2679,6 +2731,22 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public Warcraft3MapRuntimeObjectData getAllObjectData() {
 		return this.allObjectData;
+	}
+
+	/** The height a widget's flying height is drawn above: a flying unit keeps above the fliers' surface. */
+	public float getFlyHeightBase(final CWidget widget, final float x, final float y) {
+		return getFlyHeightBase(isDrawnOnFlyerHeight(widget), x, y);
+	}
+
+	/** The same for a widget whose {@link #isDrawnOnFlyerHeight} was read by the simulation. */
+	public float getFlyHeightBase(final boolean flyer, final float x, final float y) {
+		return flyer ? this.terrain.getFlyerHeight(x, y) : this.terrain.getGroundHeight(x, y);
+	}
+
+	/** Reads the widget's state: from the simulation's thread, or a thread that is the only one running. */
+	public static boolean isDrawnOnFlyerHeight(final CWidget widget) {
+		return (widget instanceof CUnit) && (((CUnit) widget).getFlyHeight() > 0)
+				&& (((CUnit) widget).getUnitType().getMovementType() == PathingGrid.MovementType.FLY);
 	}
 
 	public float getWalkableRenderHeight(final float x, final float y) {
@@ -2970,9 +3038,42 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		this.localPlayerServerSlot = localPlayerServerSlot;
 	}
 
+	private static final float SOLO_REFUSAL_SECONDS = 2;
+
 	public boolean isNetworkGame() {
 		return (this.gameTurnManager instanceof com.etheller.warsmash.networking.WarsmashClient)
 				|| (this.gameTurnManager instanceof com.etheller.warsmash.lan.LockstepTurnManager);
+	}
+
+	/** The game tick a map's reload of the saved game caches was answered as a single-player game, -1 when none was. */
+	private int soloProbeTick = -1;
+	/** A map ended the game within a moment of finding out it is a single-player game. */
+	private boolean soloRefused;
+
+	/**
+	 * A map asked whether game caches can be reloaded from disk, which only a single-player game answers yes to; maps
+	 * made for multiplayer use it to tell the two apart.
+	 */
+	public void noteSoloProbe() {
+		if (this.soloProbeTick < 0) {
+			this.soloProbeTick = currentTick();
+		}
+	}
+
+	/** The map's own script ended the game. */
+	public void noteScriptEndGame() {
+		if ((this.soloProbeTick >= 0) && !this.soloRefused) {
+			this.soloRefused = (currentTick() - this.soloProbeTick) * WarsmashConstants.SIMULATION_STEP_TIME <= SOLO_REFUSAL_SECONDS;
+		}
+	}
+
+	private int currentTick() {
+		return this.simulation == null ? 0 : this.simulation.getGameTurnTick();
+	}
+
+	/** Whether the map ended a single-player game itself right after finding out it is one: it is for multiplayer only. */
+	public boolean isSoloRefused() {
+		return this.soloRefused && !isCampaignGame() && !isNetworkGame();
 	}
 
 	/** Whether the game is a LAN game, whose turns come from a host. */
@@ -3026,7 +3127,19 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerEffects.getEffectAttachmentUI(this, alias, effectType, index);
 	}
 
-	public List<War3ID> getLightningEffectList(final War3ID alias) {
+	/**
+	 * Measured on 1.29: an index at or past the end of an ability's lightning list (or below it) reads the last entry;
+	 * an ability with no lightning has none.
+	 */
+	public static String lightningAt(final List<String> lightnings, final int index) {
+		if (lightnings.isEmpty()) {
+			return null;
+		}
+		return ((index >= 0) && (index < lightnings.size())) ? lightnings.get(index)
+				: lightnings.get(lightnings.size() - 1);
+	}
+
+	public List<String> getLightningEffectList(final War3ID alias) {
 		final AbilityUI abilityUI = War3MapViewer.this.abilityDataUI.getUI(alias);
 		if (abilityUI == null) {
 			// Mana Flare names its lightning on the buff.
@@ -3050,7 +3163,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public RenderSpellEffect addSpecialEffect(final String modelName, final float x, final float y, final float yaw) {
 		SimThreadGuard.assertGl();
-		return MapViewerEffects.addSpecialEffect(this, modelName, x, y, yaw);
+		return MapViewerEffects.addScriptSpecialEffect(this, modelName, x, y, yaw);
 	}
 
 	@Override
@@ -3108,6 +3221,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return MapViewerVision.isMaskedAreasPartiallyVisible(this);
 	}
 
+	public boolean isMeleeMap() {
+		return (this.lastLoadedMapInformation != null)
+				&& this.lastLoadedMapInformation.hasFlag(War3MapW3iFlags.MELEE_MAP);
+	}
+
 	/**
 	 * A map made for Reforged graphics alone (the Reforged versions of the campaign missions): the game plays it in
 	 * Reforged mode, with that mode's interface for its cinematics.
@@ -3145,7 +3263,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			}
 			return this.simulation.getPlayer(this.replayVisionPlayer).getFogOfWar();
 		}
-		if ((this.presentation != null) && (this.presentedFogOfWar != null)) {
+		if (this.presentation != null) {
+			if (this.presentedFogOfWar == null) {
+				// before the first frame: nothing seen, not the simulation's own cells
+				this.presentedFogOfWar = new CPlayerFogOfWar(this.simulation.getPathingGrid());
+			}
 			return this.presentedFogOfWar;
 		}
 		return this.simulation.getPlayer(this.localPlayerIndex).getFogOfWar();
@@ -3324,6 +3446,12 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		private char tileset;
 		private DataSource tilesetSource;
 
+		/** A tileset's folder of the game data, which also gives the tileset's file for a path the game aliases. */
+		private DataSource tilesetFolder(final DataSource gameData, final String folder) {
+			return new SubdirDataSource(gameData, folder,
+					gameData instanceof CompoundDataSource ? ((CompoundDataSource) gameData)::aliasOf : null);
+		}
+
 		private War3MapW3e terrainData;
 
 		private War3MapWpm terrainPathing;
@@ -3352,8 +3480,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 						try (InputStream mapStream = compoundDataSource.getResourceAsStream(this.tileset + ".mpq")) {
 							if (mapStream == null) {
 								dataSources.add(new SubdirDataSource(compoundDataSource, this.tileset + ".mpq/"));
-								dataSources.add(new SubdirDataSource(compoundDataSource,
-										"_tilesets/" + this.tileset + ".w3mod/"));
+								dataSources.add(tilesetFolder(compoundDataSource, "_tilesets/" + this.tileset + ".w3mod/"));
 							} else {
 								final byte[] mapData = StreamBytes.readAll(mapStream);
 								sbc = new SeekableInMemoryByteChannel(mapData);
@@ -3363,16 +3490,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 							}
 						} catch (final IOException exc) {
 							dataSources.add(new SubdirDataSource(compoundDataSource, this.tileset + ".mpq/"));
-							dataSources.add(
-									new SubdirDataSource(compoundDataSource, "_tilesets/" + this.tileset + ".w3mod/"));
+							dataSources.add(tilesetFolder(compoundDataSource, "_tilesets/" + this.tileset + ".w3mod/"));
 						}
 					}
 					// Some tileset textures exist only in the graphics packages (the Stratholme bridge); first in the
 					// list, so any Classic file wins over them.
-					dataSources.add(0, new SubdirDataSource(compoundDataSource,
-							"_hd.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
-					dataSources.add(1, new SubdirDataSource(compoundDataSource,
-							"_de.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
+					dataSources.add(0,
+							tilesetFolder(compoundDataSource, "_hd.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
+					dataSources.add(1,
+							tilesetFolder(compoundDataSource, "_de.w3mod/_tilesets/" + this.tileset + ".w3mod/"));
 					if (gameDataSet <= 0) {
 						gameDataSet = w3iFile.hasFlag(War3MapW3iFlags.MELEE_MAP) ? 2 : 1;
 					}
@@ -3385,7 +3511,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 						dataSources.add(new SubdirDataSource(compoundDataSource,
 								"Melee_V" + War3MapViewer.this.gameData.getGameVersion() + "\\"));
 					}
-					// Last, so the map's own files win over the game data's version folders and the tileset files.
+					// Last, so the map's own files win over the game data's version folders and the tileset files; a
+					// custom campaign's imports win over them too, under the map's.
+					if (war3Map.getCampaignContentsDataSource() != null) {
+						dataSources.add(war3Map.getCampaignContentsDataSource());
+					}
 					dataSources.add(war3Map.getMapContentsDataSource());
 					this.tilesetSource = new CompoundDataSource(dataSources);
 				} catch (final MPQException e) {
@@ -3423,6 +3553,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				War3MapViewer.this.terrain = new Terrain(this.terrainData, this.terrainPathing, w3iFile,
 						War3MapViewer.this.webGL, War3MapViewer.this.dataSource, War3MapViewer.this.worldEditStrings,
 						War3MapViewer.this, War3MapViewer.this.worldEditData);
+				// the grid keeps the pathing array itself; the file object holds nothing else
+				this.terrainPathing = null;
 			});
 
 			addStart(0.1, () -> {
@@ -3446,6 +3578,13 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 						.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP_AND_HIDE_WHEN_DONE);
 				War3MapViewer.this.confirmationInstance.setSequence(0);
 				War3MapViewer.this.confirmationInstance.setScene(War3MapViewer.this.worldScene);
+				final MdxModel targetFeedback = (MdxModel) load("UI\\Feedback\\Target\\Target.mdx",
+						PathSolver.DEFAULT, null);
+				War3MapViewer.this.targetFeedbackInstance = (MdxComplexInstance) targetFeedback.addInstance();
+				War3MapViewer.this.targetFeedbackInstance
+						.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP_AND_HIDE_WHEN_DONE);
+				War3MapViewer.this.targetFeedbackInstance.setSequence(0);
+				War3MapViewer.this.targetFeedbackInstance.setScene(War3MapViewer.this.worldScene);
 			});
 
 			addStart(6, () -> {
@@ -3488,6 +3627,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 								? War3MapViewer.this.commandErrorListener
 								: War3MapViewer.this.simThread.onRender(War3MapViewer.this.commandErrorListener));
 				War3MapViewer.this.simulation.setPlayableMapArea(War3MapViewer.this.terrain.getPlayableMapArea());
+				War3MapViewer.this.simulation.setDefaultCameraBounds(War3MapViewer.this.terrain.getDefaultCameraBounds());
+				War3MapViewer.this.simulation.setStartTime(War3MapViewer.this.gameStartTime);
+				// the terrain and the simulation have made their own corners; the file's 12 MB of them is not needed
+				this.terrainData = null;
 				if (War3MapViewer.this.simThread != null) {
 					War3MapViewer.this.simThread.attach(War3MapViewer.this.simulation);
 				}
@@ -3595,6 +3738,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			if (done) {
 				War3MapViewer.this.deferModelsWhileLoading = false;
 				this.loaded = true;
+				StreamBytes.releaseScratch();
 			}
 			return done;
 		}
@@ -3827,5 +3971,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public void resetTerrainFog() {
 		MapViewerVision.resetTerrainFog(this);
+	}
+
+	public float getSelectionCircleScaleFactor() {
+		return this.selectionCircleScaleFactor;
 	}
 }

@@ -15,6 +15,7 @@ import com.etheller.warsmash.common.LoadGenericCallback;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.DataSourceFileHandle;
+import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.MappedData;
 import com.etheller.warsmash.util.MappedDataRow;
@@ -350,7 +351,7 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 			else if ("SPL".equals(this.type) || "FPT".equals(this.type) || "UBR".equals(this.type)) {
 				final String texturesExt = (model.reforged && false) ? ".dds" : ".blp";
 
-				this.internalTexture = (Texture) viewer.load(row.get("Dir") + "\\" + row.get("file") + texturesExt,
+				this.internalTexture = (Texture) viewer.load(ImageUtils.tableTexturePath(row.get("Dir"), row.get("file")) + texturesExt,
 						pathSolver, model.solverParams);
 
 				this.scale = getFloat(row, "Scale");
@@ -451,10 +452,17 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 				Log.warn("Unknown event object type: " + this.type + this.id);
 			}
 		}
-		else if (!("SPN".equals(this.type) && (isSplatCode(tables) || this.model.reforged))
-				&& !"SND".equals(this.type)) {
-			// A sound event with no row in the sound tables plays nothing in the original either (models name codes
-			// that neither the 1.29 nor the 2.0 table has), so it is no warning.
+		else if ("SPN".equals(this.type)) {
+			if (!isSplatCode(tables) && !this.model.reforged) {
+				// A spawn the spawn and splat tables of the game and of the map do not define spawns nothing in the
+				// original either; maps ship models whose events name codes of tools or of other games.
+				Log.info("Model " + this.model.fetchUrl + ": event object " + this.type + this.id
+						+ " names no row of the spawn or splat tables; nothing is spawned");
+			}
+		}
+		else if (!"SND".equals(this.type)) {
+			// (A sound event with no row in the sound tables plays nothing in the original either: models name codes
+			// that neither the 1.29 nor the 2.0 table has, so it is no warning.)
 			Log.warn("Unknown event object ID: " + this.type + this.id);
 		}
 	}

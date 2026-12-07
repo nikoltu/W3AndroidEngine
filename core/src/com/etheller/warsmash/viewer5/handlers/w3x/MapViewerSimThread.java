@@ -355,10 +355,15 @@ final class MapViewerSimThread {
 		return this.buffering.projectileId(projectile);
 	}
 
+	private boolean uiInputsChanged() {
+		final UiFrameSource source = this.viewer.uiFrameSource();
+		return (source != null) && source.writer().hasUnwrittenInputs();
+	}
+
 	private void writeUi(final CSimulation game, final SimFrame frame) {
 		final UiFrameSource source = this.viewer.uiFrameSource();
 		if (source != null) {
-			source.writer().write(game, frame);
+			source.writer().write(game, frame.ui, frame.gameTimeMillis);
 		}
 	}
 
@@ -758,6 +763,11 @@ final class MapViewerSimThread {
 		return this.thread.isSimThread();
 	}
 
+	/** Render thread: a call of the simulation thread, which waits for its return, is being served. */
+	boolean isServingSimulationCall() {
+		return (this.free != null) && this.free.isServingCall();
+	}
+
 	/** Simulation thread: runs the call on the render thread and waits for it; elsewhere in place. */
 	void callOnRender(final Runnable call) {
 		this.thread.callOnRender(() -> {
@@ -850,9 +860,12 @@ final class MapViewerSimThread {
 		}
 	}
 
-	/** Simulation thread: events made outside a step (a command, a pause's work) go out in a frame of their own. */
+	/**
+	 * Simulation thread: events made outside a step (a command, a pause's work) go out in a frame of their own, and so
+	 * does a change of what the interface shows (a selection made while the game is paused).
+	 */
 	private void publishPending() {
-		if ((this.writer != null) && (this.sink.hasPending() || this.writer.hasPendingVision())) {
+		if ((this.writer != null) && (this.sink.hasPending() || this.writer.hasPendingVision() || uiInputsChanged())) {
 			this.writer.onStepEnd(this.simulation);
 		}
 	}

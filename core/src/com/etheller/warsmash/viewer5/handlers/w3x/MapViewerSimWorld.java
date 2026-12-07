@@ -136,7 +136,8 @@ final class MapViewerSimWorld implements BufferingRenderController.WorldFactory 
 				this.viewer.simulation.getPlayer(source.getPlayerIndex()).getColor(), projectileId,
 				projectile.getTargetX(), projectile.getTargetY(),
 				targetWidget == null ? 0 : targetWidget.getFlyHeight(),
-				targetWidget == null ? 0 : targetWidget.getImpactZ(), this.viewer.simulation.getGameTurnTick());
+				targetWidget == null ? 0 : targetWidget.getImpactZ(), this.viewer.simulation.getGameTurnTick(),
+				War3MapViewer.isDrawnOnFlyerHeight(source), War3MapViewer.isDrawnOnFlyerHeight(targetWidget));
 	}
 
 	@Override
@@ -151,7 +152,8 @@ final class MapViewerSimWorld implements BufferingRenderController.WorldFactory 
 		final float x = source.getX() + (projectileLaunchY * cosFacing) + (projectileLaunchX * sinFacing);
 		final float y = (source.getY() + (projectileLaunchY * sinFacing)) - (projectileLaunchX * cosFacing);
 		return new WorldPeerData.InstantAttack(attack.getProjectileArt(), x, y, target.getX(), target.getY(),
-				target.getFlyHeight(), target.getImpactZ(), source.getPlayerIndex());
+				target.getFlyHeight(), target.getImpactZ(), source.getPlayerIndex(),
+				War3MapViewer.isDrawnOnFlyerHeight(target));
 	}
 
 	@Override

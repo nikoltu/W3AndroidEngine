@@ -12,6 +12,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.interpreter.ast.util.EventLists;
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
@@ -46,6 +47,7 @@ import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleCheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
+import com.etheller.warsmash.parsers.fdf.frames.StatusBarSpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
@@ -90,8 +92,6 @@ final class FrameNatives implements FrameEventSink {
 	private static final int ORIGIN_GAME_UI = 0;
 	private static final int ORIGIN_WORLD_FRAME = 17;
 	private static final int ORIGIN_SIMPLE_UI_PARENT = 18;
-	private static final int ORIGIN_COMMAND_BUTTON = 1;
-	private static final int ORIGIN_ITEM_BUTTON = 7;
 	private static final int ORIGIN_MINIMAP = 8;
 	private static final int ORIGIN_CHAT_MSG = 13;
 	private static final int ORIGIN_UNIT_MSG = 14;
@@ -179,6 +179,10 @@ final class FrameNatives implements FrameEventSink {
 	/** A native that changes a frame and returns nothing: it runs on the render side in the frame's order. */
 	private void addCommand(final String name, final JassFunction function) {
 		add(name, (arguments, globalScope, triggerScope) -> {
+			if (!this.commands.isQueued()) {
+				function.call(arguments, globalScope, triggerScope);
+				return null;
+			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
 			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
 			return null;
@@ -187,8 +191,12 @@ final class FrameNatives implements FrameEventSink {
 
 	/** A native that makes or reads frames: the render thread runs it, after the commands sent before it. */
 	private void addCall(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> this.commands.call(name,
-				() -> function.call(arguments, globalScope, triggerScope)));
+		add(name, (arguments, globalScope, triggerScope) -> {
+			if (!this.commands.isQueued()) {
+				return function.call(arguments, globalScope, triggerScope);
+			}
+			return this.commands.call(name, () -> function.call(arguments, globalScope, triggerScope));
+		});
 	}
 
 	private GameUI gameUI() {
@@ -311,8 +319,21 @@ final class FrameNatives implements FrameEventSink {
 			}
 			this.scriptFrames.add(frame);
 			showChosenItems(frame);
+			raiseModels(frame);
 			if (this.viewer.scriptUiState.isOriginFramesHidden()) {
 				idOf(frame);
+			}
+		}
+	}
+
+	/** The models of the script's frames are drawn over the frames that cover the console and the minimap. */
+	private static void raiseModels(final UIFrame frame) {
+		if (frame instanceof SpriteFrame) {
+			((SpriteFrame) frame).setZDepth(GameUI.SCRIPT_SPRITE_DEPTH);
+		}
+		if (frame instanceof AbstractUIFrame) {
+			for (final UIFrame child : ((AbstractUIFrame) frame).getChildFrames()) {
+				raiseModels(child);
 			}
 		}
 	}
@@ -367,18 +388,9 @@ final class FrameNatives implements FrameEventSink {
 		addCall("BlzGetFrameByName", (arguments, globalScope, triggerScope) -> {
 			final String name = string(arguments, 0);
 			UIFrame frame = gameUI().getFrameByNameInContext(name, integer(arguments, 1));
-			// The game's own buttons carry the data names CommandButton_<n> and InventoryButton_<n>.
+			// The frames the game's own interface is made of carry the names of its data.
 			if ((frame == null) && (this.ui != null) && (name != null)) {
-				final boolean command = name.startsWith("CommandButton_");
-				if (command || name.startsWith("InventoryButton_")) {
-					try {
-						frame = this.ui.getOriginFrame(command ? ORIGIN_COMMAND_BUTTON : ORIGIN_ITEM_BUTTON,
-								Integer.parseInt(name.substring(name.indexOf('_') + 1)));
-					}
-					catch (final NumberFormatException exc) {
-						frame = null;
-					}
-				}
+				frame = this.ui.getNamedFrame(name);
 			}
 			return handle(globalScope, frame);
 		});
@@ -536,16 +548,20 @@ final class FrameNatives implements FrameEventSink {
 			final UIFrame frame = object(arguments, 0);
 			final UIFrame parent = ownerOrRoot(arguments, 1);
 			if ((frame != null) && (frame != parent)) {
-				final UIFrame old = frame.getParent();
-				if (old instanceof AbstractUIFrame) {
-					((AbstractUIFrame) old).remove(frame);
-				}
-				else if (old == null) {
-					gameUI().remove(frame);
+				final List<UIFrame> heldUnder = gameUI().takeHeldUnder(frame);
+				final AbstractUIFrame holder = gameUI().holderOf(frame);
+				if (holder != null) {
+					holder.remove(frame);
 				}
 				frame.setParent(parent);
 				if (parent instanceof AbstractUIFrame) {
 					((AbstractUIFrame) parent).add(frame);
+				}
+				else if (holder != null) {
+					gameUI().addAbove(frame, parent);
+				}
+				for (final UIFrame held : heldUnder) {
+					gameUI().addAbove(held, held.getParent());
 				}
 				markDirty(frame);
 			}
@@ -571,15 +587,14 @@ final class FrameNatives implements FrameEventSink {
 			}
 			return handle(globalScope, null);
 		});
-		// Where a frame sits among the frames of its parent: later in the list is drawn above.
+		// A frame of a higher level is drawn over its siblings of lower levels and takes the mouse before them, also
+		// over those made after it; within one level the later made is on top.
 		addCommand("BlzFrameSetLevel", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
-			final int level = integer(arguments, 1);
-			if ((frame != null) && (frame.getParent() instanceof AbstractUIFrame)) {
-				final AbstractUIFrame parent = (AbstractUIFrame) frame.getParent();
-				final List<UIFrame> children = parent.getChildFrames();
-				if (children.remove(frame)) {
-					children.add(Math.max(0, Math.min(children.size(), level)), frame);
+			if (frame instanceof AbstractRenderableFrame) {
+				((AbstractRenderableFrame) frame).setLevel(integer(arguments, 1));
+				if (frame.getParent() instanceof AbstractUIFrame) {
+					((AbstractUIFrame) frame.getParent()).placeByLevel(frame);
 				}
 			}
 			return null;
@@ -813,6 +828,10 @@ final class FrameNatives implements FrameEventSink {
 				final float ratio = range == null ? value : (value - range[0]) / (range[1] - range[0]);
 				((SimpleStatusBarFrame) frame).setValue(Math.max(0, Math.min(1, ratio)));
 			}
+			else if (frame instanceof StatusBarSpriteFrame) {
+				((StatusBarSpriteFrame) frame)
+						.setValue(range == null ? value : (value - range[0]) / (range[1] - range[0]));
+			}
 			else if (frame instanceof ScrollBarFrame) {
 				((ScrollBarFrame) frame).setValue(gameUI(), this.uiViewport,
 						range == null ? Math.round(value) : toStep(range, value));
@@ -872,6 +891,10 @@ final class FrameNatives implements FrameEventSink {
 		}
 		if (frame instanceof SimpleStatusBarFrame) {
 			final float ratio = ((SimpleStatusBarFrame) frame).getValue();
+			return range == null ? ratio : range[0] + (ratio * (range[1] - range[0]));
+		}
+		if (frame instanceof StatusBarSpriteFrame) {
+			final float ratio = ((StatusBarSpriteFrame) frame).getValue();
 			return range == null ? ratio : range[0] + (ratio * (range[1] - range[0]));
 		}
 		return 0;
@@ -962,7 +985,8 @@ final class FrameNatives implements FrameEventSink {
 			final UIFrame frame = object(arguments, 0);
 			final float min = real(arguments, 1);
 			final float max = real(arguments, 2);
-			if (((frame instanceof ScrollBarFrame) || (frame instanceof SimpleStatusBarFrame)) && (max > min)) {
+			if (((frame instanceof ScrollBarFrame) || (frame instanceof SimpleStatusBarFrame)
+					|| (frame instanceof StatusBarSpriteFrame)) && (max > min)) {
 				final float[] old = this.ranges.get(frame);
 				rangeChanged(frame, new float[] { min, max, old == null ? 0 : old[2] });
 			}
@@ -971,7 +995,8 @@ final class FrameNatives implements FrameEventSink {
 		addCommand("BlzFrameSetStepSize", (arguments, globalScope, triggerScope) -> {
 			final UIFrame frame = object(arguments, 0);
 			final float step = real(arguments, 1);
-			if ((frame instanceof ScrollBarFrame) || (frame instanceof SimpleStatusBarFrame)) {
+			if ((frame instanceof ScrollBarFrame) || (frame instanceof SimpleStatusBarFrame)
+					|| (frame instanceof StatusBarSpriteFrame)) {
 				final float[] old = this.ranges.get(frame);
 				rangeChanged(frame, new float[] { old == null ? 0 : old[0], old == null ? 100 : old[1],
 						Math.max(0, step) });
@@ -987,9 +1012,14 @@ final class FrameNatives implements FrameEventSink {
 			return null;
 		});
 		// No mouse capture in the game's frames: a frame takes input where it is clicked, nothing else holds it.
-		for (final String name : new String[] { "BlzFrameCageMouse", "BlzTextAreaFrameSetAutoScroll" }) {
-			add(name, (arguments, globalScope, triggerScope) -> null);
-		}
+		add("BlzFrameCageMouse", (arguments, globalScope, triggerScope) -> null);
+		add("BlzTextAreaFrameSetAutoScroll", (arguments, globalScope, triggerScope) -> {
+			final UIFrame frame = object(arguments, 0);
+			if (frame instanceof TextAreaFrame) {
+				((TextAreaFrame) frame).setAutoScroll(bool(arguments, 1));
+			}
+			return null;
+		});
 	}
 
 	/** What this machine's player does to the frame becomes the command every machine turns into the event. */
@@ -1135,7 +1165,7 @@ final class FrameNatives implements FrameEventSink {
 			}
 			frame = this.frames.get(frameId - 1);
 		}
-		for (final Registration registration : new ArrayList<>(list)) {
+		for (final Registration registration : EventLists.firing(list)) {
 			if (registration.eventType == eventType) {
 				final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.frameScope(registration.trigger,
 						player, frame, eventType, value, text);

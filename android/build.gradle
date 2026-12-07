@@ -29,8 +29,8 @@ android {
         applicationId = "com.etheller.warsmash.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5067
-        versionName = "0.5.67-hotfix1"
+        versionCode = 5321
+        versionName = "0.5.321"
         // Kept apart from the main build on a device: its own package, name and icon.
         applicationIdSuffix = ".multithread"
         versionNameSuffix = "-mt"

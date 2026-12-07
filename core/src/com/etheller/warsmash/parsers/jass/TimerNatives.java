@@ -91,12 +91,18 @@ final class TimerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("PauseTimer",
 				(arguments, globalScope, triggerScope) -> {
 					final CTimer timer = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (timer == null) {
+						return null;
+					}
 					timer.pause(this.simulation);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("ResumeTimer",
 				(arguments, globalScope, triggerScope) -> {
 					final CTimer timer = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (timer == null) {
+						return null;
+					}
 					timer.resume(this.simulation);
 					return null;
 				});
@@ -104,7 +110,7 @@ final class TimerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					if (triggerScope instanceof CommonTriggerExecutionScope) {
 						return new HandleJassValue(timerType,
-								((CommonTriggerExecutionScope) triggerScope).getExpiringTimer());
+								CommonTriggerExecutionScope.of(triggerScope).getExpiringTimer());
 					}
 					else {
 						return new HandleJassValue(timerType, null);

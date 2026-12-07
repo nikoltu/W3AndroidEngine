@@ -1,11 +1,9 @@
 package com.etheller.warsmash.android;
 
-import static com.etheller.warsmash.launcher.LauncherKeys.KEY_BANNER;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_EDITION;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MUSIC;
 
 import java.io.File;
-import java.util.List;
 
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -25,54 +23,32 @@ import android.widget.TextView;
 
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.BuildOrigin;
-import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.SkinArt;
-import com.etheller.warsmash.viewer5.FogSettings;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
-import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
-import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 
 /**
- * The main menu (Home) with its Continue Campaign banner, and the frame every page shares: the backdrop, the
- * rail, the logo, the profile and on the tablet the footer.
+ * The main menu (Home), and the frame every page shares: the backdrop, the rail, the logo, the profile and on the
+ * tablet the footer.
  */
 final class HomePage extends LauncherViews {
-	/** What the Continue Campaign banner shows: the next mission of the current profile's campaign progress. */
-	private static final class BannerMission {
-		String scene = "roc_prologue";
-		String background = "TutorialBackdrop";
-		FogSettings fog;
-		String title = "";
-		String line = "";
-		CampaignCatalog.Entry entry;
-		int mission;
-	}
-
-	private FrameLayout banner;
-	private BackdropView bannerScene;
-	private BannerMission bannerMission;
-	private boolean continuePending;
-
+	/** The size of the icon under the profile's name, in parts of the chip's height. */
+	private static final float NAME_ICON = 0.4f;
 	HomePage(final LauncherActivity activity) {
 		super(activity);
 	}
 
-	/** The main menu scene of the chosen edition, as the engine's menu shows it. */
+	/** The main menu scene of the chosen edition, as the engine's menu shows it, over the free area. */
 	private BackdropView editionScene(final boolean roc) {
-		final LauncherBoard b = this.activity.board;
-		final String scene = roc ? "mainmenu" : "mainmenu_tft";
-		final float focus = roc ? 0.05f : 1f;
-		return this.activity.sceneBackdrop(homeBackground(scene, focus), scene, focus, LauncherActivity.LAYER_PAGE,
+		return this.activity.sceneBackdrop(roc ? "mainmenu" : "mainmenu_tft", sceneStill(), LauncherActivity.LAYER_PAGE,
 				roc ? "GlueSpriteLayerBackground_V0" : "GlueSpriteLayerBackground_V1", "GlueSpriteLayerBackground",
-				null, roc ? 0 : 1, 0, 0, b.width, b.height, -1);
+				null, roc ? 0 : 1);
 	}
 
 	/**
 	 * Everything the launcher pages share: the backdrop, the rail with the shown page's entry pressed, the logo, the
-	 * profile and on the tablet Quit and the footer. Home passes no selected entry and gets its scene and banner.
+	 * profile and on the tablet Quit and the footer. Home passes no selected entry and gets its scene undimmed.
 	 */
 	FrameLayout shell(final int selected) {
 		return shell(selected, true);
@@ -115,10 +91,6 @@ final class HomePage extends LauncherViews {
 				this.activity.art.reforged() ? Color.rgb(0x6A, 0x65, 0x5C) : Color.rgb(0x2C, 0x24, 0x16));
 		place(view, railEdge, b.railW - 6, 0, 6, b.height);
 
-		if (home) {
-			addBanner(view);
-		}
-
 		final ImageView logo = new ImageView(this.activity);
 		logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
 		logo.setImageBitmap(this.activity.art.bitmap(roc ? SkinArt.LOGO_ROC : SkinArt.LOGO_TFT));
@@ -126,12 +98,7 @@ final class HomePage extends LauncherViews {
 		logo.setContentDescription(getString(home ? R.string.launcher_logo_edition : R.string.launcher_logo_home));
 		onTap(logo, false, v -> {
 			if (home) {
-				final String edition = roc ? LauncherKeys.EDITION_TFT : LauncherKeys.EDITION_ROC;
-				this.activity.preferences.edit().putString(KEY_EDITION, edition).apply();
-				// The campaigns follow the edition in game data that list them per edition.
-				this.activity.catalog.setEdition(edition);
-				this.activity.campaigns = null;
-				this.activity.profilePage.editionChanged();
+				chooseEdition(roc ? LauncherKeys.EDITION_TFT : LauncherKeys.EDITION_ROC);
 			}
 			showHome();
 		});
@@ -142,38 +109,81 @@ final class HomePage extends LauncherViews {
 			shade.setBackground(gradient(true, new int[] { Color.BLACK, Color.BLACK, Color.TRANSPARENT },
 					new float[] { 0, 0.82f, 1 }));
 			place(view, shade, 0, 0, b.railW - 6, b.logoY + b.logoH + 30);
+		}
+		// The logo heads the button column; the phone's rail has none.
+		if (b.logoH > 0) {
 			place(view, logo, b.logoX, b.logoY, b.logoW, b.logoH);
 		}
 
 		for (int i = 0; i < LauncherActivity.RAIL.length; i++) {
 			final int entry = i;
-			final boolean open = true;
+			// The pressed entry of the shown page closes it again: the same button opens and closes a section.
 			addHolder(view, glue(LauncherActivity.RAIL[i]),
 					b.holderY + (i * b.holderPitch), i == selected,
-					open ? v -> this.activity.openEntry(entry) : null, entry == LauncherActivity.RAIL_LAN);
+					i == selected ? v -> showHome() : v -> this.activity.openEntry(entry),
+					entry == LauncherActivity.RAIL_LAN);
 		}
 		if (b.quitY >= 0) {
 			addHolder(view, glue("KEY_QUIT"), b.quitY, false, v -> this.activity.dialogs.showExit());
 			addFooter(view);
 		}
-		addProfile(view, home);
+		// On the phone a section takes the profile's room; the tablet keeps the profile on every page.
+		if (home || !b.compactTop) {
+			addProfile(view);
+		}
 		if (home) {
 			addBuildBadge(view);
-		}
-		if (!b.tablet) {
-			// On the phone the logo sits in the top bar, over everything (on Home also over the banner).
-			place(view, logo, b.logoX, b.logoY, b.logoW, b.logoH);
+			if (!b.tablet) {
+				addEditionIcons(view, roc);
+			}
 		}
 		return view;
 	}
 
-	/** The still behind Home: the scene's first frame, or the generic loading screen when the data has no recording. */
-	private Drawable homeBackground(final String scene, final float focus) {
-		final Bitmap still = this.activity.art.poster(scene);
-		if (still != null) {
-			return new LauncherKit.CoverDrawable(still, focus, 0);
+	private void chooseEdition(final String edition) {
+		this.activity.preferences.edit().putString(KEY_EDITION, edition).apply();
+		// The campaigns follow the edition in game data that list them per edition.
+		this.activity.catalog.setEdition(edition);
+		this.activity.campaigns = null;
+		this.activity.profilePage.editionChanged();
+	}
+
+	/**
+	 * The phone's edition switch, as the original main menu has it: one picture in the bottom-right corner of the
+	 * edition a tap switches to: Arthas while Reign of Chaos is shown, the orc while The Frozen Throne is.
+	 */
+	private void addEditionIcons(final FrameLayout parent, final boolean roc) {
+		final LauncherBoard b = this.activity.board;
+		final float size = 96;
+		final int shown = roc ? 1 : 0;
+		final Bitmap up = this.activity.art.bitmap(SkinArt.editionIcon(shown, 0));
+		if (up == null) {
+			return;
 		}
-		return sceneStill();
+		final ImageView icon = new ImageView(this.activity);
+		icon.setScaleType(ImageView.ScaleType.FIT_XY);
+		final android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+		final Bitmap down = this.activity.art.bitmap(SkinArt.editionIcon(shown, 1));
+		if (down != null) {
+			states.addState(new int[] { android.R.attr.state_pressed },
+					new android.graphics.drawable.BitmapDrawable(this.activity.getResources(), down));
+		}
+		states.addState(new int[0], new android.graphics.drawable.BitmapDrawable(this.activity.getResources(), up));
+		icon.setImageDrawable(states);
+		icon.setContentDescription(roc ? "The Frozen Throne" : "Reign of Chaos");
+		onTap(icon, false, v -> {
+			chooseEdition(roc ? LauncherKeys.EDITION_TFT : LauncherKeys.EDITION_ROC);
+			showHome();
+		});
+		place(parent, icon, b.width - 16 - size, b.height - 44 - size, size, size);
+		// The same version line the tablet footer shows, right-aligned under the icon.
+		final TextView version = text(buildLine() + dataVersion(), 20, LauncherKit.CAPTION);
+		version.setSingleLine(true);
+		version.setEllipsize(android.text.TextUtils.TruncateAt.START);
+		version.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+		// No panel behind the line: it is black on the bright Frozen Throne backdrop and white on the dark Reign of Chaos one.
+		version.setTextColor(roc ? Color.WHITE : Color.BLACK);
+		place(parent, version, b.width - 16 - 560, b.height - 40, 560, 34);
 	}
 
 	/** Without a recorded first frame: dark until the live scene shows, the generic screen when none will. */
@@ -182,9 +192,9 @@ final class HomePage extends LauncherViews {
 				: pageBackground();
 	}
 
-	/** Behind the other pages: the generic loading screen (Reforged: its home screen) under a scrim. */
+	/** Behind the other pages: the generic loading screen (Reforged: its menu scene) under a scrim. */
 	private Drawable pageBackground() {
-		final Bitmap generic = this.activity.art.bitmap(SkinArt.BACKGROUND);
+		final Bitmap generic = this.activity.art.pageBackground();
 		if (generic != null) {
 			return new LauncherKit.CoverDrawable(generic, 0.5f, Color.argb(0x73, 0, 0, 0));
 		}
@@ -323,188 +333,9 @@ final class HomePage extends LauncherViews {
 		if (!this.activity.profiles.any()) {
 			this.activity.profilePage.showFirstProfile();
 		}
-		if (this.activity.campaigns == null) {
-			final int generation = this.activity.generation;
-			this.activity.catalog.campaigns(found -> {
-				if (found == null) {
-					return;
-				}
-				this.activity.campaigns = found;
-				if ((generation == this.activity.generation) && (this.activity.shown == LauncherActivity.PAGE_HOME)) {
-					refillBanner();
-				}
-			});
-		}
 	}
 
-	/** The campaign the progress last chose (else the one played last) and its furthest open mission. */
-	private BannerMission nextMission() {
-		final CampaignCatalog catalog = this.activity.campaigns.catalog;
-		final CCampaignProgress.Snapshot progress = this.activity.campaigns.progress;
-		final CampaignCatalog.Entry entry = CampaignChoice.playedCampaign(catalog, progress);
-		final List<CampaignMission> missions = entry == null ? null
-				: entry.getMissions(this.activity.campaigns
-						.reforgedMaps(this.activity.profiles.campaignMaps(this.activity.profiles.current())));
-		if ((missions == null) || missions.isEmpty()) {
-			return null;
-		}
-		int mission = 0;
-		for (int i = 0; i < missions.size(); i++) {
-			if (CampaignCatalog.isMissionOpen(entry, i, progress)) {
-				mission = i;
-			}
-		}
-		final BannerMission next = new BannerMission();
-		next.entry = entry;
-		next.mission = mission;
-		next.scene = CampaignChoice.campaignScene(entry.getSection());
-		next.background = entry.getData().getBackground();
-		next.fog = entry.getData().getBackgroundFogSettings();
-		next.title = glueLabel(missions.get(mission).getMissionName(), missions.get(mission).getMissionName())
-				.toString();
-		next.line = glueLabel(entry.getData().getHeader(), entry.getData().getHeader()) + " · "
-				+ glueLabel(missions.get(mission).getHeader(), missions.get(mission).getHeader());
-		return next;
-	}
-
-	/** What the banner showed last, until the progress is read again; without it the Prologue's first chapter. */
-	private BannerMission keptMission() {
-		final BannerMission kept = new BannerMission();
-		final String[] parts = this.activity.preferences.getString(KEY_BANNER, "").split("\t", -1);
-		if (parts.length == 4) {
-			kept.scene = parts[0];
-			kept.background = parts[1];
-			kept.title = parts[2];
-			kept.line = parts[3];
-			return kept;
-		}
-		kept.title = glue("CAMP_MAP_PROLOGUE01", "");
-		final String campaign = glue("CAMP_TUTORIAL_NAME", "");
-		final String chapter = glue("CAMP_CHAPTER_1", getString(R.string.launcher_chapter_one));
-		kept.line = campaign.isEmpty() ? chapter : campaign + " · " + chapter;
-		return kept;
-	}
-
-	/** Continue Campaign: the next mission's scene in the skin's frame along the right edge. */
-	private void addBanner(final FrameLayout parent) {
-		final LauncherBoard b = this.activity.board;
-		this.banner = new FrameLayout(this.activity);
-		place(parent, this.banner, b.width - b.bannerW, 0, b.bannerW, b.height);
-		this.continuePending = false;
-		fillBanner(this.activity.campaigns != null ? nextMission() : null);
-	}
-
-	/** The banner once the progress is read: the next mission, and its live scene. */
-	private void refillBanner() {
-		if (this.bannerScene != null) {
-			this.bannerScene.stop();
-			this.activity.backdrops.remove(this.bannerScene);
-		}
-		fillBanner(nextMission());
-		this.activity.backdrops.addAll(this.activity.building);
-		if (this.activity.resumed) {
-			for (final BackdropView backdrop : this.activity.building) {
-				backdrop.play();
-			}
-		}
-		this.activity.building.clear();
-		this.activity.showScene(LauncherActivity.LAYER_BANNER,
-				this.activity.buildingScenes[LauncherActivity.LAYER_BANNER],
-				this.activity.buildingSceneViews[LauncherActivity.LAYER_BANNER]);
-		this.activity.buildingScenes[LauncherActivity.LAYER_BANNER] = null;
-		this.activity.buildingSceneViews[LauncherActivity.LAYER_BANNER] = null;
-		if (this.continuePending) {
-			continueCampaign();
-		}
-	}
-
-	private void fillBanner(final BannerMission next) {
-		final LauncherBoard b = this.activity.board;
-		final boolean live = next != null;
-		final BannerMission shown = live ? next : keptMission();
-		this.bannerMission = next;
-		if (live) {
-			this.activity.preferences.edit().putString(KEY_BANNER, shown.scene + "\t" + shown.background + "\t"
-					+ shown.title.replace('\t', ' ') + "\t" + shown.line.replace('\t', ' ')).apply();
-		}
-		final FrameLayout box = this.banner;
-		box.removeAllViews();
-		final float x = b.width - b.bannerW;
-		final float innerW = b.bannerW - b.frame;
-		final float innerH = b.height - b.frame;
-		final Bitmap recorded = this.activity.art.poster(shown.scene);
-		final float focus;
-		final Drawable still;
-		if (recorded != null) {
-			// The Reforged scenes have their figures near the middle; the classic ones are framed on the model.
-			focus = this.activity.art.reforged() ? 0.3f
-					: CampaignChoice.modelFocus(CampaignChoice.modelX(shown.scene), innerW / innerH,
-							recorded.getWidth() / (float) recorded.getHeight());
-			still = new LauncherKit.CoverDrawable(recorded, focus, 0);
-		}
-		else {
-			focus = 0.5f;
-			still = new LauncherKit.CoverDrawable(this.activity.art.bitmap(SkinArt.CAMPAIGN_POSTER), 0.5f, 0);
-		}
-		if (live) {
-			this.bannerScene = this.activity.sceneBackdrop(still, shown.scene, focus, LauncherActivity.LAYER_BANNER,
-					this.activity.backdropField(shown.background), shown.background,
-					shown.fog, 0, x + (b.frame / 2), b.frame / 2, innerW, innerH, CampaignChoice.modelX(shown.scene));
-		}
-		else {
-			this.bannerScene = this.activity.backdrop(still, shown.scene, focus);
-		}
-		place(box, this.bannerScene, b.frame / 2, b.frame / 2, innerW, innerH);
-		final View shade = new View(this.activity);
-		shade.setBackground(gradient(true, new int[] { Color.TRANSPARENT, Color.TRANSPARENT,
-			Color.argb(0xE6, 0, 0, 0), Color.argb(0xE6, 0, 0, 0) }, new float[] { 0, 0.46f, 0.84f, 1 }));
-		place(box, shade, b.frame / 2, b.frame / 2, innerW, innerH);
-		final View frame = new View(this.activity);
-		frame.setBackground(new LauncherKit.FrameDrawable(this.activity.art.bitmap(SkinArt.PANEL_BORDER), px(b.frame))
-				.line(this.activity.art.line()));
-		place(box, frame, 0, 0, b.bannerW, b.height);
-
-		final float ix = b.tablet ? 64 : 30;
-		final float iw = b.bannerW - (b.tablet ? 128 : 60);
-		final float bh = b.tablet ? 112 : 96;
-		final float by = b.height - (b.tablet ? 72 : 24) - bh;
-		place(box, text(getString(R.string.launcher_continue_campaign), b.tablet ? 32 : 22, this.activity.art.gold()),
-				ix,
-				by - (b.tablet ? 300 : 178), iw, -1);
-		final TextView mission = text(LauncherKit.glueText(shown.title), b.tablet ? 60 : 34, this.activity.art.text());
-		mission.setSingleLine(false);
-		mission.setMaxLines(2);
-		mission.setLineSpacing(0, 1.1f);
-		place(box, mission, ix, by - (b.tablet ? 250 : 150), iw, b.tablet ? 140 : 84);
-		place(box, text(LauncherKit.glueText(shown.line), b.tablet ? 30 : 20, this.activity.art.text2()), ix,
-				by - (b.tablet ? 88 : 50), iw, -1);
-		final View hit = new View(this.activity);
-		onTap(hit, true, v -> continueCampaign());
-		hit.setContentDescription(getString(R.string.launcher_continue_campaign));
-		box.addView(hit, frameParams(0, 0, b.bannerW, b.height));
-		place(box, button(LauncherKit.glueText(glue("CONTINUE")), bh, b.tablet ? 44 : 30,
-				v -> continueCampaign()), ix, by, iw, bh);
-	}
-
-	/** Straight into the banner's mission with the difficulty last chosen; before the progress is read, once it is. */
-	private void continueCampaign() {
-		if (this.activity.launching) {
-			return;
-		}
-		if (this.activity.campaigns == null) {
-			this.continuePending = true;
-			return;
-		}
-		this.continuePending = false;
-		final BannerMission next = this.bannerMission != null ? this.bannerMission : nextMission();
-		if (next == null) {
-			this.activity.campaignPage.showCampaign();
-			return;
-		}
-		this.activity.campaignPage.launchMission(next.entry, next.mission, LauncherActivity.PAGE_HOME);
-	}
-
-	private void addProfile(final FrameLayout parent, final boolean home) {
+	private void addProfile(final FrameLayout parent) {
 		final LauncherBoard b = this.activity.board;
 		final LinearLayout chip = new LinearLayout(this.activity);
 		chip.setOrientation(LinearLayout.HORIZONTAL);
@@ -513,17 +344,109 @@ final class HomePage extends LauncherViews {
 		portrait.setScaleType(ImageView.ScaleType.FIT_XY);
 		final String profile = this.activity.profiles.current();
 		portrait.setImageBitmap(this.activity.profilePage.portraitBitmap(this.activity.profiles.portrait(profile)));
-		chip.addView(portrait, new LinearLayout.LayoutParams(px(b.chipH), px(b.chipH)));
-		final TextView name = text(this.activity.profiles.any() ? profile : glue("PLAYER"), b.name,
+		final TextView name = text(this.activity.profiles.any() ? profile : glueLabel("PLAYER"), b.name,
 				this.activity.art.text());
-		final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
-				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		nameParams.leftMargin = px(b.tablet ? 28 : 18);
-		chip.addView(name, nameParams);
-		final float right = home ? b.width - b.bannerW - 40 : b.tablet ? b.width - 40 : b.logoX - 20;
-		onTap(chip, false, v -> this.activity.profilePage.showProfile(null));
+		final float right = b.chipRight();
+		// The icon the profile chose stands after its name.
+		final com.etheller.warsmash.launcher.PlayerIcons.Icon chosen = this.activity.profiles.any()
+				? com.etheller.warsmash.launcher.PlayerIcons.byKey(this.activity.profiles.icon(profile)) : null;
+		final android.graphics.Bitmap iconArt = this.activity.profilePage.iconArt(chosen);
+		// Without a chosen icon the chip shows the one the profile's wins give (the tier of its last reading).
+		// The tile is built at the size it is laid out at: its picture has a fixed size inside the frame.
+		final View icon = !this.activity.profiles.any() ? null
+				: iconArt != null ? this.activity.profilePage.iconTile(iconArt, b.chipH * NAME_ICON, false, false)
+						: this.activity.profilePage.levelIcon(Math.max(1, this.activity.profiles.iconTier(profile)),
+								b.chipH * NAME_ICON);
+		// New achievements ring the portrait, as the game rings a button with something new in it.
+		final boolean fresh = this.activity.profiles.any() && (this.activity.profiles.unseen(profile) > 0);
+		final View portraitView;
+		if (fresh) {
+			final FrameLayout ringed = new FrameLayout(this.activity);
+			ringed.addView(portrait, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+					ViewGroup.LayoutParams.MATCH_PARENT));
+			ringed.addView(new ProfileViews.AutocastRing(this.activity), new FrameLayout.LayoutParams(
+					ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+			portraitView = ringed;
+		}
+		else {
+			portraitView = portrait;
+		}
+		onTap(chip, false, v -> this.activity.profilePage.showProfile());
 		chip.setContentDescription(profile);
-		place(parent, chip, b.chipX, b.chipY, Math.min(b.tablet ? 1400 : 900, right - b.chipX), b.chipH);
+		if (!b.compactTop) {
+			chip.addView(portraitView, new LinearLayout.LayoutParams(px(b.chipH), px(b.chipH)));
+			final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+					ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+			nameParams.leftMargin = px(28);
+			chip.addView(nameBlock(name, icon, profile, Gravity.START), nameParams);
+			place(parent, chip, b.chipX, b.chipY, Math.min(1400, right - b.chipX), b.chipH);
+			return;
+		}
+		// On the phone the portrait stands at the right edge and the name before it.
+		name.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+		chip.addView(nameBlock(name, icon, profile, Gravity.END),
+				new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+		final LinearLayout.LayoutParams portraitParams = new LinearLayout.LayoutParams(px(b.chipH), px(b.chipH));
+		portraitParams.leftMargin = px(18);
+		chip.addView(portraitView, portraitParams);
+		place(parent, chip, b.chipX, b.chipY, right - b.chipX, b.chipH);
+	}
+
+	/** The name with the profile's level and icon under it. */
+	private LinearLayout nameBlock(final TextView name, final View icon, final String profile, final int gravity) {
+		final LauncherBoard b = this.activity.board;
+		final LinearLayout block = new LinearLayout(this.activity);
+		block.setOrientation(LinearLayout.VERTICAL);
+		block.setGravity(gravity);
+		block.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT, 0));
+		final int level = this.activity.profiles.any() ? profileLevel(profile) : 0;
+		if ((level > 0) || (icon != null)) {
+			final LinearLayout line = new LinearLayout(this.activity);
+			line.setOrientation(LinearLayout.HORIZONTAL);
+			line.setGravity(Gravity.CENTER_VERTICAL | gravity);
+			// The icon stands on the portrait's side of the level: before it on the tablet, after it on the phone.
+			final boolean iconFirst = gravity == Gravity.START;
+			if ((level > 0) && !iconFirst) {
+				line.addView(text(glueLabel("LEVEL") + " " + level, b.name * 0.58f, this.activity.art.gold()));
+			}
+			if (icon != null) {
+				final LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(px(b.chipH * NAME_ICON),
+						px(b.chipH * NAME_ICON));
+				if (iconFirst) {
+					iconParams.rightMargin = px(14);
+				}
+				else {
+					iconParams.leftMargin = px(14);
+				}
+				line.addView(icon, iconParams);
+			}
+			if ((level > 0) && iconFirst) {
+				line.addView(text(glueLabel("LEVEL") + " " + level, b.name * 0.58f, this.activity.art.gold()));
+			}
+			// As wide as the level and the icon need: a short name must not narrow them.
+			block.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+					ViewGroup.LayoutParams.WRAP_CONTENT));
+		}
+		return block;
+	}
+
+	/** The level the profile's saved progress holds, or 0 before its first game. */
+	private int profileLevel(final String profile) {
+		try {
+			final java.io.File file = new java.io.File(this.activity.profiles.folder(profile),
+					com.etheller.warsmash.launcher.ProfileProgress.FILE);
+			if (!file.isFile()) {
+				return 0;
+			}
+			final com.etheller.warsmash.launcher.ProfileProgress progress = com.etheller.warsmash.launcher.ProfileProgress
+					.fromJson(new String(java.nio.file.Files.readAllBytes(file.toPath()),
+							java.nio.charset.StandardCharsets.UTF_8), true);
+			return progress == null ? 0 : progress.level.level;
+		}
+		catch (final java.io.IOException | RuntimeException e) {
+			return 0;
+		}
 	}
 
 	/** The tablet footer: which game art the data holds, the music box and the versions. */
@@ -602,6 +525,8 @@ final class HomePage extends LauncherViews {
 	 * A small label on Home for a build that is not signed with the project's key; the About page says it too. A debug
 	 * build is named in the version line already, so the label would only say it twice.
 	 */
+	private static final float BADGE_W = 380;
+
 	private void addBuildBadge(final FrameLayout parent) {
 		if (!showsBuildBadge()) {
 			return;
@@ -624,11 +549,10 @@ final class HomePage extends LauncherViews {
 			place(parent, badge, 48, 1694, 560, 68);
 		}
 		else {
-			// Under the logo, which is the top corner nothing else of Home's phone layout uses; the address needs the
-			// banner's width, not the logo's.
+			// Under the profile, which stands at the right edge; the address needs a width of its own.
 			badge.setGravity(Gravity.END);
-			final float left = (b.width - b.bannerW) + 30;
-			place(parent, badge, left, b.logoY + b.logoH - 6, (b.logoX + b.logoW) - left, 52);
+			final float left = b.chipRight() - BADGE_W;
+			place(parent, badge, left, b.chipY + b.chipH + 6, b.chipRight() - left, 52);
 		}
 	}
 

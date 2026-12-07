@@ -48,6 +48,11 @@ class BufferedAnimationListenerTest {
 		}
 
 		@Override
+		public boolean hasNodes() {
+			return false;
+		}
+
+		@Override
 		public MdxNode inefficientlyGetNodeByNameSearch(final String name) {
 			return null;
 		}

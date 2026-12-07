@@ -18,6 +18,7 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderCommands;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDoodadTable;
@@ -32,14 +33,14 @@ final class ReforgedDoodadNatives {
 	private final War3MapViewer viewer;
 	private final RenderCommands commands;
 
-	private ReforgedDoodadNatives(final JassProgram program, final War3MapViewer viewer) {
+	private ReforgedDoodadNatives(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		this.program = program;
 		this.viewer = viewer;
-		this.commands = LocalUiLink.of(viewer, null).commands();
+		this.commands = LocalUiLink.of(viewer, ui).commands();
 	}
 
-	static void register(final JassProgram program, final War3MapViewer viewer) {
-		final ReforgedDoodadNatives natives = new ReforgedDoodadNatives(program, viewer);
+	static void register(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
+		final ReforgedDoodadNatives natives = new ReforgedDoodadNatives(program, viewer, ui);
 		natives.registerReaders();
 		natives.registerSetters();
 	}
@@ -51,6 +52,10 @@ final class ReforgedDoodadNatives {
 	/** A native that colours or animates doodads and returns nothing: it runs on the render side in the frame's order. */
 	private void addCommand(final String name, final JassFunction function) {
 		add(name, (arguments, globalScope, triggerScope) -> {
+			if (!this.commands.isQueued()) {
+				function.call(arguments, globalScope, triggerScope);
+				return null;
+			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
 			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
 			return null;

@@ -12,13 +12,14 @@ import java.util.Map;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.util.ArgbImage;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CBuildingPathingType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 
-public class PathingGrid {
+public class PathingGrid implements SavedAddedFields {
 	public static final ArgbImage BLANK_PATHING = new ArgbImage(1, 1, new int[1]);
 	private static final Map<String, MovementType> movetpToMovementType = new HashMap<>();
 	static {
@@ -30,7 +31,7 @@ public class PathingGrid {
 	}
 
 	private final short[] pathingGrid;
-	private final short[] dynamicPathingOverlay; // for buildings and trees
+	private final byte[] dynamicPathingOverlay; // for buildings and trees; their flags fit in a byte
 	private final int[] pathingGridSizes;
 	private final float[] centerOffset;
 	private final Set<RemovablePathingMapInstance> dynamicPathingInstances;
@@ -92,13 +93,58 @@ public class PathingGrid {
 	public static final short SCRIPT_AMPHIBIOUS_OPEN = 8;
 	/** Allocated by the first script change of peon harvest or amphibious pathing; parallel to the grid. */
 	private short[] scriptFlags;
+	/** How many cells of {@link #scriptFlags} have a peon harvest flag set; zero lets a scripted-terrain query return at once. */
+	private int scriptedCells;
 
 	public PathingGrid(final War3MapWpm terrainPathing, final float[] centerOffset) {
 		this.centerOffset = centerOffset;
 		this.pathingGrid = terrainPathing.getPathing();
 		this.pathingGridSizes = terrainPathing.getSize();
-		this.dynamicPathingOverlay = new short[this.pathingGrid.length];
+		this.dynamicPathingOverlay = new byte[this.pathingGrid.length];
 		this.dynamicPathingInstances = new LinkedHashSet<>();
+	}
+
+	/**
+	 * The loading game's grid is read in place: the overlay and the instances come from the save, while a field the save
+	 * lacks keeps what the new game made of it, which describes the new game's instances. What is worked out from the
+	 * instances is made again from the saved ones.
+	 */
+	@Override
+	public void initAddedFields(final Set<String> fieldNames) {
+		if (fieldNames.contains("overlayStale") || fieldNames.contains("removedCount")
+				|| fieldNames.contains("removedCells")) {
+			// Such a save laid its overlay down whole at every change, so nothing is waiting to be laid down again.
+			this.overlayStale = false;
+			this.removedCount = 0;
+		}
+		if (fieldNames.contains("instanceBlocks")) {
+			this.instanceBlocks.clear();
+			for (final RemovablePathingMapInstance instance : this.dynamicPathingInstances) {
+				indexInstance(instance, true);
+			}
+		}
+		if (fieldNames.contains("overlayVersion")) {
+			this.overlayVersion++;
+		}
+		if (fieldNames.contains("changeVersions") || fieldNames.contains("changeCells")
+				|| fieldNames.contains("changesLogged") || fieldNames.contains("changesDroppedVersion")) {
+			// The log is of the new game's changes to an overlay that is gone: nothing before the loaded version is known.
+			this.changesLogged = 0;
+			this.changesDroppedVersion = this.overlayVersion;
+		}
+		if (fieldNames.contains("scriptFlags")) {
+			this.scriptFlags = null;
+			this.scriptedCells = 0;
+		}
+		else if (fieldNames.contains("scriptedCells") && (this.scriptFlags != null)) {
+			int count = 0;
+			for (final short flags : this.scriptFlags) {
+				if ((flags & (SCRIPT_PEON_BLOCKED | SCRIPT_PEON_OPEN)) != 0) {
+					count++;
+				}
+			}
+			this.scriptedCells = count;
+		}
 	}
 
 	// this blit function is basically copied from HiveWE, maybe remember to mention
@@ -171,7 +217,7 @@ public class PathingGrid {
 				for (int y = this.removedCells[(r * 4) + 1]; y <= this.removedCells[(r * 4) + 3]; y++) {
 					final int row = y * this.pathingGridSizes[0];
 					Arrays.fill(this.dynamicPathingOverlay, row + this.removedCells[r * 4],
-							row + this.removedCells[(r * 4) + 2] + 1, (short) 0);
+							row + this.removedCells[(r * 4) + 2] + 1, (byte) 0);
 				}
 			}
 			this.changesSuppressed = true;
@@ -206,7 +252,7 @@ public class PathingGrid {
 			return;
 		}
 		this.removedCount = 0;
-		Arrays.fill(this.dynamicPathingOverlay, (short) 0);
+		Arrays.fill(this.dynamicPathingOverlay, (byte) 0);
 		// The others are laid down again as they were; the cells that differ were logged when the instance was taken out.
 		this.changesSuppressed = true;
 		try {
@@ -277,7 +323,8 @@ public class PathingGrid {
 	 * no longer reaches back to the version.
 	 */
 	public int collectOverlayChanges(final int sinceVersion, final int[] out) {
-		if (sinceVersion < this.changesDroppedVersion) {
+		// A reader ahead of the grid saw another overlay: a loaded game's, which is not the one it has kept up with.
+		if ((sinceVersion < this.changesDroppedVersion) || (sinceVersion > this.overlayVersion)) {
 			return -1;
 		}
 		int count = 0;
@@ -510,7 +557,21 @@ public class PathingGrid {
 			return;
 		}
 		final int index = (cellY * this.pathingGridSizes[0]) + cellX;
+		final short previous = this.pathingGrid[index];
 		this.pathingGrid[index] = pathingValue;
+		noteTerrainChange(cellX, cellY, previous ^ pathingValue);
+	}
+
+	/**
+	 * Tells the readers of {@link #getOverlayVersion} that a terrain cell changed. Blight is not read by any movement,
+	 * sight or reachability test, so a change of it alone keeps the version (and the caches built on it).
+	 */
+	private void noteTerrainChange(final int cellX, final int cellY, final int changedBits) {
+		if ((changedBits & ~PathingFlags.BLIGHTED) == 0) {
+			return;
+		}
+		this.overlayVersion++;
+		logChange(this.overlayVersion, cellX, cellY, cellX, cellY);
 	}
 
 	public void setCellBlighted(final int cellX, final int cellY, final boolean blighted) {
@@ -547,9 +608,9 @@ public class PathingGrid {
 			}
 		}
 		final int index = (cellY * this.pathingGridSizes[0]) + cellX;
-		this.pathingGrid[index] = (short) (set ? (this.pathingGrid[index] | flag) : (this.pathingGrid[index] & ~flag));
-		this.overlayVersion++;
-		logChange(this.overlayVersion, cellX, cellY, cellX, cellY);
+		final short previous = this.pathingGrid[index];
+		this.pathingGrid[index] = (short) (set ? (previous | flag) : (previous & ~flag));
+		noteTerrainChange(cellX, cellY, previous ^ this.pathingGrid[index]);
 	}
 
 	public void setScriptFlag(final float x, final float y, final short onFlag, final short offFlag,
@@ -563,12 +624,23 @@ public class PathingGrid {
 			this.scriptFlags = new short[this.pathingGrid.length];
 		}
 		final int index = (cellY * this.pathingGridSizes[0]) + cellX;
-		this.scriptFlags[index] = (short) ((this.scriptFlags[index] & ~(onFlag | offFlag)) | (on ? onFlag : offFlag));
+		final short before = this.scriptFlags[index];
+		final short after = (short) ((before & ~(onFlag | offFlag)) | (on ? onFlag : offFlag));
+		this.scriptFlags[index] = after;
+		final int peonMask = SCRIPT_PEON_BLOCKED | SCRIPT_PEON_OPEN;
+		if ((before & peonMask) == 0) {
+			if ((after & peonMask) != 0) {
+				this.scriptedCells++;
+			}
+		}
+		else if ((after & peonMask) == 0) {
+			this.scriptedCells--;
+		}
 	}
 
 	/** Whether a script has changed the walkability of a pathing cell within the given cells of a point. */
 	public boolean isTerrainScripted(final float x, final float y, final int cells) {
-		if (this.scriptFlags == null) {
+		if ((this.scriptFlags == null) || (this.scriptedCells == 0)) {
 			return false;
 		}
 		final int centerX = getCellX(x);
@@ -662,14 +734,30 @@ public class PathingGrid {
 		// The footprint is inside the map, as checked above.
 		final short[] terrain = this.pathingGrid;
 		refreshOverlay();
-		final short[] overlay = this.dynamicPathingOverlay;
+		final byte[] overlay = this.dynamicPathingOverlay;
 		final int width = this.pathingGridSizes[0];
-		for (int cellY = firstY; cellY < (firstY + cells); cellY++) {
-			int index = (cellY * width) + firstX;
-			for (int cellX = 0; cellX < cells; cellX++, index++) {
-				if (!pathingType.isPathable((short) (terrain[index] | overlay[index]))) {
-					return false;
+		final int flags = pathingType.blockingFlags;
+		final int lastY = firstY + cells;
+		if (pathingType.blockedOnlyByAll) {
+			for (int cellY = firstY; cellY < lastY; cellY++) {
+				int index = (cellY * width) + firstX;
+				for (int cellX = 0; cellX < cells; cellX++, index++) {
+					if (((terrain[index] | overlay[index]) & flags) == flags) {
+						return false;
+					}
 				}
+			}
+			return true;
+		}
+		// Every flag is below bit 8, so what a byte of the overlay carries above them does not matter.
+		for (int cellY = firstY; cellY < lastY; cellY++) {
+			final int rowStart = (cellY * width) + firstX;
+			int blocking = 0;
+			for (int index = rowStart; index < (rowStart + cells); index++) {
+				blocking |= terrain[index] | overlay[index];
+			}
+			if ((blocking & flags) != 0) {
+				return false;
 			}
 		}
 		return true;

@@ -271,15 +271,15 @@ class BufferingRenderControllerTest {
 
 		@Override
 		public SimulationRenderComponentLightning createLightning(final CSimulation simulation,
-				final War3ID lightningId, final CUnit source, final CUnit target) {
-			this.log.add("createLightning " + raw(lightningId) + " " + h(source) + " " + h(target));
+				final String lightningId, final CUnit source, final CUnit target) {
+			this.log.add("createLightning " + lightningId + " " + h(source) + " " + h(target));
 			return new Lightning();
 		}
 
 		@Override
 		public SimulationRenderComponentLightning createLightning(final CSimulation simulation,
-				final War3ID lightningId, final CUnit source, final CUnit target, final Float duration) {
-			this.log.add("createLightningDuration " + raw(lightningId) + " " + h(source) + " " + h(target) + " "
+				final String lightningId, final CUnit source, final CUnit target, final Float duration) {
+			this.log.add("createLightningDuration " + lightningId + " " + h(source) + " " + h(target) + " "
 					+ duration);
 			return new Lightning();
 		}
@@ -623,9 +623,9 @@ class BufferingRenderControllerTest {
 				dest);
 		c.spawnDamageSound(dest, "MetalHeavyBash", "Wood");
 
-		final SimulationRenderComponentLightning l1 = c.createLightning(null, ALIAS, unit, other);
-		final SimulationRenderComponentLightning l2 = c.createLightning(null, ALIAS, unit, other, 2.5f);
-		final SimulationRenderComponentLightning l3 = c.createLightning(null, ALIAS, unit, other, (Float) null);
+		final SimulationRenderComponentLightning l1 = c.createLightning(null, ALIAS.asStringValue(), unit, other);
+		final SimulationRenderComponentLightning l2 = c.createLightning(null, ALIAS.asStringValue(), unit, other, 2.5f);
+		final SimulationRenderComponentLightning l3 = c.createLightning(null, ALIAS.asStringValue(), unit, other, (Float) null);
 		final SimulationRenderComponentLightning l4 = c.createAbilityLightning(null, ALIAS, other, unit, 1);
 		final SimulationRenderComponentLightning l5 = c.createAbilityLightning(null, ALIAS, other, unit, 0, 4f);
 		read.add("color before " + l1.getColor() + " removed " + l1.isRemoved());

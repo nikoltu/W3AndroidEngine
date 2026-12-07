@@ -53,6 +53,12 @@ public final class UnitFrameState {
 	public static final int ALARM = 1 << 25;
 	/** Being built for the first time (an upgrade is {@link #CONSTRUCTING} but not this). */
 	public static final int RISING = 1 << 26;
+	/** A hero that is no illusion: the units the new hero bars are drawn for. */
+	public static final int HERO_BAR = 1 << 27;
+	/** The local player cannot target the unit at all (Locust): clicks go through it. */
+	public static final int UNTARGETABLE_BY_LOCAL = 1 << 28;
+	/** The hero is drawn as a plain unit mark on the minimap. */
+	public static final int HIDE_HERO_MINIMAP = 1 << 29;
 
 	// targetClass: how the local player sees the unit (cursor colour, targeting rejection)
 	public static final int TARGET_ALLY = 1;
@@ -113,6 +119,8 @@ public final class UnitFrameState {
 	public byte[] relation = new byte[0];
 	/** Unit type level (creep camp strength on the minimap). */
 	public int[] level = new int[0];
+	/** The hero's level (0 for a unit that is no hero), shown in its bar. */
+	public int[] heroLevel = new int[0];
 	/** Collision size, for picking a building that is still rising. */
 	public float[] collisionSize = new float[0];
 
@@ -167,6 +175,7 @@ public final class UnitFrameState {
 		System.arraycopy(other.landmark, 0, landmark, 0, n);
 		System.arraycopy(other.relation, 0, relation, 0, n);
 		System.arraycopy(other.level, 0, level, 0, n);
+		System.arraycopy(other.heroLevel, 0, heroLevel, 0, n);
 		System.arraycopy(other.collisionSize, 0, collisionSize, 0, n);
 	}
 
@@ -218,6 +227,7 @@ public final class UnitFrameState {
 		landmark = Arrays.copyOf(landmark, capacity);
 		relation = Arrays.copyOf(relation, capacity);
 		level = Arrays.copyOf(level, capacity);
+		heroLevel = Arrays.copyOf(heroLevel, capacity);
 		collisionSize = Arrays.copyOf(collisionSize, capacity);
 	}
 }

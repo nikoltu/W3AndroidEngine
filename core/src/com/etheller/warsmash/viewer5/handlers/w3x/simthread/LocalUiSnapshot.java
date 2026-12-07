@@ -40,6 +40,7 @@ public final class LocalUiSnapshot {
 	public float boundsY;
 	public float boundsWidth;
 	public float boundsHeight;
+	public boolean boundsSet;
 	public int cameraType;
 	/** Bit i is set while camera field i follows the player's input. */
 	public int fieldsControlledByInput;
@@ -82,6 +83,7 @@ public final class LocalUiSnapshot {
 		boundsY = other.boundsY;
 		boundsWidth = other.boundsWidth;
 		boundsHeight = other.boundsHeight;
+		boundsSet = other.boundsSet;
 		cameraType = other.cameraType;
 		fieldsControlledByInput = other.fieldsControlledByInput;
 		cineFilterDisplayed = other.cineFilterDisplayed;

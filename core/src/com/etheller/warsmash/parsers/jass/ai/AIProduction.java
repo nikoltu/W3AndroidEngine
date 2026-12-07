@@ -177,6 +177,11 @@ final class AIProduction {
 			}
 			return started > 0;
 		}
+		if (!producers.isEmpty() && !ai.player.isTechtreeAllowedByMax(typeId)) {
+			// Measured: a unit the tech tree holds back (a Berserker before its upgrade) trains nothing, yet the call
+			// is true, so the build priorities after it go on.
+			return true;
+		}
 		if (producers.isEmpty() || !requirementsMet(ai, type)) {
 			return false;
 		}
@@ -336,11 +341,15 @@ final class AIProduction {
 				}
 				if (skill != 0) {
 					heroData.selectHeroSkill(ai.simulation, unit, new War3ID(skill));
+					ai.trace().heroSkill(ai.simulation.getGameTurnTick(), unit.getHandleId(), skill,
+							heroData.getSkillPoints() != before);
 				}
 				if (heroData.getSkillPoints() == before) {
 					for (final War3ID other : unit.getUnitType().getHeroAbilityList()) {
 						heroData.selectHeroSkill(ai.simulation, unit, other);
 						if (heroData.getSkillPoints() != before) {
+							ai.trace().heroSkill(ai.simulation.getGameTurnTick(), unit.getHandleId(), other.getValue(),
+									true);
 							break;
 						}
 					}

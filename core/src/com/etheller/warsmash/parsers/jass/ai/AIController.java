@@ -92,10 +92,16 @@ public class AIController {
 	CUnit threat;
 	int retreatTick;
 	int fightGeneration = -1;
+	/** The player a SuicidePlayer wave goes on against after each target it kills; null for any other attack. */
+	CPlayer suicideTarget;
+	boolean suicideBuildings;
+	int departTick = Integer.MIN_VALUE;
 	int goalProgressGeneration = -1;
 	float bestGoalDistance;
 	int goalProgressTick;
 	int ticks;
+	@SavedTransient
+	private final AITrace trace = new AITrace();
 
 	private boolean campaign;
 	boolean targetHeroes;
@@ -112,6 +118,8 @@ public class AIController {
 	private CUnit megaTarget;
 	final Set<CUnit> ignoredUnits = new LinkedHashSet<>();
 	final Set<CUnit> ignoredHeroes = new LinkedHashSet<>();
+	final Set<CUnit> itemFetchers = new LinkedHashSet<>();
+	final Map<CUnit, float[]> itemHomes = new LinkedHashMap<>();
 	int replacementCount = 3;
 	boolean amphibious;
 	@SavedTransient
@@ -174,6 +182,10 @@ public class AIController {
 		return this.player;
 	}
 
+	public AITrace trace() {
+		return this.trace;
+	}
+
 	public void update() {
 		this.ticks++;
 		if (this.towns.isEmpty()) {
@@ -184,7 +196,9 @@ public class AIController {
 			AIProduction.updateHeroSkills(this);
 			AIDefense.placeNewUnits(this);
 			AIZeppelins.updateZepWaves(this);
+			AIDefense.settleItemFetchers(this);
 			AIAttack.updateCaptains(this);
+			traceCaptains();
 			if (this.heroesTakeItems) {
 				AIDefense.takeItems(this);
 			}
@@ -198,8 +212,19 @@ public class AIController {
 		}
 	}
 
+	private void traceCaptains() {
+		final AICaptain attack = this.attackCaptain;
+		this.trace.captainState(this.simulation.getGameTurnTick(), attack.size(), this.defenseCaptain.size(),
+				(attack.hasGoal() ? 1 : 0) | (attack.isRetreating() ? 2 : 0) | (attack.isHomeSet() ? 4 : 0),
+				attack.getGoalX(), attack.getGoalY());
+	}
+
 	public void setCampaign(final boolean campaign) {
 		this.campaign = campaign;
+	}
+
+	public boolean isCampaign() {
+		return this.campaign;
 	}
 
 	public void setTargetHeroes(final boolean targetHeroes) {
@@ -610,18 +635,32 @@ public class AIController {
 	}
 
 	public boolean isCaptainInCombat(final boolean attackCaptain) {
-		return AIAttack.isCaptainInCombat(this, attackCaptain);
+		final boolean inCombat = AIAttack.isCaptainInCombat(this, attackCaptain);
+		this.trace.combat(this.simulation.getGameTurnTick(), attackCaptain, inCombat);
+		return inCombat;
 	}
 
 	public void attackMoveKill(final CUnit target) {
+		this.suicideTarget = null;
+		this.departTick = Integer.MIN_VALUE;
+		this.trace.captainCommand(this.simulation.getGameTurnTick(), "attack-move-kill",
+				target == null ? Float.NaN : target.getX(), target == null ? Float.NaN : target.getY(),
+				target == null ? 0 : target.getHandleId());
 		AIAttack.attackMoveKill(this, target);
 	}
 
 	public void attackMoveXY(final float x, final float y) {
+		this.suicideTarget = null;
+		this.departTick = Integer.MIN_VALUE;
+		this.trace.captainCommand(this.simulation.getGameTurnTick(), "attack-move", x, y, 0);
 		AIAttack.attackMoveXY(this, x, y);
 	}
 
 	public void captainGoHome() {
+		this.suicideTarget = null;
+		this.departTick = Integer.MIN_VALUE;
+		this.trace.captainCommand(this.simulation.getGameTurnTick(), "go-home", this.attackCaptain.getHomeX(),
+				this.attackCaptain.getHomeY(), 0);
 		AIAttack.captainGoHome(this);
 	}
 
@@ -640,14 +679,22 @@ public class AIController {
 	}
 
 	public void clearCaptainTargets() {
+		this.suicideTarget = null;
+		this.departTick = Integer.MIN_VALUE;
 		this.attackCaptain.clearGoal();
 	}
 
 	public boolean suicidePlayer(final CPlayer target, final boolean checkFull, final boolean buildings) {
+		this.trace.captainCommand(this.simulation.getGameTurnTick(), buildings ? "suicide-buildings" : "suicide-player",
+				Float.NaN, Float.NaN, target == null ? -1 : target.getId());
 		return AIAttack.suicidePlayer(this, target, checkFull, buildings);
 	}
 
 	public void captainVs(final CPlayer target, final boolean buildings) {
+		this.suicideTarget = null;
+		this.departTick = Integer.MIN_VALUE;
+		this.trace.captainCommand(this.simulation.getGameTurnTick(), buildings ? "captain-vs-buildings" : "captain-vs",
+				Float.NaN, Float.NaN, target == null ? -1 : target.getId());
 		AIAttack.captainVs(this, target, buildings);
 	}
 

@@ -57,7 +57,8 @@ public class RenderProjectile implements RenderEffect {
 			final float z, final float arc, final War3MapViewer war3MapViewer) {
 		this(simulationProjectile, modelInstance, z, arc, war3MapViewer, simulationProjectile.getX(),
 				simulationProjectile.getY(), simulationProjectile.getTargetX(), simulationProjectile.getTargetY(),
-				targetFlyHeight(simulationProjectile), targetImpactZ(simulationProjectile), 0, 0);
+				targetFlyHeight(simulationProjectile), targetImpactZ(simulationProjectile), 0, 0,
+				War3MapViewer.isDrawnOnFlyerHeight(simulationProjectile.getTarget().visit(AbilityTargetWidgetVisitor.INSTANCE)));
 	}
 
 	/**
@@ -67,13 +68,13 @@ public class RenderProjectile implements RenderEffect {
 	public RenderProjectile(final WorldPeerData.ProjectileLaunch launch, final MdxComplexInstance modelInstance,
 			final float z, final float arc, final War3MapViewer war3MapViewer) {
 		this(null, modelInstance, z, arc, war3MapViewer, launch.x, launch.y, launch.targetX, launch.targetY,
-				launch.targetFlyHeight, launch.targetImpactZ, launch.projectileId, launch.startTick);
+				launch.targetFlyHeight, launch.targetImpactZ, launch.projectileId, launch.startTick, launch.targetFlyer);
 	}
 
 	private RenderProjectile(final CProjectile simulationProjectile, final MdxComplexInstance modelInstance,
 			final float z, final float arc, final War3MapViewer war3MapViewer, final float x, final float y,
 			final float targetX, final float targetY, final float targetFlyHeight, final float targetImpactZ,
-			final int frameId, final int startTick) {
+			final int frameId, final int startTick, final boolean targetFlyer) {
 		this.simulationProjectile = simulationProjectile;
 		this.modelInstance = modelInstance;
 		modelInstance.hiddenInFog = true;
@@ -89,7 +90,7 @@ public class RenderProjectile implements RenderEffect {
 		final float dyToTarget = targetY - this.y;
 		final float d2DToTarget = (float) StrictMath.sqrt((dxToTarget * dxToTarget) + (dyToTarget * dyToTarget));
 		final float startingDistance = d2DToTarget + this.totalTravelDistance;
-		this.targetHeight = (war3MapViewer.terrain.getGroundHeight(targetX, targetY) + targetFlyHeight + targetImpactZ);
+		this.targetHeight = (war3MapViewer.getFlyHeightBase(targetFlyer, targetX, targetY) + targetFlyHeight + targetImpactZ);
 		this.arcPeakHeight = arc * startingDistance;
 		this.yaw = (float) StrictMath.atan2(dyToTarget, dxToTarget);
 		this.deathTime = war3MapViewer.simulation.getGameplayConstants().getBulletDeathTime();
@@ -184,21 +185,28 @@ public class RenderProjectile implements RenderEffect {
 			final float halfStartingDistance = startingDistance / 2f;
 
 			final float dtsz = this.targetHeight - this.startingHeight;
-			final float d1z = dtsz / (halfStartingDistance * 2);
 			this.totalTravelDistance += speed;
-			final float dz = d1z * this.totalTravelDistance;
+			if (halfStartingDistance > 0) {
+				final float d1z = dtsz / (halfStartingDistance * 2);
+				final float dz = d1z * this.totalTravelDistance;
 
-			final float distanceToPeak = this.totalTravelDistance - halfStartingDistance;
-			final float normPeakDist = distanceToPeak / halfStartingDistance;
-			final float currentHeightPercentage = 1 - (normPeakDist * normPeakDist);
-			final float arcCurrentHeight = currentHeightPercentage * this.arcPeakHeight;
-			this.z = this.startingHeight + dz + arcCurrentHeight;
+				final float distanceToPeak = this.totalTravelDistance - halfStartingDistance;
+				final float normPeakDist = distanceToPeak / halfStartingDistance;
+				final float currentHeightPercentage = 1 - (normPeakDist * normPeakDist);
+				final float arcCurrentHeight = currentHeightPercentage * this.arcPeakHeight;
+				this.z = this.startingHeight + dz + arcCurrentHeight;
 
-			if (!this.done) {
-				this.yaw = (float) StrictMath.atan2(dyToTarget, dxToTarget);
+				if (!this.done) {
+					this.yaw = (float) StrictMath.atan2(dyToTarget, dxToTarget);
 
-				final float slope = (-2 * (normPeakDist) * this.arcPeakHeight) / halfStartingDistance;
-				this.pitch = (float) StrictMath.atan2(slope + d1z, 1);
+					final float slope = (-2 * (normPeakDist) * this.arcPeakHeight) / halfStartingDistance;
+					this.pitch = (float) StrictMath.atan2(slope + d1z, 1);
+				}
+			}
+			else {
+				// Launched onto its own position: there is no path to arc over, the projectile is already at the impact point.
+				this.z = this.targetHeight;
+				this.pitch = 0;
 			}
 		}
 		if (this.done) {

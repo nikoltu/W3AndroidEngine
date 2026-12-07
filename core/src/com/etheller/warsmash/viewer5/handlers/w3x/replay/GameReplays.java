@@ -6,6 +6,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.zip.CRC32;
 
 import com.badlogic.gdx.Gdx;
@@ -15,6 +18,7 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.launcher.MapFiles;
+import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.launcher.StorageRoot;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.Log;
@@ -53,7 +57,7 @@ public final class GameReplays {
 	public static final String SKIP_TO_PROPERTY = "warsmash.replay.skipto";
 	/**
 	 * -Dwarsmash.replay.force=true: a replay is played although this engine would refuse it (another version, map or
-	 * game data), as the player's "try anyway" does.
+	 * game data), as the player's "try anyway" does; a replay of another simulation version is still refused.
 	 */
 	public static final String FORCE_PROPERTY = "warsmash.replay.force";
 	/**
@@ -92,8 +96,8 @@ public final class GameReplays {
 			"UI\\SoundInfo\\MiscData.txt", "UI\\SoundInfo\\UISounds.slk", "UI\\SoundInfo\\AbilitySounds.slk",
 			"UI\\SoundInfo\\AmbienceSounds.slk", "UI\\SoundInfo\\AmbientMusic.slk",
 			"UI\\SoundInfo\\UnitCombatSounds.slk", "UI\\SoundInfo\\AnimSounds.slk" };
-	/** Once a game second. */
-	public static final int CHECKSUM_INTERVAL = 20;
+	/** Every three game seconds. */
+	public static final int CHECKSUM_INTERVAL = 60;
 
 	private GameReplays() {
 	}
@@ -186,7 +190,8 @@ public final class GameReplays {
 		return CReplayHeader.of(engineVersion(), BuildInfo.current().getBuildId(),
 				BuildInfo.current().isOfficial(), mapFile, (int) map[0], map[1], dataChecksum(dataSource),
 				recordedAt, viewer.getGameSeed(), localPlayerIndex, viewer.getTimeScale(), config,
-				CHECKSUM_INTERVAL, CGameCache.snapshot(), viewer.isCampaignGame());
+				CHECKSUM_INTERVAL, CGameCache.snapshot(), viewer.isCampaignGame())
+				.withStartTime(viewer.getGameStartTime());
 	}
 
 	/** The same, with the players that play with a keyboard and mouse marked (bit i: player slot i). */
@@ -268,6 +273,10 @@ public final class GameReplays {
 	 */
 	public static String unplayableReason(final CReplayHeader header, final DataSource dataSource,
 			final Integer dataChecksum) {
+		final String unsupported = unsupportedReason(header);
+		if (unsupported != null) {
+			return unsupported;
+		}
 		if (!header.getEngineVersion().equals(engineVersion())) {
 			return "recorded with engine version " + header.getEngineVersion() + ", this is " + engineVersion();
 		}
@@ -315,6 +324,22 @@ public final class GameReplays {
 		if (Boolean.getBoolean(EXIT_PROPERTY)) {
 			Gdx.app.exit();
 		}
+	}
+
+	/**
+	 * Whether this engine's simulation plays the replay's commands as the recording one did. A replay that is not is
+	 * never played, not even when the player or a property asks to try anyway: it would desync at once.
+	 */
+	public static boolean isSupported(final CReplayHeader header) {
+		return header.getSimulationVersion() == CReplay.SIMULATION_VERSION;
+	}
+
+	/** Why the replay is not supported (see {@link #isSupported}), in English; null when it is. */
+	public static String unsupportedReason(final CReplayHeader header) {
+		if (isSupported(header)) {
+			return null;
+		}
+		return "recorded with v" + header.getEngineVersion() + ", not supported in this version";
 	}
 
 	public static boolean isThisEngine(final CReplayHeader header) {
@@ -377,23 +402,61 @@ public final class GameReplays {
 	/** The CRC-32 and the size of the map file. */
 	public static long[] mapChecksum(final DataSource dataSource, final String mapFile) throws IOException {
 		final CRC32 crc = new CRC32();
+		final long size = readMap(dataSource, mapFile, (buffer, length) -> crc.update(buffer, 0, length));
+		return new long[] { crc.getValue(), size };
+	}
+
+	/** The first eight bytes of the map file's SHA-1 in hex; empty when the map cannot be read. */
+	public static String mapHash(final DataSource dataSource, final String mapFile) {
+		try {
+			final MessageDigest digest = MessageDigest.getInstance("SHA-1");
+			readMap(dataSource, mapFile, (buffer, length) -> digest.update(buffer, 0, length));
+			final StringBuilder hex = new StringBuilder();
+			final byte[] bytes = digest.digest();
+			for (int i = 0; i < 8; i++) {
+				hex.append(String.format(Locale.ROOT, "%02x", bytes[i] & 0xFF));
+			}
+			return hex.toString();
+		}
+		catch (final IOException | GeneralSecurityException | RuntimeException e) {
+			return "";
+		}
+	}
+
+	private interface MapBytes {
+		void read(byte[] buffer, int length);
+	}
+
+	private static long readMap(final DataSource dataSource, final String mapFile, final MapBytes sink)
+			throws IOException {
 		long size = 0;
-		final boolean device = MapFiles.isAbsolute(mapFile) || !dataSource.has(mapFile);
-		final File file = device ? MapFiles.find(mapFile) : null;
-		if (device && (file == null)) {
+		final boolean absolute = MapFiles.isAbsolute(mapFile);
+		final boolean inData = !absolute && dataSource.has(mapFile);
+		final boolean unpackedInData = !absolute && !inData && War3Map.isUnpackedMap(dataSource, mapFile);
+		final File file = inData || unpackedInData ? null : MapFiles.find(mapFile);
+		if (!inData && !unpackedInData && (file == null)) {
 			throw new IOException("no such map");
 		}
-		try (InputStream in = device ? new FileInputStream(file) : dataSource.getResourceAsStream(mapFile)) {
+		// A map kept as separate files is read as the bytes its files stand for.
+		final War3Map separateFiles = unpackedInData ? new War3Map(dataSource, mapFile)
+				: ((file != null) && file.isDirectory() ? new War3Map(dataSource, file) : null);
+		try (InputStream in = separateFiles != null ? separateFiles.openContents()
+				: file != null ? new FileInputStream(file) : dataSource.getResourceAsStream(mapFile)) {
 			if (in == null) {
 				throw new IOException("no such map");
 			}
 			final byte[] buffer = new byte[1 << 16];
 			int read;
 			while ((read = in.read(buffer)) != -1) {
-				crc.update(buffer, 0, read);
+				sink.read(buffer, read);
 				size += read;
 			}
 		}
-		return new long[] { crc.getValue(), size };
+		finally {
+			if (separateFiles != null) {
+				separateFiles.close();
+			}
+		}
+		return size;
 	}
 }

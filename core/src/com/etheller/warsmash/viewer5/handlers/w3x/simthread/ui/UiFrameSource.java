@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui;
 
 import com.etheller.warsmash.util.WarsmashConstants;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 
@@ -24,7 +23,7 @@ public final class UiFrameSource {
 	}
 
 	private final UiFrameWriter writer;
-	private final SimFrame own = new SimFrame();
+	private final UiFrameState own = new UiFrameState();
 	private final UiFrameState presentedCopy = new UiFrameState();
 	private boolean presentedAny;
 	private boolean written;
@@ -56,6 +55,7 @@ public final class UiFrameSource {
 	/** The render side changed something the writer reads (selection, sub menu, hover, groups): write again. */
 	public void inputsChanged() {
 		this.inputVersion++;
+		this.writer.inputsChanged();
 	}
 
 	/**
@@ -75,14 +75,12 @@ public final class UiFrameSource {
 		this.written = true;
 		this.lastTick = tick;
 		this.lastInputVersion = this.inputVersion;
-		this.own.tick = tick;
-		this.own.gameTimeMillis = Math.round(tick * 1000.0 * WarsmashConstants.SIMULATION_STEP_TIME);
-		this.own.ui.clear();
-		this.writer.write(game, this.own);
+		this.own.clear();
+		this.writer.write(game, this.own, Math.round(tick * 1000.0 * WarsmashConstants.SIMULATION_STEP_TIME));
 	}
 
 	/** The state to draw: the presented frame's, else the last one written here. */
 	public UiFrameState current() {
-		return this.presentedAny ? this.presentedCopy : this.own.ui;
+		return this.presentedAny ? this.presentedCopy : this.own;
 	}
 }

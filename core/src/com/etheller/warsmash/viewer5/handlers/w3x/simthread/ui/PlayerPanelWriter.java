@@ -28,7 +28,7 @@ public final class PlayerPanelWriter {
 		out.gold = player.getGold();
 		out.lumber = player.getLumber();
 		out.foodUsed = player.getFoodUsed();
-		out.foodCap = player.getFoodCap();
+		out.foodCap = player.getFoodCapShown();
 		final CGameplayConstants constants = game.getGameplayConstants();
 		final int level = constants.getUpkeepLevel(out.foodUsed);
 		out.upkeepLevel = level;
@@ -75,7 +75,7 @@ public final class PlayerPanelWriter {
 				continue;
 			}
 			out.addTeamPlayer(i, other.getName(), other.getColor(), other.getGold(), other.getLumber(),
-					other.getFoodUsed(), other.getFoodCap(), constants.getUpkeepLevel(other.getFoodUsed()));
+					other.getFoodUsed(), other.getFoodCapShown(), constants.getUpkeepLevel(other.getFoodUsed()));
 		}
 	}
 }

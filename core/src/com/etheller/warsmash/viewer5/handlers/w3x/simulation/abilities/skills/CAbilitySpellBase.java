@@ -61,7 +61,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 		this.targetsAllowed = CTargetType
 				.parseTargetTypeSet(worldEditorAbility.getFieldAsList(AbilityFields.TARGETS_ALLOWED + level));
-		if ((requiredLevel < 6) && !isPhysical() && !isUniversal()) {
+		if ((requiredLevel < 6) && !isPhysical() && !isUniversal() && isResistedByMagicImmunity()) {
 			this.targetsAllowed.add(CTargetType.NON_MAGIC_IMMUNE);
 		}
 		if (isPhysical() && !isUniversal()) {
@@ -248,10 +248,16 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 	/**
 	 * What the cooldown of the ability runs under: its own id, so abilities made from the same code each keep their own
-	 * (measured on 1.29); an item's ability runs under the code it is made from, which the items of a kind share.
+	 * (measured on 1.29); an item's ability runs under its item's cooldown group, which items made to share one have in
+	 * common, or else under the code it is made from, which the items of a kind share.
 	 */
 	public War3ID getCooldownKey() {
-		return (this.item != null) ? getCode() : getAlias();
+		if (this.item == null) {
+			return getAlias();
+		}
+		final War3ID group = this.item.getItemType().isIgnoreCooldown() ? null
+				: this.item.getItemType().getCooldownGroup();
+		return (group != null) ? group : getCode();
 	}
 
 	public static float getCooldownRemaining(final CSimulation game, final CUnit caster, final War3ID code) {
@@ -321,6 +327,11 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 	@Override
 	public boolean isUniversal() {
 		return false;
+	}
+
+	/** Whether a magic-immune unit refuses this spell as a target (most spells below level 6). */
+	protected boolean isResistedByMagicImmunity() {
+		return true;
 	}
 
 	@Override

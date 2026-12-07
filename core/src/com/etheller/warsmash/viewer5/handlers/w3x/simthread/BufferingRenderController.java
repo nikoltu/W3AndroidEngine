@@ -226,12 +226,13 @@ public final class BufferingRenderController implements SimulationRenderControll
 		emit();
 	}
 
-	private SimulationRenderComponentLightning lightning(final int code, final War3ID lightningId, final CUnit source,
-			final CUnit target, final Float duration, final int index) {
+	private SimulationRenderComponentLightning lightning(final int code, final War3ID lightningId,
+			final String lightningName, final CUnit source, final CUnit target, final Float duration, final int index) {
 		final int id = this.nextProxyId++;
 		final RenderEvent event = begin(code);
 		event.a = id;
 		event.b = raw(lightningId);
+		event.o0 = lightningName;
 		event.c = handle(source);
 		event.d = handle(target);
 		event.f0 = duration == null ? 0 : duration;
@@ -242,27 +243,27 @@ public final class BufferingRenderController implements SimulationRenderControll
 	}
 
 	@Override
-	public SimulationRenderComponentLightning createLightning(final CSimulation simulation, final War3ID lightningId,
+	public SimulationRenderComponentLightning createLightning(final CSimulation simulation, final String lightningId,
 			final CUnit source, final CUnit target) {
-		return lightning(RenderCallCodes.LIGHTNING_PLAIN, lightningId, source, target, null, 0);
+		return lightning(RenderCallCodes.LIGHTNING_PLAIN, null, lightningId, source, target, null, 0);
 	}
 
 	@Override
-	public SimulationRenderComponentLightning createLightning(final CSimulation simulation, final War3ID lightningId,
+	public SimulationRenderComponentLightning createLightning(final CSimulation simulation, final String lightningId,
 			final CUnit source, final CUnit target, final Float duration) {
-		return lightning(RenderCallCodes.LIGHTNING_PLAIN_DURATION, lightningId, source, target, duration, 0);
+		return lightning(RenderCallCodes.LIGHTNING_PLAIN_DURATION, null, lightningId, source, target, duration, 0);
 	}
 
 	@Override
 	public SimulationRenderComponentLightning createAbilityLightning(final CSimulation simulation,
 			final War3ID lightningId, final CUnit source, final CUnit target, final int index) {
-		return lightning(RenderCallCodes.LIGHTNING_ABILITY, lightningId, source, target, null, index);
+		return lightning(RenderCallCodes.LIGHTNING_ABILITY, lightningId, null, source, target, null, index);
 	}
 
 	@Override
 	public SimulationRenderComponentLightning createAbilityLightning(final CSimulation simulation,
 			final War3ID lightningId, final CUnit source, final CUnit target, final int index, final Float duration) {
-		return lightning(RenderCallCodes.LIGHTNING_ABILITY_DURATION, lightningId, source, target, duration, index);
+		return lightning(RenderCallCodes.LIGHTNING_ABILITY_DURATION, lightningId, null, source, target, duration, index);
 	}
 
 	@Override

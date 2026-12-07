@@ -67,6 +67,9 @@ public final class LocalUiLink {
 
 		float boundsHeight();
 
+		/** Whether a script has set the rectangle the camera is kept in. */
+		boolean boundsSet();
+
 		int cameraType();
 
 		boolean fieldControlledByInput(CCameraField field);
@@ -251,6 +254,18 @@ public final class LocalUiLink {
 		sendCamera(command);
 	}
 
+	/**
+	 * A camera command that starts, changes or ends the shake. While {@code shaking} is true the camera keeps moving with
+	 * no end set by time (only the script's own zero magnitude ends it), so reads go to the render thread until a command
+	 * with false, which hands them back to the simulation side two steps later.
+	 */
+	public void sendCameraShake(final Runnable command, final boolean shaking) {
+		if (this.sink != null) {
+			this.movingUntilTick = shaking ? Integer.MAX_VALUE : this.tick.getAsInt() + 2;
+		}
+		sendCamera(command);
+	}
+
 	private void emit(final int code, final Runnable action) {
 		final Command command = new Command(action);
 		this.waiting.add(command);
@@ -318,6 +333,7 @@ public final class LocalUiLink {
 		s.boundsY = bounds == null ? 0 : bounds.y;
 		s.boundsWidth = bounds == null ? 0 : bounds.width;
 		s.boundsHeight = bounds == null ? 0 : bounds.height;
+		s.boundsSet = bounds != null;
 		s.cameraType = camera.getCameraType();
 		s.cineFilterDisplayed = this.ui.getCineFilter().isDisplayed();
 		captureInput(s);
@@ -504,22 +520,31 @@ public final class LocalUiLink {
 
 		@Override
 		public float boundsX() {
-			return camera().getCameraBounds().getX();
+			final Rectangle bounds = camera().getCameraBounds();
+			return bounds == null ? 0 : bounds.getX();
 		}
 
 		@Override
 		public float boundsY() {
-			return camera().getCameraBounds().getY();
+			final Rectangle bounds = camera().getCameraBounds();
+			return bounds == null ? 0 : bounds.getY();
 		}
 
 		@Override
 		public float boundsWidth() {
-			return camera().getCameraBounds().getWidth();
+			final Rectangle bounds = camera().getCameraBounds();
+			return bounds == null ? 0 : bounds.getWidth();
+		}
+
+		@Override
+		public boolean boundsSet() {
+			return camera().getCameraBounds() != null;
 		}
 
 		@Override
 		public float boundsHeight() {
-			return camera().getCameraBounds().getHeight();
+			final Rectangle bounds = camera().getCameraBounds();
+			return bounds == null ? 0 : bounds.getHeight();
 		}
 
 		@Override
@@ -606,6 +631,11 @@ public final class LocalUiLink {
 		}
 
 		@Override
+		public boolean boundsSet() {
+			return read(LocalUiLink.this.live::boundsSet);
+		}
+
+		@Override
 		public int cameraType() {
 			return read(LocalUiLink.this.live::cameraType);
 		}
@@ -677,6 +707,11 @@ public final class LocalUiLink {
 		@Override
 		public float boundsHeight() {
 			return LocalUiLink.this.latest.boundsHeight;
+		}
+
+		@Override
+		public boolean boundsSet() {
+			return LocalUiLink.this.latest.boundsSet;
 		}
 
 		@Override

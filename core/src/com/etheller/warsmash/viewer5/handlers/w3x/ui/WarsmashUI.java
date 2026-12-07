@@ -20,6 +20,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
 
 public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
+	/** Once the frame is drawn, before it is shown: a screenshot the interface asked for is taken here. */
+	default void afterFrame() {
+	}
+
 	/** The listener this machine's input goes through, or null when the game has none (a test). */
 	default CPlayerUnitOrderListener getUnitOrderListener() {
 		return null;
@@ -35,6 +39,15 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 	 * index among those of its kind. Null when this interface has no such frame.
 	 */
 	default UIFrame getOriginFrame(final int originType, final int index) {
+		return null;
+	}
+
+	/**
+	 * A frame of the game's interface by the name the original game gives it (Multiboard, MultiboardListContainer,
+	 * CommandButton_0 and the like), for BlzGetFrameByName when the script made no frame of that name. Null when this
+	 * interface has no such frame.
+	 */
+	default UIFrame getNamedFrame(final String name) {
 		return null;
 	}
 
@@ -107,6 +120,14 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
 	boolean isOverAutocastButton(int screenX, int screenY);
 
+	int inventorySlotAt(int screenX, int screenY);
+
+	boolean isCarryingItem();
+
+	void cancelCarriedItem();
+
+	boolean isOverInterface(int screenX, int screenY);
+
 	boolean hasActiveCommand();
 
 	boolean isPlacingBuilding();
@@ -126,11 +147,62 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
 	boolean hasOrderableSelection();
 
+	/** The TapOrders role bits of the selection, 0 when it has no own unit that can move. */
+	default int selectionRoles() {
+		return 0;
+	}
+
+	default boolean isOwnOrderTargetAt(final int screenX, final int screenY) {
+		return false;
+	}
+
+	/** The attack-move order of an attack command and a left click, for the army of the selection. */
+	default void attackMoveAt(final int screenX, final int screenY) {
+	}
+
+	/** Where a drag scrolls the camera at the edges: left, top, right, console top; false if it does not now. */
+	default boolean touchScrollBounds(final float[] out) {
+		return false;
+	}
+
+	default void touchScroll(final float right, final float up) {
+	}
+
+	default void touchStick(final float right, final float up, final boolean held) {
+	}
+
+	default boolean touchRing(final float[] out) {
+		return false;
+	}
+
+	default boolean touchCameraAwayFromHero() {
+		return false;
+	}
+
+	default void touchCenterOnHero() {
+	}
+
+	default int touchArenaSlotAt(final int screenX, final int screenY) {
+		return -1;
+	}
+
+	default void touchArenaHold(final int slot) {
+	}
+
+	default void touchArenaTap(final int slot) {
+	}
+
+	default boolean touchSelectArenaHero() {
+		return false;
+	}
+
 	int touchOverlaySlotAt(int screenX, int screenY);
 
 	void selectControlGroupSlot(int slot);
 
 	void assignControlGroupSlot(int slot, boolean add);
+
+	void dragControlGroupSlot(int slot, int screenX, int screenY, boolean drop);
 
 	void removedUnit(CUnit whichUnit);
 

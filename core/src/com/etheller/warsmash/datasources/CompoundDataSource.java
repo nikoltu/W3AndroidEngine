@@ -124,6 +124,11 @@ public class CompoundDataSource implements DataSource {
 		}
 	}
 
+	/** The path the game data's file aliases give a path, or null when it has none. */
+	public String aliasOf(final String filepath) {
+		return resolveAlias(filepath);
+	}
+
 	private String resolveAlias(final String filepath) {
 		final Map<String, String> fileAliases = this.fileAliases;
 		if (fileAliases.isEmpty()) {
@@ -324,6 +329,23 @@ public class CompoundDataSource implements DataSource {
 			}
 		}
 		return this.mpqList.get(index).opener(path);
+	}
+
+	@Override
+	public String originOf(final String filepath) {
+		String path = filepath;
+		int index = findSourceIndex(path);
+		if (index == MISSING) {
+			path = resolveAlias(filepath);
+			if (path == null) {
+				return null;
+			}
+			index = findSourceIndex(path);
+			if (index == MISSING) {
+				return null;
+			}
+		}
+		return this.mpqList.get(index).originOf(path);
 	}
 
 	@Override

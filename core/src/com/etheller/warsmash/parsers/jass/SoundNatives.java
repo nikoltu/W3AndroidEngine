@@ -21,7 +21,14 @@ final class SoundNatives extends CommonNatives {
 	SoundNatives(final CommonEnvironment environment) {
 		super(environment);
 		this.voices = new SoundVoices(this.war3MapViewer, this.meleeUI, this.link);
-		this.war3MapViewer.setSoundVoiceRestorer(this.voices::restoreVoices);
+		if (this.war3MapViewer != null) {
+			this.war3MapViewer.setSoundVoiceRestorer(this.voices::restoreVoices);
+		}
+	}
+
+	/** A music name a script never assigned is the empty name, which names no music. */
+	private String musicField(final String musicName) {
+		return this.gameUI.trySkinField(musicName == null ? "" : musicName);
 	}
 
 	@Override
@@ -67,7 +74,7 @@ final class SoundNatives extends CommonNatives {
 					final int index = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 
 					this.link.send(RenderEvent.FRAME_COMMAND,
-							() -> meleeUI.setMapMusic(this.gameUI.trySkinField(musicName), random, index));
+							() -> meleeUI.setMapMusic(musicField(musicName), random, index));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PlayMusic",
@@ -75,7 +82,7 @@ final class SoundNatives extends CommonNatives {
 					final String musicName = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 
 					this.link.send(RenderEvent.FRAME_COMMAND,
-							() -> meleeUI.playMusic(this.gameUI.trySkinField(musicName), true, 0));
+							() -> meleeUI.playMusic(musicField(musicName), true, 0));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PlayMusicEx",
@@ -85,7 +92,7 @@ final class SoundNatives extends CommonNatives {
 					final int fadeInMSecs = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 
 					this.link.send(RenderEvent.FRAME_COMMAND, () -> meleeUI
-							.playMusicEx(this.gameUI.trySkinField(musicName), true, 0, frommsecs, fadeInMSecs));
+							.playMusicEx(musicField(musicName), true, 0, frommsecs, fadeInMSecs));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("StopMusic",
@@ -103,7 +110,7 @@ final class SoundNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final String musicName = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					this.link.send(RenderEvent.FRAME_COMMAND,
-							() -> meleeUI.playMusic(this.gameUI.trySkinField(musicName), true, 0));
+							() -> meleeUI.playMusic(musicField(musicName), true, 0));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PlayThematicMusicEx",
@@ -111,7 +118,7 @@ final class SoundNatives extends CommonNatives {
 					final String musicName = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					final int frommsecs = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					this.link.send(RenderEvent.FRAME_COMMAND,
-							() -> meleeUI.playMusicEx(this.gameUI.trySkinField(musicName), true, 0, frommsecs, -1));
+							() -> meleeUI.playMusicEx(musicField(musicName), true, 0, frommsecs, -1));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("EndThematicMusic",

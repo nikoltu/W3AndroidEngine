@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
 
 import java.util.Arrays;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.PlayerPanelState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.SelectedUnitModel;
@@ -39,6 +40,13 @@ public final class UiFrameState {
 	public static final int EVENT_MOUSE_DOWN = 1 << 2;
 	public static final int EVENT_MOUSE_UP = 1 << 3;
 	public static final int EVENT_MOUSE_MOVE = 1 << 4;
+	/** The arrow key events, one bit each from {@link #EVENT_ARROW_FIRST_BIT} on, in this order. */
+	public static final JassGameEventsWar3[] ARROW_EVENTS = { JassGameEventsWar3.EVENT_PLAYER_ARROW_LEFT_DOWN,
+			JassGameEventsWar3.EVENT_PLAYER_ARROW_LEFT_UP, JassGameEventsWar3.EVENT_PLAYER_ARROW_RIGHT_DOWN,
+			JassGameEventsWar3.EVENT_PLAYER_ARROW_RIGHT_UP, JassGameEventsWar3.EVENT_PLAYER_ARROW_DOWN_DOWN,
+			JassGameEventsWar3.EVENT_PLAYER_ARROW_DOWN_UP, JassGameEventsWar3.EVENT_PLAYER_ARROW_UP_DOWN,
+			JassGameEventsWar3.EVENT_PLAYER_ARROW_UP_UP };
+	public static final int EVENT_ARROW_FIRST_BIT = 5;
 	/** The input events the local player's triggers listen for, so the interface sends only those to the script. */
 	public int localPlayerEvents;
 	/** Bit i is set for a neutral aggressive player (the creeps' owner). */

@@ -14,9 +14,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch.CAbilityTornadoSpin;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilderLevelData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
@@ -27,6 +29,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	private static final int LEAVE_GROUP_TICKS = CTimer.wholeSteps(3);
 	private static final int ENTER_GROUP_TICKS = CTimer.wholeSteps(0.4);
 	private static final int RESET_GROUP_TICKS = LEAVE_GROUP_TICKS * 2;
+	private static final int FIRST_ENTER_TICK = CTimer.wholeSteps(0.5f) - 1;
 	private static final Rectangle recycleRect = new Rectangle();
 
 	protected List<CAbilityTypeAbilityBuilderLevelData> levelData;
@@ -35,7 +38,11 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	protected Set<CUnit> auraGroup;
 	private int lastSeenLevel = 0;
 	private int loopTick = 0;
+	private int enterFromTick = 0;
+	private boolean entering = true;
 	private final AuraCheckClock checkClock = new AuraCheckClock();
+	private boolean expiringAfterDeath = false;
+	private boolean removalExpiry = false;
 
 	protected EnumSet<CTargetType> targetsAllowed = null;
 	protected float range = 0;
@@ -72,6 +79,11 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		this.auraGroup = new LinkedHashSet<>();
 		this.localStore.put(ABLocalStoreKeys.AURAGROUP, this.auraGroup);
 		this.lastSeenLevel = getLevel();
+		// Measured on 1.29: an aura given to a unit takes its first units half a second later, its leave checks
+		// still count from the add.
+		this.enterFromTick = FIRST_ENTER_TICK;
+		this.entering = false;
+		this.loopTick = 0;
 		onAuraStarted(game, unit);
 	}
 
@@ -116,12 +128,22 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			}
 			return;
 		}
+		if (this.expiringAfterDeath) {
+			// Raised before its units left: it takes them up again at its next check.
+			this.expiringAfterDeath = false;
+			this.checkClock.enabled();
+		}
 		final int clockState = this.checkClock.tickEnabled();
 		if (clockState == AuraCheckClock.WAIT) {
 			return;
 		}
 		if (clockState == AuraCheckClock.RESUME) {
 			this.loopTick = 0;
+			this.enterFromTick = 0;
+			this.entering = true;
+		}
+		if (!this.entering && (this.loopTick >= this.enterFromTick)) {
+			this.entering = true;
 		}
 		// Every unit of the aura follows a level change before any joins at the new level, so that each one holds the
 		// effects of the level it is later removed at.
@@ -134,12 +156,12 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		if ((this.loopTick % LEAVE_GROUP_TICKS) == 0) {
 			for (final CUnit iter : new ArrayList<>(this.auraGroup)) {
 				if (!(iter.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY, this.targetsAllowed)
-						&& unit.canReach(iter, this.range))) {
+						&& unit.canReach(iter, this.range)) || keepsOut(unit, iter)) {
 					removeUnitFromAura(game, iter);
 				}
 			}
 		}
-		if ((this.loopTick % ENTER_GROUP_TICKS) == 0) {
+		if (this.entering && (Math.floorMod(this.loopTick - this.enterFromTick, ENTER_GROUP_TICKS) == 0)) {
 			recycleRect.set(unit.getX() - this.range, unit.getY() - this.range, this.range * 2, this.range * 2);
 			game.getWorldCollision().enumUnitsInRect(recycleRect, new CUnitEnumFunction() {
 				@Override
@@ -148,7 +170,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 							&& enumUnit.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY,
 									AbstractCAbilityAbilityBuilderAuraTemplate.this.targetsAllowed)
 							&& !AbstractCAbilityAbilityBuilderAuraTemplate.this.auraGroup.contains(enumUnit)
-							&& canJoin(enumUnit)) {
+							&& canJoin(enumUnit) && !keepsOut(unit, enumUnit)) {
 						addUnitToAura(game, enumUnit);
 					}
 					return false;
@@ -162,6 +184,14 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	/** Whether the units of the aura follow its level when it changes. */
 	protected boolean tracksLevelChanges() {
 		return false;
+	}
+
+	/**
+	 * Measured on 1.29: a unit its carrier's Tornado Spin holds is not taken into the carrier's auras, and one already
+	 * in them leaves at the next leave check.
+	 */
+	protected boolean keepsOut(final CUnit source, final CUnit enumUnit) {
+		return CAbilityTornadoSpin.isSpinning(source, enumUnit);
 	}
 
 	/** A further test, after range and targets allowed, for a unit to join the aura. */
@@ -185,9 +215,73 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 
 	public abstract void removeUnitFromAura(CSimulation game, CUnit unit);
 
+	/**
+	 * Measured: the carrier's own buff ends with its death, the units around it keep theirs until the aura's second
+	 * check after it (as an aura that was disabled).
+	 */
 	@Override
 	public void onDeath(final CSimulation game, final CUnit unit) {
-		emptyAura(game, unit);
+		if ((this.auraGroup == null) || isDisabled()) {
+			emptyAura(game, unit);
+			return;
+		}
+		if (this.auraGroup.contains(unit)) {
+			removeUnitFromAura(game, unit);
+		}
+		this.checkClock.disabled();
+		this.expiringAfterDeath = true;
+	}
+
+	/**
+	 * Measured: a unit taken out of the game ends its own buff at once, the units around it keep theirs until the
+	 * aura's second check after it, as after its death.
+	 */
+	@Override
+	public void onUnitRemovedFromGame(final CSimulation game, final CUnit unit) {
+		if ((this.auraGroup == null) || isDisabled() || this.removalExpiry) {
+			emptyAura(game, unit);
+			return;
+		}
+		if (this.auraGroup.contains(unit)) {
+			removeUnitFromAura(game, unit);
+		}
+		if (this.auraGroup.isEmpty()) {
+			return;
+		}
+		if (!this.expiringAfterDeath) {
+			this.checkClock.disabled();
+		}
+		this.expiringAfterDeath = false;
+		this.removalExpiry = true;
+		game.registerEffect(new AuraExpiry(this, unit));
+	}
+
+	private static final class AuraExpiry implements CEffect {
+		private final AbstractCAbilityAbilityBuilderAuraTemplate aura;
+		private final CUnit carrier;
+
+		private AuraExpiry(final AbstractCAbilityAbilityBuilderAuraTemplate aura, final CUnit carrier) {
+			this.aura = aura;
+			this.carrier = carrier;
+		}
+
+		@Override
+		public boolean update(final CSimulation game) {
+			if (this.aura.checkClock.tickDisabled()) {
+				this.aura.removalExpiry = false;
+				this.aura.emptyAura(game, this.carrier);
+				return true;
+			}
+			return false;
+		}
+	}
+
+	@Override
+	public void onTickWhileDead(final CSimulation game, final CUnit unit) {
+		if (this.expiringAfterDeath && this.checkClock.tickDisabled()) {
+			this.expiringAfterDeath = false;
+			emptyAura(game, unit);
+		}
 	}
 
 	@Override

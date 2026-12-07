@@ -35,6 +35,11 @@ final class SoundVoices {
 		this.link = link;
 	}
 
+	/** A sound path a script never assigned is the empty path, which names no file. */
+	private static String noneIfNull(final String path) {
+		return path == null ? "" : path;
+	}
+
 	private float fileDuration(final String fileName) {
 		UnitSound.ScriptFile file = this.viewer.cachedScriptSoundFile(fileName);
 		if (file == null) {
@@ -45,7 +50,7 @@ final class SoundVoices {
 
 	/** The length scripts see for a file, as GetSoundFileDuration reads it. */
 	float lengthOfFile(final String fileName) {
-		return fileDuration(fileName);
+		return fileDuration(noneIfNull(fileName));
 	}
 
 	private SoundLabelInfo labelInfo(final String label) {
@@ -59,9 +64,10 @@ final class SoundVoices {
 				: this.link.onRender("SoundLabelParams", () -> this.viewer.getSoundLabelParams(label));
 	}
 
-	SimSound createFile(final String fileName, final boolean looping, final boolean is3D,
+	SimSound createFile(final String path, final boolean looping, final boolean is3D,
 			final boolean stopWhenOutOfRange, final int fadeInRate, final int fadeOutRate, final String eaxSetting,
 			final String paramsLabel) {
+		final String fileName = noneIfNull(path);
 		final SimSound sound = new SimSound(SimSound.Kind.FILE, fileName, looping, is3D, stopWhenOutOfRange,
 				fadeInRate, fadeOutRate, eaxSetting, paramsLabel, null, fileDuration(fileName));
 		if (paramsLabel != null) {
@@ -88,6 +94,10 @@ final class SoundVoices {
 	}
 
 	private SimSound made(final SimSound sound) {
+		if (!this.link.isQueued()) {
+			voice(sound);
+			return sound;
+		}
 		this.link.send(RenderEvent.FRAME_COMMAND, () -> voice(sound));
 		return sound;
 	}
@@ -167,6 +177,10 @@ final class SoundVoices {
 	}
 
 	private void toVoice(final SimSound sound, final Consumer<CSound> change) {
+		if (!this.link.isQueued()) {
+			change.accept(voice(sound));
+			return;
+		}
 		this.link.send(RenderEvent.FRAME_COMMAND, () -> change.accept(voice(sound)));
 	}
 

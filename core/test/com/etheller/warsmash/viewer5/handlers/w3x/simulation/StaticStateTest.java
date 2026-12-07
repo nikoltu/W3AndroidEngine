@@ -72,6 +72,9 @@ class StaticStateTest {
 			"simulation.campaign.CCampaignProgress#allMissionsOpen",
 			"simulation.campaign.CCampaignProgress#PROGRESS", "simulation.campaign.CGameCache#loadedFromDisk",
 			"simulation.campaign.CGameCache#FILES",
+			// The progress of the profile's custom campaigns, and the one the scripts' progress goes to.
+			"simulation.campaign.CCampaignProgress#CUSTOM_PROGRESS", "simulation.campaign.CCampaignProgress#customCampaign",
+			"simulation.campaign.CCampaignProgress#customLoaded",
 			// Where the game caches are read from: the profile's file, or what a replay recorded.
 			"simulation.campaign.CGameCache#disk",
 			// The player's sound options, and which game's volume groups the sound device plays by.
@@ -100,11 +103,13 @@ class StaticStateTest {
 			// Failures of ability builder actions already logged, so that one failing timer logs once.
 			"simulation.abilitybuilder.core.ABActionGuard#LOGGED_SITES",
 			// The script log file.
-			"interpreter.ast.util.JassLog#jassLogWriter",
+			"interpreter.ast.util.JassLog#jassLogWriter", "interpreter.ast.util.JassLog#folder",
 			// Tables of the generated script lexer.
 			"interpreter.JassLexer#channelNames", "interpreter.JassLexer#modeNames",
 			// Shared immutable small script integers.
 			"interpreter.ast.value.IntegerJassValue#CACHE",
+			// Parses of script files, which nothing changes; a game defines them in its own program.
+			"interpreter.ast.util.JassParseCache#ENTRIES",
 			// What the saved games list shows of saves that failed to load.
 			"save.SavedGame#FAILED_LOADS", "save.SavedGame#unreportedFailure", "save.SavedGame#CHECKED",
 			// Saving and loading: what is known of classes and of script functions, and the size the last save needed.
@@ -113,7 +118,9 @@ class StaticStateTest {
 			"save.SavedObjectGraph#UNSTORABLE_CLASSES", "save.SavedObjectGraph#LIST_TYPES",
 			"save.SavedObjectGraph#HASH_COLLECTIONS", "save.SavedObjectGraph#MAP_TYPES",
 			"save.SavedObjectGraph#lastObjectCount", "save.SavedObjectGraph#PRIMITIVES",
-			"save.SavedObjectGraph#FORMER_CLASS_NAMES",
+			"save.SavedObjectGraph#INTEGRAL_ARRAYS",
+			"save.SavedObjectGraph#FORMER_CLASS_NAMES", "save.SavedObjectGraph#FORMER_FIELD_NAMES",
+			"save.SavedClassNames#PACKAGES", "save.SavedClassNames#LANG",
 			"save.SavedObjectGraph#FORMER_CLASS_NAMES_BEFORE_NAMED_TIMER_EVENT",
 			"save.SavedObjectGraph#FORMER_CLASS_NAMES_SINCE_NAMED_TIMER_EVENT",
 			"save.SavedScriptPositions$Program#FUNCTION_HASHES",
@@ -172,12 +179,16 @@ class StaticStateTest {
 			"w3x.simthread.SimThreadGuard#VIOLATIONS", "w3x.simthread.SimThreadGuard#CROSSINGS", "w3x.simthread.SimThreadGuard#lastReport", "w3x.simthread.SimThreadGuard#hookInstalled", "w3x.simthread.SimThreadGuard#pendingCrossing", "w3x.simthread.SimThreadGuard#simStartNanos", "w3x.simthread.SimThreadGuard#simSteps",
 			// Scratch objects of the render thread, filled and read within one call.
 			"w3x.environment.Terrain#sizeHeap", "w3x.environment.Terrain#fourComponentHeap",
-			"w3x.rendersim.RenderDoodad#VERTEX_COLOR_HEAP", "w3x.rendersim.RenderUnit#heapZ",
+			"w3x.rendersim.RenderUnit#heapZ",
+			// The platform's reader of the temperature for the performance display, installed at start.
+			"w3x.ui.PerfIndicator#probe",
+			// The courses found for a console picture, kept by the picture's content (its bytes, size and side), bounded at 16.
+			"w3x.ui.ConsoleSideFill#ANALYSED",
 			"w3x.SplatModel#scratchFloatBuffer", "w3x.SplatModel#scratchShortBuffer", "w3x.TerrainDoodad#locationHeap",
 			"w3x.War3MapViewer#rayHeap", "mdx.AttachmentInstance#visbilityHeap", "mdx.BatchGroup#tempFloat3Array",
 			"mdx.EventObjectEmitter#valueHeap", "mdx.GeometryEmitterFuncs#vectorTemp", "mdx.GeometryEmitterFuncs#vector3Heap", "mdx.GeometryEmitterFuncs#drawCounts",
 			"mdx.LightInstance#vectorHeap", "mdx.LightInstance#scalarHeap",
-			"mdx.MdxComplexInstance#attachingModels", "mdx.MdxComplexInstance#boneUploadScratch", "mdx.MdxComplexInstance#UV_NOT_ANIMATED", "mdx.MdxComplexInstance#NO_REPLACEABLE_TEXTURES",
+			"mdx.MdxComplexInstance#attachingModels", "mdx.MdxComplexInstance#boneUploadScratch", "mdx.MdxComplexInstance#noBones", "mdx.EmitterGroup#sessionLocations", "mdx.EmitterGroup#sessionArrays", "mdx.MdxComplexInstance#UV_NOT_ANIMATED", "mdx.MdxComplexInstance#NO_REPLACEABLE_TEXTURES",
 			"mdx.Particle#latitudeHeap",
 			"mdx.Particle#lifeSpanHeap", "mdx.Particle#gravityHeap", "mdx.Particle#speedHeap", "mdx.Particle#tempVector",
 			"mdx.Particle2#widthHeap", "mdx.Particle2#lengthHeap", "mdx.Particle2#latitudeHeap", "mdx.Particle2#variationHeap",
@@ -185,8 +196,9 @@ class StaticStateTest {
 			"mdx.ParticleEmitter2#emissionRateHeap", "mdx.Ribbon#vectorHeap", "mdx.Ribbon#colorHeap", "mdx.Ribbon#alphaHeap",
 			"mdx.Ribbon#slotHeap",
 			"mdx.SetupSimpleGroups#alphaHeap",
+			"mdx.ModelTop#heap", "mdx.ModelTop#worlds", "mdx.ModelTop#blend",
 			// Tables and shared values filled once from constants, never written.
-			"w3x.DialogueLabels#GROUPS", "w3x.environment.PathingGrid#movetpToMovementType",
+			"w3x.DialogueLabels#GROUPS", "w3x.simthread.UiFrameState#ARROW_EVENTS", "w3x.environment.PathingGrid#movetpToMovementType",
 			"w3x.environment.Terrain#colorTags", "w3x.rendersim.ability.AbilityDataUI#CASTER_ART_ATTACHMENT_POINT",
 			"w3x.rendersim.ability.AbilityDataUI#TARGET_ART_ATTACHMENT_POINT",
 			"w3x.rendersim.ability.AbilityDataUI#BUFF_TARGET_ART_ATTACHMENT_POINT",
@@ -194,6 +206,9 @@ class StaticStateTest {
 			"w3x.rendersim.RenderSpellEffect#STAND_ONLY", "w3x.rendersim.RenderSpellEffect#DEATH_ONLY",
 			"w3x.rendersim.RenderSpellEffect#STAND_THEN_DEATH", "w3x.rendersim.RenderUnit#ILLUSION_TINT",
 			"w3x.rendersim.RenderUnitTypeData#CLASSIC_MODEL_QUALITIES", "w3x.replay.GameReplays#DATA_FILES",
+			// The platform's JPEG writer for Capture a Bug's screenshot, installed once at start, and the fixed sizes and
+			// qualities it tries; nothing a game's state depends on.
+			"w3x.replay.BugShot#encoder", "w3x.replay.BugShot#WIDTHS", "w3x.replay.BugShot#QUALITIES",
 			"w3x.replay.W3gReplay#MAGIC", "w3x.ui.ControlGroupBar#NORMAL", "w3x.ui.ControlGroupBar#PUSHED",
 			"w3x.ui.ControlGroupBar#HIGHLIGHT", "w3x.ui.GameOptions#PARTICLE_FACTORS",
 			"w3x.ui.mapsetup.AdvancedOptionsPane#OBSERVER_ITEMS", "w3x.ui.mapsetup.AdvancedOptionsPane#VISIBILITY_ITEMS",
@@ -201,15 +216,16 @@ class StaticStateTest {
 			"w3x.ui.MeleeChat#PLAYER_TEXT_COLORS", "w3x.ui.MeleeScoreScreen#COLUMN_KEYS",
 			"w3x.ui.MeleeScoreScreen#BAR_FRAME_HEIGHT", "w3x.ui.MeleeScoreScreen#BAR_CENTER",
 			"w3x.ui.MeleeScoreScreen#SORT_COLUMN", "w3x.ui.MeleeUICinematics#REFORGED_GRAPHICS_PACKAGES",
-			"w3x.ui.MeleeUIOriginFrames#SYSTEM_BUTTONS", "w3x.ui.MeleeUIOriginFrames#MINIMAP_BUTTONS",
+			"w3x.ui.MeleeUIOriginFrames#SYSTEM_BUTTONS", "w3x.ui.MeleeUIOriginFrames#MINIMAP_BUTTONS", "w3x.ui.MeleeUIOriginFrames#MULTIBOARD_NAMES",
+			"w3x.ui.MeleeUIOriginFrames#LEADERBOARD_NAMES",
 			"w3x.ui.MeleeUITeamResources#UPKEEP_COLORS", "w3x.ui.menu.CampaignCatalog#FORSAKEN_KINGDOM_MAPS",
 			"w3x.ui.MenuCampaigns#CAMPAIGN_DIFFICULTIES", "w3x.ui.MenuCampaigns#CAMPAIGN_DIFFICULTY_KEYS",
 			"w3x.ui.ReforgedLoadingScreen#BACKGROUNDS", "w3x.ui.ReforgedLoadingScreen#RACE_CRESTS",
 			"w3x.ui.ReforgedLoadingScreen#RACE_ICONS", "w3x.ui.ReforgedLoadingScreen#PLAYER_COLORS",
 			"w3x.ui.replay.ReplayPanel#SPEEDS", "w3x.Variations#CLIFF_VARS", "w3x.Variations#CITY_CLIFF_VARS",
-			"w3x.War3MapViewer#ORIGIN_STRING_LIST", "mdx.FilterMode#ERROR_DEFAULT", "mdx.FilterMode#MODULATE_2X",
+			"w3x.War3MapViewer#ORIGIN_STRING_LIST", "mdx.FilterMode#ERROR_DEFAULT", "mdx.FilterMode#MODULATE_2X", "mdx.ModelTop#DIRECTIONS", "mdx.ModelTop#UPWARD", "mdx.ModelTop#FORM_TAGS", "mdx.ModelTop#UPGRADE_LEVELS",
 			"mdx.FilterMode#MODULATE", "mdx.FilterMode#ADDITIVE_ALPHA", "mdx.FilterMode#BLEND",
-			"mdx.ReplaceableIds#REPLACEABLE_ID_TO_STR", "mdx.Sd#forcedInterpMap", "mdx.Sd#defVals", "mdx.SdSequence#NO_TANS",
+			"mdx.ReplaceableIds#REPLACEABLE_ID_TO_STR", "mdx.ReplaceableIds#TEAM_TEXTURE_COUNTS", "mdx.Sd#forcedInterpMap", "mdx.Sd#defVals", "mdx.SdSequence#NO_TANS",
 			"mdx.Sequence#PRIMARY_TAGS", "mdx.Sequence#SECONDARY_TAGS",
 			// Animation tag sets passed to the animation API, which takes EnumSet; nothing adds to them.
 			"w3x.SequenceUtils#EMPTY", "w3x.SequenceUtils#READY", "w3x.SequenceUtils#ONE", "w3x.SequenceUtils#TWO",
@@ -245,7 +261,7 @@ class StaticStateTest {
 			// State of the graphics device, the render thread and the platform, set up when a GL context or an activity
 			// starts; scratch of the render thread; the open resource scopes of the screens.
 			"core.GammaOverlay#white", "core.GammaOverlay#whiteContext", "core.GammaOverlay#whiteGeneration",
-			"core.viewer5.RenderScaler#currentTarget", "core.util.FrameLimiter#maxFps", "core.util.FrameLimiter#deadline",
+			"core.viewer5.RenderScaler#currentTarget", "core.util.FrameLimiter#maxFps", "core.util.FrameLimiter#deadline", "core.util.DisplayRateHint$Holder#installed",
 			"core.util.GraphicsContext#generation", "core.parsers.fdf.DynamicFontGeneratorHolder#POOL",
 			"core.parsers.fdf.FontGeneratorHolder#LIVE", "core.parsers.fdf.GlyphFallbackFont#ANDROID_FONTS",
 			"core.parsers.fdf.GlyphFallbackFont#files", "core.parsers.fdf.GlyphFallbackFont#OPENED",
@@ -260,28 +276,45 @@ class StaticStateTest {
 			// an instance took on that thread lately; no game's state.
 			"core.viewer5.SceneUpdateWorkers#configured", "core.viewer5.SceneUpdateWorkers#instance",
 			"core.viewer5.SceneUpdateWorkers#nanosPerInstance",
+			// Constant tables of the BC7 texture format.
+			"core.viewer5.handlers.blp.Bc7Decoder#PARTITIONS_2", "core.viewer5.handlers.blp.Bc7Decoder#PARTITIONS_3", "core.viewer5.handlers.blp.Bc7Decoder#ANCHOR_2", "core.viewer5.handlers.blp.Bc7Decoder#ANCHOR_3_A",
+			"core.viewer5.handlers.blp.Bc7Decoder#ANCHOR_3_B", "core.viewer5.handlers.blp.Bc7Decoder#WEIGHTS_2", "core.viewer5.handlers.blp.Bc7Decoder#WEIGHTS_3", "core.viewer5.handlers.blp.Bc7Decoder#WEIGHTS_4",
+			"core.viewer5.handlers.blp.Bc7Decoder#SUBSETS", "core.viewer5.handlers.blp.Bc7Decoder#PARTITION_BITS", "core.viewer5.handlers.blp.Bc7Decoder#ROTATION_BITS", "core.viewer5.handlers.blp.Bc7Decoder#COLOR_BITS",
+			"core.viewer5.handlers.blp.Bc7Decoder#ALPHA_BITS", "core.viewer5.handlers.blp.Bc7Decoder#ENDPOINT_PBITS", "core.viewer5.handlers.blp.Bc7Decoder#SHARED_PBITS", "core.viewer5.handlers.blp.Bc7Decoder#INDEX_BITS",
+			"core.viewer5.handlers.blp.Bc7Decoder#ALPHA_INDEX_BITS",
 			// Touch input of the one screen and the player's finger; owned by the input code, not by a game.
 			"core.input.touch.OnscreenKeyboard#coveredHeightPixels", "core.input.touch.TouchInputRouter#installed",
+			"core.input.touch.TouchInputRouter#interceptor", "core.input.touch.TouchHudLayout#installed",
 			"core.input.touch.VirtualCursor#active", "core.input.touch.VirtualCursor#x", "core.input.touch.VirtualCursor#y",
 			"core.input.touch.VirtualCursor#fingerInput", "core.input.touch.VirtualCursor#mouseOver",
 			"core.input.touch.VirtualCursor#mouseX", "core.input.touch.VirtualCursor#mouseY", "core.input.touch.VirtualCursor#touchDevice", "core.input.touch.VirtualCursor#mouseCaptured",
 			"core.input.touch.CapturedMouse#samples", "core.input.touch.CapturedMouse#active", "core.input.touch.CapturedMouse#activeChanged",
-			"core.input.touch.CapturedMouse#x", "core.input.touch.CapturedMouse#y", "core.input.touch.CapturedMouse#buttons",
-			"core.input.touch.VirtualModifiers#shift", "core.input.touch.VirtualModifiers#penButtonShift",
-			"core.input.touch.VirtualModifiers#penButtonCtrl",
+			"core.input.touch.CapturedMouse#x", "core.input.touch.CapturedMouse#y", "core.input.touch.CapturedMouse#buttons", "core.input.touch.CapturedMouse#sensitivity", "core.input.touch.CapturedMouse#SENSITIVITY_FACTORS",
+			"core.input.touch.VirtualModifiers#shift",
 			// The one LAN session of the process (it belongs to the player, not to a game), and the test program's
 			// view of it.
 			"core.lan.LanSessions#current", "core.lan.LanSessions#network", "core.lan.LanSessions#rejoinStore", "core.lan.LanProperties#applied",
 			"core.lan.LanHeadless#active", "core.lan.LanHeadless#desyncDone",
 			// Where the launcher's words come from, one for the process.
 			"core.launcher.LauncherText#source",
+			// The launcher's language setting and the fixed list of languages it offers, one for the process.
+			"core.launcher.LauncherLanguage#LANGUAGES", "core.launcher.LauncherLanguage#FOLDERS",
+			"core.launcher.LauncherLanguage#current", "core.launcher.LauncherLanguage#dataLanguage",
 			// The glue strings the launcher words itself, a fixed list.
-			"core.launcher.GlueText#OWN_KEYS",
+			"core.launcher.GlueText#OWN_KEYS", "core.launcher.MatchLog#COLUMNS",
+			// The fixed order of the achievement categories' races, one for the process.
+			"core.launcher.ProfileLogic#RACE_SERIES",
+			// The fixed lines of the control scheme tips.
+			"core.launcher.ControlTips#MOUSE", "core.launcher.ControlTips#TOUCH",
 			// The classic portraits' wire names, read from the skin's fixed item list once.
 			"core.launcher.lan.LanPortraitId#classicKeys", "core.launcher.lan.LanPortraitId#classicIndexes",
 			// Fixed classic/Reforged portrait pairs for LAN, built once.
 			"core.launcher.lan.LanPortraitTable#PAIRS", "core.launcher.lan.LanPortraitTable#CLASSIC_FOR_REFORGED",
 			"core.launcher.lan.LanPortraitTable#REFORGED_FOR_CLASSIC",
+			"core.launcher.lan.LanPortraitTable#REFORGED_TO_CLASSIC",
+			"core.launcher.lan.LanPortraitTable#CLASSIC_TO_REFORGED",
+			// The write rates the import's time estimate is made from, fixed tables.
+			"core.launcher.GameImport#PHONE_RATE", "core.launcher.GameImport#DESKTOP_RATE",
 			// The launcher's log sink, and what its data folder check remembers of the folder.
 			"core.launcher.LauncherLog#sink", "core.launcher.DataFolderCheck#DESCRIPTIONS",
 			// Whether the player closed the prompt of an unknown update version in this session.
@@ -290,10 +323,16 @@ class StaticStateTest {
 			"core.launcher.CustomFolderChooser$Holder#installed",
 			// Where the platform keeps the render scale the launcher and the game's Options menu share.
 			"core.launcher.RenderScaleStore$Holder#installed",
+			// Where the platform keeps the layout of the touch buttons, which the game's Options menu edits.
+			"core.launcher.TouchHudLayoutStore$Holder#installed",
 			// Where the platform keeps the custom game list that the launcher and the engine's menu share.
 			"core.launcher.MapListCache#shared",
 			// Where the platform keeps the player's Save and Replay; set once at start, not a game's state.
 			"core.launcher.StorageRoot#root",
+			// The player's earlier CustomKeys file, read while the copy to the player's folder has not been made.
+			"core.launcher.CustomKeys#earlier",
+			// The custom campaign (.w3n) played: its files lie under the maps, as the game data do.
+			"core.parsers.w3x.War3Campaign#active",
 			"core.launcher.DataFolderCheck#READABILITY",
 			// What the launcher kept of its walks of the game data folder; set from the files of the app, not a game's state.
 			"core.launcher.DataFolderCheck#FILE_COUNTS", "core.launcher.FolderCheckCache#SNAPSHOTS",
@@ -304,7 +343,7 @@ class StaticStateTest {
 			// The input latency probe of a diagnostic switch; times one order of this machine's player.
 			"core.util.InputLatencyProbe#ENABLED", "core.util.InputLatencyProbe#watchId", "core.util.InputLatencyProbe#state", "core.util.InputLatencyProbe#eventNanos", "core.util.InputLatencyProbe#lastInputNanos", "core.util.InputLatencyProbe#submitNanos", "core.util.InputLatencyProbe#drainNanos", "core.util.InputLatencyProbe#applyNanos", "core.util.InputLatencyProbe#reactNanos", "core.util.InputLatencyProbe#haveBase", "core.util.InputLatencyProbe#movedBefore", "core.util.InputLatencyProbe#baseX", "core.util.InputLatencyProbe#baseY", "core.util.InputLatencyProbe#baseFacing",
 			// Counters of the performance report; only counted when the switch is set, and not a game's state.
-			"core.util.PerfStats#ENABLED", "core.util.PerfStats#WINDOW_HISTOGRAM", "core.util.PerfStats#RUN_HISTOGRAM", "core.util.PerfStats#firstFrame", "core.util.PerfStats#frameLoads", "core.util.PerfStats#frameLoadNanos", "core.util.PerfStats#frameTextureNanos", "core.util.PerfStats#slowestLoadNanos", "core.util.PerfStats#slowestLoad", "core.util.PerfStats#checkedLocalFile", "core.util.PerfStats#TOTALS",
+			"core.util.PerfStats#ENABLED", "core.util.PerfStats#WINDOW_HISTOGRAM", "core.util.PerfStats#RUN_HISTOGRAM", "core.util.PerfStats#firstFrame", "core.util.PerfStats#frameLoads", "core.util.PerfStats#frameLoadNanos", "core.util.PerfStats#frameTextureNanos", "core.util.PerfStats#slowestLoadNanos", "core.util.PerfStats#slowestLoad", "core.util.PerfStats#checkedLocalFile", "core.util.PerfStats#TOTALS", "core.viewer5.gl.DrawState#tracking", "core.viewer5.gl.DrawState#blend", "core.viewer5.gl.DrawState#cullFace", "core.viewer5.gl.DrawState#depthTest", "core.viewer5.gl.DrawState#depthMask", "core.viewer5.gl.DrawState#blendSrc", "core.viewer5.gl.DrawState#blendDst", "core.viewer5.gl.DrawState#mismatches", "core.viewer5.gl.DrawState#verified",
 			"core.util.PerfStats#STEP_TOTALS", "core.util.PerfStats#textureBytes", "core.util.PerfStats#evictedTextures", "core.util.PerfStats#evictedModels", "core.util.PerfStats#FRAME_SECTIONS", "core.util.PerfStats#WORST_SECTIONS",
 			"core.util.PerfStats#stepStart", "core.util.PerfStats#frameStart", "core.util.PerfStats#sectionStart",
 			"core.util.PerfStats#lastLoadingFrame", "core.util.PerfStats#worstLoadingFrame", "core.util.PerfStats#loadingFrames", "core.util.PerfStats#slowLoadingFrames", "core.units.DataTable#ACCUMULATED_LIST_FIELDS", "core.parsers.facefx.FaceFxLibrary#GAME_ANIMSETS", "core.viewer5.gl.ShaderFailure#LIMITS", "core.viewer5.gl.ShaderFailure#LIMIT_NAMES",
@@ -352,15 +391,17 @@ class StaticStateTest {
 			"core.launcher.LauncherOptions#GRAPHICS", "core.launcher.LauncherOptions#GRAPHICS_SETS",
 			"core.launcher.LauncherOptions#TEXTURE_SIZES", "core.launcher.LauncherOptions#SOUND",
 			"core.launcher.LauncherOptions#GAMEPLAY", "core.launcher.SkinArt#RACE_SYMBOLS", "core.launcher.SkinArt#SCENES",
-			"core.launcher.SkinArt#STRING_FILES", "core.launcher.SkinArt#CLASSIC_PORTRAIT_RACES",
+			"core.launcher.SkinArt#STRING_FILES", "core.launcher.SkinArt#RACE_FILES", "core.launcher.SkinArt#CLASSIC_RACE_BUTTONS", "core.launcher.SkinArt#CLASSIC_BADGES", "core.launcher.SkinArt#CLASSIC_PORTRAIT_RACES",
 			"core.launcher.SkinArt#CLASSIC_PORTRAITS", "core.launcher.SkinArt#EDGE_PLACES",
+			"core.launcher.PlayerIcons#ALL", "core.launcher.PlayerIcons#ROWS", "core.launcher.PlayerIcons#FIRST_WINS", "core.launcher.PlayerIcons#EXPANSION_WINS", "core.launcher.PlayerIcons#RACE_KEYS",
 			"core.launcher.ResultMotion#EASE",
 			// The words of Lua that JASS names may not be, and the places a map's scripts are looked for; never written.
 			"core.parsers.lua.JassToLuaTranspiler#LUA_WORDS", "core.parsers.lua.LuaEnvironment#SLEEPING_NATIVES",
 			"core.parsers.lua.LuaEnvironment#CODE_ONLY_DURING_CALL", "core.parsers.lua.LuaEnvironment#CODE_OWNERSHIP",
 			"core.parsers.lua.LuaEnvironment#REMOVING_NATIVES",
 			"core.parsers.lua.LuaMapScript#MAP_SCRIPTS", "core.parsers.lua.LuaMapScript#JASS_MAP_SCRIPTS",
-			"core.parsers.lua.LuaMapScript#COMMON", "core.parsers.lua.LuaMapScript#BLIZZARD",
+			"core.parsers.lua.LuaMapScript#COMMON", "core.parsers.lua.LuaMapScript#COMMON_AI",
+			"core.parsers.lua.LuaMapScript#BLIZZARD",
 			"core.parsers.fdf.frames.AbstractRenderableFrame#LEFT_ANCHOR_PRIORITY",
 			"core.parsers.fdf.frames.AbstractRenderableFrame#RIGHT_ANCHOR_PRIORITY",
 			"core.parsers.fdf.frames.AbstractRenderableFrame#CENTER_HORIZ_ANCHOR_PRIORITY",
@@ -372,11 +413,14 @@ class StaticStateTest {
 			"core.units.manager.MutableObjectData#CATEGORY_FIELDS",
 			"core.units.manager.MutableObjectData#FIELD_SETTINGS_FIELDS", "core.units.StandardObjectData#CLASSIC_QUALITIES",
 			"core.units.StandardObjectData#CLASSIC_FALLBACK_QUALITIES", "core.units.StandardObjectData#GRAPHICS_FIELDS",
+			"core.units.StandardObjectData#UNIT_TEXT_FILES", "core.units.StandardObjectData#ITEM_TEXT_FILES", "core.units.StandardObjectData#ABILITY_TEXT_FILES", "core.units.StandardObjectData#UPGRADE_TEXT_FILES",
 			"core.util.DataSourceFileHandle#SOUND_EXTENSIONS", "core.util.RenderMathUtils#EMPTY_FLOAT_ARRAY",
 			"core.util.RenderMathUtils#FLOAT_VEC3_ZERO", "core.util.RenderMathUtils#FLOAT_QUAT_DEFAULT",
 			"core.util.RenderMathUtils#FLOAT_VEC3_ONE", "core.viewer5.handlers.blp.JpegDecoder#ZIGZAG", "core.viewer5.handlers.blp.Etc2Encoder#COLOR_MODIFIERS", "core.viewer5.handlers.blp.Etc2Encoder#ALPHA_MODIFIERS", "core.viewer5.handlers.blp.Etc2Encoder$Nearest#INDEX", "core.viewer5.handlers.blp.Etc2Encoder$Nearest#SQUARED", "core.viewer5.handlers.blp.Etc2Encoder$Multipliers#OF", "core.viewer5.handlers.blp.Etc2Encoder$Classes#OF", "core.viewer5.handlers.blp.Etc2Encoder$Quantized#FIVE", "core.viewer5.handlers.blp.Etc2Encoder$Quantized#FOUR", "core.viewer5.handlers.blp.Etc2Encoder#SUBS", "core.viewer5.handlers.blp.TextureTranscoder#folder", "core.viewer5.handlers.blp.TextureTranscoder#folderTried",
 			"core.viewer5.handlers.blp.JpegDecoder#IDCT_COSINES", "core.WarsmashGdxMenuScreen#STARTUP_STEP_WEIGHTS",
-			"hive.lang.Hex#HEX_DIGITS", "hive.lang.Hex#CHAR_VALUES", "hive.rms.parsers.mdlx.AnimationMap#ID_TO_TAG"));
+			"hive.lang.Hex#HEX_DIGITS", "hive.lang.Hex#CHAR_VALUES", "hive.rms.parsers.mdlx.AnimationMap#ID_TO_TAG",
+			// Empty arrays shared by the path nodes of the game data; never written.
+			"hive.blizzard.casc.vfs.PathNode#EMPTY_FRAGMENT", "hive.blizzard.casc.vfs.PathNode#NO_FRAGMENTS"));
 
 	@Test
 	void gameStateIsNotStatic() throws Exception {

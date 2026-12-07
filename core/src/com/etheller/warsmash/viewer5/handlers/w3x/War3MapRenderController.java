@@ -6,6 +6,7 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.SoundLoops;
@@ -74,7 +75,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		final float launchZ = settings.getZ() != null ? settings.getZ()
 				: source.getFlyHeight() + this.viewer.simulation.getUnitData().getProjectileLaunchZ(source.getTypeId());
 		launchProjectileArt(projectile, null, settings, bounceIndex, projectile.getX(), projectile.getY(), launchZ,
-				this.viewer.getMissileTeamColor(source));
+				this.viewer.getMissileTeamColor(source), War3MapViewer.isDrawnOnFlyerHeight(source));
 	}
 
 	@Override
@@ -82,7 +83,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			final WorldPeerData.ProjectileLaunch launch) {
 		final float launchZ = settings.getZ() != null ? settings.getZ() : launch.flyHeight + launch.typeLaunchZ;
 		launchProjectileArt(null, launch, settings, bounceIndex, launch.x, launch.y, launchZ,
-				missileTeamColor(source, launch));
+				missileTeamColor(source, launch), launch.sourceFlyer);
 	}
 
 	private int missileTeamColor(final CUnit source, final WorldPeerData.ProjectileLaunch launch) {
@@ -93,8 +94,9 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 
 	/** @param launch what the missile was when launched, for a missile the simulation may be done with; else null */
 	private void launchProjectileArt(final CProjectile projectile, final WorldPeerData.ProjectileLaunch launch,
-			final CUnitAttackSettings settings, final int bounceIndex, final float x, final float y, final float launchZ, final int teamColor) {
-		final float height = this.viewer.terrain.getGroundHeight(x, y) + launchZ;
+			final CUnitAttackSettings settings, final int bounceIndex, final float x, final float y, final float launchZ, final int teamColor,
+			final boolean flyer) {
+		final float height = this.viewer.getFlyHeightBase(flyer, x, y) + launchZ;
 		final MdxModel model = this.viewer.loadModelMdx(settings.getProjectileArt());
 		if (model == null) {
 			return;
@@ -128,18 +130,19 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	public void spawnProjectileArt(final CProjectile projectile, final CUnit source, final War3ID spellAlias) {
 		launchSpellProjectileArt(projectile, null, spellAlias, projectile.getX(), projectile.getY(), source.getFlyHeight(),
 				this.viewer.simulation.getUnitData().getProjectileLaunchZ(source.getTypeId()),
-				this.viewer.getMissileTeamColor(source));
+				this.viewer.getMissileTeamColor(source), War3MapViewer.isDrawnOnFlyerHeight(source));
 	}
 
 	@Override
 	public void spawnProjectileArt(final CUnit source, final War3ID spellAlias,
 			final WorldPeerData.ProjectileLaunch launch) {
 		launchSpellProjectileArt(null, launch, spellAlias, launch.x, launch.y, launch.flyHeight, launch.typeLaunchZ,
-				missileTeamColor(source, launch));
+				missileTeamColor(source, launch), launch.sourceFlyer);
 	}
 
 	private void launchSpellProjectileArt(final CProjectile projectile, final WorldPeerData.ProjectileLaunch launch,
-			final War3ID spellAlias, final float x, final float y, final float flyHeight, final float typeLaunchZ, final int teamColor) {
+			final War3ID spellAlias, final float x, final float y, final float flyHeight, final float typeLaunchZ, final int teamColor,
+			final boolean flyer) {
 		final AbilityUI spellDataUI = this.viewer.abilityDataUI.getUI(spellAlias);
 		final EffectAttachmentUIMissile missileArt = spellDataUI == null ? null : spellDataUI.getMissileArt(0);
 		if (missileArt == null) {
@@ -149,7 +152,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		if (model == null) {
 			return;
 		}
-		final float height = this.viewer.terrain.getGroundHeight(x, y) + flyHeight + typeLaunchZ;
+		final float height = this.viewer.getFlyHeightBase(flyer, x, y) + flyHeight + typeLaunchZ;
 		final MdxComplexInstance modelInstance = (MdxComplexInstance) model.addInstance();
 		modelInstance.setTeamColor(teamColor);
 		modelInstance.setScene(this.viewer.worldScene);
@@ -182,22 +185,23 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 				- (projectileLaunchX * cosFacing);
 
 		spawnInstantAttackEffect(unitAttack.getProjectileArt(), x, y, target.getX(), target.getY(),
-				target.getFlyHeight(), target.getImpactZ(), source.getPlayerIndex());
+				target.getFlyHeight(), target.getImpactZ(), source.getPlayerIndex(),
+				War3MapViewer.isDrawnOnFlyerHeight(target));
 	}
 
 	@Override
 	public void createInstantAttackEffect(final CUnit source, final WorldPeerData.InstantAttack attack,
 			final CWidget target) {
 		spawnInstantAttackEffect(attack.missileArt, attack.sourceX, attack.sourceY, attack.targetX, attack.targetY,
-				attack.targetFlyHeight, attack.targetImpactZ, attack.sourcePlayerIndex);
+				attack.targetFlyHeight, attack.targetImpactZ, attack.sourcePlayerIndex, attack.targetFlyer);
 	}
 
 	private void spawnInstantAttackEffect(final String missileArt, final float x, final float y, final float targetX,
 			final float targetY, final float targetFlyHeight, final float targetImpactZ,
-			final int sourcePlayerIndex) {
+			final int sourcePlayerIndex, final boolean targetFlyer) {
 		final float angleToTarget = (float) Math.atan2(targetY - y, targetX - x);
 
-		final float height = this.viewer.terrain.getGroundHeight(targetX, targetY) + targetFlyHeight
+		final float height = this.viewer.getFlyHeightBase(targetFlyer, targetX, targetY) + targetFlyHeight
 				+ targetImpactZ;
 
 		final MdxModel model = this.viewer.loadWaitingModelMdx(missileArt);
@@ -211,7 +215,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 
 	@Override
 	public SimulationRenderComponentLightning createLightning(final CSimulation simulation,
-			final War3ID lightningId, final CUnit source, final CUnit target) {
+			final String lightningId, final CUnit source, final CUnit target) {
 		final RenderUnit renderPeerSource = this.viewer.getRenderPeer(source);
 		final RenderWidget renderPeerTarget = this.viewer.getRenderPeer(target);
 		return this.viewer.createLightning(lightningId, renderPeerSource,
@@ -220,7 +224,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 
 	@Override
 	public SimulationRenderComponentLightning createLightning(final CSimulation simulation,
-			final War3ID lightningId, final CUnit source, final CUnit target,
+			final String lightningId, final CUnit source, final CUnit target,
 			final Float duration) {
 		final RenderUnit renderPeerSource = this.viewer.getRenderPeer(source);
 		final RenderWidget renderPeerTarget = this.viewer.getRenderPeer(target);
@@ -234,9 +238,11 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			final CUnit target, final int index) {
 		final RenderUnit renderPeerSource = this.viewer.getRenderPeer(source);
 		final RenderWidget renderPeerTarget = this.viewer.getRenderPeer(target);
-		final List<War3ID> lightnings = this.viewer.getLightningEffectList(lightningId);
-		return this.viewer.createLightning(lightnings.get(index), renderPeerSource,
-				renderPeerTarget);
+		final String lightning = War3MapViewer.lightningAt(this.viewer.getLightningEffectList(lightningId), index);
+		if (lightning == null) {
+			return SimulationRenderComponentLightning.DO_NOTHING;
+		}
+		return this.viewer.createLightning(lightning, renderPeerSource, renderPeerTarget);
 	}
 
 	@Override
@@ -245,12 +251,11 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			final CUnit target, final int index, final Float duration) {
 		final RenderUnit renderPeerSource = this.viewer.getRenderPeer(source);
 		final RenderWidget renderPeerTarget = this.viewer.getRenderPeer(target);
-		final List<War3ID> lightnings = this.viewer.getLightningEffectList(lightningId);
-		if (index >= lightnings.size()) {
+		final String lightning = War3MapViewer.lightningAt(this.viewer.getLightningEffectList(lightningId), index);
+		if (lightning == null) {
 			return SimulationRenderComponentLightning.DO_NOTHING;
 		}
-		return this.viewer.createLightning(lightnings.get(index), renderPeerSource,
-				renderPeerTarget, duration);
+		return this.viewer.createLightning(lightning, renderPeerSource, renderPeerTarget, duration);
 	}
 
 	@Override
@@ -260,8 +265,8 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			final Element uberSplatInfo = this.viewer.terrain.uberSplatTable
 					.get(uberId.asStringValue());
 			if (uberSplatInfo != null) {
-				String uberSplatTexturePath = uberSplatInfo.getField("Dir") + "\\"
-						+ uberSplatInfo.getField("file") + ".blp";
+				String uberSplatTexturePath = ImageUtils.tableTexturePath(uberSplatInfo.getField("Dir"),
+						uberSplatInfo.getField("file")) + ".blp";
 				float uberSplatScaleValue = uberSplatInfo.getFieldFloatValue("Scale");
 				final SplatMover buildingUberSplatDynamicIngame = this.viewer.terrain
 						.addUberSplat(uberSplatTexturePath, x, y, 1, uberSplatScaleValue, false,

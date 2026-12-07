@@ -20,6 +20,8 @@ import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit.QueueItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -34,6 +36,11 @@ import java.util.Locale;
 final class AINatives extends CommonNatives {
 	AINatives(final CommonEnvironment environment) {
 		super(environment);
+	}
+
+	/** A format a script never assigned shows as an empty text. */
+	private static String formatted(final String format, final Object... values) {
+		return format == null ? "" : String.format(Locale.ROOT, format, values);
 	}
 
 	@Override
@@ -89,11 +96,54 @@ final class AINatives extends CommonNatives {
 					}
 					return null;
 				});
+		// Measured: a map script may declare this common.ai native itself and call it.
+		jassProgramVisitor.getJassNativeManager().createNative("GetPlayerUnitTypeCount",
+				(arguments, globalScope, triggerScope) -> {
+					final CPlayer player = nullable(arguments, 0, ObjectJassValueVisitor.<CPlayer>getInstance());
+					final Integer typeId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+					if ((player == null) || (typeId == null)) {
+						return IntegerJassValue.ZERO;
+					}
+					return IntegerJassValue.of(playerUnitTypeCount(this.simulation, player.getId(), new War3ID(typeId)));
+				});
 		////// ====== Common AI functions =======
 		/// These are getting declared in Jass2 here so that you can magically use them
 		////// from outside
 		// common ai, maybe, sometimes
 		registerSharedCommonAIFunctions(jassProgramVisitor, war3MapViewer, meleeUI, this.simulation);
+	}
+
+	/**
+	 * The units of a type a player has or is making, as the computer players count them: a structure being upgraded
+	 * counts as its new type, and units queued or being revived count too.
+	 */
+	static int playerUnitTypeCount(final CSimulation simulation, final int ownerIndex, final War3ID id) {
+		int count = 0;
+		for (final CUnit unit : simulation.getUnitsIncludingNew()) {
+			if ((unit.getPlayerIndex() != ownerIndex) || unit.isDead()) {
+				continue;
+			}
+			if (unit.isUpgrading() ? id.equals(unit.getUpgradeIdType()) : id.equals(unit.getTypeId())) {
+				count++;
+			}
+			final War3ID[] queue = unit.getBuildQueue();
+			final QueueItemType[] types = unit.getBuildQueueTypes();
+			for (int i = 0; i < queue.length; i++) {
+				if (queue[i] == null) {
+					continue;
+				}
+				if ((types[i] == QueueItemType.UNIT) && id.equals(queue[i])) {
+					count++;
+				}
+				else if (types[i] == QueueItemType.HERO_REVIVE) {
+					final CUnit hero = simulation.getUnit(queue[i].getValue());
+					if ((hero != null) && id.equals(hero.getTypeId())) {
+						count++;
+					}
+				}
+			}
+		}
+		return count;
 	}
 
 	static void registerSharedCommonAIFunctions(final JassProgram jassProgramVisitor,
@@ -137,7 +187,7 @@ final class AINatives extends CommonNatives {
 				final String str = nullable(arguments, 0, StringJassValueVisitor.getInstance());
 				final int val = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 
-				final String value = "DebugFI: " + String.format(Locale.ROOT, str, val);
+				final String value = "DebugFI: " + formatted(str, val);
 				render.post(RenderSide.TEXT, () -> meleeUI.displayTimedText(0, 0, 20, value));
 				Log.warn(value);
 				return null;
@@ -151,7 +201,7 @@ final class AINatives extends CommonNatives {
 				final int valRawcode = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 				final War3ID valId = new War3ID(valRawcode);
 
-				final String value = "DebugUnitID: " + String.format(Locale.ROOT, str, valId);
+				final String value = "DebugUnitID: " + formatted(str, valId);
 				render.post(RenderSide.TEXT, () -> meleeUI.displayTimedText(0, 0, 20, value));
 				Log.warn(value);
 				return null;
@@ -165,7 +215,7 @@ final class AINatives extends CommonNatives {
 				final String str = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 
 				if (war3MapViewer.isViewedPlayer(p)) {
-					render.post(RenderSide.TEXT, () -> meleeUI.displayTimedText(0, 0, 20, str));
+					render.post(RenderSide.TEXT, () -> meleeUI.displayTimedText(0, 0, 20, str == null ? "" : str));
 				}
 				Log.warn(p + ": " + str);
 				return null;
@@ -178,7 +228,7 @@ final class AINatives extends CommonNatives {
 				final int p = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 				final String str = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 				final int v1 = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
-				final String value = String.format(Locale.ROOT, str, v1);
+				final String value = formatted(str, v1);
 				if (war3MapViewer.isViewedPlayer(p)) {
 					render.post(RenderSide.TEXT, () -> meleeUI.displayTimedText(0, 0, 20, value));
 				}
@@ -194,7 +244,7 @@ final class AINatives extends CommonNatives {
 				final String str = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 				final int v1 = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 				final int v2 = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
-				final String value = String.format(Locale.ROOT, str, v1, v2);
+				final String value = formatted(str, v1, v2);
 				if (war3MapViewer.isViewedPlayer(p)) {
 					render.post(RenderSide.TEXT, () -> meleeUI.displayTimedText(0, 0, 20, value));
 				}
@@ -211,7 +261,7 @@ final class AINatives extends CommonNatives {
 				final int v1 = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 				final int v2 = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 				final int v3 = arguments.get(4).visit(IntegerJassValueVisitor.getInstance());
-				final String value = String.format(Locale.ROOT, str, v1, v2, v3);
+				final String value = formatted(str, v1, v2, v3);
 				if (war3MapViewer.isViewedPlayer(p)) {
 					render.post(RenderSide.TEXT, () -> meleeUI.displayTimedText(0, 0, 20, value));
 				}

@@ -30,6 +30,7 @@ import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.SafeParse;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.mdx.ReplaceableIds;
@@ -125,7 +126,7 @@ final class MeleeUIMinimapPanel {
 		final Texture[] teamColors = new Texture[this.ui.war3MapViewer.getGameData().getMaxPlayers()];
 		for (int i = 0; i < teamColors.length; i++) {
 			teamColors[i] = ImageUtils.getAnyExtensionTexture(war3MapViewer.dataSource,
-					"ReplaceableTextures\\" + ReplaceableIds.getPathString(1) + ReplaceableIds.getIdString(i) + ".blp");
+					ReplaceableIds.getTeamTexturePath(war3MapViewer.dataSource, 1, i));
 		}
 		final Texture[] specialIcons = new Texture[6];
 		specialIcons[0] = ImageUtils.getAnyExtensionTexture(war3MapViewer.mapMpq, "UI\\MiniMap\\minimap-gold.blp");
@@ -143,7 +144,20 @@ final class MeleeUIMinimapPanel {
 				specialIcons);
 		minimap.setMaskedAreasPartiallyVisible(war3MapViewer.isMaskedAreasPartiallyVisible());
 		minimap.setFrameSource(war3MapViewer::getPresentation, war3MapViewer::uiFrameSource);
+		final Element fogOfWar = war3MapViewer.miscData == null ? null : war3MapViewer.miscData.get("FogOfWar");
+		if (fogOfWar != null) {
+			minimap.setCreepColors(rgb(fogOfWar, "FogColorCreepNormal", 50), rgb(fogOfWar, "FogColorCreepAllied", 50));
+		}
 		return minimap;
+	}
+
+	/** An "a,r,g,b" MiscData color as red, green and blue; a missing entry is the 1.29 and Reforged dark navy. */
+	private static float[] rgb(final Element element, final String field, final int defaultBlue) {
+		if (!element.hasField(field)) {
+			return new float[] { 0, 0, defaultBlue / 255f };
+		}
+		return new float[] { element.getFieldValue(field, 1) / 255f, element.getFieldValue(field, 2) / 255f,
+				element.getFieldValue(field, 3) / 255f };
 	}
 
 	void createMinimapButtons() {
@@ -297,10 +311,12 @@ final class MeleeUIMinimapPanel {
 	 * other form one camp, drawn at its centre and sized and colored by the camp's total level.
 	 */
 	void updateCreepCamps(final long currentMillis) {
-		// Measured on 1.29: only maps whose masked areas are partially visible (melee maps) show creep camps; on
-		// campaign maps the minimap has none, even for creeps in sight.
+		// Measured on 1.29: melee maps show creep camps; on campaign maps the minimap has none, even for creeps in
+		// sight. A custom map with masked areas partially visible but not marked as a melee map shows none either
+		// (Reforged, a custom RPG whose script makes all its creeps).
 		final boolean shown = GameOptions.get().isMinimapCreeps() && this.ui.meleeUIMinimap.isVisible()
-				&& !this.ui.scoreScreen.isVisible() && this.ui.war3MapViewer.isMaskedAreasPartiallyVisible();
+				&& !this.ui.scoreScreen.isVisible() && this.ui.war3MapViewer.isMeleeMap()
+				&& this.ui.war3MapViewer.isMaskedAreasPartiallyVisible();
 		if (!shown) {
 			for (final SpriteFrame frame : this.creepCampFrames) {
 				frame.setVisible(false);
@@ -532,8 +548,8 @@ final class MeleeUIMinimapPanel {
 		if (argb.length != 4) {
 			return fallback;
 		}
-		return new Color(Integer.parseInt(argb[1].trim()) / 255f, Integer.parseInt(argb[2].trim()) / 255f,
-				Integer.parseInt(argb[3].trim()) / 255f, Integer.parseInt(argb[0].trim()) / 255f);
+		return new Color(SafeParse.parseInt(argb[1]) / 255f, SafeParse.parseInt(argb[2]) / 255f,
+				SafeParse.parseInt(argb[3]) / 255f, SafeParse.parseInt(argb[0]) / 255f);
 	}
 
 	/** A minimap bar button whose state lives elsewhere: a click advances it, a change from elsewhere redraws it. */
@@ -768,7 +784,7 @@ final class MeleeUIMinimapPanel {
 			final String[] argb = pingColor.getField(field).split(",");
 			if (argb.length == 4) {
 				for (int i = 0; i < 3; i++) {
-					color[i] = Integer.parseInt(argb[i + 1].trim());
+					color[i] = SafeParse.parseInt(argb[i + 1], color[i]);
 				}
 			}
 		}

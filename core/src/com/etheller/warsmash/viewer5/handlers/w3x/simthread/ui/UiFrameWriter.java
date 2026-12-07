@@ -12,7 +12,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.UnitIconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.CommandCardActivationReceiverPreviewCallback;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
@@ -38,7 +37,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEve
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
 /**
- * Fills {@link SimFrame#ui} for the local player's current selection, from simulation state only. It is called from
+ * Fills the interface state of a frame for the local player's current selection, from simulation state only. It is called from
  * the same place that writes the world frame, after the world part, before the frame is published, on the thread that
  * runs the steps. It reads the simulation and the object data tables, changes nothing in them, and keeps no state
  * about the simulation between steps except the layout counter of the command card.
@@ -79,6 +78,11 @@ public final class UiFrameWriter {
 	private volatile int hoveredPanelTip = -1;
 	private volatile int reservedHeroButtons = 3;
 	private volatile int[][] controlGroupMembers = new int[UiFrameState.CONTROL_GROUPS][0];
+
+	/** Render thread: counts the changes of the inputs above; the simulation side writes again when it moved on. */
+	private volatile int inputVersion;
+	/** Simulation side: the input version the last write described. */
+	private int writtenInputVersion;
 
 	private int layoutVersion;
 	private long lastLayoutHash;
@@ -173,6 +177,19 @@ public final class UiFrameWriter {
 		this.controlGroupMembers = copy;
 	}
 
+	/** Render thread: the inputs (selection, sub menu, hover, groups) changed since they were last set. */
+	public void inputsChanged() {
+		this.inputVersion++;
+	}
+
+	/**
+	 * Whether the inputs changed after the last write: a state written without a step (the game is paused) still has
+	 * to show a new selection or sub menu.
+	 */
+	public boolean hasUnwrittenInputs() {
+		return this.inputVersion != this.writtenInputVersion;
+	}
+
 	public long getSteps() {
 		return this.steps;
 	}
@@ -185,12 +202,15 @@ public final class UiFrameWriter {
 		return this.maxNanos;
 	}
 
-	/** Writes the interface part of the frame, which the caller got from the ring and has not published yet. */
-	public void write(final CSimulation game, final SimFrame frame) {
+	/**
+	 * Writes the interface state of a frame, which the caller got from the ring and has not published yet, or the
+	 * state the render thread draws when no frames are presented.
+	 */
+	public void write(final CSimulation game, final UiFrameState ui, final long gameTimeMillis) {
 		final long start = System.nanoTime();
+		this.writtenInputVersion = this.inputVersion;
 		final int local = this.localPlayerIndex;
 		final CPlayer localPlayer = (local >= 0) && (local < game.getPlayers().size()) ? game.getPlayer(local) : null;
-		final UiFrameState ui = frame.ui;
 		final int[] selected = this.selection;
 		if (localPlayer != null) {
 			writePlayers(game, ui, local);
@@ -202,7 +222,7 @@ public final class UiFrameWriter {
 			writeHovered(game, ui, local, localPlayer);
 			final int viewing = this.viewingPlayerIndex >= 0 ? this.viewingPlayerIndex : local;
 			final CPlayer viewingPlayer = viewing < game.getPlayers().size() ? game.getPlayer(viewing) : localPlayer;
-			this.panelWriter.write(game, viewingPlayer, frame.gameTimeMillis, ui.panel);
+			this.panelWriter.write(game, viewingPlayer, gameTimeMillis, ui.panel);
 			writePanelTip(game, ui, viewingPlayer);
 			this.itemPreview.setup(null, null, null);
 		}
@@ -243,6 +263,11 @@ public final class UiFrameWriter {
 								? UiFrameState.EVENT_MOUSE_UP : 0)
 						| (player.hasPlayerEvents(JassGameEventsWar3.EVENT_PLAYER_MOUSE_MOVE)
 								? UiFrameState.EVENT_MOUSE_MOVE : 0);
+				for (int arrow = 0; arrow < UiFrameState.ARROW_EVENTS.length; arrow++) {
+					if (player.hasPlayerEvents(UiFrameState.ARROW_EVENTS[arrow])) {
+						ui.localPlayerEvents |= 1 << (UiFrameState.EVENT_ARROW_FIRST_BIT + arrow);
+					}
+				}
 			}
 			ui.playerName[i] = player.getName();
 			if ((player.getController() == CMapControl.USER) && (player.getSlotState() == CPlayerSlotState.PLAYING)) {
@@ -338,6 +363,9 @@ public final class UiFrameWriter {
 		int count = 0;
 		final List<CUnit> heroes = game.getPlayer(local).getHeroes();
 		for (int i = 0; (i < heroes.size()) && (count < HERO_BAR_SIZE); i++) {
+			if (heroes.get(i).isHideHeroBar()) {
+				continue;
+			}
 			handles[count] = heroes.get(i).getHandleId();
 			count++;
 		}
@@ -349,6 +377,9 @@ public final class UiFrameWriter {
 				continue;
 			}
 			for (final CUnit hero : player.getHeroes()) {
+				if (hero.isHideHeroBar()) {
+					continue;
+				}
 				if (padding) {
 					padding = false;
 					while (count < Math.min(this.reservedHeroButtons, HERO_BAR_SIZE)) {
@@ -563,6 +594,10 @@ public final class UiFrameWriter {
 	private void writeInventory(final CSimulation game, final CUnit unit, final UnitDetailsModel d, final int local) {
 		CAbilityInventory inventory = unit.getInventoryData();
 		if ((inventory != null) && !inventory.isRequirementsMet(game, unit)) {
+			inventory = null;
+		}
+		if ((inventory != null) && !game.getGameplayConstants().isDisplayEnemyInventory()
+				&& !unit.isUnitAlly(game.getPlayer(local))) {
 			inventory = null;
 		}
 		boolean enabled = unit.getPlayerIndex() == local;

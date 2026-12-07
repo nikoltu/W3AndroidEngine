@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 import com.hiveworkshop.blizzard.casc.Key;
@@ -59,7 +58,13 @@ public class TVFSDecoder {
 	 * decode these numbers.
 	 */
 	private final ByteBuffer contentsOffsetDecoder;
+	/** The file references of the TVFS file being loaded. */
+	private References references;
 	
+	/** The storage entries have no ESpec index byte unless the TVFS has write support (flags & 2). */
+	private static final int WRITE_SUPPORT = 0x2;
+
+	/** Forces entries without the ESpec byte whatever the flags say; the flags decide otherwise. */
 	private final boolean old131Format;
 
 	public TVFSDecoder(final boolean old131Format) {
@@ -117,16 +122,20 @@ public class TVFSDecoder {
 
 				node = new PrefixNode(pathFragments, nodes);
 			} else {
-				// file value
-				final StorageReference[] fileReferences = getFileReferences(value);
+				// file value, checked here as it is read when asked for
+				getFileReferences(value);
 
-				node = new FileNode(pathFragments, Arrays.asList(fileReferences));
+				node = new FileNode(pathFragments, this.references, value);
 			}
 		} catch (final BufferUnderflowException e) {
 			throw new MalformedCASCStructureException("path stream goes beyond path container");
 		}
 
 		return node;
+	}
+
+	private boolean hasEspecIndex() {
+		return !old131Format && ((flags & WRITE_SUPPORT) != 0);
 	}
 
 	private StorageReference[] getFileReferences(final int fileOffset) throws MalformedCASCStructureException {
@@ -158,7 +167,7 @@ public class TVFSDecoder {
 					storageBuffer.get(encodingKeyDecoder);
 
 					final int physicalSize = storageBuffer.getInt();
-					if (!old131Format) {
+					if (hasEspecIndex()) {
 						storageBuffer.get();
 					}
 					final int actualSize = storageBuffer.getInt();
@@ -250,10 +259,79 @@ public class TVFSDecoder {
 		storageBuffer = localBuffer.slice();
 		localBuffer.clear();
 
+		this.references = new References(logicalBuffer, storageBuffer, encodingKeySize, contentsOffsetSize,
+				hasEspecIndex());
+
 		final List<PathNode> rootNodes = decodeContainer();
+		this.references = null;
 		final TVFSFile tvfsFile = new TVFSFile(version, flags, encodingKeySize, patchKeySize, maximumPathDepth,
 				rootNodes);
 
 		return tvfsFile;
+	}
+
+	/**
+	 * The file reference and storage chunks of a TVFS file, which its file nodes read their storage references from.
+	 * Only references checked by {@link TVFSDecoder#getFileReferences} are read, so reading them cannot fail.
+	 */
+	static final class References {
+		private final byte[] logical;
+		private final byte[] storage;
+		private final int encodingKeySize;
+		private final int contentsOffsetSize;
+		private final boolean especIndex;
+
+		References(final ByteBuffer logicalBuffer, final ByteBuffer storageBuffer, final int encodingKeySize,
+				final int contentsOffsetSize, final boolean especIndex) {
+			this.logical = wholeOf(logicalBuffer);
+			this.storage = wholeOf(storageBuffer);
+			this.encodingKeySize = encodingKeySize;
+			this.contentsOffsetSize = contentsOffsetSize;
+			this.especIndex = especIndex;
+		}
+
+		private static byte[] wholeOf(final ByteBuffer buffer) {
+			final ByteBuffer whole = buffer.duplicate();
+			whole.clear();
+			final byte[] bytes = new byte[whole.remaining()];
+			whole.get(bytes);
+			return bytes;
+		}
+
+		int count(final int fileOffset) {
+			return Byte.toUnsignedInt(this.logical[fileOffset]);
+		}
+
+		StorageReference get(final int fileOffset, final int index) {
+			if ((index < 0) || (index >= count(fileOffset))) {
+				throw new IndexOutOfBoundsException("file reference " + index);
+			}
+			int position = fileOffset + 1 + (index * (Integer.BYTES + Integer.BYTES + this.contentsOffsetSize));
+			final long offset = Integer.toUnsignedLong(readInt(this.logical, position));
+			position += Integer.BYTES;
+			final long size = Integer.toUnsignedLong(readInt(this.logical, position));
+			position += Integer.BYTES;
+			int cascReferenceOffset = 0;
+			for (int i = 0; i < this.contentsOffsetSize; i++) {
+				cascReferenceOffset = (cascReferenceOffset << Byte.SIZE) | Byte.toUnsignedInt(this.logical[position++]);
+			}
+
+			int storagePosition = cascReferenceOffset;
+			final byte[] encodingKey = new byte[this.encodingKeySize];
+			System.arraycopy(this.storage, storagePosition, encodingKey, 0, this.encodingKeySize);
+			storagePosition += this.encodingKeySize;
+			final int physicalSize = readInt(this.storage, storagePosition);
+			storagePosition += Integer.BYTES;
+			if (this.especIndex) {
+				storagePosition += 1;
+			}
+			final int actualSize = readInt(this.storage, storagePosition);
+			return new StorageReference(offset, size, new Key(encodingKey), physicalSize, actualSize);
+		}
+
+		private static int readInt(final byte[] bytes, final int position) {
+			return ((bytes[position] & 0xFF) << 24) | ((bytes[position + 1] & 0xFF) << 16)
+					| ((bytes[position + 2] & 0xFF) << 8) | (bytes[position + 3] & 0xFF);
+		}
 	}
 }

@@ -47,7 +47,7 @@ public interface GameObject {
 	}
 
 	public default War3ID getFieldAsWar3ID(final String field, final int index) {
-		return War3ID.fromString(getField(field, index));
+		return War3ID.fromFieldValue(getField(field, index));
 	}
 
 	public default int readSLKTagInt(final String field) {

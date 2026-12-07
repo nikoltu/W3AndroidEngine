@@ -6,6 +6,7 @@ import java.util.List;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 
 public class CRegion extends AllocatedHandle {
 	private Rectangle currentBounds;
@@ -15,7 +16,7 @@ public class CRegion extends AllocatedHandle {
 
 	public void addRect(final Rectangle rect, final CRegionManager regionManager) {
 		if (this.currentBounds == null) {
-			this.currentBounds = new Rectangle(rect);
+			this.currentBounds = regionManager.snapToCells(rect);
 			regionManager.addRectForRegion(this, this.currentBounds);
 		}
 		else {
@@ -91,7 +92,7 @@ public class CRegion extends AllocatedHandle {
 	private void complexRegionAddRect(final Rectangle rect, final CRegionManager regionManager) {
 		regionManager.removeRectForRegion(this, this.currentBounds);
 		regionManager.addComplexRegionCells(this, rect);
-		this.currentBounds = this.currentBounds.merge(rect);
+		this.currentBounds = this.currentBounds.merge(regionManager.snapToCells(rect));
 		regionManager.addRectForRegion(this, this.currentBounds);
 	}
 
@@ -100,7 +101,7 @@ public class CRegion extends AllocatedHandle {
 		this.complexRegion = true;
 		regionManager.addComplexRegionCells(this, this.currentBounds);
 		regionManager.addComplexRegionCells(this, rect);
-		this.currentBounds = this.currentBounds.merge(rect);
+		this.currentBounds = this.currentBounds.merge(regionManager.snapToCells(rect));
 		regionManager.addRectForRegion(this, this.currentBounds);
 	}
 
@@ -115,7 +116,11 @@ public class CRegion extends AllocatedHandle {
 		if (this.complexRegion) {
 			return regionManager.isPointInComplexRegion(this, x, y);
 		}
-		return this.currentBounds.contains(x, y);
+		return isPointInSimpleCells(x, y, regionManager);
+	}
+
+	boolean isPointInSimpleCells(final float x, final float y, final CRegionManager regionManager) {
+		return (this.currentBounds != null) && regionManager.isPointInCellBounds(this.currentBounds, x, y);
 	}
 
 	public List<CRegionTriggerEnter> getEnterTriggers() {
@@ -128,21 +133,47 @@ public class CRegion extends AllocatedHandle {
 
 	public RemovableTriggerEvent add(final CRegionTriggerEnter triggerEnter) {
 		this.enterTriggers.add(triggerEnter);
-		return new RemovableTriggerEvent(triggerEnter.getTrigger()) {
-			@Override
-			public void remove() {
-				CRegion.this.enterTriggers.remove(triggerEnter);
-			}
-		};
+		return new EnterRegistration(this, triggerEnter);
 	}
 
 	public RemovableTriggerEvent add(final CRegionTriggerLeave leaveTrigger) {
 		this.leaveTriggers.add(leaveTrigger);
-		return new RemovableTriggerEvent(leaveTrigger.getTrigger()) {
-			@Override
-			public void remove() {
-				CRegion.this.leaveTriggers.remove(leaveTrigger);
-			}
-		};
+		return new LeaveRegistration(this, leaveTrigger);
+	}
+
+	private static final class EnterRegistration extends RemovableTriggerEvent {
+		@SavedFormerly("this$0")
+		private final CRegion region;
+		@SavedFormerly("val$triggerEnter")
+		private final CRegionTriggerEnter triggerEnter;
+
+		private EnterRegistration(final CRegion region, final CRegionTriggerEnter triggerEnter) {
+			super(triggerEnter.getTrigger());
+			this.region = region;
+			this.triggerEnter = triggerEnter;
+		}
+
+		@Override
+		public void remove() {
+			this.region.enterTriggers.remove(this.triggerEnter);
+		}
+	}
+
+	private static final class LeaveRegistration extends RemovableTriggerEvent {
+		@SavedFormerly("this$0")
+		private final CRegion region;
+		@SavedFormerly("val$leaveTrigger")
+		private final CRegionTriggerLeave leaveTrigger;
+
+		private LeaveRegistration(final CRegion region, final CRegionTriggerLeave leaveTrigger) {
+			super(leaveTrigger.getTrigger());
+			this.region = region;
+			this.leaveTrigger = leaveTrigger;
+		}
+
+		@Override
+		public void remove() {
+			this.region.leaveTriggers.remove(this.leaveTrigger);
+		}
 	}
 }

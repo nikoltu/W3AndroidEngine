@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -23,6 +24,7 @@ import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GpuMemory;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.launcher.CustomCampaigns;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.MapIssueException;
@@ -34,6 +36,7 @@ import com.etheller.warsmash.networking.WarsmashClientSendingOrderListener;
 import com.etheller.warsmash.networking.WarsmashClientWriter;
 import com.etheller.warsmash.parsers.jass.Jass2;
 import com.etheller.warsmash.parsers.lua.LuaMapScript;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
@@ -77,13 +80,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.CurrentNetGameMapL
  * map loaded behind the loading screen, and the game screen it then hands over to.
  */
 final class MenuMapStart {
-	/** The game shows its error dialog without any text for a map it cannot open. */
 	/**
 	 * System property (true or false) that says whether a map started without the menus (-loadfile) is a campaign's;
 	 * without it the map's folder tells.
 	 */
 	static final String CAMPAIGN_GAME_PROPERTY = "warsmash.campaignGame";
-	private static final String MAP_LOAD_ERROR = "";
+	/** Shown only when a failure gave no reason at all. */
+	private static final String MAP_LOAD_ERROR = "The map could not be started.";
 	/** The part of the loading bar the game screen's setup takes when no tap comes between. */
 	private static final float SETUP_BAR_SHARE = 0.1f;
 	private final MenuUI menu;
@@ -171,6 +174,17 @@ final class MenuMapStart {
 		return this.mapLoadFailureIssue;
 	}
 
+	/** Shows the error for a game that went back to the menu on its own, with the reason it gives. */
+	void showMapLoadError(final String reason) {
+		showMapLoadError(reason, MapIssue.NONE);
+	}
+
+	void showMapLoadError(final String reason, final MapIssue issue) {
+		this.mapLoadFailureReason = reason;
+		this.mapLoadFailureIssue = issue;
+		showMapLoadError();
+	}
+
 	void showMapLoadError() {
 		this.menu.loadDeferredMenuModels();
 		this.mapLoadErrorCount++;
@@ -183,8 +197,16 @@ final class MenuMapStart {
 		this.menu.glueSpriteLayerTopRight.setVisible(true);
 		this.menu.setGlueLayersSequence("Death");
 		this.menu.menuState = MenuState.GOING_TO_MAIN_MENU;
-		this.menu.dialog.showError(
-				this.mapLoadFailureIssue != MapIssue.NONE ? issueText(this.mapLoadFailureIssue) : MAP_LOAD_ERROR, null);
+		this.menu.dialog.showError(failureDialogText(), null);
+	}
+
+	/** A known issue says its sentence; any other failure shows its reason, so that the dialog is never left blank. */
+	private String failureDialogText() {
+		if (this.mapLoadFailureIssue != MapIssue.NONE) {
+			return issueText(this.mapLoadFailureIssue);
+		}
+		return (this.mapLoadFailureReason == null) || this.mapLoadFailureReason.isEmpty() ? MAP_LOAD_ERROR
+				: this.mapLoadFailureReason;
 	}
 
 	/** What a map's issue says on the menu's error dialog: the engine's text for the game language, else the English one. */
@@ -329,9 +351,11 @@ final class MenuMapStart {
 		final LanGameStart lan = this.menu.beginGameInformation.lan;
 		if (replay != null) {
 			viewer.setGameSeed(replay.getHeader().getSeed());
+			viewer.setGameStartTime(replay.getHeader().getStartTime());
 		}
 		else if (lan != null) {
 			viewer.setGameSeed((int) lan.setup().seed);
+			viewer.setGameStartTime(lan.startTime());
 		}
 		if ((replay == null) && !loadingSavedGame
 				&& GameReplays.isRecorded(isCampaignGame(mapFilename), this.menu.beginGameInformation.hostInetAddress != null)) {
@@ -647,6 +671,9 @@ final class MenuMapStart {
 				}
 			}
 		}
+		if (this.pendingSavedGame != null) {
+			localPlayerIndex = applySavedPlayerSlots(currentMapConfig, localPlayerIndex);
+		}
 		if (localPlayerIndex != -1) {
 			currentMapConfig.getPlayer(localPlayerIndex).setName(this.menu.profileManager.getCurrentProfile());
 		}
@@ -661,6 +688,40 @@ final class MenuMapStart {
 		beginGameInformation.localPlayerIndex = localPlayerIndex;
 		this.menu.menuState = MenuState.GOING_TO_MAP;
 		return true;
+	}
+
+	/**
+	 * A saved game starts with the players it was played with, as the lobby set them up (a computer's label, the
+	 * colors, the teams and who the local player is): the loading screen and the interface built before the save is
+	 * read take them from the configuration. A save from before the setup was kept has none, and the map's own
+	 * stays.
+	 *
+	 * @return the local player's slot
+	 */
+	private int applySavedPlayerSlots(final War3MapConfig config, final int localPlayerIndex) {
+		final SavedGame.Header header;
+		try {
+			header = SavedGame.readHeader(this.pendingSavedGame);
+		}
+		catch (final IOException e) {
+			// Loading itself tells why the save cannot be read.
+			return localPlayerIndex;
+		}
+		if (header.playerSlots.isEmpty()) {
+			return localPlayerIndex;
+		}
+		for (final SavedGame.PlayerSlot slot : header.playerSlots) {
+			if ((slot.index >= 0) && (slot.index < WarsmashConstants.MAX_PLAYERS)) {
+				slot.applyTo(config.getPlayer(slot.index));
+			}
+		}
+		final int saved = header.localPlayerIndex;
+		if ((saved >= 0) && (saved < WarsmashConstants.MAX_PLAYERS)
+				&& (config.getPlayer(saved).getController() == CMapControl.USER)
+				&& (config.getPlayer(saved).getSlotState() == CPlayerSlotState.PLAYING)) {
+			return saved;
+		}
+		return localPlayerIndex;
 	}
 
 	/**
@@ -758,6 +819,9 @@ final class MenuMapStart {
 		this.mapLoadFailureIssue = MapIssue.NONE;
 		try {
 			replay = GameReplays.load(file);
+			if (!GameReplays.isSupported(replay.getHeader())) {
+				throw new MapIssueException(MapIssue.REPLAY_VERSION, "v" + replay.getHeader().getEngineVersion());
+			}
 			final MapIssue issue = MapIssue.ofRecordedMap(this.menu.dataSource, replay.getHeader().getMapPath());
 			if (issue != MapIssue.NONE) {
 				throw new MapIssueException(issue, replay.getHeader().getMapPath());
@@ -796,11 +860,31 @@ final class MenuMapStart {
 		return true;
 	}
 
+	/**
+	 * A save of a custom campaign's mission is loaded with that campaign played, so that its map and files are found
+	 * again; any other save stops the custom campaign played before.
+	 *
+	 * @return the issue that keeps the save from being loaded
+	 */
+	private MapIssue playSavedCustomCampaign(final SavedGame.Header header) {
+		if (header.customCampaign == null) {
+			this.menu.campaigns.stopCustomCampaign();
+			return MapIssue.ofRecordedMap(this.menu.dataSource, header.mapFile);
+		}
+		final File campaignFile = CustomCampaigns.find(this.menu.warsmashIni, header.customCampaign);
+		if ((campaignFile == null) || (this.menu.campaigns.playCustomCampaign(campaignFile) == null)) {
+			return MapIssue.MISSING;
+		}
+		final War3Campaign campaign = War3Campaign.playing();
+		return campaign.hasMap(header.mapFile) ? MapIssue.ofName(header.mapFile)
+				: MapIssue.ofRecordedMap(this.menu.dataSource, header.mapFile);
+	}
+
 	boolean startSavedGame(final FileHandle file) {
 		CSaveStorage.finishBackgroundWrites();
 		try {
 			final SavedGame.Header header = SavedGame.readHeader(file);
-			final MapIssue issue = MapIssue.ofRecordedMap(this.menu.dataSource, header.mapFile);
+			final MapIssue issue = playSavedCustomCampaign(header);
 			if (issue != MapIssue.NONE) {
 				this.mapLoadFailureReason = issue.english;
 				this.mapLoadFailureIssue = issue;
@@ -843,6 +927,7 @@ final class MenuMapStart {
 		final WTS wtsFile = Warcraft3MapObjectData.loadWTS(map);
 		this.menu.rootFrame.setMapStrings(wtsFile);
 		final War3MapConfig war3MapConfig = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
+		war3MapConfig.applyPlayerLayout(mapInfo);
 		war3MapConfig.applyPlayerNames(mapInfo, this.menu.rootFrame::getTrigStr);
 		war3MapConfig.applyMapInformation(mapInfo);
 		final Jass2.ConfigEnvironment configEnvironment = Jass2.loadConfig(map, this.menu.uiViewport,
@@ -858,6 +943,9 @@ final class MenuMapStart {
 	}
 
 	static void requireCompiledScript(final Exception scriptError) throws IOException {
+		if (scriptError instanceof MapIssueException) {
+			throw (MapIssueException) scriptError;
+		}
 		if (scriptError != null) {
 			throw new IOException("The map's script does not compile: " + scriptError.getMessage());
 		}

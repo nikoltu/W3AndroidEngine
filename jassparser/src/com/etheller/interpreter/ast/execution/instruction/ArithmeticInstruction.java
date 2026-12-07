@@ -2,7 +2,9 @@ package com.etheller.interpreter.ast.execution.instruction;
 
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.expression.ArithmeticSign;
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
+import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.visitor.ArithmeticJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ArithmeticLeftHandNullJassValueVisitor;
 import com.etheller.warsmash.util.Log;
@@ -32,13 +34,26 @@ public class ArithmeticInstruction implements JassInstruction {
 							.visit(ArithmeticLeftHandNullJassValueVisitor.INSTANCE.reset(this.arithmeticSign));
 				}
 			}
+			else if ((leftValue instanceof IntegerJassValue) && (rightValue instanceof IntegerJassValue)) {
+				// The visitors' own dispatch for the common number pairs, without going through them.
+				result = this.arithmeticSign.apply((IntegerJassValue) leftValue, (IntegerJassValue) rightValue);
+			}
+			else if ((leftValue instanceof RealJassValue) && (rightValue instanceof RealJassValue)) {
+				result = this.arithmeticSign.apply((RealJassValue) leftValue, (RealJassValue) rightValue);
+			}
+			else if ((leftValue instanceof IntegerJassValue) && (rightValue instanceof RealJassValue)) {
+				result = this.arithmeticSign.apply((IntegerJassValue) leftValue, (RealJassValue) rightValue);
+			}
+			else if ((leftValue instanceof RealJassValue) && (rightValue instanceof IntegerJassValue)) {
+				result = this.arithmeticSign.apply((RealJassValue) leftValue, (IntegerJassValue) rightValue);
+			}
 			else {
 				result = leftValue.visit(ArithmeticJassValueVisitor.INSTANCE.reset(rightValue, this.arithmeticSign));
 			}
 		}
 		catch (final ArithmeticException exception) {
 			// The original game silently stops a thread that divides by zero; the game and other threads go on.
-			Log.error("JASS thread stopped: division by zero");
+			Log.error("JASS thread stopped: division by zero in " + thread.describeCallStack());
 			thread.halt();
 			return;
 		}

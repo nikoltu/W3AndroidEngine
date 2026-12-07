@@ -6,6 +6,7 @@ import java.util.Map;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
+import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
 import com.etheller.warsmash.units.custom.Change;
 import com.etheller.warsmash.units.custom.ObjectDataChangeEntry;
 import com.etheller.warsmash.units.custom.War3ObjectDataChangeset;
@@ -19,18 +20,33 @@ public class CollapsedObjectData {
 	public static void apply(final WorldEditStrings worldEditStrings, final WorldEditorDataType worldEditorDataType,
 			final ObjectData sourceSLKData, final ObjectData sourceSLKMetaData,
 			final War3ObjectDataChangeset editorData) {
+		apply(worldEditStrings, worldEditorDataType, sourceSLKData, sourceSLKMetaData, editorData, false);
+	}
+
+	/**
+	 * @param mapAbilityData the map has its own Units\AbilityData.slk: it replaces the game's, and an empty cell of a
+	 *                       row stays empty instead of taking the value of the row's base ability (DotA's Invoker
+	 *                       orbs are Fan of Knives rows with no cost, cooldown or damage).
+	 */
+	public static void apply(final WorldEditStrings worldEditStrings, final WorldEditorDataType worldEditorDataType,
+			final ObjectData sourceSLKData, final ObjectData sourceSLKMetaData,
+			final War3ObjectDataChangeset editorData, final boolean mapAbilityData) {
 		if (worldEditorDataType == WorldEditorDataType.ABILITIES) {
+			final ObjectData inheritingData = mapAbilityData && (sourceSLKData instanceof WarcraftData)
+					? ((WarcraftData) sourceSLKData).getTable("Profile")
+					: sourceSLKData;
 			for (final String originalKey : sourceSLKData.keySet()) {
 				final GameObject originalObject = sourceSLKData.get(originalKey);
 				final String code = originalObject.getFieldAsString("code", 0);
 				if (code != null) {
 					final GameObject codeObject = sourceSLKData.get(code);
 					if (codeObject != null) {
-						sourceSLKData.inheritFrom(originalKey, code);
+						inheritingData.inheritFrom(originalKey, code);
 					}
 				}
 			}
 		}
+		final boolean abilities = worldEditorDataType == WorldEditorDataType.ABILITIES;
 		for (final Map.Entry<War3ID, ObjectDataChangeEntry> entry : editorData.getCustom()) {
 			final War3ID unitId = entry.getKey();
 			final ObjectDataChangeEntry unitChanges = entry.getValue();
@@ -50,6 +66,9 @@ public class CollapsedObjectData {
 						continue;
 					}
 					applyChange(gameObject, changes, metaDataField);
+				}
+				if (abilities) {
+					carryLastLevel(gameObject, sourceSLKMetaData);
 				}
 			}
 		}
@@ -71,6 +90,9 @@ public class CollapsedObjectData {
 						continue;
 					}
 					applyChange(gameObject, changes, metaDataField);
+				}
+				if (abilities) {
+					carryLastLevel(gameObject, sourceSLKMetaData);
 				}
 			}
 		}
@@ -165,6 +187,52 @@ public class CollapsedObjectData {
 				throw new IllegalStateException("Unsupported type: " + change.getVartype());
 			}
 		}
+	}
+
+	/**
+	 * A map ability with more levels than its data lists only holds the fields the author changed; the levels after the
+	 * last one that has a value for a field take that value (the area and targets of a level 16 stomp whose levels
+	 * 4 and 5 are the last the map wrote), instead of reading 0 and no targets.
+	 */
+	private static void carryLastLevel(final GameObject gameObject, final ObjectData sourceSLKMetaData) {
+		final int levels = gameObject.getFieldValue("levels");
+		if (levels < 2) {
+			return;
+		}
+		for (final String metaKey : sourceSLKMetaData.keySet()) {
+			final GameObject metaDataField = sourceSLKMetaData.get(metaKey);
+			final int repeatCount = metaDataField.getFieldValue("repeat");
+			if ((repeatCount <= 0) || !metaDataField.getField("appendIndex").isEmpty()
+					|| ((metaDataField.getFieldValue("index") != -1) && (repeatCount < 10))) {
+				continue;
+			}
+			final int data = metaDataField.getFieldValue("data");
+			String name = metaDataField.getField("field");
+			if (data > 0) {
+				name += (char) ('A' + (data - 1));
+			}
+			int last = 0;
+			String lastValue = null;
+			for (int level = 1; level <= levels; level++) {
+				final String value = gameObject.getField(levelKey(name, level, repeatCount));
+				if ((value != null) && !value.isEmpty()) {
+					last = level;
+					lastValue = value;
+				}
+			}
+			if ((last == 0) || (last == levels)) {
+				continue;
+			}
+			final String slk = metaDataField.getField("slk");
+			for (int level = last + 1; level <= levels; level++) {
+				gameObject.setField(slk, levelKey(name, level, repeatCount), lastValue);
+			}
+		}
+	}
+
+	private static String levelKey(final String name, final int level, final int repeatCount) {
+		return repeatCount >= 10 ? name + String.format(Locale.ROOT, "%2d", level).replace(' ', '0')
+				: name + level;
 	}
 
 	private static void resolveStringReferencesInNames(final WorldEditStrings worldEditStrings,

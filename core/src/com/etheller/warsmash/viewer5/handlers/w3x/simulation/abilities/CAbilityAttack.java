@@ -23,9 +23,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 
 public class CAbilityAttack extends AbstractCAbility {
-	private static final ExternStringMsgTargetCheckReceiver<CWidget> SCRIPT_TARGET_CHECK =
-			new ExternStringMsgTargetCheckReceiver<>();
-
 
 	public CAbilityAttack(final int handleId) {
 		super(handleId, War3ID.fromString("Aatk"));
@@ -153,7 +150,7 @@ public class CAbilityAttack extends AbstractCAbility {
 		}
 		for (final CUnitAttack attack : unit.getCurrentAttacks()) {
 			if (((CUnit) target).canBeTargetedUnseenBy(game, unit, attack.getTargetsAllowed(),
-					SCRIPT_TARGET_CHECK.reset())) {
+					new ExternStringMsgTargetCheckReceiver<CWidget>())) {
 				return true;
 			}
 		}
@@ -162,8 +159,9 @@ public class CAbilityAttack extends AbstractCAbility {
 
 	private static boolean scriptFollowableMismatch(final CSimulation game, final CUnit unit, final CWidget target,
 			final CUnitAttack attack) {
-		target.canBeTargetedBy(game, unit, attack.getTargetsAllowed(), SCRIPT_TARGET_CHECK.reset());
-		final String key = SCRIPT_TARGET_CHECK.getExternStringKey();
+		final ExternStringMsgTargetCheckReceiver<CWidget> check = new ExternStringMsgTargetCheckReceiver<>();
+		target.canBeTargetedBy(game, unit, attack.getTargetsAllowed(), check);
+		final String key = check.getExternStringKey();
 		return CommandStringErrorKeys.UNABLE_TO_TARGET_AIR_UNITS.equals(key)
 				|| CommandStringErrorKeys.UNABLE_TO_TARGET_GROUND_UNITS.equals(key)
 				|| CommandStringErrorKeys.UNABLE_TO_TARGET_BUILDINGS.equals(key)
@@ -202,8 +200,12 @@ public class CAbilityAttack extends AbstractCAbility {
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-		unit.setAttackBehavior(new CBehaviorAttack(unit));
-		if (!unit.isMovementDisabled()) {
+		// A change of form puts the attack ability back while the unit may be on an attack order: that order still
+		// holds the behaviors it was started with, so a unit that has them keeps them.
+		if (unit.getAttackBehavior() == null) {
+			unit.setAttackBehavior(new CBehaviorAttack(unit));
+		}
+		if (!unit.isMovementDisabled() && (unit.getAttackMoveBehavior() == null)) {
 			unit.setAttackMoveBehavior(new CBehaviorAttackMove(unit));
 		}
 	}
@@ -232,7 +234,7 @@ public class CAbilityAttack extends AbstractCAbility {
 			if (target.canBeTargetedBy(game, caster, attack.getTargetsAllowed())) {
 				behavior = caster.getAttackBehavior().reset(game, OrderIds.attack, attack, target, false,
 						CBehaviorAttackListener.DO_NOTHING);
-				caster.getAttackBehavior().delayFirstSwing(game);
+				behavior = caster.getAttackBehavior().delayFirstSwing(game, behavior);
 				break;
 			}
 		}
@@ -264,7 +266,7 @@ public class CAbilityAttack extends AbstractCAbility {
 				if (attack.getWeaponType().isAttackGroundSupported()) {
 					behavior = caster.getAttackBehavior().reset(game, OrderIds.attackground, attack, point, false,
 							CBehaviorAttackListener.DO_NOTHING);
-					caster.getAttackBehavior().delayFirstSwing(game);
+					behavior = caster.getAttackBehavior().delayFirstSwing(game, behavior);
 					break;
 				}
 			}

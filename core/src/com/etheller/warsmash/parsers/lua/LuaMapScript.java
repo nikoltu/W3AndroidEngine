@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.lua;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.Collection;
 import java.nio.charset.StandardCharsets;
 
@@ -21,26 +22,36 @@ public final class LuaMapScript {
 	private static final String[] MAP_SCRIPTS = { "war3map.lua", "Scripts\\war3map.lua" };
 	private static final String[] JASS_MAP_SCRIPTS = { "war3map.j", "Scripts\\war3map.j" };
 	private static final String[] COMMON = { "Scripts\\common.j", "common.j" };
+	private static final String[] COMMON_AI = { "Scripts\\common.ai", "common.ai" };
 	private static final String[] BLIZZARD = { "Scripts\\Blizzard.j", "Scripts\\blizzard.j", "Blizzard.j" };
 
+	/**
+	 * Runs as an engine chunk. A script written from JASS gets the arithmetic of the game's reals as the arguments of
+	 * its chunk; a script of the map's own gets none.
+	 */
 	private static final String DRIVER = String.join("\n",
-			"local function run(name, chunk)",
-			"  local ok, err = xpcall(chunk, __wc_traceback)",
+			"local arithmetic = {__ra, __rs, __rm, __rd, __req, __i2r, __href, __hkeep}",
+			"local function run(name, chunk, ...)",
+			"  local ok, err = xpcall(chunk, __wc_traceback, ...)",
 			"  if not ok then __report(name .. ': ' .. tostring(err)) end",
 			"  return ok",
 			"end",
+			"local function map()",
+			"  if __map_written then return run('war3map.lua', __map, table.unpack(arithmetic)) end",
+			"  return run('war3map.lua', __map)",
+			"end",
 			"function __start()",
 			"  __early(true)",
-			"  run('blizzard.j', __blizzard)",
-			"  local loaded = run('war3map.lua', __map)",
+			"  run('blizzard.j', __blizzard, table.unpack(arithmetic))",
+			"  local loaded = map()",
 			"  __early(false)",
 			"  if loaded then",
 			"    if main then run('main', main) else __report('war3map.lua has no main function') end",
 			"  end",
 			"end",
 			"function __config()",
-			"  run('blizzard.j', __blizzard)",
-			"  if run('war3map.lua', __map) then",
+			"  run('blizzard.j', __blizzard, table.unpack(arithmetic))",
+			"  if map() then",
 			"    if config then run('config', config) else __report('war3map.lua has no config function') end",
 			"  end",
 			"end");
@@ -92,23 +103,52 @@ public final class LuaMapScript {
 	 */
 	public static LuaMapScript load(final DataSource map, final GlobalScope globalScope,
 			final LuaEnvironment.Host host) throws IOException {
+		return load(map, globalScope, host, null);
+	}
+
+	/**
+	 * @param natives the natives the game made code for, which the natives of common.ai use where the game has code
+	 *            for them outside a computer player's script
+	 */
+	public static LuaMapScript load(final DataSource map, final GlobalScope globalScope,
+			final LuaEnvironment.Host host, final com.etheller.interpreter.ast.function.JassNativeManager natives)
+			throws IOException {
 		final String blizzardLua = JassToLuaTranspiler.transpile(read(map, COMMON), read(map, BLIZZARD));
 		final byte[] mapScript;
 		try (InputStream stream = map.getResourceAsStream(has(map, new String[] { MAP_SCRIPTS[0] }) ? MAP_SCRIPTS[0]
 				: MAP_SCRIPTS[1])) {
-			mapScript = IOUtils.toByteArray(stream);
+			mapScript = withoutByteOrderMark(IOUtils.toByteArray(stream));
 		}
 		final LuaEnvironment environment = new LuaEnvironment(globalScope, host);
 		try {
+			if (has(map, COMMON_AI)) {
+				environment.bindCommonAiNatives(read(map, COMMON_AI), natives);
+			}
 			environment.defineChunk("__blizzard", blizzardLua.getBytes(StandardCharsets.UTF_8), "blizzard.lua");
 			environment.defineChunk("__map", mapScript, "war3map.lua");
-			environment.getLuaState().run(DRIVER, "=wc");
+			if (JassToLuaTranspiler.isWritten(mapScript)) {
+				environment.runEngineChunk("__map_written = true");
+				environment.handles().setReuseIds(true);
+			}
+			environment.runEngineChunk(DRIVER);
 		}
 		catch (final RuntimeException e) {
 			environment.close();
 			throw e;
 		}
 		return new LuaMapScript(environment);
+	}
+
+	/**
+	 * Some map tools save the script with a UTF-8 byte order mark in front; Lua's own file loader skips one, its buffer
+	 * loader does not.
+	 */
+	static byte[] withoutByteOrderMark(final byte[] script) {
+		if ((script.length >= 3) && ((script[0] & 0xFF) == 0xEF) && ((script[1] & 0xFF) == 0xBB)
+				&& ((script[2] & 0xFF) == 0xBF)) {
+			return Arrays.copyOfRange(script, 3, script.length);
+		}
+		return script;
 	}
 
 	/** Which natives of the game's common.j the script can call; logged by the loader of a map. */
@@ -123,13 +163,13 @@ public final class LuaMapScript {
 
 	/** Starts blizzard.j, the script and its main function on a thread of the game; a wait there ends the thread. */
 	public void start() {
-		this.environment.queue(this.environment.getGlobalFunction("__start"), true);
+		this.environment.queue(this.environment.getEngineFunction("__start"), true);
 	}
 
 	/** Runs blizzard.j, the script and its config function now. */
 	public void runConfig() {
 		Log.info("Lua script: config");
-		this.environment.runNow(this.environment.getGlobalFunction("__config"));
+		this.environment.runNow(this.environment.getEngineFunction("__config"));
 	}
 
 	public void close() {

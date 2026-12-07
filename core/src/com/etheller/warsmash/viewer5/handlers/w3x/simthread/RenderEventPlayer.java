@@ -187,10 +187,10 @@ public final class RenderEventPlayer {
 			break;
 		}
 		case RenderCallCodes.LIGHTNING_PLAIN:
-			this.proxied.put(e.a, this.target.createLightning(this.simulation, id(e.b), unit(e.c), unit(e.d)));
+			this.proxied.put(e.a, this.target.createLightning(this.simulation, (String) e.o0, unit(e.c), unit(e.d)));
 			break;
 		case RenderCallCodes.LIGHTNING_PLAIN_DURATION:
-			this.proxied.put(e.a, this.target.createLightning(this.simulation, id(e.b), unit(e.c), unit(e.d),
+			this.proxied.put(e.a, this.target.createLightning(this.simulation, (String) e.o0, unit(e.c), unit(e.d),
 					duration(e)));
 			break;
 		case RenderCallCodes.LIGHTNING_ABILITY:

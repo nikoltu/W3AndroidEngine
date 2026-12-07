@@ -86,6 +86,8 @@ public final class SimThread implements SimThreadRunner {
 	private boolean parked;
 	/** Render thread only: the simulation is held or waits for the render thread. */
 	private boolean heldByRender;
+	/** Render thread only: calls of the simulation thread being served (more than one when a call serves another). */
+	private int servedCalls;
 	/** Render thread only: holds taken while the simulation was already held (they release nothing). */
 	private int nestedHolds;
 	private volatile int lastResult = STEPPED;
@@ -519,6 +521,7 @@ public final class SimThread implements SimThreadRunner {
 		// the simulation thread waits for this answer, so the render side may read it meanwhile
 		final boolean wasHeld = this.heldByRender;
 		this.heldByRender = true;
+		this.servedCalls++;
 		SimThreadGuard.renderHoldsSimulation(true);
 		try {
 			final Runnable before = this.beforeCall;
@@ -535,9 +538,18 @@ public final class SimThread implements SimThreadRunner {
 			call.run();
 		}
 		finally {
+			this.servedCalls--;
 			this.heldByRender = wasHeld;
 			SimThreadGuard.renderHoldsSimulation(wasHeld);
 		}
+	}
+
+	/**
+	 * Render thread: whether a call of the simulation thread is being served, which the simulation thread waits on to
+	 * return; waiting for that thread to end from there would wait on each other (see {@link #shutdown}).
+	 */
+	public boolean isServingCall() {
+		return this.servedCalls > 0;
 	}
 
 	private void held(final boolean held) {

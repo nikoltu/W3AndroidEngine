@@ -22,7 +22,6 @@ import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CItemTypeJass;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
@@ -341,16 +340,6 @@ final class ConversionNatives {
 					final int i = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
 					return enumValue(pathingtypeType, CPathingTypeJass.VALUES, i);
 				});
-		jassProgramVisitor.getJassNativeManager().createNative("OrderId", (arguments, globalScope, triggerScope) -> {
-			final String idString = arguments.get(0).visit(StringJassValueVisitor.getInstance());
-			final int orderId = OrderIdUtils.getOrderId(idString);
-			return IntegerJassValue.of(orderId);
-		});
-		jassProgramVisitor.getJassNativeManager().createNative("OrderId2String",
-				(arguments, globalScope, triggerScope) -> {
-					final Integer id = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-					return new StringJassValue(OrderIdUtils.getStringFromOrderId(id));
-				});
 	}
 
 	static void registerConversionAndStringNatives(final JassProgram jassProgramVisitor, final GameUI gameUI) {
@@ -453,7 +442,7 @@ final class ConversionNatives {
 			return RealJassValue.of(JassNumbers.stringToReal(s));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("SubString", (arguments, globalScope, triggerScope) -> {
-			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
+			final String s = nullable(arguments, 0, StringJassValueVisitor.getInstance());
 			int start = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 			int end = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 			return new StringJassValue(JassStrings.substring(s, start, end));
@@ -464,19 +453,19 @@ final class ConversionNatives {
 					return IntegerJassValue.of(JassStrings.length(s));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("StringCase", (arguments, globalScope, triggerScope) -> {
-			final String s = gameUI.getTrigStr(arguments.get(0).visit(StringJassValueVisitor.getInstance()));
+			final String s = gameUI.getTrigStr(nullable(arguments, 0, StringJassValueVisitor.getInstance()));
 			final boolean upper = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 			return new StringJassValue(JassStrings.changeCase(s, upper));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("StringHash", (arguments, globalScope, triggerScope) -> {
-			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
+			final String s = nullable(arguments, 0, StringJassValueVisitor.getInstance());
 			return IntegerJassValue.of(JassStringHash.hash(s));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("GetLocalizedString",
 				(arguments, globalScope, triggerScope) -> {
 					final String key = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					if (key == null) {
-						return new StringJassValue("");
+						return StringJassValue.of(null);
 					}
 					// 1.32+ dialogue keys (SetDialogueSpeakerNameKey "TRIGSTR_405") are map string keys too.
 					if (key.startsWith(WTS.KEY_PREFIX)) {

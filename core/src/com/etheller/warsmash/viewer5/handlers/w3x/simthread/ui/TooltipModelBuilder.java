@@ -109,7 +109,7 @@ public final class TooltipModelBuilder {
 			set(out, decorated("COLON_LUMBER") + " " + player.getLumber(), null, decorated("RESOURCE_UBERTIP_LUMBER"));
 			return true;
 		case RESOURCE_SUPPLY: {
-			final int foodCap = player.getFoodCap();
+			final int foodCap = player.getFoodCapShown();
 			final String food = foodCap == 0 ? Integer.toString(player.getFoodUsed())
 					: ((player.getFoodUsed() > foodCap ? RED : "") + player.getFoodUsed() + "/" + foodCap);
 			set(out, decorated("COLON_FOOD") + " " + food, null, decorated("RESOURCE_UBERTIP_SUPPLY"));

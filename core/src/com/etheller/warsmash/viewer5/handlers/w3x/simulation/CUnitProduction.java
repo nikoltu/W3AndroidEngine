@@ -1,6 +1,5 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
-import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
@@ -16,10 +15,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAb
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbilityDisableWhileUpgradingVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CWidgetEvent;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 /**
  * Build queues, training, hero revival, research, upgrades and construction of a unit.
@@ -143,7 +142,9 @@ final class CUnitProduction {
 
 	/**
 	 * Measured on 1.29: the start events of a queue item fire when it begins progress at the front of the queue,
-	 * after it was paid for, and not while it waits behind another item or for food.
+	 * after it was paid for, and not while it waits behind another item or for food. While the start events of an item
+	 * that its own order put at the front run, the structure's current order is the unit type or research; it reads
+	 * 0 again right after. An item that reaches the front when the one before it is done starts with order 0.
 	 */
 	static void fireBuildQueueStartEvents(final CUnit self, final CSimulation game) {
 		final War3ID rawcode = self.production.buildQueue[0];
@@ -160,8 +161,24 @@ final class CUnitProduction {
 			CUnitEvents.fireResearchEvents(self, game, JassGameEventsWar3.EVENT_UNIT_RESEARCH_START,
 					JassGameEventsWar3.EVENT_PLAYER_UNIT_RESEARCH_START, rawcode);
 			break;
+		case HERO_REVIVE:
+			game.getUnit(rawcode.getValue()).fireHeroReviveEvents(game, JassGameEventsWar3.EVENT_UNIT_HERO_REVIVE_START,
+					JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVE_START);
+			break;
 		default:
 			break;
+		}
+	}
+
+	/** The start events of an item its own order put at the front of the queue. */
+	private static void fireOrderedQueueStartEvents(final CUnit self, final CSimulation game, final War3ID rawcode) {
+		final int previousOrderId = self.getEventOrderId();
+		self.setEventOrderId(rawcode.getValue());
+		try {
+			fireBuildQueueStartEvents(self, game);
+		}
+		finally {
+			self.setEventOrderId(previousOrderId);
 		}
 	}
 
@@ -169,19 +186,27 @@ final class CUnitProduction {
 		if (!self.isBuildQueueActive()) {
 			return 0;
 		}
-		switch (self.production.buildQueueTypes[0]) {
+		return buildQueueItemTime(self, simulation, 0);
+	}
+
+	/** The seconds the item at the queue place takes from start to end; 0 for an empty place. */
+	static float buildQueueItemTime(final CUnit self, final CSimulation simulation, final int index) {
+		if (self.production.buildQueueTypes[index] == null) {
+			return 0;
+		}
+		switch (self.production.buildQueueTypes[index]) {
 		case RESEARCH: {
-			final War3ID rawcode = self.production.buildQueue[0];
+			final War3ID rawcode = self.production.buildQueue[index];
 			final CUpgradeType trainedUnitType = simulation.getUpgradeData().getType(rawcode);
 			return trainedUnitType.getBuildTime(simulation.getPlayer(self.playerIndex).getTechtreeUnlocked(rawcode));
 		}
 		case SACRIFICE:
 		case UNIT: {
-			final CUnitType trainedUnitType = simulation.getUnitData().getUnitType(self.production.buildQueue[0]);
+			final CUnitType trainedUnitType = simulation.getUnitData().getUnitType(self.production.buildQueue[index]);
 			return trainedUnitType.getBuildTime();
 		}
 		case HERO_REVIVE: {
-			return heroReviveTime(simulation, simulation.getUnit(self.production.buildQueue[0].getValue()));
+			return heroReviveTime(simulation, simulation.getUnit(self.production.buildQueue[index].getValue()));
 		}
 		default:
 			return 0;
@@ -206,7 +231,22 @@ final class CUnitProduction {
 		while ((index > 0) && (self.production.buildQueueTypes[index] == null)) {
 			index--;
 		}
-		cancelBuildQueueItem(self, game, index, true);
+		cancelBuildQueueItemByOrder(self, game, index);
+	}
+
+	/**
+	 * Measured on 1.29: while the cancel events of a queue item run, the cancel order is the structure's current
+	 * order; it reads 0 again right after.
+	 */
+	static void cancelBuildQueueItemByOrder(final CUnit self, final CSimulation game, final int cancelIndex) {
+		final int previousOrderId = self.getEventOrderId();
+		self.setEventOrderId(OrderIds.cancel);
+		try {
+			cancelBuildQueueItem(self, game, cancelIndex, true);
+		}
+		finally {
+			self.setEventOrderId(previousOrderId);
+		}
 	}
 
 	/**
@@ -235,6 +275,11 @@ final class CUnitProduction {
 					case RESEARCH:
 						CUnitEvents.fireResearchEvents(self, game, JassGameEventsWar3.EVENT_UNIT_RESEARCH_CANCEL,
 								JassGameEventsWar3.EVENT_PLAYER_UNIT_RESEARCH_CANCEL, self.production.buildQueue[cancelIndex]);
+						break;
+					case HERO_REVIVE:
+						game.getUnit(self.production.buildQueue[cancelIndex].getValue()).fireHeroReviveEvents(game,
+								JassGameEventsWar3.EVENT_UNIT_HERO_REVIVE_CANCEL,
+								JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVE_CANCEL);
 						break;
 					default:
 						break;
@@ -269,21 +314,24 @@ final class CUnitProduction {
 				case RESEARCH: {
 					final CPlayer player = game.getPlayer(self.playerIndex);
 					final CUpgradeType upgradeType = game.getUpgradeData().getType(self.production.buildQueue[cancelIndex]);
-					player.refundFor(upgradeType);
+					final int level = player.getTechtreeUnlocked(upgradeType.getTypeId());
+					final float refundRate = game.getGameplayConstants().getResearchRefundRate();
+					player.refund((int) (upgradeType.getGoldCost(level) * refundRate),
+							(int) (upgradeType.getLumberCost(level) * refundRate));
 					player.removeTechtreeInProgress(game, self.production.buildQueue[cancelIndex]);
 					break;
 				}
 				case UNIT: {
 					final CPlayer player = game.getPlayer(self.playerIndex);
 					final CUnitType unitType = game.getUnitData().getUnitType(self.production.buildQueue[cancelIndex]);
-					refundQueuedUnit(self, player, unitType, cancelIndex);
+					refundQueuedUnit(self, game, player, unitType, cancelIndex);
 					player.removeTechtreeInProgress(game, self.production.buildQueue[cancelIndex]);
 					break;
 				}
 				case SACRIFICE: {
 					final CPlayer player = game.getPlayer(self.playerIndex);
 					final CUnitType unitType = game.getUnitData().getUnitType(self.production.buildQueue[cancelIndex]);
-					refundQueuedUnit(self, player, unitType, cancelIndex);
+					refundQueuedUnit(self, game, player, unitType, cancelIndex);
 					player.removeTechtreeInProgress(game, self.production.buildQueue[cancelIndex]);
 
 					self.getWorker().setHidden(false);
@@ -296,10 +344,12 @@ final class CUnitProduction {
 					final CAbilityHero heroData = hero.getHeroData();
 					heroData.setReviving(false);
 					final CGameplayConstants gameplayConstants = game.getGameplayConstants();
+					final float refundRate = gameplayConstants.getReviveRefundRate();
 					player.refund(
-							gameplayConstants.getHeroReviveGoldCost(unitType.getGoldCost(), heroData.getHeroLevel()),
-							gameplayConstants.getHeroReviveLumberCost(unitType.getLumberCost(),
-									heroData.getHeroLevel()));
+							(int) (gameplayConstants.getHeroReviveGoldCost(unitType.getGoldCost(),
+									heroData.getHeroLevel()) * refundRate),
+							(int) (gameplayConstants.getHeroReviveLumberCost(unitType.getLumberCost(),
+									heroData.getHeroLevel()) * refundRate));
 					break;
 				}
 				}
@@ -324,12 +374,14 @@ final class CUnitProduction {
 	/**
 	 * A cancelled hero that was trained for a free hero token gives the token back, not its price.
 	 */
-	static void refundQueuedUnit(final CUnit self, final CPlayer player, final CUnitType unitType, final int index) {
+	static void refundQueuedUnit(final CUnit self, final CSimulation game, final CPlayer player,
+			final CUnitType unitType, final int index) {
 		if (self.production.buildQueueHeroToken[index]) {
 			player.setHeroTokens(player.getHeroTokens() + 1);
 		}
 		else {
-			player.refundFor(unitType);
+			final float refundRate = game.getGameplayConstants().getTrainRefundRate();
+			player.refund((int) (unitType.getGoldCost() * refundRate), (int) (unitType.getLumberCost() * refundRate));
 		}
 	}
 
@@ -367,7 +419,7 @@ final class CUnitProduction {
 							self.production.queuedUnitFoodPaid = false;
 							player.addFoodWaiter(self, () -> retryQueuedFood(self, game));
 							game.getCommandErrorListener().showInterfaceError(self.playerIndex,
-									CommandStringErrorKeys.NOT_ENOUGH_FOOD);
+									player.getFoodErrorKey(unitType.getFoodUsed()));
 							player.removeTechtreeInProgress(game, rawcode);
 						}
 					}
@@ -381,7 +433,7 @@ final class CUnitProduction {
 							self.production.queuedUnitFoodPaid = false;
 							player.addFoodWaiter(self, () -> retryQueuedFood(self, game));
 							game.getCommandErrorListener().showInterfaceError(self.playerIndex,
-									CommandStringErrorKeys.NOT_ENOUGH_FOOD);
+									player.getFoodErrorKey(unitType.getFoodUsed()));
 						}
 					}
 				}
@@ -394,7 +446,7 @@ final class CUnitProduction {
 		if (index >= 0) {
 			payForQueuedUnit(self, game.getPlayer(self.playerIndex), game.getUnitData().getUnitType(rawcode));
 			if (index == 0) {
-				fireBuildQueueStartEvents(self, game);
+				fireOrderedQueueStartEvents(self, game, rawcode);
 			}
 		}
 	}
@@ -407,7 +459,7 @@ final class CUnitProduction {
 
 			payForQueuedUnit(self, game.getPlayer(self.playerIndex), game.getUnitData().getUnitType(rawcode));
 			if (index == 0) {
-				fireBuildQueueStartEvents(self, game);
+				fireOrderedQueueStartEvents(self, game, rawcode);
 			}
 		}
 	}
@@ -417,7 +469,8 @@ final class CUnitProduction {
 		if ((heroData == null) || heroData.isReviving()) {
 			return;
 		}
-		if (queue(self, game, new War3ID(hero.getHandleId()), QueueItemType.HERO_REVIVE) >= 0) {
+		final int index = queue(self, game, new War3ID(hero.getHandleId()), QueueItemType.HERO_REVIVE);
+		if (index >= 0) {
 			hero.getHeroData().setReviving(true);
 			final CPlayer player = game.getPlayer(self.playerIndex);
 			final int heroReviveGoldCost = game.getGameplayConstants()
@@ -425,6 +478,9 @@ final class CUnitProduction {
 			final int heroReviveLumberCost = game.getGameplayConstants()
 					.getHeroReviveLumberCost(hero.getUnitType().getLumberCost(), hero.getHeroData().getHeroLevel());
 			player.charge(heroReviveGoldCost, heroReviveLumberCost);
+			if (index == 0) {
+				fireBuildQueueStartEvents(self, game);
+			}
 		}
 	}
 
@@ -469,6 +525,10 @@ final class CUnitProduction {
 	 * ReviveHero from a script: the hero comes back at the point with the same life and mana rules as an altar.
 	 */
 	static void reviveHeroAtPoint(final CUnit self, final CSimulation game, final float x, final float y, final boolean doEyecandy) {
+		// Measured on 1.29: a script revive runs the start events with the hero still dead and the finish events
+		// once it is back, without paying anything.
+		self.fireHeroReviveEvents(game, JassGameEventsWar3.EVENT_UNIT_HERO_REVIVE_START,
+				JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVE_START);
 		final CAbilityHero heroData = self.getHeroData();
 		heroData.setReviving(false);
 		heroData.setAwaitingRevive(false);
@@ -495,6 +555,8 @@ final class CUnitProduction {
 		game.getPlayer(self.playerIndex).setUnitFoodUsed(self, self.unitType.getFoodUsed());
 		game.unitRepositioned(self);
 		game.heroScriptReviveEvent(self, doEyecandy);
+		self.fireHeroReviveEvents(game, JassGameEventsWar3.EVENT_UNIT_HERO_REVIVE_FINISH,
+				JassGameEventsWar3.EVENT_PLAYER_HERO_REVIVE_FINISH);
 	}
 
 	static void queueResearch(final CUnit self, final CSimulation game, final War3ID rawcode) {
@@ -504,7 +566,7 @@ final class CUnitProduction {
 			final CUpgradeType upgradeType = game.getUpgradeData().getType(rawcode);
 			player.chargeFor(upgradeType);
 			if (index == 0) {
-				fireBuildQueueStartEvents(self, game);
+				fireOrderedQueueStartEvents(self, game, rawcode);
 			}
 		}
 	}
@@ -526,15 +588,30 @@ final class CUnitProduction {
 		}
 	}
 
+	/**
+	 * Measured on 1.29: with a damage refund penalty a cancel pays back only the share of the maximum life not lost to
+	 * damage since the construction or upgrade began (life set by a script is no damage).
+	 */
+	static float undamagedShare(final CUnit self) {
+		final int maximumLife = self.getMaximumLife();
+		if (maximumLife <= 0) {
+			return 1.0f;
+		}
+		return Math.max(0.0f, 1.0f - (self.production.constructionDamage / maximumLife));
+	}
+
 	static void cancelConstruction(final CUnit self, final CSimulation game) {
-		final float refundRate = game.getGameplayConstants().getConstructionRefundRate();
+		float refundRate = game.getGameplayConstants().getConstructionRefundRate();
+		if (game.getGameplayConstants().isConstructionDamageRefundPenalty()) {
+			refundRate *= undamagedShare(self);
+		}
 		game.getPlayer(self.playerIndex).refund((int) (self.unitType.getGoldCost() * refundRate),
 				(int) (self.unitType.getLumberCost() * refundRate));
 		self.setLife(game, 0);
 		final CPlayer player = game.getPlayer(self.playerIndex);
 		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_CONSTRUCT_CANCEL);
 		if (eventList != null) {
-			for (final CWidgetEvent event : new ArrayList<>(eventList)) {
+			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
 				event.fire(self, CommonTriggerExecutionScope.unitConstructCancelScope(
 						JassGameEventsWar3.EVENT_UNIT_CONSTRUCT_CANCEL, event.getTrigger(), self, player));
 			}
@@ -549,7 +626,19 @@ final class CUnitProduction {
 		if (self.production.upgradeIdType == null) {
 			return;
 		}
-		revertUpgrade(self, game, game.getGameplayConstants().getUpgradeRefundRate());
+		// Measured on 1.29: the upgrade cancel event sees the cancel order as the structure's order.
+		final int previousOrderId = self.getEventOrderId();
+		self.setEventOrderId(OrderIds.cancel);
+		try {
+			float refundRate = game.getGameplayConstants().getUpgradeRefundRate();
+			if (game.getGameplayConstants().isUpgradeDamageRefundPenalty()) {
+				refundRate *= undamagedShare(self);
+			}
+			revertUpgrade(self, game, refundRate);
+		}
+		finally {
+			self.setEventOrderId(previousOrderId);
+		}
 	}
 
 	static void revertUpgrade(final CUnit self, final CSimulation game, final float refundRate) {
@@ -591,6 +680,7 @@ final class CUnitProduction {
 		self.production.upgradeIdType = rawcode;
 		self.production.constructing = true;
 		self.production.constructionProgress = 0;
+		self.production.constructionDamage = 0;
 
 		final CPlayer player = game.getPlayer(self.playerIndex);
 		final CUnitType newUpgradeUnitType = game.getUnitData().getUnitType(rawcode);
@@ -613,8 +703,16 @@ final class CUnitProduction {
 
 		game.unitUpgradingEvent(self, rawcode);
 		self.unitAnimationListener.playAnimation(true, PrimaryTag.BIRTH, SequenceUtils.EMPTY, 0.0f, true);
-		CUnitEvents.firePlayerThenUnitEvents(self, game, JassGameEventsWar3.EVENT_UNIT_UPGRADE_START,
-				JassGameEventsWar3.EVENT_PLAYER_UNIT_UPGRADE_START);
+		// Measured: the upgrade start event sees the upgrade order (the new type) as the structure's order.
+		final int previousOrderId = self.getEventOrderId();
+		self.setEventOrderId(rawcode.getValue());
+		try {
+			CUnitEvents.firePlayerThenUnitEvents(self, game, JassGameEventsWar3.EVENT_UNIT_UPGRADE_START,
+					JassGameEventsWar3.EVENT_PLAYER_UNIT_UPGRADE_START);
+		}
+		finally {
+			self.setEventOrderId(previousOrderId);
+		}
 	}
 
 }

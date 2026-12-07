@@ -45,6 +45,7 @@ public class ABActionPeriodicExecute implements ABAction {
 		int iter = 0;
 		boolean run = true;
 		while (run && currentTick >= (int)nextActiveTick && iter < HARD_LOOP_CAP) {
+			final boolean wasChanneling = Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.CHANNELING));
 			if (nextActiveTick <= 0) {
 				if ((this.initialTick != null) && this.initialTick.callback(game, caster, localStore, castId)) {
 					for (final ABAction periodicAction : this.periodicActions) {
@@ -70,6 +71,10 @@ public class ABActionPeriodicExecute implements ABAction {
 				}
 				nextActiveTick += periodSteps(this.delaySeconds.callback(game, caster, localStore, castId));
 			}
+			if (wasChanneling && !Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.CHANNELING))) {
+				// The channel ended in this period: the periods that were still owed belong to a channel that is over.
+				break;
+			}
 			iter++;
 		}
 
@@ -86,6 +91,10 @@ public class ABActionPeriodicExecute implements ABAction {
 	 * float) counts as exactly that, so its periods neither come a step early nor drift.
 	 */
 	private static double periodSteps(final float seconds) {
+		if (!(seconds > 0)) {
+			// no delay: the actions run once in each step, not over and over in the same step
+			return 1;
+		}
 		final double steps = seconds / (double) WarsmashConstants.SIMULATION_STEP_TIME;
 		final int whole = CTimer.wholeSteps(seconds);
 		return Math.abs(steps - whole) < 1e-3 ? whole : steps;

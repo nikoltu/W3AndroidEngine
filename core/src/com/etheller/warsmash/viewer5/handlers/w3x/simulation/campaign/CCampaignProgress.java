@@ -86,8 +86,9 @@ public final class CCampaignProgress {
 		}
 	}
 
-	private static final Map<CampaignList, Progress> PROGRESS = new EnumMap<>(CampaignList.class);
-	private static CampaignList campaignList = CampaignList.COMBINED;
+	// Scripts of the simulation thread and the launcher both reach the progress; an ordered map keeps the file as it was.
+	private static final Map<CampaignList, Progress> PROGRESS = new java.util.concurrent.ConcurrentSkipListMap<>();
+	private static volatile CampaignList campaignList = CampaignList.COMBINED;
 	private static final String STORE_FILE = "Campaigns.w3v";
 	private static final int STORE_VERSION = 6;
 	/**
@@ -97,7 +98,17 @@ public final class CCampaignProgress {
 	private static final int MENU_ORDER_MARK = 0x4D454E55;
 	private static final int MENU_CLASSIC = 1;
 	private static final int MENU_EXPANSION = 2;
-	private static boolean loaded;
+	private static volatile boolean loaded;
+	/**
+	 * A custom campaign keeps its own progress, apart from the game's campaign lists: its scripts show its mission
+	 * buttons by their place in its own list.
+	 */
+	public static final String CUSTOM_STORE_FILE = "CustomCampaigns.w3v";
+	// Scripts of the simulation thread and the launcher's saves both reach it.
+	private static final Map<String, Progress> CUSTOM_PROGRESS = new java.util.concurrent.ConcurrentHashMap<>();
+	/** The custom campaign the scripts' progress goes to, by {@code War3Campaign.keyOf}; null for the game's own. */
+	private static volatile String customCampaign;
+	private static volatile boolean customLoaded;
 	/** Test builds open every mission and campaign in the menus; the saved progress stays as it is. */
 	private static volatile boolean allMissionsOpen;
 
@@ -114,8 +125,28 @@ public final class CCampaignProgress {
 	}
 
 	private static Progress current() {
+		final String custom = customCampaign;
+		if (custom != null) {
+			if (!customLoaded) {
+				customLoaded = true;
+				CSaveStorage.read(CSaveStorage.profileFile(CUSTOM_STORE_FILE), CCampaignProgress::readAllCustom);
+			}
+			return CUSTOM_PROGRESS.computeIfAbsent(custom, key -> new Progress());
+		}
 		loadOnce();
 		return PROGRESS.computeIfAbsent(campaignList, list -> new Progress());
+	}
+
+	/**
+	 * Makes the progress scripts change and the menus read that of a custom campaign, or again that of the game's own
+	 * campaign lists (null).
+	 */
+	public static void setCustomCampaign(final String key) {
+		customCampaign = key;
+	}
+
+	public static String getCustomCampaign() {
+		return customCampaign;
 	}
 
 	private static void loadOnce() {
@@ -126,6 +157,10 @@ public final class CCampaignProgress {
 	}
 
 	private static void save() {
+		if (customCampaign != null) {
+			CSaveStorage.writeAtomically(CSaveStorage.profileFile(CUSTOM_STORE_FILE), CCampaignProgress::writeAllCustom);
+			return;
+		}
 		CSaveStorage.writeAtomically(CSaveStorage.profileFile(STORE_FILE), CCampaignProgress::writeAll);
 	}
 
@@ -133,6 +168,45 @@ public final class CCampaignProgress {
 	static void forgetLoaded() {
 		PROGRESS.clear();
 		loaded = false;
+		CUSTOM_PROGRESS.clear();
+		customLoaded = false;
+	}
+
+	public static void writeAllCustom(final DataOutputStream out) throws IOException {
+		out.writeInt(STORE_VERSION);
+		out.writeInt(CUSTOM_PROGRESS.size());
+		for (final Map.Entry<String, Progress> entry : CUSTOM_PROGRESS.entrySet()) {
+			out.writeUTF(entry.getKey());
+			entry.getValue().write(out);
+		}
+	}
+
+	public static void readAllCustom(final DataInputStream in) throws IOException {
+		final Map<String, Progress> read = parseCustom(in);
+		CUSTOM_PROGRESS.clear();
+		CUSTOM_PROGRESS.putAll(read);
+		customLoaded = true;
+	}
+
+	private static Map<String, Progress> parseCustom(final DataInputStream in) throws IOException {
+		final int version = in.readInt();
+		if ((version < 1) || (version > STORE_VERSION)) {
+			throw new IOException("Unknown custom campaign progress version");
+		}
+		final Map<String, Progress> read = new HashMap<>();
+		final int campaigns = in.readInt();
+		for (int i = 0; i < campaigns; i++) {
+			final String key = in.readUTF();
+			final Progress progress = new Progress();
+			progress.read(in, version);
+			read.put(key, progress);
+		}
+		return read;
+	}
+
+	/** The progress of one custom campaign as a profile's file of them holds it, read as {@link #readSnapshot}. */
+	public static Snapshot readCustomSnapshot(final DataInputStream in, final String key) throws IOException {
+		return new Snapshot(parseCustom(in).get(key));
 	}
 
 	public static void writeAll(final DataOutputStream out) throws IOException {
@@ -280,6 +354,11 @@ public final class CCampaignProgress {
 
 		public int getClassicMenuCampaignIndex() {
 			return this.progress.classicMenuCampaignIndex;
+		}
+
+		/** A custom campaign's mission button a script has shown, by its place in the campaign's list. */
+		public boolean isCustomCampaignButtonVisible(final int button) {
+			return allMissionsOpen || this.progress.customCampaignButtons.contains(button);
 		}
 
 		/**

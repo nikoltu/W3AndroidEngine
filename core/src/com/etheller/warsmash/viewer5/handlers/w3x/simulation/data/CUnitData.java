@@ -225,6 +225,10 @@ public class CUnitData {
 
 	private static final String CAN_FLEE = "canFlee"; // replaced from 'ufle'
 	private static final String CAN_SLEEP = "canSleep";
+	private static final String HIDE_ON_MINIMAP = "hideOnMinimap"; // replaced from 'uhom'
+	private static final String HIDE_HERO_BAR = "hideHeroBar"; // replaced from 'uhhb'
+	private static final String HIDE_HERO_MINIMAP = "hideHeroMinimap"; // replaced from 'uhhm'
+	private static final String HIDE_HERO_DEATH_MSG = "hideHeroDeathMsg"; // replaced from 'uhhd'
 	private static final String STOCK_MAX = "stockMax"; // replaced from 'usma'
 	private static final String STOCK_REPLENISH_INTERVAL = "stockRegen"; // replaced from 'usrg'
 	private static final String STOCK_START_DELAY = "stockStart"; // replaced from 'usst'
@@ -344,12 +348,8 @@ public class CUnitData {
 		}
 	}
 
-	public void addDefaultAbilitiesToUnit(final CSimulation simulation, final HandleIdAllocator handleIdAllocator,
-			final CUnitType unitTypeInstance, final boolean resetMana, final int manaInitial, final int speed,
-			final CUnit unit) {
-		if (speed > 0) {
-			unit.add(simulation, new CAbilityMove(handleIdAllocator.createId()));
-		}
+	/** Every unit owns copies of its type's attacks, because upgrades and scripts change them per unit. */
+	private static void giveUnitItsOwnAttacks(final CUnit unit, final CUnitType unitTypeInstance) {
 		final List<CUnitAttack> unitSpecificAttacks = new ArrayList<>();
 		for (final CUnitAttack attack : unitTypeInstance.getAttacks()) {
 			unitSpecificAttacks.add(attack.copy());
@@ -357,6 +357,15 @@ public class CUnitData {
 		unit.setUnitSpecificAttacks(unitSpecificAttacks);
 		unit.setUnitSpecificCurrentAttacks(
 				getEnabledAttacks(unitSpecificAttacks, unitTypeInstance.getAttacksEnabled()));
+	}
+
+	public void addDefaultAbilitiesToUnit(final CSimulation simulation, final HandleIdAllocator handleIdAllocator,
+			final CUnitType unitTypeInstance, final boolean resetMana, final int manaInitial, final int speed,
+			final CUnit unit) {
+		if (speed > 0) {
+			unit.add(simulation, new CAbilityMove(handleIdAllocator.createId()));
+		}
+		giveUnitItsOwnAttacks(unit, unitTypeInstance);
 		if (!unit.getCurrentAttacks().isEmpty()) {
 			unit.add(simulation, new CAbilityAttack(handleIdAllocator.createId()));
 		}
@@ -461,13 +470,7 @@ public class CUnitData {
 		if ((speed <= 0) && (preMove != null)) {
 			unit.remove(simulation, preMove);
 		}
-		final List<CUnitAttack> unitSpecificAttacks = new ArrayList<>();
-		for (final CUnitAttack attack : unitTypeInstance.getAttacks()) {
-			unitSpecificAttacks.add(attack.copy());
-		}
-		unit.setUnitSpecificAttacks(unitSpecificAttacks);
-		unit.setUnitSpecificCurrentAttacks(
-				getEnabledAttacks(unitSpecificAttacks, unitTypeInstance.getAttacksEnabled()));
+		giveUnitItsOwnAttacks(unit, unitTypeInstance);
 		final CAbilityAttack preAttack = unit.getFirstAbilityOfType(CAbilityAttack.class);
 		if (!unit.getCurrentAttacks().isEmpty() && (preAttack == null)) {
 			unit.add(simulation, new CAbilityAttack(handleIdAllocator.createId()));
@@ -802,6 +805,10 @@ public class CUnitData {
 				goldBountyAwardedSides, lumberBountyAwardedBase, lumberBountyAwardedDice, lumberBountyAwardedSides,
 				neutralBuildingShowMinimapIcon, tilesets, special);
 		unitTypeInstance.setCanSleep(unitType.getFieldAsBoolean(CAN_SLEEP, 0));
+		unitTypeInstance.setHideOnMinimap(unitType.getFieldAsBoolean(HIDE_ON_MINIMAP, 0));
+		unitTypeInstance.setHideHeroBar(unitType.getFieldAsBoolean(HIDE_HERO_BAR, 0));
+		unitTypeInstance.setHideHeroMinimap(unitType.getFieldAsBoolean(HIDE_HERO_MINIMAP, 0));
+		unitTypeInstance.setHideHeroDeathMsg(unitType.getFieldAsBoolean(HIDE_HERO_DEATH_MSG, 0));
 		unitTypeInstance.setOrientationInterpolation(unitType.getFieldAsInteger(ORIENTATION_INTERPOLATION, 0));
 		unitTypeInstance.setStock(stockMaxOf(unitType),
 				unitType.getFieldAsInteger(STOCK_REPLENISH_INTERVAL, 0),
@@ -1216,6 +1223,9 @@ public class CUnitData {
 	}
 
 	public CUnitType getUnitTypeByJassLegacyName(final String jassLegacyName) {
+		if (jassLegacyName == null) {
+			return null;
+		}
 		final War3ID typeId = this.jassLegacyNameToUnitId.get(jassLegacyName);
 		if (typeId == null) {
 			if (this.jassLegacyNameMisses.contains(jassLegacyName)) {

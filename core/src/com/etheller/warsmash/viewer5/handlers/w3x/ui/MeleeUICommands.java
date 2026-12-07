@@ -383,6 +383,8 @@ final class MeleeUICommands {
 		int commandButtonIndex = 0;
 		final BitmapFont commandCardNumberOverlayFont = this.ui.rootFrame
 				.generateFont(MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH * 0.25f);
+		final BitmapFont commandCardHotkeyFont = this.ui.rootFrame
+				.generateFont(MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH * 0.26f);
 		this.ui.smashCommandButtons = (SimpleFrame) this.ui.rootFrame.createFrameByType("SIMPLEFRAME",
 				"SmashCommandButtons", this.ui.rootFrame, "", 0);
 		for (int j = 0; j < MeleeUI.COMMAND_CARD_HEIGHT; j++) {
@@ -443,6 +445,14 @@ final class MeleeUICommands {
 				autocastFrame.setHeight(GameUI.convertY(this.ui.uiViewport, MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH));
 				commandCardIcon.set(iconFrame, activeHighlightFrame, cooldownFrame, autocastFrame, numberOverlayFrame,
 						numberOverlayStringFrame);
+				final SingleStringFrame hotkeyStringFrame = new SingleStringFrame(
+						"SmashCommandButton_" + commandButtonIndex + "_Hotkey", commandCardIcon, Color.WHITE,
+						TextJustify.LEFT, TextJustify.TOP, commandCardHotkeyFont);
+				hotkeyStringFrame.setSetAllPoints(true, GameUI.convertX(this.ui.uiViewport, 0.0015f));
+				hotkeyStringFrame.setFontShadowColor(new Color(0f, 0f, 0f, 0.9f));
+				hotkeyStringFrame.setFontShadowOffsetX(GameUI.convertX(this.ui.uiViewport, 0.0006f));
+				hotkeyStringFrame.setFontShadowOffsetY(GameUI.convertY(this.ui.uiViewport, -0.0006f));
+				commandCardIcon.setHotkeyFrame(hotkeyStringFrame);
 				if (this.ui.rootFrame.hasSkinField("CommandButtonEffect")) {
 					final SpriteFrame effectFrame = (SpriteFrame) this.ui.rootFrame.createFrameByType("SPRITE",
 							"SmashCommandButton_" + commandButtonIndex + "_Effect", this.ui.rootFrame, "", 0);
@@ -551,6 +561,10 @@ final class MeleeUICommands {
 						}
 					}
 				}
+				else if (isSelfCastRepeat(abilityToUse, orderId)) {
+					// Clicking the button of a command that already waits for its target casts it on the caster.
+					useActiveCommandOnUnit(MeleeUIInput.isShiftDown(), this.ui.selectedUnit);
+				}
 				else {
 					this.ui.activeCommand = abilityToUse;
 					this.ui.activeCommandOrderId = orderId;
@@ -576,6 +590,21 @@ final class MeleeUICommands {
 			this.ui.war3MapViewer.getUiSounds().getSound("AutoCastButtonClick")
 					.play(this.ui.uiScene.audioContext, 0, 0, 0);
 		}
+	}
+
+	/**
+	 * Whether the click is the second one on the button of the command that waits for its target and the caster is a
+	 * target the command accepts.
+	 */
+	private boolean isSelfCastRepeat(final CAbilityView ability, final int orderId) {
+		if ((this.ui.activeCommand != ability) || (this.ui.activeCommandOrderId != orderId)
+				|| (this.ui.activeCommandUnit != this.ui.selectedUnit) || (this.ui.draggingItem != null)) {
+			return false;
+		}
+		final CWidgetAbilityTargetCheckReceiver receiver = CWidgetAbilityTargetCheckReceiver.INSTANCE.reset();
+		ability.checkCanTarget(this.ui.war3MapViewer.simulation, this.ui.selectedUnit.getSimulationUnit(),
+				this.ui.localPlayer.getId(), orderId, false, this.ui.selectedUnit.getSimulationUnit(), receiver);
+		return receiver.getTarget() != null;
 	}
 
 	public void openMenu(final int orderId) {
@@ -1511,6 +1540,7 @@ final class MeleeUICommands {
 				}
 			}
 		}
+		this.ui.war3MapViewer.showTargetFeedback(rayPickUnit);
 		final UnitSound yesSound = this.ui.activeCommand instanceof CAbilityAttack ? this.ui.getSelectedUnit()
 				.soundset.yesAttack : this.ui.getSelectedUnit().soundset.yes;
 		if (yesSound.playUnitResponse(this.ui.war3MapViewer.worldScene.audioContext, this.ui.getSelectedUnit())) {
@@ -1530,10 +1560,16 @@ final class MeleeUICommands {
 	}
 
 	public boolean isOverInventorySlot(final int screenX, final int screenY) {
+		return isInventoryIcon(frameAt(screenX, screenY));
+	}
+
+	private UIFrame frameAt(final int screenX, final int screenY) {
 		MeleeUI.screenCoordsVector.set(screenX, screenY);
 		this.ui.uiViewport.unproject(MeleeUI.screenCoordsVector);
-		final UIFrame frame = this.ui.rootFrame.getFrameChildUnderMouse(MeleeUI.screenCoordsVector.x,
-				MeleeUI.screenCoordsVector.y);
+		return this.ui.rootFrame.getFrameChildUnderMouse(MeleeUI.screenCoordsVector.x, MeleeUI.screenCoordsVector.y);
+	}
+
+	private boolean isInventoryIcon(final UIFrame frame) {
 		for (final CommandCardIcon[] row : this.ui.inventoryIcons) {
 			for (final CommandCardIcon icon : row) {
 				if ((icon != null) && (icon == frame)) {
@@ -1544,12 +1580,42 @@ final class MeleeUICommands {
 		return false;
 	}
 
+	/** @return the inventory slot under the point that can hold an item, or -1 */
+	public int inventorySlotAt(final int screenX, final int screenY) {
+		final UIFrame frame = frameAt(screenX, screenY);
+		final UnitDetailsModel inventory = inventoryOfSelected();
+		if ((frame == null) || (inventory == null)) {
+			return -1;
+		}
+		int index = 0;
+		for (int i = 0; i < MeleeUI.INVENTORY_HEIGHT; i++) {
+			for (int j = 0; j < this.ui.inventoryWidth; j++) {
+				if (this.ui.inventoryIcons[i][j] == frame) {
+					return index < inventory.inventoryCapacity ? index : -1;
+				}
+				index++;
+			}
+		}
+		return -1;
+	}
+
+	/** Puts a carried item back where it was, giving no order. */
+	public void cancelCarriedItem() {
+		if (this.ui.draggingItem == null) {
+			return;
+		}
+		this.ui.activeCommandUnit = null;
+		this.ui.activeCommand = null;
+		this.ui.activeCommandOrderId = -1;
+		setDraggingItem(null);
+		clearAndRepopulateCommandCard();
+	}
+
 	public boolean isOverAutocastButton(final int screenX, final int screenY) {
-		MeleeUI.screenCoordsVector.set(screenX, screenY);
-		this.ui.uiViewport.unproject(MeleeUI.screenCoordsVector);
-		final UIFrame frame = this.ui.rootFrame.getFrameChildUnderMouse(MeleeUI.screenCoordsVector.x,
-				MeleeUI.screenCoordsVector.y);
-		return (frame instanceof CommandCardIcon) && ((CommandCardIcon) frame).isAutoCastCapable();
+		final UIFrame frame = frameAt(screenX, screenY);
+		// Inventory slots keep their slot number where command buttons keep the autocast order, for item moves.
+		return (frame instanceof CommandCardIcon) && ((CommandCardIcon) frame).isAutoCastCapable()
+				&& !isInventoryIcon(frame);
 	}
 
 	public boolean hasActiveCommand() {
@@ -1614,6 +1680,10 @@ final class MeleeUICommands {
 					if (targetReceiver.isTargetable()) {
 						MeleeUICommands.this.ui.unitOrderListener.issueImmediateOrder(simulationUnit.getHandleId(),
 								inventoryData.getHandleId(), orderId, MeleeUIInput.isShiftDown());
+					}
+					else if (isSelfCastRepeat(inventoryData, orderId)) {
+						// A second click on the item whose command waits for its target casts it on the carrier.
+						useActiveCommandOnUnit(MeleeUIInput.isShiftDown(), selectedUnit2);
 					}
 					else {
 						MeleeUICommands.this.ui.activeCommand = inventoryData;

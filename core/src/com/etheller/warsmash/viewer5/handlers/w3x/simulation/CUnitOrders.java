@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CCreepCastAbility;
+import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
+import com.etheller.warsmash.parsers.jass.ai.AITrace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.blademaster.CAbilityMirrorImage;
@@ -14,6 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CRangedBe
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
@@ -62,6 +65,31 @@ final class CUnitOrders {
 		}
 	}
 
+	/** What a computer player's unit was ordered, for the AI trace. */
+	private static void traceAiOrder(final CUnit self, final CSimulation game, final COrder order, final boolean queue) {
+		final CPlayer player = game.getPlayer(self.playerIndex);
+		final JassAIEnvironment ai = player == null ? null : player.getAiScript();
+		if (ai == null) {
+			return;
+		}
+		int flags = (self.getHeroData() != null ? AITrace.FLAG_HERO : 0) | (queue ? AITrace.FLAG_QUEUED : 0);
+		int targetHandle = 0;
+		float x = Float.NaN;
+		float y = Float.NaN;
+		final AbilityTarget target = order.getTarget(game);
+		if (target instanceof CUnit) {
+			flags |= AITrace.FLAG_UNIT;
+			targetHandle = ((CUnit) target).getHandleId();
+		}
+		else if (target != null) {
+			flags |= AITrace.FLAG_POINT;
+			x = target.getX();
+			y = target.getY();
+		}
+		ai.getController().trace().order(game.getGameTurnTick(), self.getHandleId(), self.getTypeId().getValue(),
+				order.getOrderId(), flags, targetHandle, x, y);
+	}
+
 	static void order(final CUnit self, final CSimulation game, final COrder order, final boolean queue) {
 		order(self, game, order, queue, false);
 	}
@@ -69,6 +97,9 @@ final class CUnitOrders {
 	static void order(final CUnit self, final CSimulation game, final COrder order, final boolean queue, final boolean autoOrder) {
 		if (self.isDead() || CAbilityMirrorImage.isHidingCaster(self)) {
 			return;
+		}
+		if (!autoOrder && (order != null)) {
+			traceAiOrder(self, game, order, queue);
 		}
 		if (!queue && ((order == null) || (order.getOrderId() == OrderIds.stop))) {
 			// Measured on 1.29: a stop makes a worker forget its harvest cycle; a later return delivers once and idles.
@@ -99,6 +130,10 @@ final class CUnitOrders {
 					// not allowed to use ability of other unit...
 					return;
 				}
+				final boolean eventsFirst = ability.firesOrderEventsBeforeQueueCheck(order.getOrderId());
+				if (eventsFirst) {
+					order.fireEvents(game, self);
+				}
 				// Allow the ability to response to the order without actually placing itself in
 				// the queue, nor modifying (interrupting) the queue.
 				if (!ability.checkBeforeQueue(game, self, order.getPlayerIndex(), order.getOrderId(), autoOrder, order.getTarget(game))) {
@@ -112,7 +147,9 @@ final class CUnitOrders {
 						self.aggro.guardX = self.getX();
 						self.aggro.guardY = self.getY();
 					}
-					order.fireEvents(game, self);
+					if (!eventsFirst) {
+						order.fireEvents(game, self);
+					}
 					self.stateNotifier.ordersChanged();
 					return;
 				}
@@ -138,6 +175,14 @@ final class CUnitOrders {
 			}
 			self.orders.orderQueue.clear();
 			self.orders.orderQueue.add(order);
+			if (self.orders.interruptedBehavior != null) {
+				// Measured on 1.29: an order given to a stunned unit (a stop, a move, or the idle of an owner change)
+				// is what it does when the stun ends; the order the stun interrupted is dropped.
+				final CBehavior dropped = self.orders.interruptedBehavior;
+				self.orders.interruptedBehavior = null;
+				self.orders.interruptedDefaultBehavior = self.stopBehavior;
+				dropped.end(game, true);
+			}
 			self.stateNotifier.ordersChanged();
 			self.stateNotifier.waypointsChanged();
 		} else if (queue && (self.orders.currentBehavior != self.stopBehavior)
@@ -197,7 +242,9 @@ final class CUnitOrders {
 				if (queuedOrder != null) {
 					final int abilityHandleId = queuedOrder.getAbilityHandleId();
 					final CAbility ability = game.getAbility(abilityHandleId);
-					ability.onCancelFromQueue(game, self, queuedOrder.getPlayerIndex(), queuedOrder.getOrderId());
+					if (ability != null) {
+						ability.onCancelFromQueue(game, self, queuedOrder.getPlayerIndex(), queuedOrder.getOrderId());
+					}
 				}
 			}
 			self.orders.orderQueue.clear();
@@ -280,12 +327,11 @@ final class CUnitOrders {
 			if (simulation.getAbility(ability.getHandleId()) != ability) {
 				continue;
 			}
-			final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE.reset();
+			final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
 			ability.checkCanUse(simulation, self, self.playerIndex, orderId, false, activationReceiver);
 			if (activationReceiver.isOk()) {
 				if (target == null) {
-					final BooleanAbilityTargetCheckReceiver<Void> booleanTargetReceiver = BooleanAbilityTargetCheckReceiver
-							.<Void>getInstance().reset();
+					final BooleanAbilityTargetCheckReceiver<Void> booleanTargetReceiver = new BooleanAbilityTargetCheckReceiver<Void>();
 					ability.checkCanTargetNoTarget(simulation, self, self.playerIndex, orderId, false, booleanTargetReceiver);
 					if (booleanTargetReceiver.isTargetable()) {
 						order(self, simulation, new COrderNoTarget(self.playerIndex, ability.getHandleId(), orderId, false, autoOrder), false,
@@ -296,8 +342,7 @@ final class CUnitOrders {
 					final boolean targetable = target.visit(new AbilityTargetVisitor<Boolean>() {
 						@Override
 						public Boolean accept(final AbilityPointTarget target) {
-							final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> booleanTargetReceiver = BooleanAbilityTargetCheckReceiver
-									.<AbilityPointTarget>getInstance().reset();
+							final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> booleanTargetReceiver = new BooleanAbilityTargetCheckReceiver<AbilityPointTarget>();
 							ability.checkCanTarget(simulation, self, self.playerIndex, orderId, false, target,
 									booleanTargetReceiver);
 							final boolean pointTargetable = booleanTargetReceiver.isTargetable();
@@ -310,8 +355,7 @@ final class CUnitOrders {
 						}
 
 						public Boolean acceptWidget(final CWidget target) {
-							final BooleanAbilityTargetCheckReceiver<CWidget> booleanTargetReceiver = BooleanAbilityTargetCheckReceiver
-									.<CWidget>getInstance().reset();
+							final BooleanAbilityTargetCheckReceiver<CWidget> booleanTargetReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 							ability.checkCanTarget(simulation, self, self.playerIndex, orderId, autoOrder, target,
 									booleanTargetReceiver);
 							final boolean widgetTargetable = booleanTargetReceiver.isTargetable();
@@ -392,11 +436,11 @@ final class CUnitOrders {
 		public Void accept(final AbilityPointTarget target) {
 			CAbility abilityToUse = null;
 			for (final CAbility ability : this.trainedUnit.getAbilities()) {
+				final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
 				ability.checkCanUse(this.game, this.trainedUnit, this.playerIndex, this.rallyOrderId, false,
-						BooleanAbilityActivationReceiver.INSTANCE.reset());
-				if (BooleanAbilityActivationReceiver.INSTANCE.isOk()) {
-					final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> targetCheckReceiver = BooleanAbilityTargetCheckReceiver
-							.<AbilityPointTarget>getInstance().reset();
+						activation);
+				if (activation.isOk()) {
+					final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> targetCheckReceiver = new BooleanAbilityTargetCheckReceiver<AbilityPointTarget>();
 					ability.checkCanTarget(this.game, this.trainedUnit, this.playerIndex, this.rallyOrderId, false, target,
 							targetCheckReceiver);
 					if (targetCheckReceiver.isTargetable()) {
@@ -420,10 +464,10 @@ final class CUnitOrders {
 				final CWidget target) {
 			CAbility abilityToUse = null;
 			for (final CAbility ability : trainedUnit.getAbilities()) {
-				ability.checkCanUse(game, trainedUnit, this.playerIndex, rallyOrderId, false, BooleanAbilityActivationReceiver.INSTANCE.reset());
-				if (BooleanAbilityActivationReceiver.INSTANCE.isOk()) {
-					final BooleanAbilityTargetCheckReceiver<CWidget> targetCheckReceiver = BooleanAbilityTargetCheckReceiver
-							.<CWidget>getInstance().reset();
+				final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
+				ability.checkCanUse(game, trainedUnit, this.playerIndex, rallyOrderId, false, activation);
+				if (activation.isOk()) {
+					final BooleanAbilityTargetCheckReceiver<CWidget> targetCheckReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 					ability.checkCanTarget(game, trainedUnit, this.playerIndex, rallyOrderId, false, target, targetCheckReceiver);
 					if (targetCheckReceiver.isTargetable()) {
 						abilityToUse = ability;

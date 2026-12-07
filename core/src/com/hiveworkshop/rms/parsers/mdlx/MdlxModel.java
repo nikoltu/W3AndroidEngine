@@ -1,5 +1,6 @@
 package com.hiveworkshop.rms.parsers.mdlx;
 
+import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -101,13 +102,33 @@ public class MdlxModel {
 	}
 
 	public void load(final ByteBuffer buffer) {
+		if (buffer.limit() < 4) {
+			throw new IllegalStateException("A model file of " + buffer.limit() + " bytes");
+		}
 		// MDX files start with "MDLX".
 		if ((buffer.get(0) == 77) && (buffer.get(1) == 68) && (buffer.get(2) == 76) && (buffer.get(3) == 88)) {
 			loadMdx(buffer);
 		}
-		else {
+		else if (isText(buffer)) {
 			loadMdl(buffer);
 		}
+		else {
+			throw new IllegalStateException("Not a model: the file is neither MDX nor MDL text (it starts with "
+					+ String.format("%02x %02x %02x %02x", buffer.get(0), buffer.get(1), buffer.get(2), buffer.get(3))
+					+ ")");
+		}
+	}
+
+	/** MDL is text; a file with control bytes in its start is something else (damaged, packed or protected). */
+	private static boolean isText(final ByteBuffer buffer) {
+		final int end = Math.min(buffer.limit(), 256);
+		for (int i = 0; i < end; i++) {
+			final int c = buffer.get(i) & 0xFF;
+			if ((c < 9) || ((c > 13) && (c < 32))) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public void loadMdx(final ByteBuffer buffer) {
@@ -117,91 +138,107 @@ public class MdlxModel {
 			throw new IllegalStateException("WrongMagicNumber");
 		}
 
-		while (reader.remaining() > 0) {
+		while (reader.remaining() >= 8) {
 			final int tag = reader.readTag();
 			final int size = reader.readInt32();
-			final int chunkEnd = reader.position() + size;
+			final int chunkEnd = reader.position() + Math.max(0, Math.min(size, reader.remaining()));
 
-			switch (tag) {
-			case VERS:
-				loadVersionChunk(reader);
-				break;
-			case MODL:
-				loadModelChunk(reader);
-				break;
-			case SEQS:
-				loadStaticObjects(this.sequences, MdlxBlockDescriptor.SEQUENCE, reader, size / 132);
-				break;
-			case GLBS:
-				loadGlobalSequenceChunk(reader, size);
-				break;
-			case MTLS:
-				loadDynamicObjects(this.materials, MdlxBlockDescriptor.MATERIAL, reader, size);
-				break;
-			case TEXS:
-				loadStaticObjects(this.textures, MdlxBlockDescriptor.TEXTURE, reader, size / 268);
-				break;
-			case TXAN:
-				loadDynamicObjects(this.textureAnimations, MdlxBlockDescriptor.TEXTURE_ANIMATION, reader, size);
-				break;
-			case GEOS:
-				loadDynamicObjects(this.geosets, MdlxBlockDescriptor.GEOSET, reader, size);
-				break;
-			case GEOA:
-				loadDynamicObjects(this.geosetAnimations, MdlxBlockDescriptor.GEOSET_ANIMATION, reader, size);
-				break;
-			case BONE:
-				loadDynamicObjects(this.bones, MdlxBlockDescriptor.BONE, reader, size);
-				break;
-			case LITE:
-				loadDynamicObjects(this.lights, MdlxBlockDescriptor.LIGHT, reader, size);
-				break;
-			case HELP:
-				loadDynamicObjects(this.helpers, MdlxBlockDescriptor.HELPER, reader, size);
-				break;
-			case ATCH:
-				loadDynamicObjects(this.attachments, MdlxBlockDescriptor.ATTACHMENT, reader, size);
-				break;
-			case PIVT:
-				loadPivotPointChunk(reader, size);
-				break;
-			case PREM:
-				loadDynamicObjects(this.particleEmitters, MdlxBlockDescriptor.PARTICLE_EMITTER, reader, size);
-				break;
-			case PRE2:
-				loadDynamicObjects(this.particleEmitters2, MdlxBlockDescriptor.PARTICLE_EMITTER2, reader, size);
-				break;
-			case CORN:
-				loadDynamicObjects(this.particleEmittersPopcorn, MdlxBlockDescriptor.PARTICLE_EMITTER_POPCORN, reader,
-						size);
-				break;
-			case RIBB:
-				loadDynamicObjects(this.ribbonEmitters, MdlxBlockDescriptor.RIBBON_EMITTER, reader, size);
-				break;
-			case CAMS:
-				loadDynamicObjects(this.cameras, MdlxBlockDescriptor.CAMERA, reader, size);
-				break;
-			case EVTS:
-				loadDynamicObjects(this.eventObjects, MdlxBlockDescriptor.EVENT_OBJECT, reader, size);
-				break;
-			case CLID:
-				loadDynamicObjects(this.collisionShapes, MdlxBlockDescriptor.COLLISION_SHAPE, reader, size);
-				break;
-			case FAFX:
-				loadStaticObjects(this.faceEffects, MdlxBlockDescriptor.FACE_EFFECT, reader, size / 340);
-				break;
-			case BPOS:
-				loadBindPoseChunk(reader, size);
-				break;
-			default:
-				Log.warn("Unknown chunk: " + new War3ID(tag));
-				this.unknownChunks.add(new MdlxUnknownChunk(reader, size, new War3ID(tag)));
-				break;
+			try {
+				loadChunk(reader, tag, size);
+			}
+			catch (final BufferUnderflowException e) {
+				// a cut or damaged file: the model keeps what was read before the end, as the objects of the chunk
+				// that were whole
+				Log.warn("Model " + this.name + ": " + (e.getMessage() == null ? "the file ends" : e.getMessage())
+						+ " inside its " + new War3ID(tag) + " chunk");
+				return;
 			}
 
 			// Realign to the declared chunk size so that a reader that does not know every
 			// field of a newer version cannot shift all following chunks.
 			reader.position(chunkEnd);
+		}
+	}
+
+	private void loadChunk(final BinaryReader reader, final int tag, final int size) {
+		switch (tag) {
+		case VERS:
+			loadVersionChunk(reader);
+			break;
+		case MODL:
+			loadModelChunk(reader);
+			break;
+		case SEQS:
+			loadStaticObjects(this.sequences, MdlxBlockDescriptor.SEQUENCE, reader, size / 132);
+			break;
+		case GLBS:
+			loadGlobalSequenceChunk(reader, size);
+			break;
+		case MTLS:
+			loadDynamicObjects(this.materials, MdlxBlockDescriptor.MATERIAL, reader, size);
+			break;
+		case TEXS:
+			loadStaticObjects(this.textures, MdlxBlockDescriptor.TEXTURE, reader, size / 268);
+			break;
+		case TXAN:
+			loadDynamicObjects(this.textureAnimations, MdlxBlockDescriptor.TEXTURE_ANIMATION, reader, size);
+			break;
+		case GEOS:
+			loadDynamicObjects(this.geosets, MdlxBlockDescriptor.GEOSET, reader, size);
+			break;
+		case GEOA:
+			loadDynamicObjects(this.geosetAnimations, MdlxBlockDescriptor.GEOSET_ANIMATION, reader, size);
+			break;
+		case BONE:
+			loadDynamicObjects(this.bones, MdlxBlockDescriptor.BONE, reader, size);
+			break;
+		case LITE:
+			loadDynamicObjects(this.lights, MdlxBlockDescriptor.LIGHT, reader, size);
+			break;
+		case HELP:
+			loadDynamicObjects(this.helpers, MdlxBlockDescriptor.HELPER, reader, size);
+			break;
+		case ATCH:
+			loadDynamicObjects(this.attachments, MdlxBlockDescriptor.ATTACHMENT, reader, size);
+			break;
+		case PIVT:
+			loadPivotPointChunk(reader, size);
+			break;
+		case PREM:
+			loadDynamicObjects(this.particleEmitters, MdlxBlockDescriptor.PARTICLE_EMITTER, reader, size);
+			break;
+		case PRE2:
+			loadDynamicObjects(this.particleEmitters2, MdlxBlockDescriptor.PARTICLE_EMITTER2, reader, size);
+			break;
+		case CORN:
+			loadDynamicObjects(this.particleEmittersPopcorn, MdlxBlockDescriptor.PARTICLE_EMITTER_POPCORN, reader,
+					size);
+			break;
+		case RIBB:
+			loadDynamicObjects(this.ribbonEmitters, MdlxBlockDescriptor.RIBBON_EMITTER, reader, size);
+			break;
+		case CAMS:
+			loadDynamicObjects(this.cameras, MdlxBlockDescriptor.CAMERA, reader, size);
+			break;
+		case EVTS:
+			loadDynamicObjects(this.eventObjects, MdlxBlockDescriptor.EVENT_OBJECT, reader, size);
+			break;
+		case CLID:
+			loadDynamicObjects(this.collisionShapes, MdlxBlockDescriptor.COLLISION_SHAPE, reader, size);
+			break;
+		case FAFX:
+			loadStaticObjects(this.faceEffects, MdlxBlockDescriptor.FACE_EFFECT, reader, size / 340);
+			break;
+		case BPOS:
+			loadBindPoseChunk(reader, size);
+			break;
+		default:
+			// The game reads a chunk by its size and skips the ones it has no use for (no model of the installed game
+			// has MDVI, model tools add such chunks); it is kept so that a saved model holds it again.
+			Log.info("Model " + this.name + ": chunk " + new War3ID(tag) + " (" + size
+					+ " bytes) is not one the game reads; it is kept and not used");
+			this.unknownChunks.add(new MdlxUnknownChunk(reader, size, new War3ID(tag)));
+			break;
 		}
 	}
 
@@ -461,7 +498,25 @@ public class MdlxModel {
 				loadBindPoseBlock(stream);
 				break;
 			default:
-				throw new IllegalStateException("Unsupported block: " + token);
+				// A block of a newer editor or tool: its braces say where it ends, and the model keeps the rest.
+				Log.warn("Unsupported MDL block skipped: " + token);
+				skipBlock(stream);
+			}
+		}
+	}
+
+	private static void skipBlock(final MdlTokenInputStream stream) {
+		String token;
+		while (((token = stream.read()) != null) && !"{".equals(token)) {
+			// the name or the count of the block
+		}
+		int depth = 1;
+		while ((depth > 0) && ((token = stream.read()) != null)) {
+			if ("{".equals(token)) {
+				depth++;
+			}
+			else if ("}".equals(token)) {
+				depth--;
 			}
 		}
 	}

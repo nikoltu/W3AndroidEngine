@@ -23,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.IndexedSequence;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderCommands;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -39,14 +40,14 @@ final class ReforgedEffectNatives {
 	private final War3MapViewer viewer;
 	private final RenderCommands commands;
 
-	private ReforgedEffectNatives(final JassProgram program, final War3MapViewer viewer) {
+	private ReforgedEffectNatives(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		this.program = program;
 		this.viewer = viewer;
-		this.commands = LocalUiLink.of(viewer, null).commands();
+		this.commands = LocalUiLink.of(viewer, ui).commands();
 	}
 
-	static void register(final JassProgram program, final War3MapViewer viewer) {
-		final ReforgedEffectNatives natives = new ReforgedEffectNatives(program, viewer);
+	static void register(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
+		final ReforgedEffectNatives natives = new ReforgedEffectNatives(program, viewer, ui);
 		natives.registerAnimations();
 		natives.registerMatrix();
 		natives.registerAnimationDurations();
@@ -59,6 +60,10 @@ final class ReforgedEffectNatives {
 	/** A native that changes the drawn effect and returns nothing: it runs on the render side in the frame's order. */
 	private void addCommand(final String name, final JassFunction function) {
 		add(name, (arguments, globalScope, triggerScope) -> {
+			if (!this.commands.isQueued()) {
+				function.call(arguments, globalScope, triggerScope);
+				return null;
+			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
 			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
 			return null;
@@ -67,8 +72,12 @@ final class ReforgedEffectNatives {
 
 	/** A native that reads the render side: the render thread runs it, after the commands sent before it. */
 	private void addCall(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> this.commands.call(name,
-				() -> function.call(arguments, globalScope, triggerScope)));
+		add(name, (arguments, globalScope, triggerScope) -> {
+			if (!this.commands.isQueued()) {
+				return function.call(arguments, globalScope, triggerScope);
+			}
+			return this.commands.call(name, () -> function.call(arguments, globalScope, triggerScope));
+		});
 	}
 
 	private static <T> T object(final List<JassValue> arguments, final int index) {
@@ -207,9 +216,13 @@ final class ReforgedEffectNatives {
 			}
 			final EnumSet<PrimaryTag> primaryTags = EnumSet.noneOf(PrimaryTag.class);
 			final EnumSet<SecondaryTag> secondaryTags = EnumSet.noneOf(SecondaryTag.class);
-			Sequence.populateTags(primaryTags, secondaryTags, name);
-			final IndexedSequence sequence = SequenceUtils.selectSequence(Sequence.any(primaryTags), secondaryTags,
-					((MdxModel) peer.instance.model).getSequences(), false);
+			final boolean tagsOnly = Sequence.populateTags(primaryTags, secondaryTags, name);
+			final List<Sequence> sequences = ((MdxModel) peer.instance.model).getSequences();
+			IndexedSequence sequence = tagsOnly ? null
+					: SequenceUtils.selectSequenceByName(name, sequences, false, Math::random);
+			if (sequence == null) {
+				sequence = SequenceUtils.selectSequence(Sequence.any(primaryTags), secondaryTags, sequences, false);
+			}
 			return RealJassValue.of(sequence == null ? 0 : duration(peer.instance, sequence.index));
 		});
 		addCall("BlzGetUnitAnimationDurationByIndex", (arguments, globalScope, triggerScope) -> {

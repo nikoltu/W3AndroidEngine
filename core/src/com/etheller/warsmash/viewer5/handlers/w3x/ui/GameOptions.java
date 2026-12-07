@@ -6,6 +6,8 @@ import java.util.Map;
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
+import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.util.DisplayRateHint;
 import com.etheller.warsmash.util.FrameLimiter;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -28,7 +30,7 @@ public final class GameOptions {
 	private static final String FILE_NAME = "Options.dat";
 	private static final float[] PARTICLE_FACTORS = { 0.5f, 1.0f, 1.5f };
 	private static final float SLOWEST_SCROLL_FACTOR = 0.25f;
-	private static final float FASTEST_SCROLL_FACTOR = 2f;
+	private static final float FASTEST_SCROLL_FACTOR = 4f;
 	private static GameOptions current;
 
 	private final Map<String, Integer> values = new HashMap<>();
@@ -82,6 +84,7 @@ public final class GameOptions {
 				isUnitSounds() ? 1 : 0);
 		WarsmashConstants.MODEL_DETAIL_PARTICLE_FACTOR = PARTICLE_FACTORS[getParticles()];
 		FrameLimiter.setMaxFps(getFrameCap());
+		DisplayRateHint.Holder.frameCap(getFrameCap());
 		if (isVSyncAdjustable()) {
 			try {
 				Gdx.graphics.setVSync(isVSync());
@@ -184,6 +187,15 @@ public final class GameOptions {
 
 	public void setCinematicPortraits(final boolean value) {
 		setFlag("cinePortraits", value);
+	}
+
+	/** Heroes get the composed overhead bar; off gives them the plain bars of the earlier releases. */
+	public boolean isNewHeroBars() {
+		return flag("newHeroBars", true);
+	}
+
+	public void setNewHeroBars(final boolean value) {
+		setFlag("newHeroBars", value);
 	}
 
 	public int getMouseScroll() {
@@ -336,5 +348,14 @@ public final class GameOptions {
 
 	public void setFrameCap(final int framesPerSecond) {
 		this.values.put("frameCap", framesPerSecond);
+	}
+
+	/** What the game shows of its own speed: {@link LauncherOptions#PERF_OFF}, {@link LauncherOptions#PERF_FPS} or {@link LauncherOptions#PERF_FULL}. */
+	public int getPerfIndicator() {
+		return number(LauncherOptions.KEY_PERF_INDICATOR, LauncherOptions.PERF_FPS, LauncherOptions.PERF_FULL);
+	}
+
+	public void setPerfIndicator(final int mode) {
+		this.values.put(LauncherOptions.KEY_PERF_INDICATOR, mode);
 	}
 }

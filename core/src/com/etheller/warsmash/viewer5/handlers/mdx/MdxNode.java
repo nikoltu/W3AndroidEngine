@@ -10,6 +10,10 @@ public class MdxNode extends SkeletalNode {
 
 	public String name;
 
+	public MdxNode(final float[] matrices, final int matrixBase, final float[] extras, final int extraBase) {
+		super(matrices, matrixBase, extras, extraBase);
+	}
+
 	@Override
 	protected void convertBasis(final Quaternion computedRotation) {
 		computedRotation.mul(HALF_PI_Y);

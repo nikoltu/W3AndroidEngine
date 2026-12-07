@@ -26,7 +26,8 @@ final class RenderSide {
 	}
 
 	static RenderSide of(final War3MapViewer viewer) {
-		return new RenderSide(viewer.localUiLink());
+		// a script that runs without a game has no render side: the work runs in place
+		return new RenderSide(viewer == null ? null : viewer.localUiLink());
 	}
 
 	/** A change of what is drawn, run by the render thread in frame order; what it captures must be values. */

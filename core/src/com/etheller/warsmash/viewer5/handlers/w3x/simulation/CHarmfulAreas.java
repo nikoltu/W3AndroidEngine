@@ -154,6 +154,10 @@ public class CHarmfulAreas {
 			}
 		}
 		final CBehavior behavior = unit.getCurrentBehavior();
+		if (isStunned(behavior)) {
+			// Measured: a stunned unit gives no escape order; an order given now would start when the stun ends.
+			return;
+		}
 		final boolean idle = (behavior == null) || (behavior.getBehaviorCategory() == CBehaviorCategory.IDLE);
 		if (inside == null) {
 			if (escape != null) {
@@ -188,7 +192,8 @@ public class CHarmfulAreas {
 			// Measured: a unit that has a target to fight keeps at it, and one on hold position never leaves.
 			if ((category == CBehaviorCategory.SPELL) || (category == CBehaviorCategory.BUILD)
 					|| (category == CBehaviorCategory.ATTACK) || (behavior instanceof CBehaviorHoldPosition)
-					|| ((behavior == unit.moveBehavior) && (unit.moveBehavior.getRangedBehavior() instanceof CBehaviorAttack))) {
+					|| ((behavior == unit.moveBehavior) && ((unit.moveBehavior.getRangedBehavior() instanceof CBehaviorAttack)
+								|| isWalkingToCast(unit.moveBehavior.getRangedBehavior())))) {
 				return;
 			}
 		}
@@ -239,6 +244,15 @@ public class CHarmfulAreas {
 			return;
 		}
 		beginEscape(game, unit, current, unit.getX() - source.getX(), unit.getY() - source.getY());
+	}
+
+	/** Measured (1.29): a unit on its way to a spell target keeps the order; the area does not send it away. */
+	private static boolean isWalkingToCast(final CBehavior ranged) {
+		return (ranged != null) && (ranged.getBehaviorCategory() == CBehaviorCategory.SPELL);
+	}
+
+	private static boolean isStunned(final CBehavior behavior) {
+		return (behavior != null) && (behavior.getHighlightOrderId() == OrderIds.stunned);
 	}
 
 	/** A stop order given to a unit on its way out: it stays where it stopped without walking back. */

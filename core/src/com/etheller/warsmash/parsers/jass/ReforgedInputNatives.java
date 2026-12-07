@@ -233,6 +233,20 @@ final class ReforgedInputNatives {
 		});
 	}
 
+	/** The size of this machine's window: a script reads it while its globals are set up, in the lobby too. */
+	static void registerClientSize(final JassProgram program) {
+		program.getJassNativeManager().createNative("BlzGetLocalClientWidth", (arguments, globalScope, triggerScope) -> {
+			com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard.count("lobbyNative",
+					"BlzGetLocalClientWidth");
+			return IntegerJassValue.of(Gdx.graphics == null ? 0 : Gdx.graphics.getWidth());
+		});
+		program.getJassNativeManager().createNative("BlzGetLocalClientHeight", (arguments, globalScope, triggerScope) -> {
+			com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard.count("lobbyNative",
+					"BlzGetLocalClientHeight");
+			return IntegerJassValue.of(Gdx.graphics == null ? 0 : Gdx.graphics.getHeight());
+		});
+	}
+
 	private void registerClientAndInterface() {
 		add("BlzGetLocalClientWidth",
 				(arguments, globalScope, triggerScope) -> IntegerJassValue.of(this.link.input().width()));

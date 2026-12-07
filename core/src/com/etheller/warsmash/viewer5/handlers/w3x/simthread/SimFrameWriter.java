@@ -338,6 +338,12 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (unit.isHero()) {
 			flags |= UnitFrameState.HERO;
 		}
+		if (unit.isHero() && !unit.isIllusion() && (unit.getHeroData() != null)) {
+			flags |= UnitFrameState.HERO_BAR;
+		}
+		if (unit.isHideHeroMinimap()) {
+			flags |= UnitFrameState.HIDE_HERO_MINIMAP;
+		}
 		if (movementType == MovementType.FLY) {
 			flags |= UnitFrameState.FLYING;
 		}
@@ -380,8 +386,9 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 				flags |= UnitFrameState.SELECT_FRIEND;
 			}
 		}
-		if (unit.isMovementOnWaterAllowed() || (movementType == MovementType.HOVER)
-				|| (movementType == MovementType.FLY)) {
+		final MovementType typeMovement = unit.getUnitType().getMovementType();
+		if (unit.isMovementOnWaterAllowed() || (typeMovement == MovementType.HOVER)
+				|| (typeMovement == MovementType.FLY) || (typeMovement == MovementType.FLOAT)) {
 			flags |= UnitFrameState.ABOVE_WATER;
 		}
 		if (game.isNeutralAggressive(owner)) {
@@ -402,6 +409,9 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (local != null) {
 			if (unit.isSelectable(game, this.localPlayerIndex)) {
 				flags |= UnitFrameState.SELECTABLE;
+			}
+			if (unit.isUntargetableBy(this.localPlayerIndex)) {
+				flags |= UnitFrameState.UNTARGETABLE_BY_LOCAL;
 			}
 			if (local.hasAlliance(unit.getFakePlayerIndex(), CAllianceType.PASSIVE)) {
 				flags |= UnitFrameState.TEAM_ALLIED;
@@ -427,7 +437,8 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		state.facing[row] = unit.getFacing();
 		state.speed[row] = unit.isMoving() ? unit.getSpeed() : 0;
 		state.scale[row] = 1f;
-		state.movementType[row] = (byte) movementType.ordinal();
+		// the type's own: a unit keeps floating or flying whatever its pathing is turned off to
+		state.movementType[row] = (byte) unit.getUnitType().getMovementType().ordinal();
 		state.flags[row] = flags;
 		state.invisLevels[row] = unit.getInvisLevels();
 		state.targetClass[row] = (byte) targetClass(game, unit, owner, local);
@@ -457,6 +468,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		state.relation[row] = (byte) (local == null ? 0
 				: AllyColorFilter.relation(game, this.localPlayerIndex, state.teamPlayer[row]));
 		state.level[row] = unit.getUnitType().getLevel();
+		state.heroLevel[row] = unit.getHeroData() != null ? unit.getHeroData().getHeroLevel() : 0;
 		state.collisionSize[row] = unit.getUnitType().getCollisionSize();
 	}
 

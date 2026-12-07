@@ -248,6 +248,7 @@ public final class LanHeadless {
 			hc.options.observers = LanProtocol.OBSERVERS_REFEREES;
 			hc.map = details.info;
 			hc.maxSlots = details.playerSlots;
+			hc.playerMask = details.playerMask;
 			final String hostPort = System.getProperty("warsmash.lan.host");
 			hc.port = hostPort.isEmpty() ? LanProtocol.DEFAULT_PORT : Integer.parseInt(hostPort);
 			this.session.setAnnounce("1".equals(System.getProperty("warsmash.lan.announce")));
@@ -297,7 +298,7 @@ public final class LanHeadless {
 		hc.header = new java.util.function.Supplier<byte[]>() {
 			@Override
 			public byte[] get() {
-				return LanGameStart.header(System.currentTimeMillis());
+				return LanGameStart.header();
 			}
 		};
 		return hc;
@@ -773,14 +774,16 @@ public final class LanHeadless {
 		final CPlayerUnitOrderListener sender = this.start.commandSender();
 		final AbilityPointTarget point = new AbilityPointTarget(x, y);
 		for (final CAbility ability : unit.getAbilities()) {
+			final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
 			ability.checkCanUse(game, unit, me, OrderIds.smart, false,
-					BooleanAbilityActivationReceiver.INSTANCE.reset());
-			if (!BooleanAbilityActivationReceiver.INSTANCE.isOk()) {
+					activation);
+			if (!activation.isOk()) {
 				continue;
 			}
+			final PointAbilityTargetCheckReceiver pointReceiver = new PointAbilityTargetCheckReceiver();
 			ability.checkCanTarget(game, unit, me, OrderIds.smart, false, point,
-					PointAbilityTargetCheckReceiver.INSTANCE.reset());
-			if (PointAbilityTargetCheckReceiver.INSTANCE.getTarget() != null) {
+					pointReceiver);
+			if (pointReceiver.getTarget() != null) {
 				sender.selectUnits(new int[0], new int[] { unit.getHandleId() });
 				sender.issuePointOrder(unit.getHandleId(), ability.getHandleId(), OrderIds.smart, x, y, false);
 				return;

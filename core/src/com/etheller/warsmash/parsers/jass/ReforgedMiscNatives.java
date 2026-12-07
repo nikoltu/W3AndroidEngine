@@ -49,6 +49,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.Checkpoint
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSound;
 
@@ -68,16 +69,17 @@ final class ReforgedMiscNatives {
 	private final RenderCommands commands;
 	private final SoundVoices voices;
 
-	private ReforgedMiscNatives(final JassProgram program, final War3MapViewer viewer) {
+	private ReforgedMiscNatives(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		this.program = program;
 		this.viewer = viewer;
 		this.simulation = viewer.simulation;
-		this.commands = LocalUiLink.of(viewer, null).commands();
-		this.voices = new SoundVoices(viewer, null, LocalUiLink.of(viewer, null));
+		final LocalUiLink link = LocalUiLink.of(viewer, ui);
+		this.commands = link.commands();
+		this.voices = new SoundVoices(viewer, ui, link);
 	}
 
-	static void register(final JassProgram program, final War3MapViewer viewer) {
-		final ReforgedMiscNatives natives = new ReforgedMiscNatives(program, viewer);
+	static void register(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
+		final ReforgedMiscNatives natives = new ReforgedMiscNatives(program, viewer, ui);
 		natives.registerUnits();
 		natives.registerCooldowns();
 		natives.registerSkins();
@@ -97,6 +99,10 @@ final class ReforgedMiscNatives {
 	/** A native that changes the picture or the interface and returns nothing: it runs on the render side in the frame's order. */
 	private void addCommand(final String name, final JassFunction function) {
 		add(name, (arguments, globalScope, triggerScope) -> {
+			if (!this.commands.isQueued()) {
+				function.call(arguments, globalScope, triggerScope);
+				return null;
+			}
 			final List<JassValue> copy = new ArrayList<>(arguments);
 			this.commands.send(() -> function.call(copy, globalScope, triggerScope));
 			return null;
@@ -105,8 +111,12 @@ final class ReforgedMiscNatives {
 
 	/** A native whose result needs the render side: the render thread runs it, after the commands sent before it. */
 	private void addCall(final String name, final JassFunction function) {
-		add(name, (arguments, globalScope, triggerScope) -> this.commands.call(name,
-				() -> function.call(arguments, globalScope, triggerScope)));
+		add(name, (arguments, globalScope, triggerScope) -> {
+			if (!this.commands.isQueued()) {
+				return function.call(arguments, globalScope, triggerScope);
+			}
+			return this.commands.call(name, () -> function.call(arguments, globalScope, triggerScope));
+		});
 	}
 
 	private static <T> T object(final List<JassValue> arguments, final int index) {
@@ -418,12 +428,10 @@ final class ReforgedMiscNatives {
 	}
 
 	private GameObject abilityData(final String alias) {
-		try {
-			return this.viewer.getAllObjectData().getAbilities().get(War3ID.fromString(alias));
-		}
-		catch (final RuntimeException exc) {
+		if ((alias == null) || (alias.length() != 4)) {
 			return null;
 		}
+		return this.viewer.getAllObjectData().getAbilities().get(War3ID.fromString(alias));
 	}
 
 	private static String number(final float value) {
@@ -509,7 +517,7 @@ final class ReforgedMiscNatives {
 			return null;
 		});
 		addCommand("BlzSetTerrainFogDensity", (arguments, globalScope, triggerScope) -> {
-			this.viewer.worldScene.fogSettings.density = real(arguments, 0);
+			this.viewer.worldScene.fogSettings.setDensityPerUnit(real(arguments, 0));
 			return null;
 		});
 		addCommand("BlzSetTerrainFogHeightStart", (arguments, globalScope, triggerScope) -> {
@@ -535,7 +543,7 @@ final class ReforgedMiscNatives {
 			fog.setStyleByIndex(integer(arguments, 0) + 1);
 			fog.start = real(arguments, 1);
 			fog.end = real(arguments, 2);
-			fog.density = real(arguments, 3);
+			fog.setDensityPerUnit(real(arguments, 3));
 			fog.heightMin = real(arguments, 4);
 			fog.heightMax = real(arguments, 5);
 			final float linearStart = real(arguments, 6);

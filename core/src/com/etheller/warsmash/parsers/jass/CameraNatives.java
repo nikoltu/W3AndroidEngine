@@ -61,45 +61,56 @@ final class CameraNatives extends CommonNatives {
 		return copy;
 	}
 
+	/** Until a script sets them, the camera bounds are the map's own. */
+	private Rectangle cameraBounds() {
+		final LocalUiLink.View view = this.link.view();
+		if (view.boundsSet()) {
+			return new Rectangle(view.boundsX(), view.boundsY(), view.boundsWidth(), view.boundsHeight());
+		}
+		final float[] map = this.simulation.getDefaultCameraBounds();
+		return new Rectangle(map[0], map[1], map[2] - map[0], map[3] - map[1]);
+	}
+
 	private void registerCamera() {
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraMargin",
 				(arguments, globalScope, triggerScope) -> {
 					final int whichMargin = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-					final Rectangle playableMapArea = war3MapViewer.terrain.getPlayableMapArea();
+					final Rectangle playableMapArea = this.simulation.getPlayableMapArea();
+					final float[] defaultBounds = this.simulation.getDefaultCameraBounds();
 					switch (whichMargin) {
 					case 0:// CAMERA_MARGIN_LEFT
 						return RealJassValue
-								.of(war3MapViewer.terrain.getDefaultCameraBounds()[0] - playableMapArea.x);
+								.of(defaultBounds[0] - playableMapArea.x);
 					case 1:// CAMERA_MARGIN_RIGHT
 						return RealJassValue.of((playableMapArea.x + playableMapArea.width)
-								- war3MapViewer.terrain.getDefaultCameraBounds()[2]);
+								- defaultBounds[2]);
 					case 2:// CAMERA_MARGIN_TOP
 						return RealJassValue.of((playableMapArea.y + playableMapArea.height)
-								- war3MapViewer.terrain.getDefaultCameraBounds()[3]);
+								- defaultBounds[3]);
 					case 3:// CAMERA_MARGIN_BOTTOM
 						return RealJassValue
-								.of(war3MapViewer.terrain.getDefaultCameraBounds()[1] - playableMapArea.y);
+								.of(defaultBounds[1] - playableMapArea.y);
 					default:
 						return RealJassValue.ZERO;
 					}
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMinX",
 				(arguments, globalScope, triggerScope) -> {
-					return RealJassValue.of(this.link.view().boundsX());
+					return RealJassValue.of(cameraBounds().getX());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMinY",
 				(arguments, globalScope, triggerScope) -> {
-					return RealJassValue.of(this.link.view().boundsY());
+					return RealJassValue.of(cameraBounds().getY());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMaxX",
 				(arguments, globalScope, triggerScope) -> {
-					final LocalUiLink.View view = this.link.view();
-					return RealJassValue.of(view.boundsX() + view.boundsWidth());
+					final Rectangle cameraBounds = cameraBounds();
+					return RealJassValue.of(cameraBounds.getX() + cameraBounds.getWidth());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraBoundMaxY",
 				(arguments, globalScope, triggerScope) -> {
-					final LocalUiLink.View view = this.link.view();
-					return RealJassValue.of(view.boundsY() + view.boundsHeight());
+					final Rectangle cameraBounds = cameraBounds();
+					return RealJassValue.of(cameraBounds.getY() + cameraBounds.getHeight());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetCameraBounds",
 				(arguments, globalScope, triggerScope) -> {
@@ -122,6 +133,10 @@ final class CameraNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetCameraTargetController",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (whichUnit == null) {
+						// Measured: a null unit leaves the camera following the unit it followed.
+						return null;
+					}
 					final float xoffset = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float yoffset = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final boolean inheritOrientation = arguments.get(3)

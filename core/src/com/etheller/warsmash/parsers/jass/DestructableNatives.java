@@ -172,6 +172,9 @@ final class DestructableNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetDestructableInvulnerable",
 				(arguments, globalScope, triggerScope) -> {
 					final CDestructable whichWidget = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichWidget == null) {
+						return null;
+					}
 					final boolean flag = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					whichWidget.setInvulnerable(flag);
 					return null;
@@ -219,7 +222,7 @@ final class DestructableNatives extends CommonNatives {
 					final CDestructable whichDestructable = inGame(nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance()));
 					final String animation = this.gameUI
-							.getTrigStr(arguments.get(1).visit(StringJassValueVisitor.getInstance()));
+							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
 					if (whichDestructable != null) {
 						render.post(RenderSide.WORLD, () -> {
 							final RenderDestructable renderPeer = war3MapViewer.getRenderPeer(whichDestructable);

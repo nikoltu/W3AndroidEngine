@@ -4,16 +4,20 @@ import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
+import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.BuildOnBuildingIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityGoldMinable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -29,6 +33,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.dreadlord.CAbilityCarrionSwarmDummy;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.SingleOrderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -49,15 +55,32 @@ import java.util.Locale;
  * Unit, group and item use orders issued by scripts.
  */
 final class OrderNatives extends CommonNatives {
+	private static final float MINE_SITE_RADIUS = 128f;
+	private boolean refusedForMissingRequirement;
+	private boolean orderUsable;
+
 	OrderNatives(final CommonEnvironment environment) {
 		super(environment);
 	}
 
 	@Override
 	void register() {
+		registerOrderNames();
 		registerUnitOrders();
 		registerItemOrders();
 		registerGroupOrders();
+	}
+
+	private void registerOrderNames() {
+		jassProgramVisitor.getJassNativeManager().createNative("OrderId", (arguments, globalScope, triggerScope) -> {
+			final String idString = arguments.get(0).visit(StringJassValueVisitor.getInstance());
+			return IntegerJassValue.of(scriptOrderId(idString));
+		});
+		jassProgramVisitor.getJassNativeManager().createNative("OrderId2String",
+				(arguments, globalScope, triggerScope) -> {
+					final Integer id = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+					return new StringJassValue(this.simulation.getAbilityData().getOrderString(id));
+				});
 	}
 
 	private void registerUnitOrders() {
@@ -82,7 +105,7 @@ final class OrderNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final String orderString = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					return issuePointOrderById.call(Arrays.asList(arguments.get(0),
-							IntegerJassValue.of(OrderIdUtils.getOrderId(orderString)), arguments.get(2),
+							IntegerJassValue.of(scriptOrderId(orderString)), arguments.get(2),
 							arguments.get(3)), globalScope, triggerScope);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IssuePointOrderLoc",
@@ -94,7 +117,7 @@ final class OrderNatives extends CommonNatives {
 					}
 					final String orderString = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					return issuePointOrderById.call(Arrays.asList(arguments.get(0),
-							IntegerJassValue.of(OrderIdUtils.getOrderId(orderString)),
+							IntegerJassValue.of(scriptOrderId(orderString)),
 							new RealJassValue(whichLocation.x), new RealJassValue(whichLocation.y)), globalScope,
 							triggerScope);
 				});
@@ -109,29 +132,51 @@ final class OrderNatives extends CommonNatives {
 							new RealJassValue(whichLocation.x), new RealJassValue(whichLocation.y)), globalScope,
 							triggerScope);
 				});
-		jassProgramVisitor.getJassNativeManager().createNative("IssueBuildOrderById",
+		final JassFunction issueBuildOrderById = (arguments, globalScope, triggerScope) -> {
+			final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+			final int unitId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
+			if (whichUnit == null) {
+				return BooleanJassValue.FALSE;
+			}
+			// Measured on 1.29: an id that is not a unit type gives no order; it reports true only for the point
+			// orders every unit has and, with an attack, the two attack-on-ground orders.
+			if (!isUnitTypeId(unitId)) {
+				return BooleanJassValue.of(isBuildOrderIdAnswered(whichUnit, unitId));
+			}
+			final float siteX = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
+			final float siteY = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
+			final boolean mineOnly = isBuiltOnMineOnly(unitId);
+			// Measured on 1.29: a structure that goes on a gold mine is refused on the mine itself; anywhere
+			// else the order is accepted for a builder and nothing is built.
+			if (mineOnly && isGoldMineNear(siteX, siteY)) {
+				return BooleanJassValue.FALSE;
+			}
+			this.refusedForMissingRequirement = false;
+			this.orderUsable = false;
+			final boolean issued = issuePointOrder(whichUnit.getPlayerIndex(), whichUnit, unitId, siteX, siteY);
+			// Measured on 1.29: a structure whose tech requirement is not met reports true, and no order is given.
+			return BooleanJassValue.of(issued || this.refusedForMissingRequirement
+					|| (mineOnly && this.orderUsable && isMineStructureFootprintFree(whichUnit, unitId, siteX, siteY)));
+		};
+		jassProgramVisitor.getJassNativeManager().createNative("IssueBuildOrderById", issueBuildOrderById);
+		jassProgramVisitor.getJassNativeManager().createNative("IssueBuildOrder",
 				(arguments, globalScope, triggerScope) -> {
-					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final int unitId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					if (whichUnit == null) {
+					// Measured on 1.29: the name of the unit type does what its id does; a name that is no unit type
+					// is refused.
+					final CUnitType buildType = this.simulation.getUnitData().getUnitTypeByJassLegacyName(
+							arguments.get(1).visit(StringJassValueVisitor.getInstance()));
+					if (buildType == null) {
 						return BooleanJassValue.FALSE;
 					}
-					// Measured on 1.29: an id that is not a unit type (such as an order id) gives true and no order.
-					if (!isUnitTypeId(unitId)) {
-						return BooleanJassValue.TRUE;
-					}
-					if (isBuiltOnMineOnly(unitId)) {
-						return BooleanJassValue.FALSE;
-					}
-					return BooleanJassValue.of(issuePointOrder(whichUnit.getPlayerIndex(), whichUnit, unitId,
-							arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue(),
-							arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue()));
+					return issueBuildOrderById.call(Arrays.asList(arguments.get(0),
+							IntegerJassValue.of(buildType.getTypeId().getValue()), arguments.get(2), arguments.get(3)),
+							globalScope, triggerScope);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IssueTargetOrder",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final String orderString = arguments.get(1).visit(StringJassValueVisitor.getInstance());
-					int orderId = OrderIdUtils.getOrderId(orderString);
+					int orderId = scriptOrderId(orderString);
 					if ((orderId == 0) && (orderString != null) && !orderString.isEmpty()) {
 						// Measured on 1.29: the name of a unit type gives its id as the order, so an Acolyte ordered
 						// to "undeadgoldmine2" on a gold mine raises the Haunted Gold Mine.
@@ -154,7 +199,7 @@ final class OrderNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final String orderString = arguments.get(1).visit(StringJassValueVisitor.getInstance());
-					int orderId = OrderIdUtils.getOrderId(orderString);
+					int orderId = scriptOrderId(orderString);
 					if ((orderId == 0) && (orderString != null) && !orderString.isEmpty()) {
 						// Measured on 1.29: the name of a unit type trains it, as its id does.
 						final CUnitType trainType = this.simulation.getUnitData().getUnitTypeByJassLegacyName(orderString);
@@ -171,24 +216,11 @@ final class OrderNatives extends CommonNatives {
 					return BooleanJassValue.of((whichUnit != null) && issueImmediateOrder(whichUnit.getPlayerIndex(), whichUnit,
 							arguments.get(1).visit(IntegerJassValueVisitor.getInstance())));
 				});
-		jassProgramVisitor.getJassNativeManager().createNative("IssueBuildOrder",
-				(arguments, globalScope, triggerScope) -> {
-					final CUnitType buildType = this.simulation.getUnitData()
-							.getUnitTypeByJassLegacyName(arguments.get(1).visit(StringJassValueVisitor.getInstance()));
-					if ((buildType == null) || buildType.isCanBeBuiltOnThem()) {
-						return BooleanJassValue.FALSE;
-					}
-					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					return BooleanJassValue.of((whichUnit != null) && issuePointOrder(whichUnit.getPlayerIndex(),
-							whichUnit, buildType.getTypeId().getValue(),
-							arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue(),
-							arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue()));
-				});
 		jassProgramVisitor.getJassNativeManager().createNative("IssueInstantPointOrder",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					return BooleanJassValue.of((whichUnit != null) && issuePointOrder(whichUnit.getPlayerIndex(), whichUnit,
-							OrderIdUtils.getOrderId(arguments.get(1).visit(StringJassValueVisitor.getInstance())),
+							scriptOrderId(arguments.get(1).visit(StringJassValueVisitor.getInstance())),
 							arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue(),
 							arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue()));
 				});
@@ -204,7 +236,7 @@ final class OrderNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					return BooleanJassValue.of((whichUnit != null) && issueTargetOrder(whichUnit.getPlayerIndex(), whichUnit,
-							OrderIdUtils.getOrderId(arguments.get(1).visit(StringJassValueVisitor.getInstance())),
+							scriptOrderId(arguments.get(1).visit(StringJassValueVisitor.getInstance())),
 							nullable(arguments, 2, ObjectJassValueVisitor.getInstance())));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IssueInstantTargetOrderById",
@@ -222,7 +254,7 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					return BooleanJassValue.of(issueImmediateOrder(forWhichPlayer.getId(), neutralStructure,
-							OrderIdUtils.getOrderId(arguments.get(2).visit(StringJassValueVisitor.getInstance()))));
+							scriptOrderId(arguments.get(2).visit(StringJassValueVisitor.getInstance()))));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IssueNeutralPointOrder",
 				(arguments, globalScope, triggerScope) -> {
@@ -232,7 +264,7 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					return BooleanJassValue.of(issuePointOrder(forWhichPlayer.getId(), neutralStructure,
-							OrderIdUtils.getOrderId(arguments.get(2).visit(StringJassValueVisitor.getInstance())),
+							scriptOrderId(arguments.get(2).visit(StringJassValueVisitor.getInstance())),
 							arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue(),
 							arguments.get(4).visit(RealJassValueVisitor.getInstance()).floatValue()));
 				});
@@ -244,7 +276,7 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					return BooleanJassValue.of(issueTargetOrder(forWhichPlayer.getId(), neutralStructure,
-							OrderIdUtils.getOrderId(arguments.get(2).visit(StringJassValueVisitor.getInstance())),
+							scriptOrderId(arguments.get(2).visit(StringJassValueVisitor.getInstance())),
 							nullable(arguments, 3, ObjectJassValueVisitor.getInstance())));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IssueNeutralImmediateOrderById",
@@ -402,13 +434,16 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final CItem item = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (item == null) {
+						return BooleanJassValue.FALSE;
+					}
 					if (!isCarried(item)) {
 						return BooleanJassValue.FALSE;
 					}
 					final CPlayerUnitOrderExecutor defaultPlayerUnitOrderExecutor = this.simulation
 							.getDefaultPlayerUnitOrderExecutor(whichUnit.getPlayerIndex());
-					final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE;
-					final int orderId = OrderIdUtils.getOrderId(
+					final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
+					final int orderId = scriptOrderId(
 							"itemuse" + String.format(Locale.ROOT, "%02d", item.getContainedInventory().getSlot(item)));
 					int abilityHandleId = 0;
 					boolean itemUsable = false;
@@ -419,8 +454,7 @@ final class OrderNatives extends CommonNatives {
 							// Measured on 1.29: an item whose ability needs a target is accepted (true) but nothing
 							// is used or spent.
 							itemUsable |= ability instanceof CAbilityInventory;
-							final BooleanAbilityTargetCheckReceiver<Void> targetReceiver = BooleanAbilityTargetCheckReceiver
-									.<Void>getInstance();
+							final BooleanAbilityTargetCheckReceiver<Void> targetReceiver = new BooleanAbilityTargetCheckReceiver<Void>();
 							ability.checkCanTargetNoTarget(this.simulation, whichUnit, whichUnit.getPlayerIndex(), orderId,
 									false, targetReceiver.reset());
 							if (targetReceiver.isTargetable()) {
@@ -454,13 +488,19 @@ final class OrderNatives extends CommonNatives {
 				return BooleanJassValue.FALSE;
 			}
 			final CItem item = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+			if (item == null) {
+				return BooleanJassValue.FALSE;
+			}
 			if (!isCarried(item)) {
 				return BooleanJassValue.FALSE;
 			}
 			CWidget whichTarget = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
+			if (whichTarget == null) {
+				return BooleanJassValue.FALSE;
+			}
 			final CPlayerUnitOrderExecutor defaultPlayerUnitOrderExecutor = this.simulation
 					.getDefaultPlayerUnitOrderExecutor(whichUnit.getPlayerIndex());
-			final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE;
+			final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
 			final int orderId = OrderIdUtils
 					.getOrderId("itemuse" + String.format(Locale.ROOT, "%02d", item.getContainedInventory().getSlot(item)));
 			int abilityHandleId = 0;
@@ -468,7 +508,7 @@ final class OrderNatives extends CommonNatives {
 				ability.checkCanUse(this.simulation, whichUnit, whichUnit.getPlayerIndex(), orderId, false,
 						activationReceiver.reset());
 				if (activationReceiver.isOk()) {
-					final CWidgetAbilityTargetCheckReceiver targetReceiver = CWidgetAbilityTargetCheckReceiver.INSTANCE;
+					final CWidgetAbilityTargetCheckReceiver targetReceiver = new CWidgetAbilityTargetCheckReceiver();
 					ability.checkCanTarget(this.simulation, whichUnit, whichUnit.getPlayerIndex(), orderId, false,
 							whichTarget, targetReceiver.reset());
 					if (targetReceiver.getTarget() != null) {
@@ -492,11 +532,17 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final CItem item = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (item == null) {
+						return BooleanJassValue.FALSE;
+					}
 					if (!isCarried(item)) {
 						return BooleanJassValue.FALSE;
 					}
 					final AbilityPointTarget whichLocation = arguments.get(2)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (whichLocation == null) {
+						return BooleanJassValue.FALSE;
+					}
 					final boolean maskedPoint = isMaskedForOwner(whichUnit, whichLocation.x, whichLocation.y);
 					// Measured on 1.29: only a Blink item is refused at a point under the black mask of its owner; other
 					// point items still walk to the point and are used there.
@@ -511,8 +557,8 @@ final class OrderNatives extends CommonNatives {
 					}
 					final CPlayerUnitOrderExecutor defaultPlayerUnitOrderExecutor = this.simulation
 							.getDefaultPlayerUnitOrderExecutor(whichUnit.getPlayerIndex());
-					final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE;
-					final int orderId = OrderIdUtils.getOrderId(
+					final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
+					final int orderId = scriptOrderId(
 							"itemuse" + String.format(Locale.ROOT, "%02d", item.getContainedInventory().getSlot(item)));
 					int abilityHandleId = 0;
 					AbilityPointTarget targetAsPoint = new AbilityPointTarget(whichLocation.x, whichLocation.y);
@@ -520,7 +566,7 @@ final class OrderNatives extends CommonNatives {
 						ability.checkCanUse(this.simulation, whichUnit,
 								whichUnit.getPlayerIndex(), orderId, false, activationReceiver.reset());
 						if (activationReceiver.isOk()) {
-							final PointAbilityTargetCheckReceiver targetReceiver = PointAbilityTargetCheckReceiver.INSTANCE;
+							final PointAbilityTargetCheckReceiver targetReceiver = new PointAbilityTargetCheckReceiver();
 							ability.checkCanTarget(this.simulation, whichUnit,
 									whichUnit.getPlayerIndex(), orderId, false, targetAsPoint,
 									targetReceiver.reset());
@@ -547,10 +593,10 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final String order = arguments.get(1).visit(StringJassValueVisitor.getInstance());
-					final int orderId = OrderIdUtils.getOrderId(order);
-					boolean success = true;
+					final int orderId = scriptOrderId(order);
+					boolean success = false;
 					for (final CUnit unit : group) {
-						success &= unit.order(this.simulation, orderId, null);
+						success |= unit.order(this.simulation, orderId, null);
 					}
 					return BooleanJassValue.of(success);
 				});
@@ -562,9 +608,9 @@ final class OrderNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final int order = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					boolean success = true;
+					boolean success = false;
 					for (final CUnit unit : group) {
-						success &= unit.order(this.simulation, order, null);
+						success |= unit.order(this.simulation, order, null);
 					}
 					return BooleanJassValue.of(success);
 				});
@@ -578,7 +624,7 @@ final class OrderNatives extends CommonNatives {
 					final String order = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					final Double x = arguments.get(2).visit(RealJassValueVisitor.getInstance());
 					final Double y = arguments.get(3).visit(RealJassValueVisitor.getInstance());
-					final int orderId = OrderIdUtils.getOrderId(order);
+					final int orderId = scriptOrderId(order);
 					return BooleanJassValue.of(groupPointOrder(group, orderId, x.floatValue(), y.floatValue()));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupPointOrderLoc",
@@ -591,7 +637,10 @@ final class OrderNatives extends CommonNatives {
 					final String order = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					final AbilityPointTarget whichLocation = arguments.get(2)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
-					final int orderId = OrderIdUtils.getOrderId(order);
+					if (whichLocation == null) {
+						return BooleanJassValue.FALSE;
+					}
+					final int orderId = scriptOrderId(order);
 					return BooleanJassValue.of(groupPointOrder(group, orderId, whichLocation.x, whichLocation.y));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupPointOrderById",
@@ -616,6 +665,9 @@ final class OrderNatives extends CommonNatives {
 					final int orderId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final AbilityPointTarget whichLocation = arguments.get(2)
 							.visit(ObjectJassValueVisitor.<AbilityPointTarget>getInstance());
+					if (whichLocation == null) {
+						return BooleanJassValue.FALSE;
+					}
 					return BooleanJassValue.of(groupPointOrder(group, orderId, whichLocation.x, whichLocation.y));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupTargetOrder",
@@ -627,7 +679,7 @@ final class OrderNatives extends CommonNatives {
 					}
 					final String order = arguments.get(1).visit(StringJassValueVisitor.getInstance());
 					final CWidget target = arguments.get(2).visit(ObjectJassValueVisitor.<CWidget>getInstance());
-					return BooleanJassValue.of(groupTargetOrder(group, OrderIdUtils.getOrderId(order), target));
+					return BooleanJassValue.of(groupTargetOrder(group, scriptOrderId(order), target));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GroupTargetOrderById",
 				(arguments, globalScope, triggerScope) -> {
@@ -656,6 +708,48 @@ final class OrderNatives extends CommonNatives {
 		return (type != null) && type.isCanBeBuiltOnThem();
 	}
 
+	// Measured on 1.29: away from a gold mine the order of a mine structure is accepted when the structure's footprint
+	// is free of obstacles; blight and the mine itself are not asked for.
+	private boolean isMineStructureFootprintFree(final CUnit worker, final int id, final float x, final float y) {
+		final CUnitType type = this.simulation.getUnitData().getUnitType(new War3ID(id));
+		final AbilityPointTarget site = new AbilityPointTarget(x, y);
+		AbstractCAbilityBuild.roundTargetPoint(site, type);
+		return !AbstractCAbilityBuild.isBuildLocationObstructed(this.simulation, type, type.getBuildingPathingPixelMap(),
+				false, site.x, site.y, worker, BuildOnBuildingIntersector.INSTANCE.reset(site.x, site.y), true);
+	}
+
+	private boolean isGoldMineNear(final float x, final float y) {
+		final boolean[] found = new boolean[1];
+		this.simulation.getWorldCollision().enumUnitsOrCorpsesInRange(x, y, MINE_SITE_RADIUS, (unit) -> {
+			for (final CAbility ability : unit.getAbilities()) {
+				if (ability instanceof CAbilityGoldMinable) {
+					found[0] = true;
+					break;
+				}
+			}
+			return found[0];
+		});
+		return found[0];
+	}
+
+	private static boolean isBuildOrderIdAnswered(final CUnit unit, final int id) {
+		switch (id) {
+		case OrderIds.smartvariant:
+		case OrderIds.smart:
+		case OrderIds.attack:
+		case OrderIds.move:
+		case OrderIds.AImove:
+		case OrderIds.patrol:
+		case OrderIds._instant1:
+			return true;
+		case OrderIds.attackground:
+		case OrderIds.attackonce:
+			return !unit.getCurrentAttacks().isEmpty();
+		default:
+			return false;
+		}
+	}
+
 	private boolean isUnitTypeId(final int id) {
 		return this.simulation.getUnitData().getUnitType(new War3ID(id)) != null;
 	}
@@ -678,6 +772,33 @@ final class OrderNatives extends CommonNatives {
 				&& (fogState(owner, x, y) == CFogState.MASKED);
 	}
 
+	private int scriptOrderId(final String orderString) {
+		return this.simulation.getAbilityData().getOrderId(orderString);
+	}
+
+	/**
+	 * A name that only a map's ability knows is answered by that ability: a Channel ability takes the id itself, any
+	 * other ability keeps its own base order. Measured on 1.29: every Channel ability also answers to "channel".
+	 */
+	private int abilityOrderId(final CUnit whichUnit, final int orderId) {
+		final CAbilityData abilityData = this.simulation.getAbilityData();
+		final boolean channel = orderId == OrderIds.channel;
+		if (!channel && !abilityData.isCustomOrderId(orderId)) {
+			return orderId;
+		}
+		for (final CAbility ability : whichUnit.getAbilities()) {
+			if (!(ability instanceof SingleOrderAbility)) {
+				continue;
+			}
+			final int baseOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
+			if (channel ? abilityData.isCustomOrderOf(ability.getAlias(), baseOrderId)
+					: (abilityData.isCustomOrderOf(ability.getAlias(), orderId) && (baseOrderId != 0))) {
+				return baseOrderId;
+			}
+		}
+		return orderId;
+	}
+
 	private boolean issuePointOrder(final int orderingPlayerIndex, final CUnit whichUnit, final int orderId,
 			final float x, final float y) {
 		return issuePointOrder(orderingPlayerIndex, whichUnit, orderId, x, y, false);
@@ -687,7 +808,8 @@ final class OrderNatives extends CommonNatives {
 			final float x, final float y, final boolean queue) {
 		this.simulation.setScriptPointOrder(true);
 		try {
-			return issuePointOrderChecked(orderingPlayerIndex, whichUnit, orderId, x, y, queue);
+			return issuePointOrderChecked(orderingPlayerIndex, whichUnit, abilityOrderId(whichUnit, orderId), x, y,
+					queue);
 		}
 		finally {
 			this.simulation.setScriptPointOrder(false);
@@ -700,7 +822,14 @@ final class OrderNatives extends CommonNatives {
 		if (whichUnit.isLoaded() || CAbilityMirrorImage.isHidingCaster(whichUnit) || (orderId == OrderIds.dropitem)) {
 			return false;
 		}
-		final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE;
+		final boolean[] requirementMissingFlag = new boolean[1];
+		final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver() {
+			@Override
+			public void missingRequirement(final War3ID type, final int level) {
+				super.missingRequirement(type, level);
+				requirementMissingFlag[0] = true;
+			}
+		};
 		int abilityHandleId = 0;
 		AbilityPointTarget targetAsPoint = new AbilityPointTarget(x, y);
 		final boolean maskedPoint = isMaskedForOwner(whichUnit, x, y);
@@ -715,8 +844,18 @@ final class OrderNatives extends CommonNatives {
 			}
 			ability.checkCanUse(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, 
 					activationReceiver.reset());
+			if (requirementMissingFlag[0]) {
+				requirementMissingFlag[0] = false;
+				final PointAbilityTargetCheckReceiver siteReceiver = new PointAbilityTargetCheckReceiver();
+				ability.checkCanTarget(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, targetAsPoint,
+						siteReceiver.reset());
+				if (siteReceiver.getTarget() != null) {
+					this.refusedForMissingRequirement = true;
+				}
+			}
 			if (activationReceiver.isOk()) {
-				final PointAbilityTargetCheckReceiver targetReceiver = PointAbilityTargetCheckReceiver.INSTANCE;
+				this.orderUsable = true;
+				final PointAbilityTargetCheckReceiver targetReceiver = new PointAbilityTargetCheckReceiver();
 				ability.checkCanTarget(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, targetAsPoint,
 					targetReceiver.reset());
 				if (targetReceiver.getTarget() != null) {
@@ -737,8 +876,9 @@ final class OrderNatives extends CommonNatives {
 		return issueTargetOrder(orderingPlayerIndex, whichUnit, orderId, whichTarget, false);
 	}
 
-	private boolean issueTargetOrder(final int orderingPlayerIndex, final CUnit whichUnit, final int orderId,
+	private boolean issueTargetOrder(final int orderingPlayerIndex, final CUnit whichUnit, final int scriptOrderId,
 			CWidget whichTarget, final boolean queue) {
+		final int orderId = abilityOrderId(whichUnit, scriptOrderId);
 		if ((whichTarget == null) || (this.simulation.getWidget(whichTarget.getHandleId()) == null)
 				|| whichUnit.isLoaded() || CAbilityMirrorImage.isHidingCaster(whichUnit)) {
 			return false;
@@ -748,7 +888,7 @@ final class OrderNatives extends CommonNatives {
 		this.simulation.setScriptOrder(orderId == OrderIds.attack);
 		this.simulation.setScriptTargetOrder(true);
 		try {
-			final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE;
+			final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
 			for (final CAbility ability : whichUnit.getAbilities()) {
 				if (isMenuSpell(ability)) {
 					continue;
@@ -756,7 +896,7 @@ final class OrderNatives extends CommonNatives {
 				ability.checkCanUse(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, 
 						activationReceiver.reset());
 				if (activationReceiver.isOk()) {
-					final CWidgetAbilityTargetCheckReceiver targetReceiver = CWidgetAbilityTargetCheckReceiver.INSTANCE;
+					final CWidgetAbilityTargetCheckReceiver targetReceiver = new CWidgetAbilityTargetCheckReceiver();
 					ability.checkCanTarget(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, whichTarget,
 						targetReceiver.reset());
 					if (targetReceiver.getTarget() != null) {
@@ -785,7 +925,7 @@ final class OrderNatives extends CommonNatives {
 	// an item or another destructable.
 	private boolean issueSpellPointOrderAtUnit(final int orderingPlayerIndex, final CUnit whichUnit, final int orderId,
 			final CWidget whichTarget, final boolean queue) {
-		final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE;
+		final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
 		int abilityHandleId = 0;
 		AbilityPointTarget targetAsPoint = new AbilityPointTarget(whichTarget.getX(), whichTarget.getY());
 		for (final CAbility ability : whichUnit.getAbilities()) {
@@ -800,7 +940,7 @@ final class OrderNatives extends CommonNatives {
 			ability.checkCanUse(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, 
 					activationReceiver.reset());
 			if (activationReceiver.isOk()) {
-				final PointAbilityTargetCheckReceiver targetReceiver = PointAbilityTargetCheckReceiver.INSTANCE;
+				final PointAbilityTargetCheckReceiver targetReceiver = new PointAbilityTargetCheckReceiver();
 				if ((ability instanceof CAbilityPointTargetSpellBase)
 						&& (orderId == ((CAbilityPointTargetSpellBase) ability).getBaseOrderId())) {
 					((CAbilityPointTargetSpellBase) ability).checkCanTargetWidgetPosition(this.simulation, whichUnit,
@@ -837,12 +977,13 @@ final class OrderNatives extends CommonNatives {
 		return issueImmediateOrder(orderingPlayerIndex, whichUnit, orderId, false);
 	}
 
-	private boolean issueImmediateOrder(final int orderingPlayerIndex, final CUnit whichUnit, final int orderId,
+	private boolean issueImmediateOrder(final int orderingPlayerIndex, final CUnit whichUnit, final int scriptOrderId,
 			final boolean queue) {
+		final int orderId = abilityOrderId(whichUnit, scriptOrderId);
 		if (whichUnit.isLoaded() || CAbilityMirrorImage.isHidingCaster(whichUnit)) {
 			return orderId == OrderIds.stop;
 		}
-		final BooleanAbilityActivationReceiver activationReceiver = BooleanAbilityActivationReceiver.INSTANCE;
+		final BooleanAbilityActivationReceiver activationReceiver = new BooleanAbilityActivationReceiver();
 		int abilityHandleId = 0;
 		boolean targetOrderAccepted = false;
 		for (final CAbility ability : whichUnit.getAbilities()) {
@@ -857,8 +998,7 @@ final class OrderNatives extends CommonNatives {
 			ability.checkCanUse(this.simulation, whichUnit, orderingPlayerIndex, orderId, false, 
 					activationReceiver.reset());
 			if (activationReceiver.isOk()) {
-				final BooleanAbilityTargetCheckReceiver<Void> targetReceiver = BooleanAbilityTargetCheckReceiver
-						.<Void>getInstance();
+				final BooleanAbilityTargetCheckReceiver<Void> targetReceiver = new BooleanAbilityTargetCheckReceiver<Void>();
 				ability.checkCanTargetNoTarget(this.simulation, whichUnit, orderingPlayerIndex, orderId, false,
 					targetReceiver.reset());
 				if (targetReceiver.isTargetable()) {

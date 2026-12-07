@@ -87,10 +87,16 @@ public final class WorldPeerData {
 		public final float targetImpactZ;
 		/** The step the missile was launched in. */
 		public final int startTick;
+		/** Whether the source and the target widget are drawn on the fliers' height ground. */
+		public final boolean sourceFlyer;
+		public final boolean targetFlyer;
 
 		public ProjectileLaunch(final float x, final float y, final float flyHeight, final float typeLaunchZ,
 				final int playerColor, final int projectileId, final float targetX, final float targetY,
-				final float targetFlyHeight, final float targetImpactZ, final int startTick) {
+				final float targetFlyHeight, final float targetImpactZ, final int startTick,
+				final boolean sourceFlyer, final boolean targetFlyer) {
+			this.sourceFlyer = sourceFlyer;
+			this.targetFlyer = targetFlyer;
 			this.x = x;
 			this.y = y;
 			this.flyHeight = flyHeight;
@@ -116,10 +122,12 @@ public final class WorldPeerData {
 		public final float targetFlyHeight;
 		public final float targetImpactZ;
 		public final int sourcePlayerIndex;
+		public final boolean targetFlyer;
 
 		public InstantAttack(final String missileArt, final float sourceX, final float sourceY, final float targetX,
 				final float targetY, final float targetFlyHeight, final float targetImpactZ,
-				final int sourcePlayerIndex) {
+				final int sourcePlayerIndex, final boolean targetFlyer) {
+			this.targetFlyer = targetFlyer;
 			this.missileArt = missileArt;
 			this.sourceX = sourceX;
 			this.sourceY = sourceY;

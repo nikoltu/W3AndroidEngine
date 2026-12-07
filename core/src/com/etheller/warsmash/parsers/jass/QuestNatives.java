@@ -185,7 +185,7 @@ final class QuestNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final String messageText = this.gameUI
-							.getTrigStr(arguments.get(1).visit(StringJassValueVisitor.getInstance()));
+							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
 					meleeUI.setScriptDialogTitle(dialog, messageText);
 					return null;
 				});
@@ -193,7 +193,7 @@ final class QuestNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CScriptDialog dialog = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final String buttonText = this.gameUI
-							.getTrigStr(arguments.get(1).visit(StringJassValueVisitor.getInstance()));
+							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
 					final int hotkeyInt = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					final CScriptDialogButton button = this.link.onRender("DialogAddButton",
 							() -> meleeUI.createScriptDialogButton(dialog, buttonText, (char) hotkeyInt));
@@ -205,7 +205,7 @@ final class QuestNatives extends CommonNatives {
 					final boolean doScoreScreen = arguments.get(1)
 							.visit(BooleanJassValueVisitor.getInstance());
 					final String buttonText = this.gameUI
-							.getTrigStr(arguments.get(2).visit(StringJassValueVisitor.getInstance()));
+							.getDisplayedTrigStr(nullable(arguments, 2, StringJassValueVisitor.getInstance()));
 					final int hotkeyInt = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 					final CScriptDialogButton button = this.link.onRender("DialogAddQuitButton", () -> {
 						final CScriptDialogButton created = meleeUI.createScriptDialogButton(dialog, buttonText,
@@ -230,12 +230,12 @@ final class QuestNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetClickedButton",
 				(arguments, globalScope, triggerScope) -> {
 					return newHandle(buttonType,
-							((CommonTriggerExecutionScope) triggerScope).getClickedButton());
+							CommonTriggerExecutionScope.of(triggerScope).getClickedButton());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetClickedDialog",
 				(arguments, globalScope, triggerScope) -> {
 					return newHandle(dialogType,
-							((CommonTriggerExecutionScope) triggerScope).getClickedDialog());
+							CommonTriggerExecutionScope.of(triggerScope).getClickedDialog());
 				});
 	}
 
@@ -253,7 +253,7 @@ final class QuestNatives extends CommonNatives {
 					final CTimerDialog dialog = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (dialog != null) {
 						dialog.setTitle(this.gameUI
-								.getTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance())));
+								.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance())));
 					}
 					return null;
 				});

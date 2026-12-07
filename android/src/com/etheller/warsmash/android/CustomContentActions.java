@@ -1,6 +1,9 @@
 package com.etheller.warsmash.android;
 
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CUSTOM_CAMPAIGN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MAP;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MISSION;
 
 import java.io.File;
 import java.io.IOException;
@@ -17,14 +20,17 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.text.format.Formatter;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.util.Log;
 
+import com.etheller.warsmash.launcher.CustomCampaigns;
 import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.StorageTree;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
 /**
  * The player's content folder on Android: it is picked with the system's folder picker, which grants the app a
@@ -72,11 +78,11 @@ final class CustomContentActions {
 			// Some pickers offer no lasting permission; the folder is read as a path, which does not need it.
 			Log.w(TAG, "No lasting permission for " + tree, e);
 		}
-		final StorageTree.Result result = DataFolderActivity.resolveTree(tree);
+		final StorageTree.Result result = DataFolderActivity.resolveTree(this.activity, tree);
 		if (!result.ok()) {
 			Log.w(TAG, "Not a folder of the device storage: " + tree + " " + result.problem);
 			this.activity.dialogs.showMessage(getString(R.string.options_custom_choose),
-					DataFolderActivity.treeProblemText(this.activity, result.problem));
+					DataFolderActivity.treeProblemText(this.activity, result.problem, tree, true));
 			return;
 		}
 		use(result.folder);
@@ -185,14 +191,34 @@ final class CustomContentActions {
 		this.activity.startActivityForResult(intent, REQUEST_MAP);
 	}
 
-	/** The file picker answered: the map is copied away from the main thread and the page shows the result. */
+	/**
+	 * The file picker answered: the map, or the custom campaign (.w3n), is copied away from the main thread and the
+	 * page shows the result.
+	 */
 	void mapChosen(final Uri uri) {
 		final String name = displayName(uri);
 		final File chosen = folder();
+		if (CustomCampaigns.isCampaignName(name)) {
+			campaignChosen(uri, name, chosen);
+			return;
+		}
 		final File root = chosen != null ? chosen : new File(EngineResources.appFolder(this.activity), "custom");
 		if (chosen == null) {
 			root.mkdirs();
 		}
+		if (CustomContent.wouldReplace(root, name)) {
+			// Destructive: No comes first and is the plain way out.
+			this.activity.dialogs.showQuestion(getString(R.string.game_import_replace_question, name), null,
+					new CharSequence[] { this.activity.customPage.glueLabel("NO", getString(R.string.game_no)),
+						this.activity.customPage.glueLabel("YES", getString(R.string.game_yes)) },
+					new Runnable[] { null, () -> copyMap(uri, name, chosen, root) });
+			return;
+		}
+		copyMap(uri, name, chosen, root);
+	}
+
+	private void copyMap(final Uri uri, final String name, final File chosen, final File root) {
+		final long size = size(uri);
 		new Thread(() -> {
 			String message;
 			boolean added = false;
@@ -200,12 +226,13 @@ final class CustomContentActions {
 				if (in == null) {
 					throw new IOException("No data for " + uri);
 				}
-				final File map = CustomContent.importMap(root, name, in);
+				final File map = CustomContent.importMap(root, name, in, size);
 				message = getString(R.string.game_import_done, map.getName());
 				added = true;
 			}
 			catch (final CustomContent.ImportException e) {
-				message = getString(importMessage(e.problem), name);
+				message = e.problem == CustomContent.Problem.NO_SPACE ? noSpaceText(name, e)
+						: getString(importMessage(e.problem), name);
 				Log.w(TAG, "The map was not imported: " + name, e);
 			}
 			catch (final IOException | RuntimeException e) {
@@ -239,6 +266,80 @@ final class CustomContentActions {
 		}, "MapImport").start();
 	}
 
+	/** A custom campaign picked: it is copied into the content folder's Campaigns and shown chosen in their list. */
+	private void campaignChosen(final Uri uri, final String name, final File chosen) {
+		final File root = chosen != null ? chosen : new File(EngineResources.appFolder(this.activity), "custom");
+		if (chosen == null) {
+			root.mkdirs();
+		}
+		if (CustomCampaigns.wouldReplace(root, name)) {
+			// Destructive: No comes first and is the plain way out.
+			this.activity.dialogs.showQuestion(getString(R.string.campaign_import_replace_question, name), null,
+					new CharSequence[] { this.activity.customPage.glueLabel("NO", getString(R.string.game_no)),
+						this.activity.customPage.glueLabel("YES", getString(R.string.game_yes)) },
+					new Runnable[] { null, () -> copyCampaign(uri, name, chosen, root) });
+			return;
+		}
+		copyCampaign(uri, name, chosen, root);
+	}
+
+	private void copyCampaign(final Uri uri, final String name, final File chosen, final File root) {
+		final long size = size(uri);
+		new Thread(() -> {
+			String message;
+			File imported = null;
+			try (InputStream in = this.activity.getContentResolver().openInputStream(uri)) {
+				if (in == null) {
+					throw new IOException("No data for " + uri);
+				}
+				imported = CustomCampaigns.importCampaign(root, name, in, size);
+				message = getString(R.string.campaign_import_done, imported.getName());
+			}
+			catch (final CustomContent.ImportException e) {
+				message = e.problem == CustomContent.Problem.NO_SPACE ? noSpaceText(name, e)
+						: getString(campaignImportMessage(e.problem), name);
+				Log.w(TAG, "The campaign was not imported: " + name, e);
+			}
+			catch (final IOException | RuntimeException e) {
+				message = getString(R.string.game_import_failed, name);
+				Log.w(TAG, "The campaign could not be copied: " + name, e);
+			}
+			final File campaign = imported;
+			final String shown = message;
+			this.activity.runOnUiThread(() -> {
+				final boolean gone = this.activity.isDestroyed();
+				if (campaign != null) {
+					if (chosen == null) {
+						new EngineSettings(this.activity).setCustomFolder(root);
+					}
+					// The custom campaign list opens with the new campaign chosen.
+					this.activity.preferences.edit().putInt(KEY_CAMPAIGN, CampaignCatalog.CUSTOM_CAMPAIGN)
+							.putString(KEY_CUSTOM_CAMPAIGN, campaign.getName()).remove(KEY_MISSION).apply();
+					if (!gone) {
+						this.activity.reloadContent();
+						this.activity.showPage(LauncherActivity.PAGE_CUSTOM_CAMPAIGNS);
+					}
+				}
+				if (!gone) {
+					this.activity.dialogs.showMessage(getString(R.string.campaign_import_title), shown);
+				}
+			});
+		}, "CampaignImport").start();
+	}
+
+	private static int campaignImportMessage(final CustomContent.Problem problem) {
+		switch (problem) {
+		case UNREADABLE:
+			return R.string.campaign_import_unreadable;
+		case NO_INFORMATION:
+			return R.string.campaign_import_no_missions;
+		case NO_FOLDER:
+			return R.string.game_import_no_folder;
+		default:
+			return R.string.game_import_failed;
+		}
+	}
+
 	private static int importMessage(final CustomContent.Problem problem) {
 		switch (problem) {
 		case NOT_A_MAP_NAME:
@@ -252,6 +353,30 @@ final class CustomContentActions {
 		default:
 			return R.string.game_import_failed;
 		}
+	}
+
+	private String noSpaceText(final String name, final CustomContent.ImportException e) {
+		if (e.needed <= 0) {
+			return getString(R.string.game_import_no_space_unknown, name,
+					Formatter.formatShortFileSize(this.activity, e.free));
+		}
+		return getString(R.string.game_import_no_space, name, Formatter.formatShortFileSize(this.activity, e.needed),
+				Formatter.formatShortFileSize(this.activity, e.free));
+	}
+
+	/** The size of the picked file, or -1 when the provider does not tell it. */
+	private long size(final Uri uri) {
+		try (Cursor cursor = this.activity.getContentResolver().query(uri, new String[] { OpenableColumns.SIZE }, null,
+				null, null)) {
+			if ((cursor != null) && cursor.moveToFirst() && !cursor.isNull(0)) {
+				final long size = cursor.getLong(0);
+				return size >= 0 ? size : -1;
+			}
+		}
+		catch (final RuntimeException e) {
+			Log.w(TAG, "No size for " + uri, e);
+		}
+		return -1;
 	}
 
 	private String displayName(final Uri uri) {

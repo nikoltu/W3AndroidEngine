@@ -14,18 +14,26 @@ import com.badlogic.gdx.InputProcessor;
  * (raised above it for a building, so the ghost is not hidden under the finger) and releasing casts. A building ghost
  * is only put down on release; tapping the ghost builds there and tapping elsewhere moves it. A ghost that was put
  * down belongs to its map point, so the cursor follows that point when the camera moves.
+ * <p>
+ * An item is carried as the mouse carries it: a drag from an inventory slot, at once or after holding the slot (the
+ * hold alone only shows the tooltip), picks the item up and its icon follows the finger. Releasing it on another slot
+ * moves it there, in the world drops it at the point or gives it to the unit there, and on its own slot or elsewhere on
+ * the interface puts it back.
  */
 public final class RtsTouchAdapter implements GestureListener {
 	private static final String LOG_TAG = "WarsmashTouch";
 	private final TouchSettings settings;
 	private final boolean debugLog;
 	private static final int SHIFT_SLOT = 10;
+	private static final int BOX_READY_VIBRATION_MS = 15;
 	/** A drag from an item slot picks the item up, so a tap there may drift further before it becomes one. */
 	private static final float INVENTORY_DRAG_SLOPS = 2.5f;
-	private volatile boolean longPressOrders = true;
 	private boolean aiming;
-	private boolean overlayDrag;
+	/** A drag that means nothing: from the control group bar, or from a slot without an item. */
+	private boolean inertDrag;
+	private int groupDragSlot = -1;
 	private boolean itemDrag;
+	private int itemDragSlot = -1;
 	private boolean aimingBuilding;
 	private float aimX;
 	private float aimY;
@@ -36,10 +44,44 @@ public final class RtsTouchAdapter implements GestureListener {
 	private float ghostY;
 	private final float[] ghostWorld = new float[3];
 	private final float[] ghostScreen = new float[2];
+	private final EdgeScroll edgeScroll;
+	private final float[] scrollBounds = new float[4];
+	private float dragX;
+	private float dragY;
+	private long lastUpdateMs = -1;
 
 	public RtsTouchAdapter(final TouchSettings settings, final boolean debugLog) {
 		this.settings = settings;
 		this.debugLog = debugLog;
+		this.edgeScroll = new EdgeScroll(settings.edgeScrollZonePx, settings.edgeScrollSpeed);
+	}
+
+	/** While a finger drags a box, an aimed command or a ghost near the edge, the camera scrolls under it. */
+	private void updateEdgeScroll(final long nowMs) {
+		final float dt = (this.lastUpdateMs < 0) ? 0 : (nowMs - this.lastUpdateMs) / 1000f;
+		this.lastUpdateMs = nowMs;
+		if (!this.edgeScroll.kind().scrolls) {
+			return;
+		}
+		final TouchTarget target = target();
+		final InputProcessor processor = processor();
+		if ((target == null) || (processor == null) || !target.touchScrollBounds(this.scrollBounds)) {
+			this.edgeScroll.reset();
+			return;
+		}
+		if (!this.edgeScroll.update(this.dragX, this.dragY, this.scrollBounds[0], this.scrollBounds[1],
+				this.scrollBounds[2], this.scrollBounds[3], dt)) {
+			return;
+		}
+		target.touchScroll(this.edgeScroll.x(), this.edgeScroll.y());
+		// The box, the target and the ghost belong to the point under the finger, which the camera moves away from.
+		if (this.aiming) {
+			aimAt(processor, this.dragX, this.dragY);
+		}
+		else if (this.edgeScroll.kind() == EdgeScroll.Kind.BOX) {
+			VirtualCursor.moveTo(Math.round(this.dragX), Math.round(this.dragY));
+			processor.touchDragged(Math.round(this.dragX), Math.round(this.dragY), 0);
+		}
 	}
 
 	private void putGhost(final TouchTarget target, final float x, final float y) {
@@ -50,7 +92,8 @@ public final class RtsTouchAdapter implements GestureListener {
 	}
 
 	/** Called once a frame after the gestures of the frame. */
-	void update() {
+	void update(final long nowMs) {
+		updateEdgeScroll(nowMs);
 		if (!this.ghostPlaced) {
 			return;
 		}
@@ -78,18 +121,12 @@ public final class RtsTouchAdapter implements GestureListener {
 		moveTo(processor, this.aimX, this.aimY);
 	}
 
-	/** With double tap orders a long press on the world gives no order; on the interface it keeps its meaning. */
-	void setLongPressOrders(final boolean longPressOrders) {
-		this.longPressOrders = longPressOrders;
-	}
-
 	private static InputProcessor processor() {
 		return Gdx.input.getInputProcessor();
 	}
 
 	private static TouchTarget target() {
-		final InputProcessor processor = processor();
-		return processor instanceof TouchTarget ? (TouchTarget) processor : null;
+		return TouchTarget.of(processor());
 	}
 
 	private static void moveTo(final InputProcessor processor, final float x, final float y) {
@@ -167,6 +204,19 @@ public final class RtsTouchAdapter implements GestureListener {
 	}
 
 	@Override
+	public void attackMoveTap(final float x, final float y) {
+		final InputProcessor processor = processor();
+		final TouchTarget target = target();
+		if ((processor == null) || (target == null)) {
+			secondaryTap(x, y);
+			return;
+		}
+		moveTo(processor, x, y);
+		target.attackMoveAt(Math.round(x), Math.round(y));
+		log("tap order " + (int) x + "," + (int) y + " -> attack move");
+	}
+
+	@Override
 	public void longPress(final float x, final float y) {
 		final InputProcessor processor = processor();
 		if (processor == null) {
@@ -200,12 +250,7 @@ public final class RtsTouchAdapter implements GestureListener {
 			log("long press on interface: tooltip only");
 			return;
 		}
-		if (!this.longPressOrders) {
-			log("long press on the world: no order with double tap orders");
-			return;
-		}
-		click(processor, x, y, Input.Buttons.RIGHT);
-		log("long press " + (int) x + "," + (int) y + " -> right click");
+		log("long press on the world: no order");
 	}
 
 	@Override
@@ -218,14 +263,31 @@ public final class RtsTouchAdapter implements GestureListener {
 	@Override
 	public boolean canDragAfterLongPress(final float x, final float y) {
 		final InputProcessor processor = processor();
-		return (processor instanceof SliderHost) && ((SliderHost) processor).isOverSlider(Math.round(x), Math.round(y));
+		if ((processor instanceof SliderHost) && ((SliderHost) processor).isOverSlider(Math.round(x), Math.round(y))) {
+			return true;
+		}
+		final TouchTarget target = target();
+		// A finger that rested on the world while aiming a spell aims on as it moves, like one that moved at once.
+		return (target != null) && ((target.inventorySlotAt(Math.round(x), Math.round(y)) >= 0)
+				|| target.hasActiveCommand());
 	}
 
 	@Override
 	public void longPressEnd(final float x, final float y) {
 		final TouchTarget target = target();
-		if (target != null) {
-			target.endTouchHover();
+		if (target == null) {
+			return;
+		}
+		target.endTouchHover();
+		final int sx = Math.round(x);
+		final int sy = Math.round(y);
+		final InputProcessor processor = processor();
+		// A spell aimed with a finger that rested to see the area is cast where it lifts, as after a tap.
+		if ((processor != null) && target.hasActiveCommand() && !target.isPlacingBuilding()
+				&& !target.isOverClickableUi(sx, sy) && (target.pointKindAt(sx, sy) != PointKind.INTERFACE)) {
+			moveTo(processor, x, y);
+			click(processor, x, y, Input.Buttons.LEFT);
+			log("hold released with a spell -> cast at " + sx + "," + sy);
 		}
 	}
 
@@ -246,15 +308,33 @@ public final class RtsTouchAdapter implements GestureListener {
 	public void dragStart(final float x, final float y, final boolean pen) {
 		final InputProcessor processor = processor();
 		final TouchTarget target = target();
-		if ((target != null) && (target.touchOverlaySlotAt(Math.round(x), Math.round(y)) >= 0)) {
-			this.overlayDrag = true;
+		this.dragX = x;
+		this.dragY = y;
+		this.edgeScroll.setKind(EdgeScroll.Kind.INTERFACE);
+		final int overlaySlot = (target == null) ? -1 : target.touchOverlaySlotAt(Math.round(x), Math.round(y));
+		if (overlaySlot >= 0) {
+			this.inertDrag = true;
+			if (overlaySlot < SHIFT_SLOT) {
+				this.groupDragSlot = overlaySlot;
+				target.dragControlGroupSlot(overlaySlot, Math.round(x), Math.round(y), false);
+			}
 			return;
 		}
 		if ((processor != null) && (target != null) && target.isOverInventorySlot(Math.round(x), Math.round(y))) {
+			target.endTouchHover();
+			target.cancelCarriedItem();
 			moveTo(processor, x, y);
 			click(processor, x, y, Input.Buttons.RIGHT);
-			this.itemDrag = true;
-			log("item picked up from slot");
+			if (target.isCarryingItem()) {
+				this.itemDrag = true;
+				this.edgeScroll.setKind(EdgeScroll.Kind.ITEM);
+				this.itemDragSlot = target.inventorySlotAt(Math.round(x), Math.round(y));
+				log("item picked up from slot " + this.itemDragSlot);
+			}
+			else {
+				this.inertDrag = true;
+				log("drag from a slot without an item");
+			}
 			return;
 		}
 		if ((processor != null) && (target != null) && target.hasActiveCommand()
@@ -263,6 +343,7 @@ public final class RtsTouchAdapter implements GestureListener {
 			this.aimingBuilding = target.isPlacingBuilding() && !pen;
 			this.aimStartCursorX = VirtualCursor.getX();
 			this.aimStartCursorY = VirtualCursor.getY();
+			this.edgeScroll.setKind(this.aimingBuilding ? EdgeScroll.Kind.BUILDING : EdgeScroll.Kind.AIM);
 			aimAt(processor, x, y);
 			log("aim start" + (this.aimingBuilding ? " (building)" : ""));
 			return;
@@ -270,13 +351,23 @@ public final class RtsTouchAdapter implements GestureListener {
 		if (processor != null) {
 			moveTo(processor, x, y);
 			processor.touchDown(Math.round(x), Math.round(y), 0, Input.Buttons.LEFT);
+			// A drag that began on a button, the minimap or a slider belongs to it and never scrolls.
+			if ((target != null) && !target.isOverInterface(Math.round(x), Math.round(y))) {
+				this.edgeScroll.setKind(EdgeScroll.Kind.BOX);
+			}
 			log("drag start " + (int) x + "," + (int) y);
 		}
 	}
 
 	@Override
 	public void drag(final float x, final float y) {
-		if (this.overlayDrag) {
+		this.dragX = x;
+		this.dragY = y;
+		if (this.inertDrag) {
+			final TouchTarget target = target();
+			if ((this.groupDragSlot >= 0) && (target != null)) {
+				target.dragControlGroupSlot(this.groupDragSlot, Math.round(x), Math.round(y), false);
+			}
 			return;
 		}
 		final InputProcessor processor = processor();
@@ -297,19 +388,25 @@ public final class RtsTouchAdapter implements GestureListener {
 
 	@Override
 	public void dragEnd(final float x, final float y) {
-		if (this.overlayDrag) {
-			this.overlayDrag = false;
+		this.edgeScroll.setKind(EdgeScroll.Kind.NONE);
+		if (this.inertDrag) {
+			this.inertDrag = false;
+			final TouchTarget target = target();
+			if ((this.groupDragSlot >= 0) && (target != null)) {
+				target.dragControlGroupSlot(this.groupDragSlot, Math.round(x), Math.round(y), true);
+			}
+			this.groupDragSlot = -1;
 			return;
 		}
 		final InputProcessor processor = processor();
-		if ((processor != null) && this.itemDrag) {
+		if (this.itemDrag) {
 			this.itemDrag = false;
-			moveTo(processor, x, y);
 			final TouchTarget target = target();
-			final boolean onSlot = (target != null) && target.isOverInventorySlot(Math.round(x), Math.round(y));
-			// A right click on a slot moves the carried item there; a left click elsewhere drops or gives it.
-			click(processor, x, y, onSlot ? Input.Buttons.RIGHT : Input.Buttons.LEFT);
-			log("item released " + (onSlot ? "on a slot" : "in the world"));
+			if ((processor != null) && (target != null)) {
+				moveTo(processor, x, y);
+				releaseItem(processor, target, x, y);
+				target.endTouchHover();
+			}
 			return;
 		}
 		if ((processor != null) && this.aiming) {
@@ -333,11 +430,63 @@ public final class RtsTouchAdapter implements GestureListener {
 		}
 	}
 
+	private void releaseItem(final InputProcessor processor, final TouchTarget target, final float x, final float y) {
+		if (!target.isCarryingItem()) {
+			log("item released, but it is no longer carried");
+			return;
+		}
+		final int slot = target.inventorySlotAt(Math.round(x), Math.round(y));
+		if (slot == this.itemDragSlot) {
+			target.cancelCarriedItem();
+			log("item released on its own slot -> put back");
+		}
+		else if (slot >= 0) {
+			// A right click on a slot moves the carried item there, as with the mouse.
+			click(processor, x, y, Input.Buttons.RIGHT);
+			log("item released on slot " + slot);
+		}
+		else if (target.isOverInterface(Math.round(x), Math.round(y))) {
+			target.cancelCarriedItem();
+			log("item released on the interface -> put back");
+		}
+		else {
+			// A left click in the world drops the item at the point or gives it to the unit there.
+			click(processor, x, y, Input.Buttons.LEFT);
+			log("item released in the world");
+		}
+	}
+
+	@Override
+	public boolean panOnDrag(final float x, final float y) {
+		final InputProcessor processor = processor();
+		if ((processor instanceof SliderHost) && ((SliderHost) processor).isOverSlider(Math.round(x), Math.round(y))) {
+			return false;
+		}
+		final TouchTarget target = target();
+		if (target == null) {
+			return false;
+		}
+		final int sx = Math.round(x);
+		final int sy = Math.round(y);
+		return !target.hasActiveCommand() && !target.isPlacingBuilding() && !target.isCarryingItem()
+				&& (target.touchOverlaySlotAt(sx, sy) < 0) && !target.isOverInterface(sx, sy)
+				&& (target.pointKindAt(sx, sy) != PointKind.INTERFACE);
+	}
+
+	@Override
+	public void boxReady() {
+		if (Gdx.input != null) {
+			Gdx.input.vibrate(BOX_READY_VIBRATION_MS);
+		}
+		log("box ready");
+	}
+
 	@Override
 	public void panStart(final float x, final float y) {
 		final InputProcessor processor = processor();
 		if (processor != null) {
 			processor.touchDown(Math.round(x), Math.round(y), 0, Input.Buttons.MIDDLE);
+			this.edgeScroll.setKind(EdgeScroll.Kind.PAN);
 			log("pan start");
 		}
 	}
@@ -355,16 +504,17 @@ public final class RtsTouchAdapter implements GestureListener {
 		final InputProcessor processor = processor();
 		if (processor != null) {
 			processor.touchUp(Math.round(x), Math.round(y), 0, Input.Buttons.MIDDLE);
+			this.edgeScroll.setKind(EdgeScroll.Kind.NONE);
 			log("pan end");
 		}
 	}
 
 	@Override
-	public void zoomStep(final int direction) {
+	public void zoom(final float steps) {
 		final InputProcessor processor = processor();
 		if (processor != null) {
-			processor.scrolled(0, -direction);
-			log("zoom " + direction);
+			processor.scrolled(0, -steps);
+			log("zoom " + steps);
 		}
 	}
 
@@ -385,10 +535,18 @@ public final class RtsTouchAdapter implements GestureListener {
 			// A second finger turned the drag into a pan, so the ghost goes back to where it was before the drag.
 			moveTo(processor, this.aimStartCursorX, this.aimStartCursorY);
 		}
+		final TouchTarget target = target();
+		if (this.itemDrag && (target != null)) {
+			target.cancelCarriedItem();
+		}
 		this.aiming = false;
 		this.itemDrag = false;
-		this.overlayDrag = false;
-		final TouchTarget target = target();
+		this.inertDrag = false;
+		if ((this.groupDragSlot >= 0) && (target != null)) {
+			target.dragControlGroupSlot(-1, 0, 0, false);
+		}
+		this.groupDragSlot = -1;
+		this.edgeScroll.setKind(EdgeScroll.Kind.NONE);
 		if (target != null) {
 			target.cancelPointerDrag();
 		}

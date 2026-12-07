@@ -1,11 +1,15 @@
 package com.etheller.warsmash.parsers.jass;
 
+import java.util.List;
+
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassTypeConstructor;
 import com.etheller.interpreter.ast.value.HandleJassValue;
+import com.etheller.interpreter.ast.value.JassType;
+import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.StaticStructTypeJassValue;
@@ -96,6 +100,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final int highlightOrderId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final AbilityPointTarget target = arguments.get(2).visit(ObjectJassValueVisitor.getInstance());
+					if (target == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					if (unit == null) {
 						return null;
 					}
@@ -118,6 +125,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final AbilityPointTarget target = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (target == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					if (unit == null) {
 						return null;
 					}
@@ -160,6 +170,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					final int highlightOrderId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final int whichUnitAttackIndex = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					final AbilityPointTarget target = arguments.get(3).visit(ObjectJassValueVisitor.getInstance());
+					if (target == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					if (unit == null) {
 						return null;
 					}
@@ -170,6 +183,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("UnitPollNextOrderBehavior",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (whichUnit == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					return new HandleJassValue(abilitybehaviorType,
 							whichUnit.pollNextOrderBehavior(this.simulation));
 				});
@@ -211,6 +227,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbstractRangedBehaviorJass whichBehavior = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
+					if (whichBehavior == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					final AbilityTarget target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					return new HandleJassValue(abilitybehaviorType,
 							whichBehavior.resetNative(this.simulation, target));
@@ -219,6 +238,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbstractRangedBehaviorJass whichBehavior = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
+					if (whichBehavior == null) {
+						return abilitybehaviorType.getNullValue();
+					}
 					final AbilityTarget target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final boolean disableCollision = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					return new HandleJassValue(abilitybehaviorType,
@@ -227,6 +249,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetRangedBehaviorTarget",
 				(arguments, globalScope, triggerScope) -> {
 					final CBehavior whichBehavior = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (whichBehavior == null) {
+						return abilitytargetType.getNullValue();
+					}
 					return new HandleJassValue(abilitytargetType,
 							whichBehavior.visit(BehaviorTargetVisitor.INSTANCE));
 				});
@@ -234,11 +259,17 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbstractRangedBehaviorJass whichBehavior = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
+					if (whichBehavior == null) {
+						return unitType.getNullValue();
+					}
 					return new HandleJassValue(unitType, whichBehavior.getUnit());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("UnitCanReach",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit source = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
+					if (source == null) {
+						return BooleanJassValue.FALSE;
+					}
 					final AbilityTarget target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					final float radius = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
 					if (target == null) {
@@ -319,6 +350,15 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					final CAbilityOrderButtonJass javaValue = new CAbilityOrderButtonJass(
 							this.simulation.getHandleIdAllocator().createHandleId(), orderId);
 					javaValue.setType(type);
+					// A button starts with what its drawn copy starts with, so a script reads the same before it sets.
+					final OrderButtonUI fresh = new OrderButtonUI();
+					javaValue.setButtonPositionX(fresh.getButtonPositionX());
+					javaValue.setButtonPositionY(fresh.getButtonPositionY());
+					javaValue.setTip(fresh.getTip());
+					javaValue.setUberTip(fresh.getUberTip());
+					javaValue.setHotkey(fresh.getHotkey());
+					javaValue.setPreviewBuildUnitId(fresh.getPreviewBuildUnitId());
+					javaValue.setMouseTargetRadius(fresh.getMouseTargetRadius());
 					final AbilityDataUI abilityDataUI = war3MapViewer.getAbilityDataUI();
 					this.render.post(RenderSide.WORLD, () -> abilityDataUI.createRenderPeer(javaValue));
 					return new HandleJassValue(orderbuttonType, javaValue);
@@ -337,6 +377,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityJass abilityTypeTmp = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (abilityTypeTmp == null) {
+						return null;
+					}
 					final CAbilityOrderButtonJass commandCard = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
 					abilityTypeTmp.addJassOrder(commandCard);
@@ -346,6 +389,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityJass abilityTypeTmp = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (abilityTypeTmp == null) {
+						return null;
+					}
 					final CAbilityOrderButtonJass commandCard = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
 					abilityTypeTmp.removeJassOrder(commandCard);
@@ -355,6 +401,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int autoCastOrderId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setAutoCastOrderId(autoCastOrderId);
 					return null;
@@ -363,6 +412,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int autoCastUnOrderId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setAutoCastUnOrderId(autoCastUnOrderId);
 					return null;
@@ -371,6 +423,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int orderId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setContainerMenuOrderId(orderId);
 					return null;
@@ -379,6 +434,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final boolean disabled = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					orderCommandCard.setDisabled(disabled);
 					return null;
@@ -387,6 +445,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int manaCost = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setManaCost(manaCost);
 					return null;
@@ -395,6 +456,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int goldCost = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setGoldCost(goldCost);
 					return null;
@@ -403,6 +467,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int lumberCost = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setLumberCost(lumberCost);
 					return null;
@@ -411,6 +478,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int foodCost = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setFoodCost(foodCost);
 					return null;
@@ -419,6 +489,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int charges = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setCharges(charges);
 					return null;
@@ -427,6 +500,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final boolean active = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					orderCommandCard.setAutoCastActive(active);
 					return null;
@@ -435,6 +511,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final boolean hidden = arguments.get(1).visit(BooleanJassValueVisitor.getInstance());
 					orderCommandCard.setHidden(hidden);
 					return null;
@@ -443,17 +522,24 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return BooleanJassValue.FALSE;
+					}
 					return BooleanJassValue.of(orderCommandCard.isHidden());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetOrderButtonIconPath",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
-					final String iconPath = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
+					// a button without a path draws no icon
+					final String iconPath = nullable(arguments, 1, StringJassValueVisitor.getInstance());
 					final AbilityDataUI abilityDataUI = war3MapViewer.getAbilityDataUI();
 					postToButton(orderCommandCard, peer -> {
 						peer.setIcon(this.gameUI.loadTexture(iconPath));
-						peer.setIconDisabled(this.gameUI
+						peer.setIconDisabled(iconPath == null ? null : this.gameUI
 								.loadTexture(AbilityDataUI.disable(iconPath, abilityDataUI.getDisabledPrefix())));
 					});
 					return null;
@@ -462,6 +548,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int buttonPosX = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setButtonPositionX(buttonPosX);
 					postToButton(orderCommandCard, peer -> peer.setButtonPositionX(buttonPosX));
@@ -471,6 +560,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int buttonPosY = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.setButtonPositionY(buttonPosY);
 					postToButton(orderCommandCard, peer -> peer.setButtonPositionY(buttonPosY));
@@ -480,7 +572,10 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
-					final String tip = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
+					final String tip = shownText(arguments, 1);
 					orderCommandCard.setTip(tip);
 					postToButton(orderCommandCard, peer -> peer.setTip(tip));
 					return null;
@@ -489,7 +584,10 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
-					final String uberTip = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
+					final String uberTip = shownText(arguments, 1);
 					orderCommandCard.setUberTip(uberTip);
 					postToButton(orderCommandCard, peer -> peer.setUberTip(uberTip));
 					return null;
@@ -498,7 +596,12 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
-					final char hotkey = arguments.get(1).visit(StringJassValueVisitor.getInstance()).charAt(0);
+					if (orderCommandCard == null) {
+						return null;
+					}
+					// no key, or a text without one, is no hotkey
+					final String key = nullable(arguments, 1, StringJassValueVisitor.getInstance());
+					final char hotkey = ((key == null) || key.isEmpty()) ? '\0' : key.charAt(0);
 					orderCommandCard.setHotkey(hotkey);
 					postToButton(orderCommandCard, peer -> peer.setHotkey(hotkey));
 					return null;
@@ -507,7 +610,13 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final IconUI theIconUi = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (theIconUi == null) {
+						return null;
+					}
 					orderCommandCard.setButtonPositionX(theIconUi.getButtonPositionX());
 					orderCommandCard.setButtonPositionY(theIconUi.getButtonPositionY());
 					orderCommandCard.setTip(theIconUi.getToolTip());
@@ -520,6 +629,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final War3ID unitId = new War3ID(arguments.get(1).visit(IntegerJassValueVisitor.getInstance()));
 					orderCommandCard.setPreviewBuildUnitId(unitId);
 					postToButton(orderCommandCard, peer -> peer.setPreviewBuildUnitId(unitId));
@@ -529,6 +641,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final float radius = (float) arguments.get(1).visit(RealJassValueVisitor.getInstance())
 							.doubleValue();
 					orderCommandCard.setMouseTargetRadius(radius);
@@ -539,102 +654,153 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getOrderId());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonAutoCastOrderId",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getAutoCastOrderId());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonUnAutoCastOrderId",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getAutoCastUnOrderId());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonContainerMenuOrderId",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getContainerMenuOrderId());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsOrderButtonDisabled",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return BooleanJassValue.FALSE;
+					}
 					return BooleanJassValue.of(orderCommandCard.isDisabled());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonManaCost",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getManaCost());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonGoldCost",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getGoldCost());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonLumberCost",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getLumberCost());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonFoodCost",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getFoodCost());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonCharges",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getCharges());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsOrderButtonAutoCastActive",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return BooleanJassValue.FALSE;
+					}
 					return BooleanJassValue.of(orderCommandCard.isAutoCastActive());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonButtonPositionX",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getButtonPositionX());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonButtonPositionY",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					return IntegerJassValue.of(orderCommandCard.getButtonPositionY());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonToolTip",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return JassType.STRING.getNullValue();
+					}
 					return StringJassValue.of(orderCommandCard.getTip());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonUberTip",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return JassType.STRING.getNullValue();
+					}
 					return StringJassValue.of(orderCommandCard.getUberTip());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonHotKey",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return JassType.STRING.getNullValue();
+					}
 					return StringJassValue.of(String.valueOf(orderCommandCard.getHotkey()));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetOrderButtonPreviewBuildUnitId",
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return IntegerJassValue.ZERO;
+					}
 					final War3ID unitId = orderCommandCard.getPreviewBuildUnitId();
 					return IntegerJassValue.of(unitId == null ? 0 : unitId.getValue());
 				});
@@ -642,8 +808,17 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final COrderButton orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return RealJassValue.ZERO;
+					}
 					return RealJassValue.of(orderCommandCard.getMouseTargetRadius());
 				});
+	}
+
+	/** A text a script gave as null is an empty text, as it shows. */
+	private static String shownText(final List<JassValue> arguments, final int index) {
+		final String text = nullable(arguments, index, StringJassValueVisitor.getInstance());
+		return text == null ? "" : text;
 	}
 
 	/** The look of a button is drawn by the render side from its own copy, which a command updates in frame order. */
@@ -661,6 +836,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int techId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final int techLevel = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.getUsableReceiver().missingRequirement(new War3ID(techId), techLevel);
@@ -670,6 +848,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final int heroLevel = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					orderCommandCard.getUsableReceiver().missingHeroLevelRequirement(heroLevel);
 					return null;
@@ -678,6 +859,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final float cooldownRemaining = arguments.get(1).visit(RealJassValueVisitor.getInstance())
 							.floatValue();
 					final float cooldown = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
@@ -688,7 +872,10 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
-					final String message = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
+					final String message = shownText(arguments, 1);
 					orderCommandCard.getUsableReceiver().activationCheckFailed(message);
 					return null;
 				});
@@ -696,7 +883,10 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
-					final String message = arguments.get(1).visit(StringJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
+					final String message = shownText(arguments, 1);
 					orderCommandCard.getTargetReceiver().targetCheckFailed(message);
 					return null;
 				});
@@ -704,6 +894,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					final Object finalizedTarget = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
 					orderCommandCard.getTargetReceiver().targetOk(finalizedTarget);
 					return null;
@@ -712,6 +905,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbilityOrderButtonJass orderCommandCard = arguments.get(0)
 							.visit(ObjectJassValueVisitor.getInstance());
+					if (orderCommandCard == null) {
+						return null;
+					}
 					orderCommandCard.getUsableReceiver().useOk();
 					return null;
 				});

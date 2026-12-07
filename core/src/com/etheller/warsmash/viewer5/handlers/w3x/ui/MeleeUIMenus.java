@@ -88,16 +88,19 @@ final class MeleeUIMenus {
 
 		this.ui.questsButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarQuestsButton", 0);
 		this.ui.questDialog = new MeleeQuestDialog(this.ui.rootFrame, this.ui.uiViewport,
-				this.ui.war3MapViewer.simulation.getQuestLog());
+				this.ui.war3MapViewer.simulation.getQuestLog(), this.ui.war3MapViewer::whileSimulationHeld);
 		this.ui.questsButton.setOnClick(this::toggleQuestDialog);
 		this.menuButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarMenuButton", 0);
 		this.alliesButton = (SimpleButtonFrame) this.ui.rootFrame.getFrameByName("UpperButtonBarAlliesButton", 0);
 		this.ui.allianceDialog = new MeleeAllianceDialog(this.ui.rootFrame, this.ui.uiViewport,
 				this.ui.war3MapViewer.simulation, this.ui.localPlayer, this.ui.war3MapViewer.isCampaignGame(),
 				this.ui.unitOrderListener);
+		this.ui.allianceDialog.setSimulationHold(this.ui.war3MapViewer::whileSimulationHeld,
+				this.ui.war3MapViewer::isSimulationThreaded);
 		this.ui.scoreScreen = new MeleeScoreScreen(this.ui.rootFrame, this.ui.uiViewport,
 				this.ui.war3MapViewer.simulation, this.ui.war3MapViewer.getAllObjectData(),
 				this.ui.war3MapViewer.getLocalPlayerIndex(), this.ui::quitMission);
+		this.ui.scoreScreen.setSimulationHold(this.ui.war3MapViewer::whileSimulationHeld);
 		if (this.ui.war3MapViewer.getGameTurnManager() instanceof com.etheller.warsmash.lan.LockstepTurnManager) {
 			final com.etheller.warsmash.lan.LanPlay play = ((com.etheller.warsmash.lan.LockstepTurnManager) this.ui.war3MapViewer
 					.getGameTurnManager()).play();
@@ -293,11 +296,15 @@ final class MeleeUIMenus {
 					}
 				}, () -> {
 					this.ui.musicPlayer.optionsChanged();
+					this.ui.multiboard.reloadArenaChoice();
 					// The world is redrawn at the new scale from the next frame.
 					final RenderScaleStore store = RenderScaleStore.Holder.get();
 					if (store != null) {
 						this.ui.war3MapViewer.setRenderScale(store.percent() / 100f);
 					}
+				}, () -> {
+					this.closeMenuAction.run();
+					this.ui.openTouchLayoutEditor();
 				}, this.ui.war3MapViewer.getGameData());
 		this.ui.openMenuAction = () -> this.menuButton.onClick(Input.Buttons.LEFT);
 		this.closeMenuAction = () -> returnButton.onClick(Input.Buttons.LEFT);
@@ -459,12 +466,30 @@ final class MeleeUIMenus {
 		return (GlueTextButtonFrame) made;
 	}
 
+	private boolean timeIndicatorShifted;
+
 	void createTimeIndicator() {
 		// Create the Time Indicator (clock)
 		this.ui.timeIndicator = (SpriteFrame) this.ui.rootFrame.createFrame("TimeOfDayIndicator", this.ui.rootFrame, 0,
 				0);
 		this.ui.timeIndicator.setSequence(0); // play the stand
 		this.ui.timeIndicator.setAnimationSpeed(0.0f); // do not advance automatically
+	}
+
+	/**
+	 * The clock's model is made for the top of the whole 4:3 design, so a larger interface, which shows only the lower
+	 * part of its design, moves it down by what is not shown.
+	 */
+	void anchorTimeIndicator() {
+		final float hidden = Math.min(0, this.ui.uiViewport.getWorldHeight() - this.ui.uiViewport.getMinWorldHeight());
+		if ((this.ui.timeIndicator == null) || ((hidden == 0) && !this.timeIndicatorShifted)) {
+			return;
+		}
+		this.timeIndicatorShifted = hidden != 0;
+		this.ui.timeIndicator.clearFramePointAssignments();
+		this.ui.timeIndicator
+				.addSetPoint(new SetPoint(FramePoint.BOTTOMLEFT, this.ui.consoleUI, FramePoint.BOTTOMLEFT, 0, hidden));
+		this.ui.timeIndicator.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 	}
 
 	private void updateEscMenuCurrentPanel(final UIFrame escMenuBackdrop, final UIFrame escMenuMainPanel,
@@ -514,20 +539,20 @@ final class MeleeUIMenus {
 	public void goldChanged() {
 		final PlayerPanelState panel = panel();
 		this.ui.rootFrame.setText(this.ui.resourceBarGoldText,
-				Integer.toString(panel != null ? panel.gold : resourceBarPlayer().getGold()));
+				Integer.toString(panel != null ? panel.gold : (liveBar() ? resourceBarPlayer().getGold() : 0)));
 	}
 
 	public void lumberChanged() {
 		final PlayerPanelState panel = panel();
 		this.ui.rootFrame.setText(this.ui.resourceBarLumberText,
-				Integer.toString(panel != null ? panel.lumber : resourceBarPlayer().getLumber()));
+				Integer.toString(panel != null ? panel.lumber : (liveBar() ? resourceBarPlayer().getLumber() : 0)));
 	}
 
 	public void foodChanged() {
 		final PlayerPanelState panel = panel();
-		final CPlayer player = panel != null ? null : resourceBarPlayer();
-		final int foodUsed = panel != null ? panel.foodUsed : player.getFoodUsed();
-		final int foodCap = panel != null ? panel.foodCap : player.getFoodCap();
+		final CPlayer player = (panel != null) || !liveBar() ? null : resourceBarPlayer();
+		final int foodUsed = panel != null ? panel.foodUsed : (player != null ? player.getFoodUsed() : 0);
+		final int foodCap = panel != null ? panel.foodCap : (player != null ? player.getFoodCapShown() : 0);
 		if (foodCap == 0) {
 			this.ui.rootFrame.setText(this.ui.resourceBarSupplyText, Integer.toString(foodUsed));
 			this.ui.resourceBarSupplyText.setColor(Color.WHITE);
@@ -580,6 +605,14 @@ final class MeleeUIMenus {
 		}
 	}
 
+	/**
+	 * Whether the bar may ask the player itself when no panel is there. With the simulation on its own thread the
+	 * player is not the interface's to read: the bar is empty until a frame brings a panel.
+	 */
+	private boolean liveBar() {
+		return !this.ui.war3MapViewer.isSimulationThreaded();
+	}
+
 	/** The local player, or in a replay the player Replay Vision shows (measured). */
 	private CPlayer resourceBarPlayer() {
 		return this.ui.war3MapViewer.simulation.getPlayer(this.ui.war3MapViewer.getViewingPlayerIndex());
@@ -597,8 +630,8 @@ final class MeleeUIMenus {
 		}
 		final PlayerPanelState panel = panel();
 		final int level = panel != null ? panel.upkeepLevel
-				: this.ui.war3MapViewer.simulation.getGameplayConstants()
-						.getUpkeepLevel(resourceBarPlayer().getFoodUsed());
+				: (liveBar() ? this.ui.war3MapViewer.simulation.getGameplayConstants()
+						.getUpkeepLevel(resourceBarPlayer().getFoodUsed()) : 0);
 		this.ui.resourceBarUpkeepText.setColor(Color.WHITE);
 		this.ui.rootFrame.setDecoratedText(this.ui.resourceBarUpkeepText,
 				level == 0 ? "UPKEEP_NONE" : (level == 1 ? "UPKEEP_LOW" : "UPKEEP_HIGH"));
@@ -836,6 +869,14 @@ final class MeleeUIMenus {
 		// The script LoadGame comes here without the list, and leaving the game cannot be taken back.
 		final SavedGame.Loadability state = SavedGame.loadability(file, this.ui.war3MapViewer);
 		if (state != SavedGame.Loadability.LOADABLE) {
+			if (byScript) {
+				// The map's scene already holds the game in cinematic mode waiting for this load; the game ends to the
+				// menu, which tells why, instead of staying in it.
+				SavedGame.scriptLoadRefused(file, state);
+				this.ui.war3MapViewer.setGamePaused(War3MapViewer.PauseSource.MENU, false);
+				this.ui.quitMission();
+				return;
+			}
 			this.ui.messages.displayTimedText(0, 0, 10,
 					this.ui.rootFrame.getTemplates().getDecoratedString(SavedGameDialog.reasonKey(state)));
 			return;

@@ -57,6 +57,10 @@ public final class SceneUpdateWorkers {
 		public final Vector3 blendScale = new Vector3();
 		public final Quaternion transformTmp1 = new Quaternion(0, 0, 0, 0);
 		public final Quaternion transformTmp2 = new Quaternion(0, 0, 0, 0);
+		public final Matrix4 worldMatrix = new Matrix4();
+		public final Quaternion worldRotation = new Quaternion();
+		public final float[] parentWorld = new float[SkeletalNode.WORLD_STRIDE];
+		public final float[] ownWorld = new float[SkeletalNode.WORLD_STRIDE];
 
 		// Reading the animation tracks of an instance.
 		public final float[] visibility = new float[1];

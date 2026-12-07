@@ -75,7 +75,9 @@ class SavedFieldAuditTest {
 			"region.CRegionManager#enterTriggerDepth", "region.CRegionManager#silentEnterUnit",
 			"region.CRegionManager#firingEnterTriggers",
 			// Units created in a script tick whose enter events wait for the end of that tick, which a save never falls in.
-			"CSimulation#lateCreationRegionEvents", "CUnit#regionEventsLate", "region.CRegionManager#lateUnits"));
+			"CSimulation#lateCreationRegionEvents", "CUnit#regionEventsLate", "region.CRegionManager#lateUnits",
+			// Set and cleared again inside one CreateUnit call.
+			"CUnit#regionEventsSnapshot"));
 
 	/** Fields of a render, UI or cache type that are stored on purpose. */
 	private static final Set<String> STORED_RENDER_TYPED = new TreeSet<>(Arrays.asList(
@@ -110,8 +112,13 @@ class SavedFieldAuditTest {
 
 	static void audit(final Set<String> transientFields, final Set<String> renderTyped, final Set<String> droppedTyped)
 			throws Exception {
+		audit(transientFields, renderTyped, droppedTyped, new HashSet<>());
+	}
+
+	/** Also gives the classes a save of the simulation reaches, as the graph walks them. */
+	static void audit(final Set<String> transientFields, final Set<String> renderTyped, final Set<String> droppedTyped,
+			final Set<Class<?>> reachable) throws Exception {
 		final List<Class<?>> scanned = scanClasses();
-		final Set<Class<?>> reachable = new HashSet<>();
 		final Deque<Class<?>> queue = new ArrayDeque<>();
 		queue.add(CSimulation.class);
 		reachable.add(CSimulation.class);

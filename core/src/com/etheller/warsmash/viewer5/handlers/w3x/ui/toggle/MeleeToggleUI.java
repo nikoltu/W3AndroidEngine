@@ -151,8 +151,18 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void renderUpper(final SpriteBatch batch, final GlyphLayout glyphLayout) {
+		this.currentUI.renderUpper(batch, glyphLayout);
+	}
+
+	@Override
 	public void renderModal(final SpriteBatch batch, final GlyphLayout glyphLayout) {
 		this.currentUI.renderModal(batch, glyphLayout);
+	}
+
+	@Override
+	public void afterFrame() {
+		this.meleeUI.afterFrame();
 	}
 
 	@Override
@@ -328,6 +338,26 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public int inventorySlotAt(final int screenX, final int screenY) {
+		return this.meleeUI.inventorySlotAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean isCarryingItem() {
+		return this.meleeUI.isCarryingItem();
+	}
+
+	@Override
+	public void cancelCarriedItem() {
+		this.meleeUI.cancelCarriedItem();
+	}
+
+	@Override
+	public boolean isOverInterface(final int screenX, final int screenY) {
+		return this.meleeUI.isOverInterface(screenX, screenY);
+	}
+
+	@Override
 	public boolean hasActiveCommand() {
 		return this.meleeUI.hasActiveCommand();
 	}
@@ -363,6 +393,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public UIFrame getNamedFrame(final String name) {
+		return this.meleeUI.getNamedFrame(name);
+	}
+
+	@Override
 	public void setFrameEventSink(final FrameEventSink sink) {
 		this.meleeUI.setFrameEventSink(sink);
 	}
@@ -393,6 +428,71 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public int selectionRoles() {
+		return this.meleeUI.selectionRoles();
+	}
+
+	@Override
+	public boolean isOwnOrderTargetAt(final int screenX, final int screenY) {
+		return this.meleeUI.isOwnOrderTargetAt(screenX, screenY);
+	}
+
+	@Override
+	public void attackMoveAt(final int screenX, final int screenY) {
+		this.meleeUI.attackMoveAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean touchScrollBounds(final float[] out) {
+		return this.meleeUI.touchScrollBounds(out);
+	}
+
+	@Override
+	public void touchScroll(final float right, final float up) {
+		this.meleeUI.touchScroll(right, up);
+	}
+
+	@Override
+	public void touchStick(final float right, final float up, final boolean held) {
+		this.meleeUI.touchStick(right, up, held);
+	}
+
+	@Override
+	public boolean touchRing(final float[] out) {
+		return this.meleeUI.touchRing(out);
+	}
+
+	@Override
+	public boolean touchCameraAwayFromHero() {
+		return this.meleeUI.touchCameraAwayFromHero();
+	}
+
+	@Override
+	public void touchCenterOnHero() {
+		this.meleeUI.touchCenterOnHero();
+	}
+
+	@Override
+	public int touchArenaSlotAt(final int screenX, final int screenY) {
+		return this.meleeUI.touchArenaSlotAt(screenX, screenY);
+	}
+
+	@Override
+	public void touchArenaHold(final int slot) {
+		this.meleeUI.touchArenaHold(slot);
+	}
+
+	@Override
+	public void touchArenaTap(final int slot) {
+		this.meleeUI.touchArenaTap(slot);
+	}
+
+	@Override
+	public boolean touchSelectArenaHero() {
+		return this.meleeUI.touchSelectArenaHero();
+	}
+
+	@Override
 	public void selectControlGroupSlot(final int slot) {
 		this.meleeUI.selectControlGroupSlot(slot);
 	}
@@ -400,6 +500,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public void assignControlGroupSlot(final int slot, final boolean add) {
 		this.meleeUI.assignControlGroupSlot(slot, add);
+	}
+
+	@Override
+	public void dragControlGroupSlot(final int slot, final int screenX, final int screenY, final boolean drop) {
+		this.meleeUI.dragControlGroupSlot(slot, screenX, screenY, drop);
 	}
 
 	@Override

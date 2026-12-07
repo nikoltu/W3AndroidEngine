@@ -178,6 +178,22 @@ final class UnitFrameView {
 		return this.liveUnit.getSimulationUnit().getUnitType();
 	}
 
+	/** A hero that is no illusion: the new hero bars are drawn for it. */
+	boolean isHeroForBar() {
+		if (this.units != null) {
+			return (this.units.flags[this.row] & UnitFrameState.HERO_BAR) != 0;
+		}
+		final CUnit unit = this.liveUnit.getSimulationUnit();
+		return unit.isHero() && !unit.isIllusion() && (unit.getHeroData() != null);
+	}
+
+	int heroLevel() {
+		if (this.units != null) {
+			return this.units.heroLevel[this.row];
+		}
+		return this.liveUnit.getSimulationUnit().getHeroData().getHeroLevel();
+	}
+
 	boolean hasMana() {
 		if (this.units != null) {
 			return (this.units.flags[this.row] & UnitFrameState.HAS_MANA) != 0;
@@ -199,6 +215,14 @@ final class UnitFrameView {
 			return ((flags & UnitFrameState.VISIBLE_TO_LOCAL) != 0) && ((flags & UnitFrameState.SELECTABLE) != 0);
 		}
 		return this.liveWidget.isSelectable(this.viewer.simulation, this.viewer.getLocalPlayerIndex());
+	}
+
+	/** The local player cannot target the unit at all (Locust). */
+	boolean isUntargetableByLocal() {
+		if (this.units != null) {
+			return (this.units.flags[this.row] & UnitFrameState.UNTARGETABLE_BY_LOCAL) != 0;
+		}
+		return this.liveUnit.getSimulationUnit().isUntargetableBy(this.viewer.getLocalPlayerIndex());
 	}
 
 	/** The local player gives orders to the unit: it is theirs, or its owner shares control with them. */

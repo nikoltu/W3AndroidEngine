@@ -78,6 +78,7 @@ import net.warsmash.uberserver.LobbyPlayerType;
  * screen, game start).
  */
 public class MenuUI {
+	private final PerfIndicator perfIndicator = new PerfIndicator();
 	private static final Vector2 screenCoordsVector = new Vector2();
 	private static final boolean ENABLE_NOT_YET_IMPLEMENTED_BUTTONS = false;
 	public static final int MAIN_PHASES = 4;
@@ -525,6 +526,14 @@ public class MenuUI {
 		this.mapStart.showMapLoadError();
 	}
 
+	public void showMapLoadError(final String reason, final MapIssue issue) {
+		this.mapStart.showMapLoadError(reason, issue);
+	}
+
+	public void showMapLoadError(final String reason) {
+		this.mapStart.showMapLoadError(reason);
+	}
+
 	/**
 	 * Whether the game starts from a map given at startup: the menu's own 3D background and side panels are then not
 	 * read until the menu is shown. Must be set before the menu is built.
@@ -620,6 +629,18 @@ public class MenuUI {
 	public boolean startCampaignMission(final int campaignNumber, final int missionIndex,
 			final CMapDifficulty difficulty, final boolean reforgedMaps) {
 		return this.campaigns.startCampaignMission(campaignNumber, missionIndex, difficulty, reforgedMaps);
+	}
+
+	/**
+	 * Starts a mission of a custom campaign (.w3n), for a launcher that lists the campaign itself; the campaign's files
+	 * and its own progress are what the games see from now on.
+	 *
+	 * @param missionIndex the mission's button in the campaign's list
+	 * @return false when the campaign cannot be read or has no such mission
+	 */
+	public boolean startCustomCampaignMission(final File campaignFile, final int missionIndex,
+			final CMapDifficulty difficulty) {
+		return this.campaigns.startCustomCampaignMission(campaignFile, missionIndex, difficulty);
 	}
 
 	public boolean isLoadingScreenShown() {
@@ -808,6 +829,10 @@ public class MenuUI {
 	}
 
 	public void resize() {
+		if (this.rootFrame == null) {
+			// the surface can resize before the UI exists; the frames read the viewport when they are created
+			return;
+		}
 		this.rootFrame.updateRootBounds();
 		this.rootFrame.positionBounds(this.rootFrame, this.uiViewport);
 	}
@@ -815,13 +840,9 @@ public class MenuUI {
 	public void render(final SpriteBatch batch, final GlyphLayout glyphLayout) {
 		if (!this.hideUI) {
 			final BitmapFont font20 = this.rootFrame.getFont20();
-			if (WarsmashConstants.SHOW_FPS) {
-				final BitmapFont font14 = this.rootFrame.getFont14();
-				font14.setColor(Color.YELLOW);
-				final Rectangle screen = this.rootFrame.getRenderBounds();
-				font14.draw(batch, "FPS: " + Gdx.graphics.getFramesPerSecond(), screen.x + 8,
-						(screen.y + screen.height) - 8);
-			}
+			final Rectangle screen = this.rootFrame.getRenderBounds();
+			this.perfIndicator.draw(batch, this.rootFrame.getFont14(), System.nanoTime(), screen.x + 8,
+					(screen.y + screen.height) - 8);
 			if (!this.loadingScreen.render(batch, font20, glyphLayout)) {
 				this.rootFrame.render(batch, font20, glyphLayout);
 			}
@@ -1143,7 +1164,7 @@ public class MenuUI {
 
 						@Override
 						public boolean replayTryable(final String name) {
-							return !MenuUI.REPLAY_DAMAGED.equals(MenuUI.this.replayProblem(name));
+							return MenuUI.this.replayTryable(name);
 						}
 
 						@Override
@@ -1196,6 +1217,16 @@ public class MenuUI {
 		}
 		catch (final IOException | RuntimeException e) {
 			return REPLAY_DAMAGED;
+		}
+	}
+
+	/** Whether a replay may be tried anyway: a damaged file or one of another simulation version may not. */
+	private boolean replayTryable(final String name) {
+		try (InputStream in = GameReplays.folder().child(name + GameReplays.EXTENSION).read()) {
+			return GameReplays.isSupported(CReplay.readHeader(in));
+		}
+		catch (final IOException | RuntimeException e) {
+			return false;
 		}
 	}
 

@@ -20,9 +20,9 @@ public final class SdSequence<TYPE> {
 	// The interval of every sequence, those of the model shared by all its timelines.
 	private final int[] starts;
 	private final int[] ends;
-	// The keys of HD models fill most of a phone's heap. Float keys are kept in flat arrays: those of the whole
-	// timeline, shared by its sequences, where the sequence's keys are a run of them (first, count); otherwise the
-	// sequence's own. A constant sequence keeps only its first key; one without keys has none and shows the
+	// The keys of HD models fill most of a phone's heap. Float keys are kept as flat arrays in the model's key store,
+	// outside the heap: those of the whole timeline, shared by its sequences, where the sequence's keys are a run of
+	// them (first, count); otherwise the sequence's own. A constant sequence keeps only its first key; one without keys has none and shows the
 	// timeline's default value.
 	// Per sequence: the index of its first key, then its number of keys shifted up one with a set bit when constant.
 	private int[] runs;
@@ -213,7 +213,7 @@ public final class SdSequence<TYPE> {
 		this.runs[index * 2 + 1] = (keyCount << 1) | (constant ? 1 : 0);
 		if ((shared != null) && !outsideKeyAdded && (firstInRange >= 0)
 				&& ((lastInRange - firstInRange + 1) == framesBuilder.size())
-				&& ((tans == 0) || ((tans == keyCount) && (shared.inTans != null)))) {
+				&& ((tans == 0) || ((tans == keyCount) && (shared.inTans >= 0)))) {
 			// Sequences that use the keys the same way share one holder; the others of the timeline hold the
 			// tangents of their own use.
 			runKeys[index] = tans == 0 ? shared.withoutTans() : shared;
@@ -224,14 +224,16 @@ public final class SdSequence<TYPE> {
 		for (int i = 0; i < keyCount; i++) {
 			keyFrames[i] = framesBuilder.get(i).intValue();
 		}
+		final KeyStore store = sd.model.keyStore();
 		final int stride = packedStride(valuesBuilder, keyCount, inTansBuilder, outTansBuilder, tans);
 		if (stride > 0) {
-			runKeys[index] = new SharedKeys(keyFrames, pack(valuesBuilder, keyCount, stride),
-					tans == 0 ? null : pack(inTansBuilder, tans, stride),
-					tans == 0 ? null : pack(outTansBuilder, tans, stride), stride);
+			runKeys[index] = new SharedKeys(store, keyCount, store.put(keyFrames),
+					store.put(pack(valuesBuilder, keyCount, stride)),
+					tans == 0 ? -1 : store.put(pack(inTansBuilder, tans, stride)),
+					tans == 0 ? -1 : store.put(pack(outTansBuilder, tans, stride)), stride);
 		}
 		else {
-			final SharedKeys own = new SharedKeys(keyFrames, null, null, null, 0);
+			final SharedKeys own = new SharedKeys(store, keyCount, store.put(keyFrames), -1, -1, -1, 0);
 			own.objectValues = valuesBuilder.subList(0, keyCount).toArray(arrayDescriptor.create(keyCount));
 			own.objectInTans = inTansBuilder.subList(0, tans).toArray(arrayDescriptor.create(tans));
 			own.objectOutTans = outTansBuilder.subList(0, tans).toArray(arrayDescriptor.create(tans));
@@ -240,7 +242,7 @@ public final class SdSequence<TYPE> {
 	}
 
 	/** The float keys of one timeline in flat arrays, or null when they are not float keys of one length. */
-	static SharedKeys sharedKeys(final ArrayPool pool, final MdlxTimeline<?> timeline) {
+	static SharedKeys sharedKeys(final MdxModel model, final MdlxTimeline<?> timeline) {
 		final long[] frames = timeline.getFrames();
 		final Object[] values = fixTimelineArray(timeline, timeline.getValues());
 		final Object[] inTans = fixTimelineArray(timeline, timeline.getInTans());
@@ -262,28 +264,40 @@ public final class SdSequence<TYPE> {
 		for (int i = 0; i < keys; i++) {
 			intFrames[i] = (int) frames[i];
 		}
+		final KeyStore store = model.keyStore();
+		final ArrayPool pool = model.arrayPool;
 		if (pool == null) {
-			return new SharedKeys(intFrames, pack(valueList, keys, stride),
-					hasTans ? pack(inList, keys, stride) : null, hasTans ? pack(outList, keys, stride) : null, stride);
+			return new SharedKeys(store, keys, store.put(intFrames), store.put(pack(valueList, keys, stride)),
+					hasTans ? store.put(pack(inList, keys, stride)) : -1,
+					hasTans ? store.put(pack(outList, keys, stride)) : -1, stride);
 		}
-		return new SharedKeys(pool.intern(intFrames), pool.intern(pack(valueList, keys, stride)),
-				pool.intern(hasTans ? pack(inList, keys, stride) : null),
-				pool.intern(hasTans ? pack(outList, keys, stride) : null), stride);
+		return new SharedKeys(store, keys, pool.store(store, intFrames), pool.store(store, pack(valueList, keys, stride)),
+				pool.store(store, hasTans ? pack(inList, keys, stride) : null),
+				pool.store(store, hasTans ? pack(outList, keys, stride) : null), stride);
 	}
 
+	/**
+	 * Key frames and float keys at their offsets in the model's key store; the keys are -1 when they are objects,
+	 * the tangents when there are none.
+	 */
 	static final class SharedKeys {
-		private final int[] frames;
-		private final float[] values;
-		private final float[] inTans;
-		private final float[] outTans;
+		private final KeyStore store;
+		private final int count;
+		private final int frames;
+		private final int values;
+		private final int inTans;
+		private final int outTans;
 		private final int stride;
 		private Object[] objectValues;
 		private Object[] objectInTans;
 		private Object[] objectOutTans;
 		private SharedKeys noTans;
+		private volatile Played played;
 
-		private SharedKeys(final int[] frames, final float[] values, final float[] inTans, final float[] outTans,
-				final int stride) {
+		private SharedKeys(final KeyStore store, final int count, final int frames, final int values,
+				final int inTans, final int outTans, final int stride) {
+			this.store = store;
+			this.count = count;
 			this.frames = frames;
 			this.values = values;
 			this.inTans = inTans;
@@ -292,13 +306,39 @@ public final class SdSequence<TYPE> {
 		}
 
 		private SharedKeys withoutTans() {
-			if ((this.inTans == null) || (this.values == null)) {
+			if ((this.inTans < 0) || (this.values < 0)) {
 				return this;
 			}
 			if (this.noTans == null) {
-				this.noTans = new SharedKeys(this.frames, this.values, null, null, this.stride);
+				this.noTans = new SharedKeys(this.store, this.count, this.frames, this.values, -1, -1, this.stride);
 			}
 			return this.noTans;
+		}
+
+		/** The keys on the heap, from the first time the timeline is played. */
+		private Played played() {
+			Played played = this.played;
+			if (played == null) {
+				played = new Played(this);
+				this.played = played;
+			}
+			return played;
+		}
+	}
+
+	private static final class Played {
+		private final int[] frames;
+		private final float[] values;
+		private final float[] inTans;
+		private final float[] outTans;
+
+		private Played(final SharedKeys keys) {
+			final KeyStore store = keys.store;
+			final int floats = keys.count * keys.stride;
+			this.frames = store.heapInts(keys.frames, keys.count);
+			this.values = keys.values < 0 ? null : store.heapFloats(keys.values, floats);
+			this.inTans = keys.inTans < 0 ? null : store.heapFloats(keys.inTans, floats);
+			this.outTans = keys.outTans < 0 ? null : store.heapFloats(keys.outTans, floats);
 		}
 	}
 
@@ -334,7 +374,7 @@ public final class SdSequence<TYPE> {
 	}
 
 	private static float[] unpack(final float[] packed, final int index, final float[] key) {
-		System.arraycopy(packed, index * key.length, key, 0, key.length);
+		RenderMathUtils.copy(packed, index * key.length, key, 0, key.length);
 		return key;
 	}
 
@@ -379,16 +419,17 @@ public final class SdSequence<TYPE> {
 		}
 		final SharedKeys keys = this.keys == null ? this.sameKeys : this.keys[sequence];
 		final int length = run >>> 1;
-		final int[] frames = keys.frames;
+		final Played played = keys.played();
+		final int[] frames = played.frames;
 		final int first = this.runs[sequence * 2];
 		final int start = this.starts[sequence];
 
 		if (((run & 1) != 0) || (frame < start)) {
-			if (keys.values == null) {
+			if (keys.values < 0) {
 				sd.copy(out, (TYPE) keys.objectValues[0]);
 			}
-			else if (!copyPacked(sd, keys, out, first)) {
-				sd.copy(out, (TYPE) unpack(keys.values, first, SceneUpdateWorkers.heaps().keys[keys.stride][0]));
+			else if (!copyPacked(sd, keys.stride, played.values, out, first)) {
+				sd.copy(out, (TYPE) unpack(played.values, first, SceneUpdateWorkers.heaps().keys[keys.stride][0]));
 			}
 
 			return -1;
@@ -420,11 +461,11 @@ public final class SdSequence<TYPE> {
 				}
 			}
 			final float t = ((timeBetweenFrames) == 0 ? 0 : ((frame - startFrame) / (float) (timeBetweenFrames)));
-			if (keys.values != null) {
-				if (!interpolateRotation(sd, sequence, keys, out, startFrameIndex, first + startFrameIndex,
+			if (keys.values >= 0) {
+				if (!interpolateRotation(sd, sequence, keys, played, out, startFrameIndex, first + startFrameIndex,
 						first + endFrameIndex, t)
-						&& !interpolateFlat(sd, keys, out, first + startFrameIndex, first + endFrameIndex, t)) {
-					interpolatePacked(sd, keys, out, first + startFrameIndex, first + endFrameIndex, t);
+						&& !interpolateFlat(sd, keys, played, out, first + startFrameIndex, first + endFrameIndex, t)) {
+					interpolatePacked(sd, keys, played, out, first + startFrameIndex, first + endFrameIndex, t);
 				}
 			}
 			else {
@@ -441,9 +482,8 @@ public final class SdSequence<TYPE> {
 	 * whole interpolation on Android. The cases left out (unusual key lengths, tangent interpolation without
 	 * tangents) take the general path.
 	 */
-	private static boolean copyPacked(final Sd<?> sd, final SharedKeys keys, final Object out, final int index) {
-		final int stride = keys.stride;
-		final float[] values = keys.values;
+	private static boolean copyPacked(final Sd<?> sd, final int stride, final float[] values, final Object out,
+			final int index) {
 		if (sd instanceof ScalarSd) {
 			((float[]) out)[0] = values[index * stride];
 			return true;
@@ -455,12 +495,12 @@ public final class SdSequence<TYPE> {
 		return false;
 	}
 
-	private static boolean interpolateFlat(final Sd<?> sd, final SharedKeys keys, final Object target,
+	private static boolean interpolateFlat(final Sd<?> sd, final SharedKeys keys, final Played played, final Object target,
 			final int startIndex, final int endIndex, final float t) {
 		final int type = sd.interpolationType;
 		final int stride = keys.stride;
-		final float[] values = keys.values;
-		final boolean tangents = keys.inTans != null;
+		final float[] values = played.values;
+		final boolean tangents = keys.inTans >= 0;
 		if (sd instanceof ScalarSd) {
 			if (stride != 1) {
 				return false;
@@ -475,12 +515,12 @@ public final class SdSequence<TYPE> {
 				out[0] = RenderMathUtils.lerp(startValue, values[endIndex], t);
 				break;
 			case 2:
-				out[0] = RenderMathUtils.hermite(startValue, tangents ? keys.outTans[startIndex] : 0f,
-						tangents ? keys.inTans[endIndex] : 0f, values[endIndex], t);
+				out[0] = RenderMathUtils.hermite(startValue, tangents ? played.outTans[startIndex] : 0f,
+						tangents ? played.inTans[endIndex] : 0f, values[endIndex], t);
 				break;
 			case 3:
-				out[0] = RenderMathUtils.bezier(startValue, tangents ? keys.outTans[startIndex] : 0f,
-						tangents ? keys.inTans[endIndex] : 0f, values[endIndex], t);
+				out[0] = RenderMathUtils.bezier(startValue, tangents ? played.outTans[startIndex] : 0f,
+						tangents ? played.inTans[endIndex] : 0f, values[endIndex], t);
 				break;
 			}
 			return true;
@@ -505,8 +545,8 @@ public final class SdSequence<TYPE> {
 				out[2] = RenderMathUtils.lerp(values[a + 2], values[d + 2], t);
 			}
 			else {
-				final float[] outTans = keys.outTans;
-				final float[] inTans = keys.inTans;
+				final float[] outTans = played.outTans;
+				final float[] inTans = played.inTans;
 				if (type == 2) {
 					out[0] = RenderMathUtils.hermite(values[a], outTans[a], inTans[d], values[d], t);
 					out[1] = RenderMathUtils.hermite(values[a + 1], outTans[a + 1], inTans[d + 1], values[d + 1], t);
@@ -528,7 +568,7 @@ public final class SdSequence<TYPE> {
 				return true;
 			}
 			if (((type == 2) || (type == 3)) && tangents) {
-				RenderMathUtils.sqlerp((float[]) target, values, a, keys.outTans, a, keys.inTans, d, values, d, t);
+				RenderMathUtils.sqlerp((float[]) target, values, a, played.outTans, a, played.inTans, d, values, d, t);
 				return true;
 			}
 		}
@@ -537,18 +577,18 @@ public final class SdSequence<TYPE> {
 
 	/** The keys are put at 0 and 1 of arrays shaped as the unpacked ones, so the interpolation is the same. */
 	@SuppressWarnings("unchecked")
-	private void interpolatePacked(final Sd<TYPE> sd, final SharedKeys keys, final TYPE out, final int startIndex,
+	private void interpolatePacked(final Sd<TYPE> sd, final SharedKeys keys, final Played played, final TYPE out, final int startIndex,
 			final int endIndex, final float t) {
 		final SceneUpdateWorkers.Heaps heaps = SceneUpdateWorkers.heaps();
 		final float[][] heap = heaps.keys[keys.stride];
 		final float[][] valuesHeap = heaps.values;
-		valuesHeap[0] = unpack(keys.values, startIndex, heap[0]);
-		valuesHeap[1] = unpack(keys.values, endIndex, heap[1]);
+		valuesHeap[0] = unpack(played.values, startIndex, heap[0]);
+		valuesHeap[1] = unpack(played.values, endIndex, heap[1]);
 		float[][] inTans = NO_TANS;
 		float[][] outTans = NO_TANS;
-		if (keys.inTans != null) {
-			heaps.outTans[0] = unpack(keys.outTans, startIndex, heap[2]);
-			heaps.inTans[1] = unpack(keys.inTans, endIndex, heap[3]);
+		if (keys.inTans >= 0) {
+			heaps.outTans[0] = unpack(played.outTans, startIndex, heap[2]);
+			heaps.inTans[1] = unpack(played.inTans, endIndex, heap[3]);
 			inTans = heaps.inTans;
 			outTans = heaps.outTans;
 		}
@@ -560,29 +600,30 @@ public final class SdSequence<TYPE> {
 	 * (the last one goes back to the first), with the slerp setups of the segment's pairs of keys kept; false when
 	 * the sequence is not one of those.
 	 */
-	private boolean interpolateRotation(final Sd<?> sd, final int sequence, final SharedKeys keys, final Object out,
+	private boolean interpolateRotation(final Sd<?> sd, final int sequence, final SharedKeys keys, final Played played,
+			final Object out,
 			final int segment, final int startIndex, final int endIndex, final float t) {
 		final int type = sd.interpolationType;
 		if ((keys.stride != 4) || !(sd instanceof QuaternionSd) || (type < 1) || (type > 3)
-				|| ((type != 1) && (keys.inTans == null))) {
+				|| ((type != 1) && (keys.inTans < 0))) {
 			return false;
 		}
-		final float[] setups = slerpSetups(sequence, type, keys);
+		final float[] setups = slerpSetups(sequence, type, played);
 		final int offset = segment * 2 * RenderMathUtils.SLERP_SETUP_SIZE;
 		final int a = startIndex * 4;
 		final int d = endIndex * 4;
 		if (type == 1) {
-			RenderMathUtils.slerp((float[]) out, keys.values, a, keys.values, d, t, setups, offset);
+			RenderMathUtils.slerp((float[]) out, played.values, a, played.values, d, t, setups, offset);
 		}
 		else {
-			RenderMathUtils.sqlerp((float[]) out, keys.values, a, keys.outTans, a, keys.inTans, d, keys.values, d, t,
+			RenderMathUtils.sqlerp((float[]) out, played.values, a, played.outTans, a, played.inTans, d, played.values, d, t,
 					setups, offset);
 		}
 		return true;
 	}
 
 	/** The slerp setups of the pairs of keys of every segment, (key, next key) and (out tangent, next in tangent). */
-	private float[] slerpSetups(final int sequence, final int interpolationType, final SharedKeys keys) {
+	private float[] slerpSetups(final int sequence, final int interpolationType, final Played keys) {
 		AtomicReferenceArray<float[]> all = this.slerpSetups;
 		if (all == null) {
 			all = new AtomicReferenceArray<>(this.starts.length);

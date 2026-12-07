@@ -110,6 +110,9 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
 					force.clear();
 					return null;
 				});
@@ -117,6 +120,9 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
 					force.clear();
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
@@ -137,6 +143,9 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
 					force.clear();
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
@@ -159,6 +168,9 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
 					force.clear();
 					final CPlayerJass player = nullable(arguments, 1,
 							ObjectJassValueVisitor.<CPlayerJass>getInstance());
@@ -186,6 +198,9 @@ final class PlayerNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final List<CPlayerJass> force = arguments.get(0)
 							.visit(ObjectJassValueVisitor.<List<CPlayerJass>>getInstance());
+					if (force == null) {
+						return null;
+					}
 					force.clear();
 					final CPlayerJass player = nullable(arguments, 1,
 							ObjectJassValueVisitor.<CPlayerJass>getInstance());
@@ -239,12 +254,12 @@ final class PlayerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("GetFilterPlayer",
 				(arguments, globalScope, triggerScope) -> {
 					return new HandleJassValue(playerType,
-							((CommonTriggerExecutionScope) triggerScope).getFilterPlayer());
+							CommonTriggerExecutionScope.of(triggerScope).getFilterPlayer());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetEnumPlayer",
 				(arguments, globalScope, triggerScope) -> {
 					return new HandleJassValue(playerType,
-							((CommonTriggerExecutionScope) triggerScope).getEnumPlayer());
+							CommonTriggerExecutionScope.of(triggerScope).getEnumPlayer());
 				});
 	}
 
@@ -298,7 +313,13 @@ final class PlayerNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("RemovePlayer",
 				(arguments, globalScope, triggerScope) -> {
 					final CPlayer player = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
+					if (player == null) {
+						return null;
+					}
 					final CPlayerGameResult result = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
+					if (result == null) {
+						return null;
+					}
 					if ((player.getSlotState() != CPlayerSlotState.PLAYING) || (player.getRemovedResult() != null)) {
 						// The melee scripts remove an observer once more when the game ends, as a neutral result.
 						if (player.getRemovedResult() == null) {
@@ -514,6 +535,9 @@ final class PlayerNatives extends CommonNatives {
 					}
 					final String legacySystemUnitTypeName = arguments.get(1)
 							.visit(StringJassValueVisitor.getInstance());
+					if (legacySystemUnitTypeName == null) {
+						return IntegerJassValue.ZERO;
+					}
 					final boolean includeIncomplete = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
 					final boolean includeUpgrades = arguments.get(3).visit(BooleanJassValueVisitor.getInstance());
 					final List<CUnit> units = this.simulation.getUnitsIncludingNew();

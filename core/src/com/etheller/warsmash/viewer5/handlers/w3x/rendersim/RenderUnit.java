@@ -11,6 +11,7 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.util.InputLatencyProbe;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
@@ -53,6 +54,12 @@ public class RenderUnit implements RenderWidget {
 	private static final float MAX_CORRECTION = 256f;
 	public MdxComplexInstance instance;
 	public final float[] location = new float[3];
+	// How fast the simulated position itself moved over the last simulation steps, for what a script slides or throws
+	// faster than the unit can walk.
+	private float lastSimX;
+	private float lastSimY;
+	private int lastSimTick = -1;
+	private float simRate;
 	public float selectionScale;
 	public UnitSoundset soundset;
 	private RenderUnitType portraitType;
@@ -89,6 +96,7 @@ public class RenderUnit implements RenderWidget {
 	private boolean corpse;
 	private boolean boneCorpse;
 	private boolean building;
+	private boolean frameAboveWater;
 	private RenderUnitType typeData;
 	public MdxModel specialArtModel;
 	public SplatMover uberSplat;
@@ -266,6 +274,7 @@ public class RenderUnit implements RenderWidget {
 			this.frameTeamRelation = frameState.relation[frameRow];
 			this.frameLandmark = frameState.landmark[frameRow];
 			this.frameMinimapIconHidden = (frameFlags & UnitFrameState.HIDE_MINIMAP_ICON) != 0;
+			this.frameAboveWater = (frameFlags & UnitFrameState.ABOVE_WATER) != 0;
 			this.frameUsesAltMinimapIcon = (frameFlags & UnitFrameState.ALT_MINIMAP_ICON) != 0;
 			this.fadeActive = (frameFlags & UnitFrameState.FADING) != 0;
 			this.fadeRemaining = this.pose.fadeRemaining;
@@ -352,8 +361,26 @@ public class RenderUnit implements RenderWidget {
 			final float simDx = simulationX - this.location[0];
 			final float simDy = simulationY - this.location[1];
 			final float distanceToSimulation = (float) Math.sqrt((simDx * simDx) + (simDy * simDy));
+			final int tick = map.simulation.getGameTurnTick();
+			if (this.lastSimTick < 0) {
+				this.lastSimX = simulationX;
+				this.lastSimY = simulationY;
+				this.lastSimTick = tick;
+			}
+			else if (tick != this.lastSimTick) {
+				final float moveX = simulationX - this.lastSimX;
+				final float moveY = simulationY - this.lastSimY;
+				final int steps = Math.abs(tick - this.lastSimTick);
+				this.simRate = (float) Math.sqrt((moveX * moveX) + (moveY * moveY))
+						/ (steps * WarsmashConstants.SIMULATION_STEP_TIME);
+				this.lastSimX = simulationX;
+				this.lastSimY = simulationY;
+				this.lastSimTick = tick;
+			}
+			// A unit a script moves (SetUnitX/Y, a projectile dummy with a low move speed) is shown following the
+			// simulation at the rate it really moves, not at the speed it could walk.
 			final int speed = this.simulationUnit.getSpeed();
-			final float speedDelta = speed * deltaTime;
+			final float speedDelta = Math.max(speed, this.simRate * 1.25f) * deltaTime;
 			if ((distanceToSimulation > speedDelta) && (deltaTime < 1.0)) {
 				// The 1.0 here says that after 1 second of lag, units just teleport to show
 				// where they actually are
@@ -367,8 +394,12 @@ public class RenderUnit implements RenderWidget {
 		final float dx = this.location[0] - prevX;
 		final float dy = this.location[1] - prevY;
 		final float groundHeight;
+		// Turning off pathing or collision, or holding a unit in place, does not change how it is carried: a ship
+		// keeps floating and a flier keeps flying.
 		final MovementType movementType = fromFrame ? this.movementTypes[frameState.movementType[frameRow]]
-				: this.simulationUnit.getMovementType();
+				: this.simulationUnit.getUnitType().getMovementType();
+		final boolean flying = (movementType == MovementType.FLY)
+				&& ((fromFrame ? this.pose.z : this.simulationUnit.getFlyHeight()) > 0);
 		final short terrainPathing = map.terrain.pathingGrid.getPathing(this.location[0], this.location[1]);
 		boolean swimming = (movementType == MovementType.AMPHIBIOUS)
 				&& PathingGrid.isPathingFlag(terrainPathing, PathingGrid.PathingType.SWIMMABLE)
@@ -389,7 +420,10 @@ public class RenderUnit implements RenderWidget {
 			// land units will have their feet pass under the surface of the water
 			groundHeightTerrainAndWater = groundHeightTerrain;
 		}
-		if (movementType == MovementType.FLOAT) {
+		if (flying) {
+			groundHeight = map.terrain.getFlyerHeight(this.location[0], this.location[1]);
+			currentWalkableUnder = null;
+		} else if (movementType == MovementType.FLOAT) {
 			// boats cant go on bridges
 			groundHeight = groundHeightTerrainAndWater;
 			currentWalkableUnder = null;
@@ -463,6 +497,10 @@ public class RenderUnit implements RenderWidget {
 		this.instance.groundShadow = building ? !dead && map.getDynamicShadowManager().isSceneShadows()
 				: (!dead || map.getDynamicShadowManager().isSceneShadows())
 						&& this.typeData.getRenderShadowType() != null;
+		if (!dead && this.dead) {
+			restoreDeathFade(map);
+			restoreLivingPose();
+		}
 		if (dead) {
 			if (!this.dead) {
 				this.unitAnimationListenerImpl.playAnimation(true, PrimaryTag.DEATH, SequenceUtils.EMPTY, 1.0f, true);
@@ -577,6 +615,11 @@ public class RenderUnit implements RenderWidget {
 					rollSampleBackwardY);
 			rollSampleGroundHeight2 = getGroundHeightSample(groundHeight, currentWalkableUnder, rollSampleForwardX,
 					rollSampleForwardY);
+		} else if (flying) {
+			pitchSampleGroundHeight1 = map.terrain.getFlyerHeight(pitchSampleBackwardX, pitchSampleBackwardY);
+			pitchSampleGroundHeight2 = map.terrain.getFlyerHeight(pitchSampleForwardX, pitchSampleForwardY);
+			rollSampleGroundHeight1 = map.terrain.getFlyerHeight(rollSampleBackwardX, rollSampleBackwardY);
+			rollSampleGroundHeight2 = map.terrain.getFlyerHeight(rollSampleForwardX, rollSampleForwardY);
 		} else {
 			final float pitchGroundHeight1 = map.terrain.getGroundHeight(pitchSampleBackwardX, pitchSampleBackwardY);
 			final float pitchGroundHeight2 = map.terrain.getGroundHeight(pitchSampleForwardX, pitchSampleForwardY);
@@ -984,9 +1027,12 @@ public class RenderUnit implements RenderWidget {
 
 	@Override
 	public boolean isShowSelectionCircleAboveWater() {
-		return this.simulationUnit.isMovementOnWaterAllowed()
-				|| (this.simulationUnit.getMovementType() == MovementType.HOVER)
-				|| (this.simulationUnit.getMovementType() == MovementType.FLY);
+		if (this.frameMode) {
+			return this.frameAboveWater;
+		}
+		final MovementType movementType = this.simulationUnit.getUnitType().getMovementType();
+		return this.simulationUnit.isMovementOnWaterAllowed() || (movementType == MovementType.HOVER)
+				|| (movementType == MovementType.FLY) || (movementType == MovementType.FLOAT);
 	}
 
 	/**
@@ -1082,20 +1128,56 @@ public class RenderUnit implements RenderWidget {
 		return this.currentColor;
 	}
 
+	/**
+	 * The color the portrait is drawn in: what the map set, and the illusion tint, but not the half transparency of an
+	 * invisible unit or the fade of a dying one, which belong to the unit in the world.
+	 */
+	public float[] getPortraitVertexColoring() {
+		if (this.illusionTint) {
+			return new float[] { this.currentColor[0] * ILLUSION_TINT[0], this.currentColor[1] * ILLUSION_TINT[1],
+					this.currentColor[2] * ILLUSION_TINT[2], this.currentColor[3] };
+		}
+		return this.currentColor.clone();
+	}
+
 	public void queueAnimation(final String whichAnimation) {
 		final EnumSet<AnimationTokens.PrimaryTag> primaryTags = EnumSet.noneOf(AnimationTokens.PrimaryTag.class);
 		final EnumSet<AnimationTokens.SecondaryTag> secondaryTag = EnumSet.noneOf(AnimationTokens.SecondaryTag.class);
-		Sequence.populateTags(primaryTags, secondaryTag, whichAnimation);
+		final boolean tagsOnly = Sequence.populateTags(primaryTags, secondaryTag, whichAnimation);
 		final AnimationTokens.PrimaryTag primaryTag = Sequence.any(primaryTags);
-		this.unitAnimationListenerImpl.queueAnimation(primaryTag, secondaryTag, true);
+		if (tagsOnly) {
+			this.unitAnimationListenerImpl.queueAnimation(primaryTag, secondaryTag, true);
+		}
+		else {
+			this.unitAnimationListenerImpl.queueAnimationNamed(whichAnimation, primaryTag, secondaryTag, true);
+		}
 	}
 
 	public void playAnimation(final String whichAnimation) {
 		final EnumSet<AnimationTokens.PrimaryTag> primaryTags = EnumSet.noneOf(AnimationTokens.PrimaryTag.class);
 		final EnumSet<AnimationTokens.SecondaryTag> secondaryTag = EnumSet.noneOf(AnimationTokens.SecondaryTag.class);
-		Sequence.populateTags(primaryTags, secondaryTag, whichAnimation);
+		final boolean tagsOnly = Sequence.populateTags(primaryTags, secondaryTag, whichAnimation);
 		final AnimationTokens.PrimaryTag primaryTag = Sequence.any(primaryTags);
+		if (!tagsOnly && this.unitAnimationListenerImpl.playAnimationNamed(whichAnimation, primaryTag, secondaryTag,
+				true)) {
+			return;
+		}
 		this.unitAnimationListenerImpl.playAnimation(true, primaryTag, secondaryTag, 1.0f, true);
+	}
+
+	/**
+	 * A unit brought back by an ability or a script no longer fades or dissipates as it did when it died, wherever
+	 * the revive came from.
+	 */
+	private void restoreDeathFade(final War3MapViewer map) {
+		this.instance.additiveOverrideMeshMode = false;
+		updateColor(map);
+	}
+
+	private void restoreLivingPose() {
+		if (this.unitAnimationListenerImpl.isDeathAnimation()) {
+			resetAnimation();
+		}
 	}
 
 	public void resetAnimation() {
@@ -1110,13 +1192,25 @@ public class RenderUnit implements RenderWidget {
 	public void playAnimationWithRarity(final String whichAnimation, final CRarityControl control) {
 		final EnumSet<AnimationTokens.PrimaryTag> primaryTags = EnumSet.noneOf(AnimationTokens.PrimaryTag.class);
 		final EnumSet<AnimationTokens.SecondaryTag> secondaryTag = EnumSet.noneOf(AnimationTokens.SecondaryTag.class);
-		Sequence.populateTags(primaryTags, secondaryTag, whichAnimation);
+		final boolean tagsOnly = Sequence.populateTags(primaryTags, secondaryTag, whichAnimation);
 		final AnimationTokens.PrimaryTag primaryTag = Sequence.any(primaryTags);
+		if (!tagsOnly && this.unitAnimationListenerImpl.playAnimationNamed(whichAnimation, primaryTag, secondaryTag,
+				control == CRarityControl.RARE)) {
+			return;
+		}
 		// TODO: below is not doing probably what it should.... We can assume "control
 		// == RARE" means to INTENTIONALLY PLAY THE RARE ONES but at the moment, this
 		// flag we are passing means to ALLOW SOMETIMES playing the rare ones
 		this.unitAnimationListenerImpl.playAnimation(true, primaryTag, secondaryTag, 1.0f,
 				control == CRarityControl.RARE);
+	}
+
+	public void setAnimationWalkSpeed(final float speed) {
+		this.unitAnimationListenerImpl.setAnimationWalkSpeed(speed);
+	}
+
+	public void setAnimationRunSpeed(final float speed) {
+		this.unitAnimationListenerImpl.setAnimationRunSpeed(speed);
 	}
 
 	public void addAnimationProperties(final String properties, final boolean add) {

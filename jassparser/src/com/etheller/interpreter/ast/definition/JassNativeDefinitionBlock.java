@@ -24,6 +24,14 @@ public class JassNativeDefinitionBlock implements JassDefinitionBlock {
 		this.returnType = returnType;
 	}
 
+	public String getName() {
+		return this.name;
+	}
+
+	public JassTypeToken getReturnType() {
+		return this.returnType;
+	}
+
 	@Override
 	public void define(final Scope scope, final JassProgram jassProgram) {
 		if (JassSettings.LOG_FUNCTION_DEFINITIONS) {

@@ -62,6 +62,15 @@ public class MeleeScoreScreen {
 	private static final int VISIBLE_ROWS = 12;
 	private static final float TEAM_COLOR_ICON_INSET = 0.004f;
 	private static final float VALUE_SHADOW_OFFSET = 0.001f;
+	// Measured on the drawn banner: the stripe is as tall as the silver frame of the name banner, 0.0034 above the
+	// bottom of the 0.016 below the row's center (0.0008 below the top for the last row, whose bar hangs below).
+	private static final float TINT_HEIGHT = 0.0283f;
+	private static final float TINT_RISE = 0.0034f;
+	private static final float TINT_DROP = 0.0008f;
+	// Where the bright part of a row's tint ends: the name banner, then the darker field of the values.
+	private static final float TINT_BANNER_RATIO = 0.215f;
+	private static final int TINT_WIDTH = 256;
+	private static final int TINT_HEIGHT_PIXELS = 16;
 	// The column each tab is sorted by, shown checked: Total Score, Largest Army, Heroes Used, Gold Mined.
 	private static final int[] SORT_COLUMN = { 3, 4, 0, 0 };
 	private static final int HEROES_TAB = 2;
@@ -78,18 +87,22 @@ public class MeleeScoreScreen {
 	private final Viewport uiViewport;
 	private final CSimulation simulation;
 	private final com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData objectData;
-	private final Map<CPlayer, List<HeroEntry>> heroes = new HashMap<>();
 	private final Runnable onOk;
 	private BooleanSupplier replaySaver;
 	private final int localPlayerIndex;
 	private java.util.function.IntPredicate keyboardAndMouse = slot -> false;
 	private com.badlogic.gdx.graphics.Texture keyboardAndMouseMark;
 	private AbstractUIFrame frame;
-	private final List<CPlayer> players = new ArrayList<>();
+	private final List<ScoreEntry> players = new ArrayList<>();
+	private String elapsed;
 	private final List<Row> rows = new ArrayList<>();
 	private int firstShownPlayer;
 	private final Map<String, StringFrame> headers = new HashMap<>();
+	private final Map<Integer, com.badlogic.gdx.graphics.Texture> rowTints = new HashMap<>();
 	private int tab;
+	private java.util.function.Consumer<Runnable> simulationHold = Runnable::run;
+	// The column each tab's rows are ordered by, highest first; a header click changes it.
+	private final int[] sortColumn = SORT_COLUMN.clone();
 
 	public MeleeScoreScreen(final GameUI rootFrame, final Viewport uiViewport, final CSimulation simulation,
 			final com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData objectData,
@@ -129,6 +142,42 @@ public class MeleeScoreScreen {
 		return this.keyboardAndMouseMark;
 	}
 
+	/**
+	 * The row's stripe in its player's color. The stripe models of the interface scene are drawn behind the 2D layer
+	 * and do not show through it, so the stripe is a frame under the row's banner and text.
+	 */
+	private com.badlogic.gdx.graphics.Texture rowTint(final int colorIndex) {
+		final int index = Math.floorMod(colorIndex, com.etheller.warsmash.launcher.CustomGame.PLAYER_COLORS.length);
+		com.badlogic.gdx.graphics.Texture texture = this.rowTints.get(index);
+		if (texture == null) {
+			final int argb = com.etheller.warsmash.launcher.CustomGame.PLAYER_COLORS[index];
+			final float r = ((argb >> 16) & 0xFF) / 255f;
+			final float g = ((argb >> 8) & 0xFF) / 255f;
+			final float b = (argb & 0xFF) / 255f;
+			final com.badlogic.gdx.graphics.Pixmap pixmap = new com.badlogic.gdx.graphics.Pixmap(TINT_WIDTH,
+					TINT_HEIGHT_PIXELS, com.badlogic.gdx.graphics.Pixmap.Format.RGBA8888);
+			final int bannerEnd = Math.round(TINT_WIDTH * TINT_BANNER_RATIO);
+			for (int x = 0; x < TINT_WIDTH; x++) {
+				// A short ramp from the bright banner part to the darker value field.
+				final float t = Math.max(0f, Math.min(1f, (x - bannerEnd) / 8f));
+				final float shade = 0.95f + ((0.42f - 0.95f) * t);
+				final float alpha = 0.95f + ((0.80f - 0.95f) * t);
+				for (int y = 0; y < TINT_HEIGHT_PIXELS; y++) {
+					// The thin dark edge along the top and bottom of the stripe.
+					final float edge = ((y == 0) || (y == (TINT_HEIGHT_PIXELS - 1))) ? 0.45f : 1f;
+					pixmap.setColor(r * shade * edge, g * shade * edge, b * shade * edge, alpha);
+					pixmap.drawPixel(x, y);
+				}
+			}
+			texture = new com.badlogic.gdx.graphics.Texture(pixmap);
+			texture.setFilter(com.badlogic.gdx.graphics.Texture.TextureFilter.Linear,
+					com.badlogic.gdx.graphics.Texture.TextureFilter.Linear);
+			pixmap.dispose();
+			this.rowTints.put(index, texture);
+		}
+		return texture;
+	}
+
 	public boolean isVisible() {
 		return (this.frame != null) && this.frame.isVisible();
 	}
@@ -138,7 +187,19 @@ public class MeleeScoreScreen {
 		this.replaySaver = replaySaver;
 	}
 
+	/**
+	 * The score screen copies everything it shows out of the simulation's players and units once, when it is shown;
+	 * with the simulation on its own thread this happens between two steps. Set by the interface.
+	 */
+	public void setSimulationHold(final java.util.function.Consumer<Runnable> simulationHold) {
+		this.simulationHold = simulationHold;
+	}
+
 	public void show() {
+		this.simulationHold.accept(this::showHeld);
+	}
+
+	private void showHeld() {
 		if (this.frame != null) {
 			return;
 		}
@@ -148,7 +209,8 @@ public class MeleeScoreScreen {
 		}
 		this.frame = (AbstractUIFrame) root.createFrame("ScoreScreenFrame", root, 0, 0);
 		this.frame.setSetAllPoints(true);
-		final String raceArt = raceArt(this.simulation.getPlayer(this.localPlayerIndex), this.simulation.getGameData().getGameVersion());
+		final List<ScoreEntry> players = this.players;
+		final String raceArt = takeSnapshot(players);
 		final SpriteFrame raceArtFrame = (SpriteFrame) root.getFrameByName("ScoreScreenRaceArt", 0);
 		if (raceArt != null) {
 			root.setSpriteFrameModel(raceArtFrame, raceArt);
@@ -160,15 +222,6 @@ public class MeleeScoreScreen {
 		((SpriteFrame) root.getFrameByName("ScoreScreenBackground", 0)).setZDepth(-1.0f);
 		((SpriteFrame) root.getFrameByName("ScoreScreenPageTab", 0)).setZDepth(-1.0f);
 
-		final List<CPlayer> players = this.players;
-		for (int i = 0; i < (this.simulation.getGameData().getMaxPlayers() - 4); i++) {
-			final CPlayer player = this.simulation.getPlayer(i);
-			if ((player.getSlotState() == CPlayerSlotState.PLAYING) || (player.getSlotState() == CPlayerSlotState.LEFT)) {
-				players.add(player);
-			}
-		}
-		players.sort(Comparator.comparingInt(CPlayer::getTeam).thenComparingInt(CPlayer::getId));
-		collectHeroes();
 		// The rows beyond the twelfth are reached with the scroll bar: the shown rows take the next players.
 		final int shownRows = Math.min(players.size(), VISIBLE_ROWS);
 		float rowTop = FIRST_ROW_TOP;
@@ -189,17 +242,20 @@ public class MeleeScoreScreen {
 					.setOnClick(() -> selectTab(tabIndex));
 		}
 		root.setText((StringFrame) root.getFrameByName("ScoreScreenElapsedTimeValue", 0),
-				elapsedTime(this.simulation.getGameTurnTick() * WarsmashConstants.SIMULATION_STEP_TIME));
+				this.elapsed);
 		final GlueTextButtonFrame okButton = (GlueTextButtonFrame) root.getFrameByName("ScoreScreenOkButton", 0);
 		okButton.setOnClick(this.onOk);
 		okButton.setKeyboardFocus(true);
 		setupTeamColorButton();
-		// Sorting by another column is not done yet; a click must not check its header.
 		for (int i = 0; i < 5; i++) {
+			final int column = i;
 			for (final String columnFrame : new String[] { "ScoreScreen4Column", "ScoreScreen5Column" }) {
 				final UIFrame button = root.getFrameByName(columnFrame + "Button" + i, 0);
 				if (button instanceof CheckBoxFrame) {
-					((CheckBoxFrame) button).setOnClick(() -> selectTab(this.tab));
+					((CheckBoxFrame) button).setOnClick(() -> {
+						this.sortColumn[this.tab] = column;
+						selectTab(this.tab);
+					});
 				}
 			}
 		}
@@ -237,6 +293,25 @@ public class MeleeScoreScreen {
 		own(teams);
 		selectTab(0);
 		this.frame.positionBounds(root, this.uiViewport);
+	}
+
+	/** Copies the rows, hero lists, race art and elapsed time; the screen reads only the copy afterwards. */
+	private String takeSnapshot(final List<ScoreEntry> entries) {
+		final List<CPlayer> shown = new ArrayList<>();
+		for (int i = 0; i < (this.simulation.getGameData().getMaxPlayers() - 4); i++) {
+			final CPlayer player = this.simulation.getPlayer(i);
+			if ((player.getSlotState() == CPlayerSlotState.PLAYING) || (player.getSlotState() == CPlayerSlotState.LEFT)) {
+				shown.add(player);
+			}
+		}
+		shown.sort(Comparator.comparingInt(CPlayer::getTeam).thenComparingInt(CPlayer::getId));
+		final Map<CPlayer, List<HeroEntry>> heroes = collectHeroes(shown);
+		for (final CPlayer player : shown) {
+			entries.add(new ScoreEntry(player, heroes.get(player)));
+		}
+		this.elapsed = elapsedTime(this.simulation.getGameTurnTick() * WarsmashConstants.SIMULATION_STEP_TIME);
+		return raceArt(this.simulation.getPlayer(this.localPlayerIndex),
+				this.simulation.getGameData().getGameVersion());
 	}
 
 	// The frame has no art of its own: the local player's victory scene for its race, or the defeat scene.
@@ -300,13 +375,18 @@ public class MeleeScoreScreen {
 		}
 		for (int i = 0; i < keys.length; i++) {
 			((CheckBoxFrame) this.rootFrame.getFrameByName(columnFrame + "Button" + i, 0))
-					.setChecked(i == SORT_COLUMN[tab]);
+					.setChecked(i == this.sortColumn[tab]);
 		}
+		// Equal values keep the team order the list started in.
+		final int sortBy = this.sortColumn[tab];
+		this.players.sort(Comparator.comparingInt((final ScoreEntry player) -> -number(player.values[tab][sortBy]))
+				.thenComparingInt((final ScoreEntry player) -> player.team)
+				.thenComparingInt((final ScoreEntry player) -> player.id));
 		// The original draws each column's best value (above zero) in gold and the others in white.
 		final int[] best = new int[keys.length];
-		for (final CPlayer player : this.players) {
+		for (final ScoreEntry player : this.players) {
 			for (int i = 0; i < keys.length; i++) {
-				best[i] = Math.max(best[i], number(columnValue(player, i)));
+				best[i] = Math.max(best[i], number(player.values[tab][i]));
 			}
 		}
 		for (int i = 0; i < this.rows.size(); i++) {
@@ -364,8 +444,8 @@ public class MeleeScoreScreen {
 		return header;
 	}
 
-	private String columnValue(final CPlayer player, final int column) {
-		switch (this.tab) {
+	private static String columnValue(final CPlayer player, final int tab, final int column) {
+		switch (tab) {
 		case 0:
 			switch (column) {
 			case 0:
@@ -432,11 +512,12 @@ public class MeleeScoreScreen {
 
 	// The game is over when the screen opens; a hero's level is the one it ended with, dead or alive. A player the
 	// script cached the heroes of (CachePlayerHeroData, before a defeat hands the units over) shows those.
-	private void collectHeroes() {
+	private Map<CPlayer, List<HeroEntry>> collectHeroes(final List<CPlayer> shown) {
+		final Map<CPlayer, List<HeroEntry>> heroes = new HashMap<>();
 		final Set<CUnit> cached = new HashSet<>();
-		for (final CPlayer player : this.players) {
+		for (final CPlayer player : shown) {
 			final List<HeroEntry> list = new ArrayList<>();
-			this.heroes.put(player, list);
+			heroes.put(player, list);
 			final List<CUnit> cachedHeroes = player.getCachedHeroes();
 			if (cachedHeroes != null) {
 				for (int i = 0; i < cachedHeroes.size(); i++) {
@@ -455,11 +536,12 @@ public class MeleeScoreScreen {
 			if (owner.getCachedHeroes() != null) {
 				continue;
 			}
-			final List<HeroEntry> list = this.heroes.get(this.simulation.getPlayer(unit.getPlayerIndex()));
+			final List<HeroEntry> list = heroes.get(owner);
 			if (list != null) {
 				list.add(new HeroEntry(heroIcon(unit), unit.getHeroData().getHeroLevel()));
 			}
 		}
+		return heroes;
 	}
 
 	private String heroIcon(final CUnit unit) {
@@ -481,6 +563,35 @@ public class MeleeScoreScreen {
 		private HeroEntry(final String icon, final int level) {
 			this.icon = icon;
 			this.level = level;
+		}
+	}
+
+	/** One player's row as it stood when the screen opened. */
+	private static final class ScoreEntry {
+		private final int id;
+		private final int team;
+		private final int color;
+		private final String name;
+		private final String raceIcon;
+		private final boolean winner;
+		private final List<HeroEntry> heroes;
+		// The text of every column of every tab.
+		private final String[][] values = new String[COLUMN_KEYS.length][];
+
+		private ScoreEntry(final CPlayer player, final List<HeroEntry> heroes) {
+			this.id = player.getId();
+			this.team = player.getTeam();
+			this.color = player.getColor();
+			this.name = player.getName();
+			this.raceIcon = raceIcon(player);
+			this.winner = player.getRemovedResult() == CPlayerGameResult.VICTORY;
+			this.heroes = heroes;
+			for (int tab = 0; tab < COLUMN_KEYS.length; tab++) {
+				this.values[tab] = new String[COLUMN_KEYS[tab].length];
+				for (int column = 0; column < COLUMN_KEYS[tab].length; column++) {
+					this.values[tab][column] = columnValue(player, tab, column);
+				}
+			}
 		}
 	}
 
@@ -512,9 +623,10 @@ public class MeleeScoreScreen {
 	}
 
 	private final class Row {
-		private CPlayer player;
+		private ScoreEntry player;
 		private final float barCenter;
 		private final SpriteFrame bar;
+		private final TextureFrame tint;
 		private final TextureFrame banner;
 		private final TextureFrame icon;
 		private final TextureFrame keyboardMark;
@@ -542,6 +654,16 @@ public class MeleeScoreScreen {
 			}
 			this.bar.setZDepth(-0.9f);
 			final float centerY = -BAR_CENTER[kind];
+
+			this.tint = root.createTextureFrame("SmashScoreScreenTint" + index, parent, false, null);
+			this.tint.setHeight(GameUI.convertY(viewport, TINT_HEIGHT));
+			final boolean hanging = kind == 2;
+			final float stripeY = GameUI.convertY(viewport, hanging ? -TINT_DROP : TINT_RISE);
+			this.tint.addSetPoint(new SetPoint(hanging ? FramePoint.TOPLEFT : FramePoint.BOTTOMLEFT, this.bar,
+					hanging ? FramePoint.TOPLEFT : FramePoint.BOTTOMLEFT, 0, stripeY));
+			this.tint.addSetPoint(new SetPoint(hanging ? FramePoint.TOPRIGHT : FramePoint.BOTTOMRIGHT, this.bar,
+					hanging ? FramePoint.TOPRIGHT : FramePoint.BOTTOMRIGHT, 0, stripeY));
+			own(this.tint);
 
 			this.banner = root.createTextureFrame("SmashScoreScreenBanner" + index, parent, false, null);
 			this.banner.setWidth(GameUI.convertX(viewport, BANNER_WIDTH));
@@ -586,29 +708,30 @@ public class MeleeScoreScreen {
 			}
 		}
 
-		private void setPlayer(final CPlayer player) {
+		private void setPlayer(final ScoreEntry player) {
 			if (player == this.player) {
 				return;
 			}
 			this.player = player;
 			final GameUI root = MeleeScoreScreen.this.rootFrame;
 			// The bar sequences are in player color order; their names do not match the colors they show.
-			this.bar.setSequence(player.getColor());
-			final boolean winner = player.getRemovedResult() == CPlayerGameResult.VICTORY;
+			this.bar.setSequence(player.color);
+			this.tint.setTexture(rowTint(player.color));
+			final boolean winner = player.winner;
 			this.banner.setTexture("UI\\Glues\\ScoreScreen\\scorescreen-" + (winner ? "gold" : "silver")
 					+ "bannerborder.blp", root);
-			final String race = raceIcon(player);
+			final String race = player.raceIcon;
 			this.icon.setVisible(race != null);
 			if (race != null) {
 				this.icon.setTexture("UI\\Glues\\ScoreScreen\\scorescreen-player-" + race + ".blp", root);
 			}
-			final boolean keyboardAndMouse = MeleeScoreScreen.this.keyboardAndMouse.test(player.getId());
+			final boolean keyboardAndMouse = MeleeScoreScreen.this.keyboardAndMouse.test(player.id);
 			this.keyboardMark.setVisible(keyboardAndMouse);
 			if (keyboardAndMouse) {
 				this.keyboardMark.setTexture(MeleeScoreScreen.this.keyboardAndMouseMark());
 			}
-			root.setText(this.team, Integer.toString(player.getTeam() + 1));
-			root.setText(this.name, player.getName());
+			root.setText(this.team, Integer.toString(player.team + 1));
+			root.setText(this.name, player.name);
 			this.name.setColor(winner ? GOLD : Color.WHITE);
 		}
 
@@ -623,7 +746,7 @@ public class MeleeScoreScreen {
 					continue;
 				}
 				final UIFrame column = root.getFrameByName(columnFrame + "Button" + i, 0);
-				final String text = columnValue(this.player, i);
+				final String text = this.player.values[MeleeScoreScreen.this.tab][i];
 				final Color color = ((best[i] > 0) && (number(text) == best[i])) ? GOLD : Color.WHITE;
 				if ((MeleeScoreScreen.this.tab == HEROES_TAB) && (i == 0)) {
 					// The original shows each hero used, with its level, in place of a count.
@@ -648,7 +771,7 @@ public class MeleeScoreScreen {
 		private void showHeroes(final UIFrame column, final float below, final Color color) {
 			final GameUI root = MeleeScoreScreen.this.rootFrame;
 			final Viewport viewport = MeleeScoreScreen.this.uiViewport;
-			final List<HeroEntry> entries = MeleeScoreScreen.this.heroes.get(this.player);
+			final List<HeroEntry> entries = this.player.heroes;
 			final int count = entries == null ? 0 : entries.size();
 			float left = -((count * HERO_ENTRY_WIDTH) + (Math.max(0, count - 1) * HERO_GAP)) / 2;
 			final float y = -below + HERO_ICON_RISE;

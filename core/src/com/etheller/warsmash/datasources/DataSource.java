@@ -41,6 +41,7 @@ public interface DataSource {
 	 */
 	File getDirectory(String filepath) throws IOException;
 
+	/** @return the whole file from position 0 to the limit, or null when this data source does not have it */
 	ByteBuffer read(String path) throws IOException;
 
 	/**
@@ -86,6 +87,17 @@ public interface DataSource {
 	 *         archive read through one shared channel)
 	 */
 	default IndependentStream.Opener opener(final String filepath) {
+		return null;
+	}
+
+	/**
+	 * Tells which version of a file this source answers with, as text that differs between files of the same path that
+	 * differ in content (a map's file over the game's file of that name), and is the same each time the same file is
+	 * asked for, in every run. A copy of a file kept past this data source is kept under it.
+	 *
+	 * @return null when the file's path alone tells which file it is, or the file is missing
+	 */
+	default String originOf(final String filepath) {
 		return null;
 	}
 

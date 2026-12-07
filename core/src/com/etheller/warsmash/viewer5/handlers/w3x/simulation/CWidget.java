@@ -47,8 +47,8 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	private float x;
 	private float y;
 	protected float life;
-	private final EnumMap<JassGameEventsWar3, List<CWidgetEvent>> eventTypeToEvents = new EnumMap<>(
-			JassGameEventsWar3.class);
+	/** Made with the first event: most widgets (a map's trees, say) never get one, and a map has tens of thousands. */
+	private EnumMap<JassGameEventsWar3, List<CWidgetEvent>> eventTypeToEvents;
 
 	public CWidget(final int handleId, final float x, final float y, final float life) {
 		this.handleId = handleId;
@@ -191,7 +191,7 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	public boolean canBeTargetedBy(final CSimulation simulation, final CUnit source,
 			final Set<CTargetType> targetsAllowed) {
 		return canBeTargetedBy(simulation, source, targetsAllowed,
-				BooleanAbilityTargetCheckReceiver.<CWidget>getInstance().reset());
+				new BooleanAbilityTargetCheckReceiver<CWidget>());
 	}
 
 	public double distanceSquaredNoCollision(final AbilityTarget target) {
@@ -211,6 +211,9 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	}
 
 	private List<CWidgetEvent> getOrCreateEventList(final JassGameEventsWar3 eventType) {
+		if (this.eventTypeToEvents == null) {
+			this.eventTypeToEvents = new EnumMap<>(JassGameEventsWar3.class);
+		}
 		List<CWidgetEvent> playerEvents = this.eventTypeToEvents.get(eventType);
 		if (playerEvents == null) {
 			playerEvents = new ArrayList<>();
@@ -220,7 +223,7 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	}
 
 	protected List<CWidgetEvent> getEventList(final JassGameEventsWar3 eventType) {
-		return this.eventTypeToEvents.get(eventType);
+		return (this.eventTypeToEvents == null) ? null : this.eventTypeToEvents.get(eventType);
 	}
 
 	public RemovableTriggerEvent addEvent(final GlobalScope globalScope, final Trigger whichTrigger,

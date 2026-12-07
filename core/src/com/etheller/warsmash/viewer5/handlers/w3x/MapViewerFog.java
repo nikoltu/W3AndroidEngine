@@ -24,11 +24,9 @@ final class MapViewerFog {
 	private final byte[] shadeByCell = new byte[256];
 	private final byte[] lastShadeByCell = new byte[256];
 	private final CFogState[] lastStateByCell = new CFogState[256];
-	private final byte[] shadeByState = new byte[CFogState.VALUES.length];
 	private CPlayerFogOfWar lastFogOfWar;
 	private int version;
 	private int doodadFrames;
-	private boolean doodadsFading;
 
 	MapViewerFog(final War3MapViewer viewer) {
 		this.viewer = viewer;
@@ -72,33 +70,24 @@ final class MapViewerFog {
 		}
 		final boolean fogChanged = this.viewer.terrain.uploadFogOfWar(this.states, this.shadeByCell, this.version);
 		this.viewer.terrain.updateShownBlight();
-		// Doodads fade with the ground fog, so they only need the step while it changes; every so often they are
-		// checked anyway.
-		// They start black (masked) and are still fading when the ground has settled, so they keep stepping until
-		// they have reached their shade.
-		if (fogChanged || moved || this.doodadsFading || snap || ((++this.doodadFrames % DOODAD_CHECK_FRAMES) == 0)) {
-			this.doodadsFading = updateDoodads(fogOfWar, snap);
+		// Doodads take their shade from the ground's fog map as they are drawn; their fog state, which stops the
+		// animation of some, only needs the step while the ground fog changes, and every so often anyway.
+		if (fogChanged || moved || snap || ((++this.doodadFrames % DOODAD_CHECK_FRAMES) == 0)) {
+			updateDoodads(fogOfWar);
 		}
 		return fogChanged;
 	}
 
-	/** @return whether a doodad is still fading toward its fog state */
-	private boolean updateDoodads(final CPlayerFogOfWar fogOfWar, final boolean snap) {
+	private void updateDoodads(final CPlayerFogOfWar fogOfWar) {
 		final List<RenderDoodad> doodads = this.viewer.decals;
 		final int doodadCount = doodads.size();
 		if (doodadCount == 0) {
-			return false;
+			return;
 		}
 		final PathingGrid pathingGrid = this.viewer.simulation.getPathingGrid();
-		for (final CFogState state : CFogState.VALUES) {
-			this.shadeByState[state.ordinal()] = this.viewer.getFogShade(state.getMask());
-		}
 		final int fogWidth = fogOfWar.getWidth();
-		boolean fading = false;
 		for (int i = 0; i < doodadCount; i++) {
-			fading |= doodads.get(i).updateFog(this.states, fogWidth, pathingGrid, this.stateByCell, this.shadeByState,
-					snap);
+			doodads.get(i).updateFog(this.states, fogWidth, pathingGrid, this.stateByCell);
 		}
-		return fading;
 	}
 }

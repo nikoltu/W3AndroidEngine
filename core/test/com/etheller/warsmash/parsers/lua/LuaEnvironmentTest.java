@@ -268,10 +268,9 @@ class LuaEnvironmentTest {
 		scope.registerVariableEvent(trigger, "udg_x",
 				com.etheller.interpreter.ast.scope.variableevent.CLimitOp.GREATER_THAN_OR_EQUAL, 1.0);
 		try (LuaEnvironment lua = new LuaEnvironment(scope, host())) {
-			lua.runNow(lua.loadChunk(("globals(function(_ENV) udg_x = 0.0 end)\n"
+			lua.runEngineChunk("globals(function(_ENV) udg_x = 0.0 end)\n"
 					+ "globals.udg_x = 2.0 globals.udg_x = 3.0 globals.udg_x = 0.5 globals.udg_x = 1.5\n"
-					+ "udg_y = 5.0 globals.udg_y = 1.0 assert(udg_x == nil and globals.udg_x == 1.5)")
-							.getBytes(StandardCharsets.UTF_8), "globals.lua"));
+					+ "udg_y = 5.0 globals.udg_y = 1.0 assert(udg_x == nil and globals.udg_x == 1.5)");
 			fixture.runToEnd();
 		}
 		assertEquals(Arrays.asList("fired", "fired"), fixture.log);
@@ -332,6 +331,108 @@ class LuaEnvironmentTest {
 			}
 			assertEquals(callable, globals);
 			assertEquals(new java.util.TreeSet<>(callable), new java.util.TreeSet<>(lua.getNativeNames()));
+		}
+	}
+
+	/** The names of the natives common.ai declares. */
+	private static final String[] COMMON_AI_NAMES = String.join("",
+			"DebugS DebugFI DebugUnitID DisplayText DisplayTextI DisplayTextII ",
+			"DisplayTextIII DoAiScriptDebug GetAiPlayer GetHeroId GetHeroLevelAI GetUnitCount ",
+			"GetPlayerUnitTypeCount GetUnitCountDone GetTownUnitCount GetUnitGoldCost GetUnitWoodCost GetUnitBuildTime ",
+			"GetMinesOwned GetGoldOwned TownWithMine TownHasMine TownHasHall GetUpgradeLevel ",
+			"GetUpgradeGoldCost GetUpgradeWoodCost GetNextExpansion GetMegaTarget GetBuilding GetEnemyPower ",
+			"SetAllianceTarget GetAllianceTarget SetProduce Unsummon SetExpansion SetUpgrade ",
+			"SetHeroLevels SetNewHeroes PurchaseZeppelin MergeUnits ConvertUnits SetCampaignAI ",
+			"SetMeleeAI SetTargetHeroes SetPeonsRepair SetRandomPaths SetDefendPlayer SetHeroesFlee ",
+			"SetHeroesBuyItems SetWatchMegaTargets SetIgnoreInjured SetHeroesTakeItems SetUnitsFlee SetGroupsFlee ",
+			"SetSlowChopping SetCaptainChanges SetSmartArtillery SetReplacementCount GroupTimedLife RemoveInjuries ",
+			"RemoveSiege InitAssault AddAssault AddDefenders GetCreepCamp StartGetEnemyBase ",
+			"WaitGetEnemyBase GetEnemyBase GetExpansionFoe GetEnemyExpansion GetExpansionX GetExpansionY ",
+			"SetStagePoint AttackMoveKill AttackMoveXY LoadZepWave SuicidePlayer SuicidePlayerUnits ",
+			"CaptainInCombat IsTowered ClearHarvestAI HarvestGold HarvestWood GetExpansionPeon ",
+			"StopGathering AddGuardPost FillGuardPosts ReturnGuardPosts CreateCaptains SetCaptainHome ",
+			"ResetCaptainLocs ShiftTownSpot TeleportCaptain ClearCaptainTargets CaptainAttack CaptainVsUnits ",
+			"CaptainVsPlayer CaptainGoHome CaptainIsHome CaptainIsFull CaptainIsEmpty CaptainGroupSize ",
+			"CaptainReadiness CaptainRetreating CaptainReadinessHP CaptainReadinessMa CaptainAtGoal CreepsOnMap ",
+			"SuicideUnit SuicideUnitEx StartThread Sleep UnitAlive UnitInvis ",
+			"IgnoredUnits TownThreatened DisablePathing SetAmphibious CommandsWaiting GetLastCommand ",
+			"GetLastData PopLastCommand MeleeDifficulty ").trim().split(" ");
+
+	private static String commonAi() {
+		final StringBuilder text = new StringBuilder("// common.ai\n");
+		for (final String name : COMMON_AI_NAMES) {
+			switch (name) {
+			case "Sleep":
+				text.append("native Sleep takes real seconds returns nothing\n");
+				break;
+			case "CaptainAttack":
+				text.append("native CaptainAttack takes real x, real y returns nothing\n");
+				break;
+			case "CaptainIsHome":
+				text.append("native CaptainIsHome takes nothing returns boolean\n");
+				break;
+			case "GetAiPlayer":
+				text.append("native GetAiPlayer takes nothing returns integer\n");
+				break;
+			case "GetBuilding":
+				text.append("native GetBuilding takes thing t returns thing\n");
+				break;
+			default:
+				text.append("native ").append(name).append(" takes nothing returns nothing\n");
+			}
+		}
+		return text.toString();
+	}
+
+	/** The natives of common.ai are globals of a map's script; the table of the engine's own globals is not. */
+	@Test
+	void commonAiNativesAreGlobalsOfTheScriptAndTheGlobalsTableIsNot() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		fixture.program.getJassNativeManager().createNative("Sleep", (arguments, scope, trigger) -> {
+			final JassThread thread = scope.getCurrentThread();
+			thread.setSleeping(true);
+			fixture.sleepers.add(thread);
+			fixture.log.add("sleep " + arguments.get(0).visit(RealJassValueVisitor.getInstance()));
+			return null;
+		});
+		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
+			final List<String> added = lua.bindCommonAiNatives(commonAi(), fixture.program.getJassNativeManager());
+			assertEquals(COMMON_AI_NAMES.length - 1, added.size());
+			assertTrue(!added.contains("UnitAlive"));
+			lua.runNow(lua.loadChunk(String.join("\n",
+					"for _, name in ipairs({'" + String.join("','", COMMON_AI_NAMES) + "'}) do",
+					"  if type(_G[name]) ~= 'function' then error('missing ' .. name) end",
+					"end",
+					"assert(_G.globals == nil and globals == nil and rawget(_G, 'globals') == nil)",
+					"function Main()",
+					"  Log('start')",
+					"  CaptainAttack(1.0, 2.0)",
+					"  Log(tostring(CaptainIsHome()))",
+					"  LogInt('player', GetAiPlayer())",
+					"  Log(tostring(GetBuilding(MakeThing(1))))",
+					"  Sleep(1.5)",
+					"  Log('woke')",
+					"end").getBytes(StandardCharsets.UTF_8), "commonai"));
+			lua.queue(lua.getGlobalFunction("Main"), false);
+			fixture.runToEnd();
+			assertEquals(Arrays.asList("start", "false", "player 0", "nil", "sleep 1.5", "woke"), fixture.log);
+		}
+	}
+
+	@Test
+	void theGlobalsHoldOnlyFunctionsTheGameGivesScripts() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host(90))) {
+			lua.runNow(lua.loadChunk(String.join("\n",
+					"local engine = {}",
+					"for k, v in pairs(_G) do",
+					"  if type(v) == 'function' and k:sub(1, 2) == '__' then engine[#engine + 1] = k end",
+					"end",
+					"table.sort(engine)",
+					"Log(table.concat(engine, ' '))",
+					"Log(os.date('!%Y-%m-%d %H:%M:%S') .. ' ' .. os.date('*t').min .. ' ' .. os.time())")
+					.getBytes(StandardCharsets.UTF_8), "globals"));
+			assertEquals(Arrays.asList("__jarray", "1970-01-12 13:48:10 48 1000090"), fixture.log);
 		}
 	}
 
@@ -408,8 +509,9 @@ class LuaEnvironmentTest {
 	void functionsOfCallsThatKeepNothingAreFreedAndThoseOfRunningThreadsStayUntilTheyEnd() throws Exception {
 		final Fixture fixture = new Fixture(null);
 		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
+			lua.runEngineChunk(
+					"function _G.Count() local n = 0 for _ in pairs(__wc.codes) do n = n + 1 end return n end");
 			lua.runNow(lua.loadChunk(String.join("\n",
-					"function Count() local n = 0 for _ in pairs(__wc.codes) do n = n + 1 end return n end",
 					"function Later1() TriggerSleepAction(1.0) Log('later done') end")
 					.getBytes(StandardCharsets.UTF_8), "defs"));
 			lua.runNow(lua.loadChunk(String.join("\n",
@@ -452,6 +554,34 @@ class LuaEnvironmentTest {
 			lua.runNow(lua.loadChunk("Log(tostring(os.time()) .. ' ' .. tostring(os.clock()))"
 					.getBytes(StandardCharsets.UTF_8), "clock"));
 			assertEquals(Arrays.asList("1000012 12.75"), fixture.log);
+		}
+	}
+
+	@Test
+	void aMapScriptHasOnlyTheLibrariesOfTheGame() throws Exception {
+		final Fixture fixture = new Fixture(null);
+		try (LuaEnvironment lua = new LuaEnvironment(fixture.program.getGlobalScope(), host())) {
+			final String script = String.join("\n",
+					"local gone = {'io', 'package', 'require', 'dofile', 'loadfile', 'loadstring', 'debug', 'collectgarbage',",
+					"  'os.execute', 'os.remove', 'os.rename', 'os.exit', 'os.getenv', 'os.tmpname', 'os.setlocale', 'string.dump'}",
+					"local present = {}",
+					"for _, name in ipairs(gone) do",
+					"  local ok, v = pcall(load('return ' .. name))",
+					"  if ok and v ~= nil then present[#present + 1] = name end",
+					"end",
+					"Log('present: ' .. table.concat(present, ','))",
+					"local kept = {'os.time', 'os.clock', 'os.date', 'os.difftime', 'load', 'pcall', 'select', 'string.format',",
+					"  'table.sort', 'math.floor', 'coroutine.wrap', 'utf8.char'}",
+					"local missing = {}",
+					"for _, name in ipairs(kept) do",
+					"  if type(load('return ' .. name)()) ~= 'function' then missing[#missing + 1] = name end",
+					"end",
+					"Log('missing: ' .. table.concat(missing, ','))",
+					"Log('binary: ' .. tostring(load(string.char(27) .. 'Lua', 'b', 'b')))",
+					"Log('reach: ' .. tostring(load('return io', 'c', 't', _G)()) .. ' ' .. tostring(_G.io) .. ' ' .. tostring(_ENV.os.execute))",
+					"");
+			lua.runNow(lua.loadChunk(script.getBytes(StandardCharsets.UTF_8), "sandbox"));
+			assertEquals(Arrays.asList("present: ", "missing: ", "binary: nil", "reach: nil nil nil"), fixture.log);
 		}
 	}
 

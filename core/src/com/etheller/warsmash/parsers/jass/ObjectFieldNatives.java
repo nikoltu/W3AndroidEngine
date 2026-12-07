@@ -22,6 +22,8 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -277,6 +279,60 @@ final class ObjectFieldNatives {
 			u.setTotalDefense(v);
 			return true;
 		});
+		UNIT_REAL_GET.put(id("usca"), (n, u) -> {
+			final Float scale = u.getScalingOverride();
+			if (scale != null) {
+				return scale;
+			}
+			final RenderUnitType typeData = n.viewer.getUnitTypeData(u.getTypeId());
+			return typeData == null ? 1f : typeData.getScalingValue();
+		});
+		UNIT_REAL_SET.put(id("usca"), (n, u, v) -> {
+			u.setScalingOverride(v);
+			n.render.post(RenderSide.WORLD, () -> {
+				final RenderUnit peer = n.viewer.getRenderPeer(u);
+				if (peer != null) {
+					peer.instance.setUniformScale(v);
+				}
+			});
+			return true;
+		});
+		UNIT_REAL_GET.put(id("uwal"), (n, u) -> {
+			final Float speed = u.getAnimationWalkSpeedOverride();
+			if (speed != null) {
+				return speed;
+			}
+			final RenderUnitType typeData = n.viewer.getUnitTypeData(u.getTypeId());
+			return typeData == null ? 0f : typeData.getAnimationWalkSpeed();
+		});
+		UNIT_REAL_SET.put(id("uwal"), (n, u, v) -> {
+			u.setAnimationWalkSpeedOverride(v);
+			n.render.post(RenderSide.WORLD, () -> {
+				final RenderUnit peer = n.viewer.getRenderPeer(u);
+				if (peer != null) {
+					peer.setAnimationWalkSpeed(v);
+				}
+			});
+			return true;
+		});
+		UNIT_REAL_GET.put(id("urun"), (n, u) -> {
+			final Float speed = u.getAnimationRunSpeedOverride();
+			if (speed != null) {
+				return speed;
+			}
+			final RenderUnitType typeData = n.viewer.getUnitTypeData(u.getTypeId());
+			return typeData == null ? 0f : typeData.getAnimationRunSpeed();
+		});
+		UNIT_REAL_SET.put(id("urun"), (n, u, v) -> {
+			u.setAnimationRunSpeedOverride(v);
+			n.render.post(RenderSide.WORLD, () -> {
+				final RenderUnit peer = n.viewer.getRenderPeer(u);
+				if (peer != null) {
+					peer.setAnimationRunSpeed(v);
+				}
+			});
+			return true;
+		});
 		UNIT_REAL_GET.put(id("usir"), (n, u) -> u.getCurrentSightRadius(n.simulation));
 		UNIT_REAL_GET.put(id("upri"), (n, u) -> u.getUnitType().getPriority());
 		UNIT_REAL_GET.put(id("udtm"), (n, u) -> u.getUnitType().getDeathTime());
@@ -300,6 +356,26 @@ final class ObjectFieldNatives {
 		UNIT_BOOL_GET.put(id("ubdg"), (n, u) -> u.getUnitType().isBuilding());
 		UNIT_BOOL_GET.put(id("ulos"), (n, u) -> u.getUnitType().isExtendedLineOfSight());
 		UNIT_BOOL_GET.put(id("unbm"), (n, u) -> u.getUnitType().isNeutralBuildingShowMinimapIcon());
+		UNIT_BOOL_GET.put(id("uhom"), (n, u) -> u.isHideOnMinimap());
+		UNIT_BOOL_SET.put(id("uhom"), (n, u, v) -> {
+			u.setHideOnMinimap(v);
+			return true;
+		});
+		UNIT_BOOL_GET.put(id("uhhb"), (n, u) -> u.isHideHeroBar());
+		UNIT_BOOL_SET.put(id("uhhb"), (n, u, v) -> {
+			u.setHideHeroBar(v);
+			return true;
+		});
+		UNIT_BOOL_GET.put(id("uhhm"), (n, u) -> u.isHideHeroMinimap());
+		UNIT_BOOL_SET.put(id("uhhm"), (n, u, v) -> {
+			u.setHideHeroMinimap(v);
+			return true;
+		});
+		UNIT_BOOL_GET.put(id("uhhd"), (n, u) -> u.isHideHeroDeathMsg());
+		UNIT_BOOL_SET.put(id("uhhd"), (n, u, v) -> {
+			u.setHideHeroDeathMsg(v);
+			return true;
+		});
 
 		UNIT_STRING_GET.put(id("unam"), (n, u) -> u.getName());
 		UNIT_STRING_SET.put(id("unam"), (n, u, v) -> {

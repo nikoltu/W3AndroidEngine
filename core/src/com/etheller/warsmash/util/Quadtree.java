@@ -1,6 +1,7 @@
 package com.etheller.warsmash.util;
 
 import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.Array;
@@ -19,6 +20,27 @@ public class Quadtree<T> {
 	private final NodeAdder nodeAdder = new NodeAdder();
 	private final UniqueNodeAdder uniqueNodeAdder = new UniqueNodeAdder();
 	private final boolean keepCoveringLeaves;
+	private LeafMasks<T> masks;
+	private int leafMask;
+	private boolean leafMaskValid;
+	private int leafMaskEpoch;
+
+	/**
+	 * Tells a leaf's objects apart by a bit each, so a walk can skip a leaf whose objects all carry bits the walker
+	 * wants no part of. {@link #invalidate} must be called when an object's bit changes while it is in the tree.
+	 */
+	public static final class LeafMasks<T> {
+		private final ToIntFunction<T> maskOf;
+		private int epoch;
+
+		public LeafMasks(final ToIntFunction<T> maskOf) {
+			this.maskOf = maskOf;
+		}
+
+		public void invalidate() {
+			this.epoch++;
+		}
+	}
 
 	public Quadtree(final Rectangle bounds) {
 		this(bounds, false);
@@ -32,8 +54,29 @@ public class Quadtree<T> {
 	 *                           leaf.
 	 */
 	public Quadtree(final Rectangle bounds, final boolean keepCoveringLeaves) {
+		this(bounds, keepCoveringLeaves, null);
+	}
+
+	public Quadtree(final Rectangle bounds, final boolean keepCoveringLeaves, final LeafMasks<T> masks) {
 		this.bounds = bounds;
 		this.keepCoveringLeaves = keepCoveringLeaves;
+		this.masks = masks;
+	}
+
+	public Rectangle getBounds() {
+		return this.bounds;
+	}
+
+	/** Gives every node the masks, for a tree read from a save made before its nodes had them. */
+	public void attachMasks(final LeafMasks<T> masks) {
+		this.masks = masks;
+		this.leafMaskValid = false;
+		if (!this.leaf) {
+			this.northeast.attachMasks(masks);
+			this.northwest.attachMasks(masks);
+			this.southwest.attachMasks(masks);
+			this.southeast.attachMasks(masks);
+		}
 	}
 
 	/** How many nodes (leaves and splits) the tree has. */
@@ -107,6 +150,59 @@ public class Quadtree<T> {
 		}
 	}
 
+	/**
+	 * {@link #intersect(Rectangle, QuadtreeIntersector)} without the leaves whose objects all have their bits in
+	 * skipMask; the objects of the other leaves come in the same order. The leaf masks are worked out on the first
+	 * walk after a change and kept in the node, so, unlike a plain walk, this one writes: only the simulation thread
+	 * (or the render thread while it holds the simulation) may call it.
+	 */
+	public boolean intersectSkipping(final Rectangle bounds, final QuadtreeIntersector<T> intersector,
+			final int skipMask) {
+		if (this.leaf) {
+			if ((this.masks != null) && (skipMask != 0) && ((leafMask() & ~skipMask) == 0)) {
+				return false;
+			}
+			for (int i = 0; i < this.nodes.size; i++) {
+				final Node<T> node = this.nodes.get(i);
+				if (node.bounds.overlaps(bounds)) {
+					if (intersector.onIntersect(node.object)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+		else {
+			final Quadtree<T> northeast = this.northeast;
+			final Quadtree<T> northwest = this.northwest;
+			final Quadtree<T> southwest = this.southwest;
+			final Quadtree<T> southeast = this.southeast;
+			if (northeast.bounds.overlaps(bounds) && northeast.intersectSkipping(bounds, intersector, skipMask)) {
+				return true;
+			}
+			if (northwest.bounds.overlaps(bounds) && northwest.intersectSkipping(bounds, intersector, skipMask)) {
+				return true;
+			}
+			if (southwest.bounds.overlaps(bounds) && southwest.intersectSkipping(bounds, intersector, skipMask)) {
+				return true;
+			}
+			return southeast.bounds.overlaps(bounds) && southeast.intersectSkipping(bounds, intersector, skipMask);
+		}
+	}
+
+	private int leafMask() {
+		if (!this.leafMaskValid || (this.leafMaskEpoch != this.masks.epoch)) {
+			int mask = 0;
+			for (int i = 0; i < this.nodes.size; i++) {
+				mask |= this.masks.maskOf.applyAsInt(this.nodes.get(i).object);
+			}
+			this.leafMask = mask;
+			this.leafMaskValid = true;
+			this.leafMaskEpoch = this.masks.epoch;
+		}
+		return this.leafMask;
+	}
+
 	/** Tests the objects of the leaves that meet the bounds, each with its own bounds, which the tester checks. */
 	public interface NodeTester<T> {
 		boolean test(T object, Rectangle objectBounds);
@@ -171,7 +267,8 @@ public class Quadtree<T> {
 	}
 
 	private void add(final Node<T> node, final int depth) {
-		if ((depth == 0) && !this.bounds.overlaps(node.bounds)) {
+		if ((depth == 0) && !this.bounds.overlaps(node.bounds)
+				&& !(isFlat(node.bounds) && touches(this.bounds, node.bounds))) {
 			// Outside the world (a unit moved off the map edge): it takes no part in collision until it is back.
 			return;
 		}
@@ -182,29 +279,45 @@ public class Quadtree<T> {
 			}
 			else {
 				this.nodes.add(node);
+				this.leafMaskValid = false;
 				return;
 			}
 		}
-		boolean overlapsAny = false;
-		if (this.northeast.bounds.overlaps(node.bounds)) {
+		final boolean overlapsAny = overlapsAnyChild(node.bounds);
+		if (meets(this.northeast, node.bounds, overlapsAny)) {
 			this.northeast.add(node, depth + 1);
-			overlapsAny = true;
 		}
-		if (this.northwest.bounds.overlaps(node.bounds)) {
+		if (meets(this.northwest, node.bounds, overlapsAny)) {
 			this.northwest.add(node, depth + 1);
-			overlapsAny = true;
 		}
-		if (this.southwest.bounds.overlaps(node.bounds)) {
+		if (meets(this.southwest, node.bounds, overlapsAny)) {
 			this.southwest.add(node, depth + 1);
-			overlapsAny = true;
 		}
-		if (this.southeast.bounds.overlaps(node.bounds)) {
+		if (meets(this.southeast, node.bounds, overlapsAny)) {
 			this.southeast.add(node, depth + 1);
-			overlapsAny = true;
 		}
-		if (!overlapsAny) {
-			throw new IllegalStateException("Does not overlap anything! " + node.bounds);
-		}
+	}
+
+	private boolean overlapsAnyChild(final Rectangle bounds) {
+		return this.northeast.bounds.overlaps(bounds) || this.northwest.bounds.overlaps(bounds)
+				|| this.southwest.bounds.overlaps(bounds) || this.southeast.bounds.overlaps(bounds);
+	}
+
+	/**
+	 * A rect without width or height (a script rect made from one point, or one pressed against the map edge) overlaps
+	 * nothing: it belongs to the quarters it touches, both of them when it lies on their border.
+	 */
+	private static <T> boolean meets(final Quadtree<T> child, final Rectangle bounds, final boolean overlapsAny) {
+		return overlapsAny ? child.bounds.overlaps(bounds) : touches(child.bounds, bounds);
+	}
+
+	private static boolean isFlat(final Rectangle bounds) {
+		return (bounds.width <= 0) || (bounds.height <= 0);
+	}
+
+	private static boolean touches(final Rectangle a, final Rectangle b) {
+		return (a.x <= (b.x + b.width)) && ((a.x + a.width) >= b.x) && (a.y <= (b.y + b.height))
+				&& ((a.y + a.height) >= b.y);
 	}
 
 	/** Whether this leaf keeps its objects although it is full, see {@link #Quadtree(Rectangle, boolean)}. */
@@ -235,10 +348,10 @@ public class Quadtree<T> {
 		final float y = this.bounds.y;
 		final float yMidpoint = y + halfHeight;
 		this.northeast = new Quadtree<>(new Rectangle(xMidpoint, yMidpoint, halfWidth, halfHeight),
-				this.keepCoveringLeaves);
-		this.northwest = new Quadtree<>(new Rectangle(x, yMidpoint, halfWidth, halfHeight), this.keepCoveringLeaves);
-		this.southwest = new Quadtree<>(new Rectangle(x, y, halfWidth, halfHeight), this.keepCoveringLeaves);
-		this.southeast = new Quadtree<>(new Rectangle(xMidpoint, y, halfWidth, halfHeight), this.keepCoveringLeaves);
+				this.keepCoveringLeaves, this.masks);
+		this.northwest = new Quadtree<>(new Rectangle(x, yMidpoint, halfWidth, halfHeight), this.keepCoveringLeaves, this.masks);
+		this.southwest = new Quadtree<>(new Rectangle(x, y, halfWidth, halfHeight), this.keepCoveringLeaves, this.masks);
+		this.southeast = new Quadtree<>(new Rectangle(xMidpoint, y, halfWidth, halfHeight), this.keepCoveringLeaves, this.masks);
 		this.leaf = false;
 		this.nodes.forEach(this.nodeAdder.reset(splitDepth));
 		this.nodes.clear();
@@ -250,30 +363,32 @@ public class Quadtree<T> {
 			for (int i = 0; i < this.nodes.size; i++) {
 				if (this.nodes.get(i).object == object) {
 					returnValue = this.nodes.removeIndex(i);
+					this.leafMaskValid = false;
 					break;
 				}
 			}
 		}
 		else {
-			if (this.northeast.bounds.overlaps(bounds)) {
+			final boolean overlapsAny = overlapsAnyChild(bounds);
+			if (meets(this.northeast, bounds, overlapsAny)) {
 				final Node<T> removed = this.northeast.remove(object, bounds, this);
 				if (removed != null) {
 					returnValue = removed;
 				}
 			}
-			if (this.northwest.bounds.overlaps(bounds)) {
+			if (meets(this.northwest, bounds, overlapsAny)) {
 				final Node<T> removed = this.northwest.remove(object, bounds, this);
 				if (removed != null) {
 					returnValue = removed;
 				}
 			}
-			if (this.southwest.bounds.overlaps(bounds)) {
+			if (meets(this.southwest, bounds, overlapsAny)) {
 				final Node<T> removed = this.southwest.remove(object, bounds, this);
 				if (removed != null) {
 					returnValue = removed;
 				}
 			}
-			if (this.southeast.bounds.overlaps(bounds)) {
+			if (meets(this.southeast, bounds, overlapsAny)) {
 				final Node<T> removed = this.southeast.remove(object, bounds, this);
 				if (removed != null) {
 					returnValue = removed;
@@ -290,6 +405,7 @@ public class Quadtree<T> {
 					+ this.southeast.nodes.size; // might include duplicates
 			if (children <= SPLIT_THRESHOLD) {
 				this.leaf = true;
+				this.leafMaskValid = false;
 				addAllUnique(this.northeast.nodes);
 				addAllUnique(this.northwest.nodes);
 				addAllUnique(this.southwest.nodes);
@@ -341,6 +457,7 @@ public class Quadtree<T> {
 				}
 			}
 			Quadtree.this.nodes.add(node);
+			Quadtree.this.leafMaskValid = false;
 		}
 	}
 }

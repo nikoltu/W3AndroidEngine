@@ -44,6 +44,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 	private boolean autoOrder;
 
 	private boolean instant = false;
+	private boolean effectAtCastStart = false;
 	private CBehaviorCategory behaviorCategory = null;
 	private int castId = 0;
 	private EnumSet<SecondaryTag> channelTags;
@@ -60,8 +61,23 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		this.instant = instant;
 	}
 
+	/** The effect comes at once, with no cast point; the cast backswing still follows it. */
+	public void setEffectAtCastStart(final boolean effectAtCastStart) {
+		this.effectAtCastStart = effectAtCastStart;
+	}
+
 	public void setBehaviorCategory(CBehaviorCategory behaviorCategory) {
 		this.behaviorCategory = behaviorCategory;
+	}
+
+	@Override
+	public boolean isChanneling() {
+		return this.doneEffect && this.channeling;
+	}
+
+	@Override
+	public boolean isInBackswing() {
+		return this.doneEffect && !this.channeling;
 	}
 
 	@Override
@@ -92,7 +108,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
 				: CTimer.wholeSteps(this.ability.getCastTime());
 		this.castPointTicks = this.castTimeEndTick
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastPoint());
+				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
 				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
@@ -114,7 +130,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		this.castTimeEndTick = this.ability.ignoreCastTime() ? 0
 				: CTimer.wholeSteps(this.ability.getCastTime());
 		this.castPointTicks = this.castTimeEndTick
-				+ CTimer.wholeSteps(this.unit.getUnitType().getCastPoint());
+				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
 				+ CTimer.wholeSteps(this.unit.getUnitType().getCastBackswingPoint());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
@@ -173,8 +189,9 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		} else {
 			final int ticksSinceCast = game.getGameTurnTick() - this.castStartTick;
 			if (!this.doneCastTime && ticksSinceCast >= this.castTimeEndTick) {
-				this.ability.checkCanUse(game, unit, issuingPlayerIndex, orderId, autoOrder, BooleanAbilityActivationReceiver.INSTANCE.reset());
-				if (!BooleanAbilityActivationReceiver.INSTANCE.isOk()) {
+				final BooleanAbilityActivationReceiver activation = new BooleanAbilityActivationReceiver();
+				this.ability.checkCanUse(game, unit, issuingPlayerIndex, orderId, autoOrder, activation);
+				if (!activation.isOk()) {
 					cleanupInputs();
 					return this.unit.pollNextOrderBehavior(game);
 				}
@@ -196,7 +213,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 					this.unit.getUnitAnimationListener().queueAnimation(PrimaryTag.STAND, SequenceUtils.EMPTY, true);
 				}
 				this.doneCastTime = true;
-				this.castPoint.start(game, this.unit.getUnitType().getCastPoint());
+				this.castPoint.start(game, getCastPoint());
 				startBackswing(game);
 			}
 			if (this.channeling) {
@@ -226,8 +243,11 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		if (this.backswing == null) {
 			this.backswing = new CExactExpiry();
 		}
-		this.backswing.start(game,
-				this.unit.getUnitType().getCastPoint() + this.unit.getUnitType().getCastBackswingPoint());
+		this.backswing.start(game, getCastPoint() + this.unit.getUnitType().getCastBackswingPoint());
+	}
+
+	private float getCastPoint() {
+		return this.effectAtCastStart ? 0 : this.unit.getUnitType().getCastPoint();
 	}
 
 	private boolean backswingOver(final CSimulation game, final int ticksSinceCast) {
@@ -305,9 +325,16 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 		return null;
 	}
 
+	/** An item ability of an item that is in no inventory slot is used the moment it is picked up; a carried item casts. */
+	private boolean usedOnPickup() {
+		final Object slot = this.localStore.get(ABLocalStoreKeys.ITEMSLOT);
+		return (this.ability.getItem() != null) && this.ability.getItem().getItemType().isActivelyUsed()
+				&& ((slot == null) || (((Integer) slot) < 0));
+	}
+
 	@Override
 	public void begin(final CSimulation game) {
-		if (ability.getItem() != null && ability.getItem().getItemType().isActivelyUsed()) {
+		if (usedOnPickup()) {
 			// This is for runes/glyphs that use on pickup. We will never see an update loop
 			// for these
 
@@ -382,6 +409,9 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior {
 	}
 
 	public void setCastId(int castId) {
+		if (castId != this.castId) {
+			ABLocalStoreKeys.cleanUpEndedCast(this.localStore, this.castId);
+		}
 		this.castId = castId;
 	}
 
