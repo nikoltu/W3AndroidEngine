@@ -19,6 +19,8 @@ public final class LocalUiSnapshot {
 	public long renderFrame;
 	/** How many of the scripts' camera commands the render thread had run when the values were taken. */
 	public long cameraCommandsRun;
+	/** Whether every camera move a script started had arrived when the frame was made. */
+	public boolean cameraSettled;
 	public float cameraX;
 	public float cameraY;
 	public float cameraZ;
@@ -65,6 +67,7 @@ public final class LocalUiSnapshot {
 	public void copyFrom(final LocalUiSnapshot other) {
 		renderFrame = other.renderFrame;
 		cameraCommandsRun = other.cameraCommandsRun;
+		cameraSettled = other.cameraSettled;
 		cameraX = other.cameraX;
 		cameraY = other.cameraY;
 		cameraZ = other.cameraZ;

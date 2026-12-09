@@ -22,7 +22,7 @@ public final class SimThreadGuard {
 	private static final String PROPERTY = "warsmash.simthread.guard";
 	private static final String FILE_PROPERTY = "warsmash.simthread.guard.file";
 	private static final String COLLECT = "collect";
-	private static final int STACK_FRAMES = 6;
+	private static final int STACK_FRAMES = Integer.getInteger("warsmash.simthread.guard.frames", 14);
 	private static final long REPORT_NANOS = 10_000_000_000L;
 
 	public static final boolean ENABLED = (System.getProperty(PROPERTY) != null)
@@ -37,11 +37,13 @@ public final class SimThreadGuard {
 
 	private static final class Violation {
 		final String role;
+		final String thread;
 		final String[] stack;
 		long count;
 
-		Violation(final String role, final String[] stack) {
+		Violation(final String role, final String thread, final String[] stack) {
 			this.role = role;
+			this.thread = thread;
 			this.stack = stack;
 		}
 	}
@@ -143,14 +145,14 @@ public final class SimThreadGuard {
 		for (int i = 3; (i < trace.length) && (frames.size() < STACK_FRAMES); i++) {
 			frames.add(trace[i].getClassName() + "." + trace[i].getMethodName() + ":" + trace[i].getLineNumber());
 		}
-		final StringBuilder key = new StringBuilder(role);
+		final StringBuilder key = new StringBuilder(role).append('@').append(Thread.currentThread().getName());
 		for (final String frame : frames) {
 			key.append('|').append(frame);
 		}
 		synchronized (VIOLATIONS) {
 			Violation violation = VIOLATIONS.get(key.toString());
 			if (violation == null) {
-				violation = new Violation(role, frames.toArray(new String[0]));
+				violation = new Violation(role, Thread.currentThread().getName(), frames.toArray(new String[0]));
 				VIOLATIONS.put(key.toString(), violation);
 				installHook();
 			}
@@ -282,7 +284,8 @@ public final class SimThreadGuard {
 			}
 		}
 		for (final Violation violation : sorted) {
-			text.append("GUARD ").append(violation.role).append(" x").append(violation.count);
+			text.append("GUARD ").append(violation.role).append(" x").append(violation.count).append(" thread ")
+					.append(violation.thread);
 			for (final String frame : violation.stack) {
 				text.append("\n    ").append(frame);
 			}

@@ -1190,7 +1190,7 @@ final class MeleeUIInput {
 					units.add(simUnit);
 					candidates.add(new ItemPickupChooser.Candidate(simUnit.isHero(),
 							simUnit.isHero() ? simUnit.getUnitType().getPrimaryAttribute() : null,
-							((CAbilityInventory) ability).hasRoomFor(item), (dx * dx) + (dy * dy)));
+							((CAbilityInventory) ability).hasRoomFor(this.ui.war3MapViewer.simulation, item), (dx * dx) + (dy * dy)));
 					break;
 				}
 			}
@@ -1980,7 +1980,7 @@ final class MeleeUIInput {
 			if (isControlledByLocalPlayer((RenderUnit) picked)) {
 				// A unit the selection can act on (board, repair, return gold, heal, enter a mine) is an order target: a
 				// tap on it must not replace the selection. What the abilities accept is read between two steps.
-				return readSimulation(() -> selectionHasSmartAction(unit)) ? PointKind.OTHER : PointKind.OWN_UNIT;
+				return selectionHasSmartAction(unit) ? PointKind.OTHER : PointKind.OWN_UNIT;
 			}
 			for (final CAbility ability : unit.getAbilities()) {
 				if (ability instanceof CAbilityGoldMinable) {
@@ -2032,8 +2032,8 @@ final class MeleeUIInput {
 	/** Reads the simulation's own unit: only while the simulation is held. */
 	private boolean isControlledByLocalPlayer(final CUnit unit) {
 		return (unit.getPlayerIndex() == this.ui.war3MapViewer.getLocalPlayerIndex())
-				|| this.ui.war3MapViewer.simulation.getPlayer(this.ui.war3MapViewer.getLocalPlayerIndex())
-						.hasAlliance(unit.getPlayerIndex(), CAllianceType.SHARED_CONTROL);
+				|| this.ui.war3MapViewer.simulation.getPlayer(unit.getPlayerIndex())
+						.hasAlliance(this.ui.war3MapViewer.getLocalPlayerIndex(), CAllianceType.SHARED_CONTROL);
 	}
 
 	public boolean hasOrderableSelection() {
@@ -2047,7 +2047,13 @@ final class MeleeUIInput {
 		int roles = 0;
 		for (final RenderUnit selected : this.ui.selectedUnits) {
 			final CUnit unit = selected.getSimulationUnit();
-			if (unit.isHidden() || !isControlledByLocalPlayer(unit) || !canMove(unit)) {
+			if (unit.isHidden() || !isControlledByLocalPlayer(unit)) {
+				continue;
+			}
+			if (!canMove(unit)) {
+				if (canRally(unit)) {
+					roles |= TapOrders.RALLY;
+				}
 				continue;
 			}
 			roles |= TapOrders.MOVABLE;
@@ -2059,6 +2065,15 @@ final class MeleeUIInput {
 	private static boolean canMove(final CUnit unit) {
 		for (final CAbility ability : unit.getAbilities()) {
 			if (ability instanceof CAbilityMove) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean canRally(final CUnit unit) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if (ability instanceof CAbilityRally) {
 				return true;
 			}
 		}
@@ -2091,78 +2106,6 @@ final class MeleeUIInput {
 		}
 		final CWidget widget = picked.getSimulationWidget();
 		return (widget instanceof CUnit) && isControlledByLocalPlayer((CUnit) widget) && selectionHasSmartAction(widget);
-	}
-
-	/**
-	 * The attack-move order of an attack command and a left click on open ground, as that click gives it, for the
-	 * units of the selection that can attack and are not workers; the rest of the selection gets the right click order
-	 * on the same point. Shift queues it, as it does for the mouse.
-	 */
-	public void attackMoveAt(final int screenX, final int screenY) {
-		SimThreadGuard.assertSim();
-		final List<RenderUnit> army = new ArrayList<>();
-		final List<RenderUnit> others = new ArrayList<>();
-		for (final RenderUnit selected : this.ui.selectedUnits) {
-			final CUnit unit = selected.getSimulationUnit();
-			if (unit.isHidden() || !isControlledByLocalPlayer(unit)) {
-				continue;
-			}
-			(canMove(unit) && canAttack(unit) && !isWorker(unit) ? army : others).add(selected);
-		}
-		if (army.isEmpty()) {
-			rightClickMove(screenX, this.ui.war3MapViewer.canvas.getHeight() - screenY);
-			return;
-		}
-		final boolean shiftDown = isShiftDown();
-		this.ui.war3MapViewer.getClickLocation(MeleeUI.clickLocationTemp, screenX,
-				(int) (this.ui.war3MapViewer.canvas.getHeight() - screenY),
-				army.get(0).getSimulationUnit().isMovementOnWaterAllowed(), true);
-		final float x = MeleeUI.clickLocationTemp.x;
-		final float y = MeleeUI.clickLocationTemp.y;
-		clickLocationTemp2.set(x, y);
-		this.ui.war3MapViewer.showConfirmation(MeleeUI.clickLocationTemp, 1, 0, 0);
-		final boolean formation = (army.size() > 1) && CGroupMove.usesFormation(OrderIds.attack)
-				&& this.ui.minimapPanel.isFormationOrder();
-		final List<CUnit> walkers = new ArrayList<>();
-		final List<CAbilityView> walkerAbilities = new ArrayList<>();
-		boolean ordered = false;
-		for (final RenderUnit unit : army) {
-			CAbility abilityToUse = null;
-			AbilityPointTarget targetToUse = null;
-			for (final CAbility ability : unit.getSimulationUnit().getAbilities()) {
-				final PointAbilityTargetCheckReceiver receiver = PointAbilityTargetCheckReceiver.INSTANCE.reset();
-				ability.checkCanTarget(this.ui.war3MapViewer.simulation, unit.getSimulationUnit(),
-						this.ui.localPlayer.getId(), OrderIds.attack, false, clickLocationTemp2, receiver);
-				if (receiver.getTarget() != null) {
-					abilityToUse = ability;
-					targetToUse = receiver.getTarget();
-				}
-			}
-			if (abilityToUse == null) {
-				continue;
-			}
-			ordered = true;
-			if (formation && CGroupMove.canTakeSlot(unit.getSimulationUnit())) {
-				walkers.add(unit.getSimulationUnit());
-				walkerAbilities.add(abilityToUse);
-			}
-			else {
-				this.ui.unitOrderListener.issuePointOrder(unit.getSimulationUnit().getHandleId(),
-						abilityToUse.getHandleId(), OrderIds.attack, targetToUse.getX(), targetToUse.getY(),
-						shiftDown);
-			}
-		}
-		issueGroupPointOrder(walkers, walkerAbilities, OrderIds.attack, x, y, shiftDown);
-		if (!others.isEmpty()) {
-			rightClickMoveTo(x, y, others, false);
-		}
-		if (ordered && (this.ui.getSelectedUnit() != null)) {
-			if (this.ui.getSelectedUnit().soundset.yes.playUnitResponse(this.ui.war3MapViewer.worldScene.audioContext,
-					this.ui.getSelectedUnit())) {
-				this.ui.infoPanel.portraitTalk(this.ui.getSelectedUnit().soundset.yes);
-			}
-			this.ui.selectedSoundCount = 0;
-		}
 	}
 
 	public void screenToWorld(final int screenX, final int screenY, final float[] out) {

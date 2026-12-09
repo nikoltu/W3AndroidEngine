@@ -1469,6 +1469,9 @@ final class MeleeUICommands {
 
 	void clearAndRepopulateCommandCard() {
 		clearCommandCard();
+		if (this.ui.arenaHud != null) {
+			this.ui.arenaHud.commandCardChanged();
+		}
 		if (this.ui.selectedUnit == null) {
 			return;
 		}

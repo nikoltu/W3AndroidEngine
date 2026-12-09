@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import com.etheller.warsmash.util.War3ID;
+
 /**
  * Who stands on which team of a hero arena and how each hero is doing, for the Hero Arena bar. Only reads: the teams
  * come from the alliances the game holds now (a map's scripts change them while it runs), the heroes from the players'
@@ -81,7 +83,8 @@ final class HeroArenaRoster {
 	static final class Hero {
 		int id;
 		int player;
-		Object unit;
+		/** The unit type, read while the simulation was held; the roster keeps no reference to the unit itself. */
+		War3ID type;
 		String name;
 		boolean dead;
 		boolean seen;
@@ -96,7 +99,10 @@ final class HeroArenaRoster {
 	/** One place of the bar. */
 	static final class Slot {
 		int player;
-		Object unit;
+		/** The handle of the hero, which is what the touch layer finds it by. */
+		int heroId;
+		/** The type of the hero as of the last pass: a morph changes it on the simulation thread. */
+		War3ID type;
 		boolean enemy;
 		boolean mine;
 		/** False for an enemy that has not been seen yet: the place shows a question mark. */
@@ -115,7 +121,8 @@ final class HeroArenaRoster {
 		String playerName;
 
 		void clear() {
-			this.unit = null;
+			this.heroId = 0;
+			this.type = null;
 			this.known = false;
 			this.dead = false;
 			this.visibleNow = false;
@@ -355,7 +362,8 @@ final class HeroArenaRoster {
 		slot.known = ally || hero.seen || wasSeen(hero.id);
 		slot.dead = hero.dead;
 		if (slot.known) {
-			slot.unit = hero.unit;
+			slot.heroId = hero.id;
+			slot.type = hero.type;
 			slot.heroName = hero.name;
 			slot.playerName = source.playerName(hero.player);
 			slot.level = hero.level;

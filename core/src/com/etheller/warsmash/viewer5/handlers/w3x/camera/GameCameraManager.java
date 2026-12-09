@@ -302,25 +302,15 @@ public final class GameCameraManager extends CameraManager {
 	}
 
 	private void moveFields(final CameraSetup cameraPreset, final CameraRates cameraRate, final float deltaTime) {
-		final float newHorizontalAngle;
-		if (this.targetControllerInheritOrientation && (this.targetControllerUnit != null)) {
-			newHorizontalAngle = (float) Math.toRadians(this.targetControllerUnit.getPresentedFacing() - 90);
-		}
-		else {
-			newHorizontalAngle = (float) Math.toRadians(cameraPreset.getRotation() - 90);
-		}
-		this.horizontalAngle = applyAtRateAngle(this.horizontalAngle, newHorizontalAngle,
+		this.horizontalAngle = applyAtRateAngle(this.horizontalAngle, horizontalAngleOf(cameraPreset),
 				(float) Math.toRadians(cameraRate.rotation), deltaTime);
-		this.distance = applyAtRate(this.distance, Math.max(MIN_DISTANCE, cameraPreset.getDistance()),
-				cameraRate.distance, deltaTime);
-		this.verticalAngle = applyAtRateAngle(this.verticalAngle, (float) Math.toRadians(cameraPreset.getAoa() - 270),
+		this.distance = applyAtRate(this.distance, distanceOf(cameraPreset), cameraRate.distance, deltaTime);
+		this.verticalAngle = applyAtRateAngle(this.verticalAngle, verticalAngleOf(cameraPreset),
 				(float) Math.toRadians(cameraRate.aoa), deltaTime);
-		final float farZTarget = Math.max(MIN_FAR_Z, cameraPreset.getFarZ());
+		final float farZTarget = farZOf(cameraPreset);
 		this.farZ = (this.farZ < 0) || (cameraRate == CameraRates.INFINITY) ? farZTarget
 				: applyAtRate(this.farZ, farZTarget, this.farZRate, deltaTime);
-		final float fovDegrees = Math.min(MAX_FOV, Math.max(MIN_FOV, cameraPreset.getFov()));
-		this.fov = applyAtRate(this.fov, (float) Math.toRadians(fovDegrees / 2),
-				(float) Math.toRadians(cameraRate.fov / 2), deltaTime);
+		this.fov = applyAtRate(this.fov, fovOf(cameraPreset), (float) Math.toRadians(cameraRate.fov / 2), deltaTime);
 		this.roll = applyAtRateAngle(this.roll, localRadians(cameraPreset.getRoll()),
 				(float) Math.toRadians(cameraRate.roll), deltaTime);
 		this.localPitch = applyAtRateAngle(this.localPitch, localRadians(cameraPreset.getLocalPitch()),
@@ -329,6 +319,49 @@ public final class GameCameraManager extends CameraManager {
 				(float) Math.toRadians(cameraRate.localYaw), deltaTime);
 		this.localRoll = applyAtRateAngle(this.localRoll, localRadians(cameraPreset.getLocalRoll()),
 				(float) Math.toRadians(cameraRate.localRoll), deltaTime);
+	}
+
+	private float horizontalAngleOf(final CameraSetup cameraPreset) {
+		if (this.targetControllerInheritOrientation && (this.targetControllerUnit != null)) {
+			return (float) Math.toRadians(this.targetControllerUnit.getPresentedFacing() - 90);
+		}
+		return (float) Math.toRadians(cameraPreset.getRotation() - 90);
+	}
+
+	private static float distanceOf(final CameraSetup cameraPreset) {
+		return Math.max(MIN_DISTANCE, cameraPreset.getDistance());
+	}
+
+	private static float verticalAngleOf(final CameraSetup cameraPreset) {
+		return (float) Math.toRadians(cameraPreset.getAoa() - 270);
+	}
+
+	private static float farZOf(final CameraSetup cameraPreset) {
+		return Math.max(MIN_FAR_Z, cameraPreset.getFarZ());
+	}
+
+	private static float fovOf(final CameraSetup cameraPreset) {
+		final float fovDegrees = Math.min(MAX_FOV, Math.max(MIN_FOV, cameraPreset.getFov()));
+		return (float) Math.toRadians(fovDegrees / 2);
+	}
+
+	/**
+	 * Whether everything a script's camera call sets in motion has arrived: no pan or height change under way, no
+	 * model camera playing, and every field at the value of the setup it moves towards. Read where the camera is
+	 * stepped; a camera at rest reads the same at every later step until the next call.
+	 */
+	public boolean isSettled() {
+		if (!this.started || (this.panDestination != null) || (this.zOffsetDestination != null)
+				|| (this.cinematicCamera != null)) {
+			return false;
+		}
+		final CameraSetup setup = getCurrentSetup();
+		return (this.horizontalAngle == horizontalAngleOf(setup)) && (this.distance == distanceOf(setup))
+				&& (this.verticalAngle == verticalAngleOf(setup)) && ((this.farZ < 0) || (this.farZ == farZOf(setup)))
+				&& (this.fov == fovOf(setup)) && (this.roll == localRadians(setup.getRoll()))
+				&& (this.localPitch == localRadians(setup.getLocalPitch()))
+				&& (this.localYaw == localRadians(setup.getLocalYaw()))
+				&& (this.localRoll == localRadians(setup.getLocalRoll()));
 	}
 
 	private static float localRadians(final float degrees) {

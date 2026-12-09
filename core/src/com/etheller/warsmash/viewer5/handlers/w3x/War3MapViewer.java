@@ -23,7 +23,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SoundLabelPar
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CStackedSounds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.BuildOnBuildingIntersector;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.GetInstantTransformationBuffVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.CommandCardPopulatingAbilityVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissileSplash;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissileBounce;
@@ -250,6 +249,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private volatile BooleanSupplier scriptDialogPause = () -> false;
 	/** The supplier's last answer, kept by the simulation side for the render side's reads. */
 	private volatile boolean scriptDialogPaused;
+	/** The game time of the next frame without drawing is dropped too (see {@link #dropTimeDebt()}). */
+	boolean frameTimeDropped;
 	float timeScale = defaultTimeScale;
 	private final CGameExit gameExit = new CGameExit();
 	final CSoundMixer soundMixer = new CSoundMixer();
@@ -696,7 +697,6 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		CUnitAttackMissileBounce.releaseStaticReferences();
 		CUnitAttackMissileSplash.releaseStaticReferences();
 		CommandCardPopulatingAbilityVisitor.INSTANCE.release();
-		GetInstantTransformationBuffVisitor.getInstance().release();
 		BuildOnBuildingIntersector.INSTANCE.reset(0, 0);
 		CWidgetAbilityTargetCheckReceiver.INSTANCE.reset();
 		if (this.simThread != null) {
@@ -1330,6 +1330,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		}
 		this.gameEnded = true;
 		this.updateTime = 0;
+		// The world is not updated any more, so its loops would sound on under the score screen and a quit.
+		if ((this.worldScene != null) && (this.worldScene.audioContext != null)) {
+			this.worldScene.audioContext.endLoops();
+		}
 		SimulationChecksum.gameEnded(this.simulation);
 		if (this.replaySession != null) {
 			this.replaySession.gameEnded();
@@ -1586,6 +1590,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				}
 			}
 			int stepsThisFrame = 0;
+			final long simulationStart = System.nanoTime();
 			// A pause, from a command or the map's script, stops the very step it comes at, whatever the frame time.
 			while ((this.updateTime >= WarsmashConstants.SIMULATION_STEP_TIME) && !this.gameEnded
 					&& !isGamePaused() && !isSimulationThreaded()) {
@@ -1611,13 +1616,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				if (latestTurn >= this.simulation.getGameTurnTick()) {
 					this.updateTime -= WarsmashConstants.SIMULATION_STEP_TIME;
 					PerfStats.stepEnd(PerfStats.Step.TURN);
-					runSimulationUpdate();
-					PerfStats.simulationStep();
-					PerfStats.stepMark();
-					runTurnCompleted();
-					PerfStats.stepEnd(PerfStats.Step.TURN);
-					MapViewerSaves.runPendingSaveRequests(this);
-					PerfStats.stepEnd(PerfStats.Step.SAVES);
+					playStep();
 				} else {
 					if (this.updateTime > (WarsmashConstants.SIMULATION_STEP_TIME * 3)) {
 						this.gameTurnManager.framesSkipped(this.updateTime / WarsmashConstants.SIMULATION_STEP_TIME);
@@ -1625,6 +1624,10 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 					}
 					break;
 				}
+			}
+			// with the thread the extra steps of a late game are granted from there, between its own steps
+			if (!this.gameEnded && !this.worldHidden && !isSimulationThreaded()) {
+				MapViewerUpdate.playExtraSteps(this, simulationStart);
 			}
 			PerfStats.end(PerfStats.Section.SIMULATION);
 			if (this.mapFog != null) {
@@ -1682,6 +1685,27 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				this.dncTarget.update(rawDeltaTime, null);
 			}
 		}
+	}
+
+	/** One step of the game, once its turn allows it; the frame's own steps and the extra ones of a late game alike. */
+	void playStep() {
+		runSimulationUpdate();
+		PerfStats.simulationStep();
+		PerfStats.stepMark();
+		runTurnCompleted();
+		PerfStats.stepEnd(PerfStats.Step.TURN);
+		MapViewerSaves.runPendingSaveRequests(this);
+		PerfStats.stepEnd(PerfStats.Step.SAVES);
+	}
+
+	/**
+	 * Drops the game time this frame has not played yet, as a frame that hit the step limit does. A test uses it to
+	 * make a game fall behind the way a slow frame does.
+	 */
+	public void dropTimeDebt() {
+		this.updateTime = 0;
+		// A drawn frame's step limit drops the stand-still's time when it comes; one without drawing has no limit.
+		this.frameTimeDropped = NO_RENDER;
 	}
 
 	/**

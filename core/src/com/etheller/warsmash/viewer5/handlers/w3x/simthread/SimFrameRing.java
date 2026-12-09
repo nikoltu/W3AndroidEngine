@@ -6,8 +6,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
  * Writer (simulation thread): {@link #beginWrite()}, fill the frame, {@link #publish()}. When the ring is full,
  * {@code beginWrite} returns null and the writer waits, so the reader is never overtaken. Reader (render thread):
  * {@link #get(long)} / {@link #latest()} frames by sequence number, and {@link #release(long)} the ones it no longer
- * needs. A frame handed to the reader stays untouched until released. {@link #clear()} is for
- * moments when neither thread is running (load, restart).
+ * needs. A frame handed to the reader stays untouched until released.
  * <p>
  * Visibility comes from two volatile counters: the writer fills a frame and then raises {@code published}; the reader
  * releases a frame by raising {@code released}, after which the writer may reuse it.

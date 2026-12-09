@@ -132,7 +132,7 @@ final class SimHeroArenaSource implements HeroArenaRoster.Source {
 		final int reference = this.localPlayer.getAsInt();
 		out.id = unit.getHandleId();
 		out.player = player;
-		out.unit = unit;
+		out.type = unit.getTypeId();
 		out.name = unit.getHeroData().getProperName();
 		out.dead = unit.isDead();
 		out.seen = unit.isSeenBy(reference);

@@ -26,7 +26,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CPrimaryAttribute;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityNeutralBuilding;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CUpgradeClass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -321,7 +324,7 @@ public final class UiFrameWriter {
 		this.cardBuilder.build(game, active, this.subMenuOrderId, this.exitMenuOrderId, multiSelect, this.targeting,
 				local, ui.commandCard, ui.active);
 		fillDetails(game, active, ui.active, local);
-		final long hash = layoutHash(ui.commandCard);
+		final long hash = (layoutHash(ui.commandCard) * 31) + stockVersion(active);
 		if (hash != this.lastLayoutHash) {
 			this.lastLayoutHash = hash;
 			this.layoutVersion++;
@@ -340,6 +343,23 @@ public final class UiFrameWriter {
 		out.maxLife = unit.getMaximumLife();
 		out.mana = unit.getMana();
 		out.maxMana = unit.getMaximumMana();
+	}
+
+	/**
+	 * Changes whenever the stock of a shop, tavern or camp, or the timer that restocks it, changes: the stock is
+	 * restored by the simulation's clock and sends no event of its own, so the card is built again on it.
+	 */
+	private static int stockVersion(final CUnit unit) {
+		int version = 0;
+		for (final CAbility ability : unit.getAbilities()) {
+			if (ability instanceof CAbilitySellUnits) {
+				version = (version * 31) + ((CAbilitySellUnits) ability).getStockVersion();
+			}
+			else if (ability instanceof CAbilitySellItems) {
+				version = (version * 31) + ((CAbilitySellItems) ability).getStockVersion();
+			}
+		}
+		return version;
 	}
 
 	private static long layoutHash(final CommandCardModel card) {
@@ -464,6 +484,7 @@ public final class UiFrameWriter {
 	private void writeHovered(final CSimulation game, final UiFrameState ui, final int local,
 			final CPlayer localPlayer) {
 		ui.hoverTip = null;
+		ui.hoverTipNameOnly = null;
 		final int handle = this.hoveredUnit;
 		ui.hoverHandle = handle;
 		if (handle == 0) {
@@ -474,7 +495,11 @@ public final class UiFrameWriter {
 			final CUnit unit = (CUnit) widget;
 			fillDetails(game, unit, ui.hovered, local);
 			this.cardBuilder.collectBuffs(game, unit, local, ui.hovered);
-			ui.hoverTip = this.tooltipBuilder.unitHoverTip(game, unit, localPlayer, game.getGameData().getMaxPlayers());
+			final int maxPlayers = game.getGameData().getMaxPlayers();
+			ui.hoverTip = this.tooltipBuilder.unitHoverTip(game, unit, localPlayer, maxPlayers, true);
+			if (unit.getHeroData() != null) {
+				ui.hoverTipNameOnly = this.tooltipBuilder.unitHoverTip(game, unit, localPlayer, maxPlayers, false);
+			}
 		}
 		else if (widget instanceof CItem) {
 			ui.hoverTip = this.tooltipBuilder.itemHoverTip((CItem) widget);
@@ -600,7 +625,8 @@ public final class UiFrameWriter {
 				&& !unit.isUnitAlly(game.getPlayer(local))) {
 			inventory = null;
 		}
-		boolean enabled = unit.getPlayerIndex() == local;
+		boolean enabled = (unit.getPlayerIndex() == local)
+				|| game.getPlayer(unit.getPlayerIndex()).hasAlliance(local, CAllianceType.SHARED_CONTROL);
 		if (inventory == null) {
 			final CAbilityNeutralBuilding neutralBuildingData = unit.getNeutralBuildingData();
 			if (neutralBuildingData != null) {
@@ -694,7 +720,8 @@ public final class UiFrameWriter {
 		}
 		final War3ID[] queue = unit.getBuildQueue();
 		final QueueItemType[] types = unit.getBuildQueueTypes();
-		if ((queue[0] == null) || (unit.getPlayerIndex() != local)) {
+		if ((queue[0] == null) || ((unit.getPlayerIndex() != local)
+				&& !game.getGameplayConstants().isDisplayBuildingStatus())) {
 			return;
 		}
 		d.queueShown = true;

@@ -43,6 +43,7 @@ import com.etheller.warsmash.parsers.fdf.datamodel.Vector4Definition;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.FrameDefinitionField;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.StringPairFrameDefinitionField;
 import com.etheller.warsmash.parsers.fdf.datamodel.fields.visitor.GetMenuItemFieldVisitor;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.BackdropFrame;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
@@ -121,6 +122,12 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	private final Map<String, UIFrame> nameToFrame = new HashMap<>();
 	/** The frames of one name by the create context the script gave, as a script's own frames of one name differ by it. */
 	private final Map<String, Map<Integer, UIFrame>> namedByContext = new HashMap<>();
+	/**
+	 * How often a frame was registered under a name in a create context, or taken out, for a copy of what a lookup by
+	 * that name and context gave; read by the simulation thread.
+	 */
+	private final Map<String, Integer> nameStamps = new java.util.concurrent.ConcurrentHashMap<>();
+	private Map<String, UIFrame> nameLog;
 	private UIFrame addUnder;
 	private int renderedFrom;
 	private int renderedTo = Integer.MAX_VALUE;
@@ -584,6 +591,9 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 			index++;
 		}
 		holder.add(index, frame);
+		if (frame instanceof AbstractRenderableFrame) {
+			((AbstractRenderableFrame) frame).setHeldBy(owner, holder);
+		}
 		if (holder == this) {
 			registerName(frame.getName(), frame);
 		}
@@ -617,6 +627,7 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 					iterator.remove();
 				}
 			}
+			holder.notifyWatcher();
 		}
 		return taken;
 	}
@@ -707,6 +718,11 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		this.nameToFrame.remove(childFrame.getName());
 		final Map<Integer, UIFrame> byContext = this.namedByContext.get(childFrame.getName());
 		if (byContext != null) {
+			for (final Map.Entry<Integer, UIFrame> named : byContext.entrySet()) {
+				if (named.getValue() == childFrame) {
+					stampName(childFrame.getName(), named.getKey());
+				}
+			}
 			byContext.values().remove(childFrame);
 			if (byContext.isEmpty()) {
 				this.namedByContext.remove(childFrame.getName());
@@ -722,6 +738,12 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 		}
 		final BitmapFont frameFont = this.fontGenerator.generateFont(this.fontParam);
 		return frameFont;
+	}
+
+	/** The interface's font at a size given in the interface's own pixels (cached per size, like the FDF-sized ones). */
+	public BitmapFont generateFontPixels(final int pixels) {
+		this.fontParam.size = Math.max(1, pixels);
+		return this.fontGenerator.generateFont(this.fontParam);
 	}
 
 	/** A font of the given file at the given FDF size; the interface's own font when the file is not in the data. */
@@ -2107,6 +2129,37 @@ public final class GameUI extends AbstractUIFrame implements UIFrame {
 	private void registerName(final String name, final UIFrame frame) {
 		this.nameToFrame.put(name, frame);
 		this.namedByContext.computeIfAbsent(name, key -> new HashMap<>()).put(this.createContext, frame);
+		stampName(name, this.createContext);
+		if (this.nameLog != null) {
+			this.nameLog.put(name, frame);
+		}
+	}
+
+	/** From here until {@link #stopNameLog}, the names given to frames are noted (the last frame of each name). */
+	public void startNameLog() {
+		this.nameLog = new java.util.LinkedHashMap<>();
+	}
+
+	/** The frames named since {@link #startNameLog}, by name. */
+	public Map<String, UIFrame> stopNameLog() {
+		final Map<String, UIFrame> log = this.nameLog;
+		this.nameLog = null;
+		return log;
+	}
+
+	private void stampName(final String name, final int createContext) {
+		if (name != null) {
+			this.nameStamps.merge(createContext + ":" + name, 1, Integer::sum);
+		}
+	}
+
+	/**
+	 * Changes with every frame registered or removed under the name in the create context; a lookup by the name in that
+	 * context gave the same until then.
+	 */
+	public int getNameStamp(final String name, final int createContext) {
+		final Integer stamp = this.nameStamps.get(createContext + ":" + name);
+		return stamp == null ? 0 : stamp;
 	}
 
 	private static boolean isUnplaced(final FrameDefinition frameDefinition) {

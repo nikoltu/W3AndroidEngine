@@ -34,8 +34,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 class HeldTouchTargetTest {
 	/** What reads or changes the game's units: only while the simulation is held. */
 	private static final Set<String> GAME_READS = new HashSet<>(Arrays.asList("pointKindAt", "selectionRoles",
-			"isOwnOrderTargetAt", "attackMoveAt", "selectControlGroupSlot", "assignControlGroupSlot",
-			"dragControlGroupSlot", "touchCenterOnHero", "touchStick", "touchArenaTap", "touchSelectArenaHero"));
+			"isOwnOrderTargetAt", "selectControlGroupSlot", "assignControlGroupSlot",
+			"dragControlGroupSlot", "touchCenterOnHero", "touchStick", "touchArenaTap", "touchSelectArenaHero", "touchClearSelection", "touchArenaHud"));
 	/** What only reads the interface, the camera or the frame on screen, some of it on every pointer move. */
 	private static final Set<String> INTERFACE_ONLY = new HashSet<>(Arrays.asList("isOverClickableUi",
 			"isOverInventorySlot", "inventorySlotAt", "isCarryingItem", "cancelCarriedItem", "isOverInterface",
@@ -66,7 +66,7 @@ class HeldTouchTargetTest {
 		final Object[] args = new Object[types.length];
 		for (int i = 0; i < types.length; i++) {
 			args[i] = types[i] == int.class ? 0
-					: types[i] == float.class ? 0f
+					: types[i] == float.class ? 0f : types[i] == long.class ? 0L
 							: types[i] == boolean.class ? false : types[i] == float[].class ? new float[4] : null;
 		}
 		return args;
@@ -140,6 +140,13 @@ class HeldTouchTargetTest {
 		}
 
 		@Override
+		public boolean touchArenaHud(final PointerEvent.Action action, final int pointerId, final float screenX,
+				final float screenY, final long timeMillis) {
+			read("touchArenaHud");
+			return false;
+		}
+
+		@Override
 		public void touchCenterOnHero() {
 			read("touchCenterOnHero");
 		}
@@ -156,6 +163,12 @@ class HeldTouchTargetTest {
 		}
 
 		@Override
+		public boolean touchClearSelection() {
+			read("touchClearSelection");
+			return true;
+		}
+
+		@Override
 		public int selectionRoles() {
 			read("selectionRoles");
 			return this.roles;
@@ -165,11 +178,6 @@ class HeldTouchTargetTest {
 		public boolean isOwnOrderTargetAt(final int screenX, final int screenY) {
 			read("isOwnOrderTargetAt");
 			return true;
-		}
-
-		@Override
-		public void attackMoveAt(final int screenX, final int screenY) {
-			read("attackMoveAt");
 		}
 
 		@Override
@@ -380,6 +388,8 @@ class HeldTouchTargetTest {
 		this.screen.target.touchCenterOnHero();
 		this.screen.target.touchArenaTap(0);
 		this.screen.target.touchSelectArenaHero();
+		this.screen.target.touchClearSelection();
+		this.screen.target.touchArenaHud(PointerEvent.Action.DOWN, 0, 0f, 0f, 0L);
 	}
 
 	@Test

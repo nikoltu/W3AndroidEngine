@@ -81,6 +81,8 @@ public final class UiFrameState {
 	public final int[] idleWorkers = new int[MAX_IDLE_WORKERS];
 	/** The text over the widget under the pointer (a unit, an item, a tree), null for none. */
 	public String hoverTip;
+	/** {@link #hoverTip} of a hero without its level line, for the new hero bars that carry the level themselves; null for no hero. */
+	public String hoverTipNameOnly;
 	/** Handle of the widget {@link #hoverTip} is for, 0 for none (the request is one frame older than the render side's). */
 	public int hoverHandle;
 	/** The tip of the console part under the pointer, valid when {@link #panelTipShown}. */
@@ -117,6 +119,7 @@ public final class UiFrameState {
 		Arrays.fill(controlGroupLeaderIcon, null);
 		idleWorkerCount = 0;
 		hoverTip = null;
+		hoverTipNameOnly = null;
 		hoverHandle = 0;
 		panelTip.clear();
 		panelTipShown = false;
@@ -152,6 +155,7 @@ public final class UiFrameState {
 		idleWorkerCount = other.idleWorkerCount;
 		System.arraycopy(other.idleWorkers, 0, idleWorkers, 0, Math.min(idleWorkerCount, MAX_IDLE_WORKERS));
 		hoverTip = other.hoverTip;
+		hoverTipNameOnly = other.hoverTipNameOnly;
 		hoverHandle = other.hoverHandle;
 		panelTip.copyFrom(other.panelTip);
 		panelTipShown = other.panelTipShown;

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
 
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
@@ -16,14 +17,20 @@ import java.util.function.Supplier;
  * A command must not throw for any value a script can give: the script's arguments are read and checked where the
  * native is called, and what the command does with them on the render side takes every case. Without the thread a
  * failing command would end the script's trigger, with it the render thread, so the two would play differently.
+ * <p>
+ * A command that changes frames (their visibility, parent, children, names) is sent with {@link #sendFrame} or
+ * {@link #sendVisibility}: while one waits, a copy of the frames kept on the simulation side is not read (see
+ * {@link #hasPending}). The other commands ({@link #send}) leave the frames as they are.
  */
 public final class RenderCommands {
 	private final class Command implements Runnable {
 		private final Runnable action;
+		private final AtomicInteger counter;
 		private boolean done;
 
-		Command(final Runnable action) {
+		Command(final Runnable action, final AtomicInteger counter) {
 			this.action = action;
+			this.counter = counter;
 		}
 
 		@Override
@@ -31,13 +38,23 @@ public final class RenderCommands {
 			RenderCommands.this.waiting.remove(this);
 			if (!this.done) {
 				this.done = true;
-				this.action.run();
+				try {
+					this.action.run();
+				}
+				finally {
+					// after the action, so a copy it made stale is already marked when the count shows it done
+					if (this.counter != null) {
+						this.counter.decrementAndGet();
+					}
+				}
 			}
 		}
 	}
 
 	private final LocalUiLink link;
 	private final ConcurrentLinkedQueue<Command> waiting = new ConcurrentLinkedQueue<>();
+	private final AtomicInteger pending = new AtomicInteger();
+	private final AtomicInteger pendingVisibility = new AtomicInteger();
 
 	public RenderCommands(final LocalUiLink link) {
 		this.link = link;
@@ -47,15 +64,51 @@ public final class RenderCommands {
 		return this.link.isQueued();
 	}
 
-	/** A change for the render side that nothing reads back at once. */
+	/**
+	 * A change for the render side that nothing reads back at once, and that leaves the visibility, parent, children and
+	 * names of frames as they are.
+	 */
 	public void send(final Runnable command) {
+		send(command, null);
+	}
+
+	/** A change that may alter the visibility, parent, children or names of frames. */
+	public void sendFrame(final Runnable command) {
+		send(command, this.pending);
+	}
+
+	/** A change that can alter the visibility of frames and nothing else a copy of the frames keeps. */
+	public void sendVisibility(final Runnable command) {
+		send(command, this.pendingVisibility);
+	}
+
+	private void send(final Runnable command, final AtomicInteger counter) {
 		if (!this.link.isQueued()) {
 			command.run();
 			return;
 		}
-		final Command queued = new Command(command);
+		final Command queued = new Command(command, counter);
+		if (counter != null) {
+			counter.incrementAndGet();
+		}
 		this.waiting.add(queued);
 		this.link.send(RenderEvent.FRAME_COMMAND, queued);
+	}
+
+	/**
+	 * Whether a command that may change what a script reads of the frames is waiting for the render thread; a copy
+	 * of the frames kept on the simulation side answers only while none is.
+	 */
+	public boolean hasPending() {
+		return (this.pending.get() > 0) || (this.pendingVisibility.get() > 0);
+	}
+
+	/**
+	 * As {@link #hasPending}, for what a copy keeps of the children, parent and names of frames, which a command that
+	 * only shows or hides frames leaves as it is.
+	 */
+	public boolean hasPendingStructure() {
+		return this.pending.get() > 0;
 	}
 
 	/** Work whose result the script needs now; the commands sent before it have been run first. */

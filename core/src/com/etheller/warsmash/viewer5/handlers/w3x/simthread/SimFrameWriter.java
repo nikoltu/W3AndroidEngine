@@ -308,6 +308,11 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		Arrays.fill(this.unitRows, 0, total, null);
 	}
 
+	/** The unit's owner shares control with the local player (1.29: the green circle, as for the player's own). */
+	private boolean sharesControl(final CSimulation game, final int ownerIndex) {
+		return game.getPlayer(ownerIndex).hasAlliance(this.localPlayerIndex, CAllianceType.SHARED_CONTROL);
+	}
+
 	private void writeUnit(final CSimulation game, final UnitFrameState state, final int row, final CUnit unit,
 			final CPlayer local, final CPlayerFogOfWar fog, final PathingGrid grid) {
 		final int owner = unit.getPlayerIndex();
@@ -381,8 +386,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			if (!local.hasAlliance(fakePlayer, CAllianceType.PASSIVE)) {
 				flags |= UnitFrameState.SELECT_ENEMY;
 			}
-			else if (local.hasAlliance(owner, CAllianceType.SHARED_CONTROL)
-					|| local.hasAlliance(fakePlayer, CAllianceType.SHARED_CONTROL)) {
+			else if (sharesControl(game, owner) || sharesControl(game, fakePlayer)) {
 				flags |= UnitFrameState.SELECT_FRIEND;
 			}
 		}
@@ -416,11 +420,11 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			if (local.hasAlliance(unit.getFakePlayerIndex(), CAllianceType.PASSIVE)) {
 				flags |= UnitFrameState.TEAM_ALLIED;
 			}
-			final boolean ownerShared = local.hasAlliance(owner, CAllianceType.SHARED_CONTROL);
+			final boolean ownerShared = sharesControl(game, owner);
 			if (ownerShared) {
 				flags |= UnitFrameState.CONTROL_SHARED;
 			}
-			if (ownerShared || local.hasAlliance(unit.getFakePlayerIndex(), CAllianceType.SHARED_CONTROL)) {
+			if (ownerShared || sharesControl(game, unit.getFakePlayerIndex())) {
 				flags |= UnitFrameState.TEAM_CONTROL_SHARED;
 			}
 		}

@@ -667,8 +667,13 @@ public final class SimThread implements SimThreadRunner {
 	 * written to the log with where it is, and waited for further.
 	 *
 	 * @return whether the thread ended within the time
+	 * @throws IllegalStateException when called from a call of the thread that is being served
 	 */
 	public boolean shutdown(final long maxWaitMillis) {
+		if (this.started && isServingCall() && this.thread.isAlive()) {
+			// the thread waits for the call being served to return, and this wait would wait for the thread
+			throw new IllegalStateException("The simulation thread cannot be shut down from the call it waits on");
+		}
 		this.stopped = true;
 		this.credits.set(0);
 		this.parked = false;

@@ -458,14 +458,14 @@ public final class TooltipModelBuilder {
 	 * @param maxPlayers the number of player slots of the game (the neutral players are the last four)
 	 */
 	public String unitHoverTip(final CSimulation game, final CUnit unit, final CPlayer localPlayer,
-			final int maxPlayers) {
+			final int maxPlayers, final boolean heroLevelLine) {
 		final CAbilityHero heroData = unit.getHeroData();
 		final int unitPlayerIndex = unit.getFakePlayerIndex();
 		final boolean neutralHostile = unitPlayerIndex == (maxPlayers - 4);
 		final boolean neutralPassive = unitPlayerIndex == (maxPlayers - 1);
 		String returnValue = "";
 		if ((unitPlayerIndex != localPlayer.getId())
-				&& (!localPlayer.hasAlliance(unitPlayerIndex, CAllianceType.SHARED_CONTROL))
+				&& (!game.getPlayer(unitPlayerIndex).hasAlliance(localPlayer.getId(), CAllianceType.SHARED_CONTROL))
 				&& (unitPlayerIndex < (maxPlayers - 4))) {
 			final CPlayer unitPlayer = game.getPlayer(unitPlayerIndex);
 			final String name = unitPlayer.getName();
@@ -486,6 +486,9 @@ public final class TooltipModelBuilder {
 		if (heroData != null) {
 			if (!returnValue.isEmpty()) {
 				returnValue += "|r|n";
+			}
+			if (!heroLevelLine) {
+				return returnValue + heroData.getProperName();
 			}
 			final String level = decorated("LEVEL");
 			return returnValue + heroData.getProperName() + "|n" + level + " " + heroData.getHeroLevel();

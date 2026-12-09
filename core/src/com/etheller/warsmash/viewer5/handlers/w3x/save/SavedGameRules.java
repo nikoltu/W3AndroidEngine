@@ -412,7 +412,11 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		}
 		if (object instanceof PendingWeather) {
 			final SimulationRenderComponentWeather made = ((PendingWeather) object).made();
-			return made instanceof RenderWeatherEffect ? SavedWeather.of((RenderWeatherEffect) made) : object;
+			if (made instanceof RenderWeatherEffect) {
+				return SavedWeather.of((RenderWeatherEffect) made);
+			}
+			// not made yet: the creating command is still waiting for its frame
+			return SavedWeather.of((PendingWeather) object);
 		}
 		if (object instanceof PendingLightning) {
 			final PendingLightning pending = (PendingLightning) object;

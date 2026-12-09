@@ -39,6 +39,7 @@ public class MeleeUIMinimap {
 	private Function<String, Texture> altIconLoader;
 	private String loadedAltIconPath;
 	private Texture loadedAltIcon;
+	private boolean keepIconsInside;
 	private Supplier<String> terrainTexturePath;
 	private String loadedTerrainTexturePath;
 	private Texture loadedTerrainTexture;
@@ -100,6 +101,11 @@ public class MeleeUIMinimap {
 		this.minimapFilledArea.set(this.minimap.x + ((this.minimap.width - minimapFilledWidth) / 2),
 				this.minimap.y + ((this.minimap.height - minimapFilledHeight) / 2), minimapFilledWidth,
 				minimapFilledHeight);
+	}
+
+	/** The part of the minimap frame the map's picture covers, in interface units: a map that is not square leaves bands. */
+	public Rectangle getFilledArea() {
+		return this.minimapFilledArea;
 	}
 
 	/** The minimap frame's area in interface units. */
@@ -583,7 +589,14 @@ public class MeleeUIMinimap {
 					if ((textures[j] == texture) && (values[j * ICON_VALUES] == layer)) {
 						final int base = j * ICON_VALUES;
 						batch.setColor(values[base + 4], values[base + 5], values[base + 6], values[base + 7]);
-						batch.draw(texture, values[base + 1], values[base + 2], values[base + 3], values[base + 3]);
+						final float size = values[base + 3];
+						float x = values[base + 1];
+						float y = values[base + 2];
+						if (this.keepIconsInside) {
+							x = Math.max(this.minimap.x, Math.min(this.minimap.x + this.minimap.width - size, x));
+							y = Math.max(this.minimap.y, Math.min(this.minimap.y + this.minimap.height - size, y));
+						}
+						batch.draw(texture, x, y, size, size);
 						textures[j] = null;
 					}
 				}
@@ -595,6 +608,11 @@ public class MeleeUIMinimap {
 	/** The fog of war the minimap was last drawn with: the one place the interface takes it from the viewer. */
 	CPlayerFogOfWar getFogOfWar() {
 		return this.lastFogOfWar;
+	}
+
+	/** Whether an icon at the edge of the map is kept whole inside the minimap, where a frame stands round it. */
+	public void setKeepIconsInside(final boolean keep) {
+		this.keepIconsInside = keep;
 	}
 
 	public float[] getCameraFootprint() {

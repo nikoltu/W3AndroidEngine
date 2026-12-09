@@ -812,6 +812,14 @@ final class MapViewerSimThread {
 		manager.turnCompleted(this.simulation.getGameTurnTick());
 		publishPending();
 		runSaveRequests();
+		if (pendingSteps <= 1) {
+			// the granted steps end here: a game that fell behind its turns asks for a few more, as one without the
+			// thread makes them at the end of its frame
+			final int extra = manager.extraSteps();
+			if (extra > 0) {
+				this.free.grant(extra, extra + pendingSteps);
+			}
+		}
 		return SimThread.STEPPED;
 	}
 

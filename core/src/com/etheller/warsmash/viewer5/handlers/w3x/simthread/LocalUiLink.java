@@ -122,6 +122,11 @@ public final class LocalUiLink {
 	/** Render thread writes: camera commands run so far. */
 	private volatile long cameraCommandsRun;
 	private final IntSupplier tick;
+	/**
+	 * Simulation thread: the number of the last camera command that starts a move with no end set by time (a pan, a
+	 * camera setup), until a frame made after it shows the camera at rest; 0 when there is none.
+	 */
+	private long settlesAfter;
 	/** Game tick up to which the camera is still moving by a script's command, so a snapshot would lag behind it. */
 	private int movingUntilTick = Integer.MIN_VALUE;
 
@@ -294,7 +299,25 @@ public final class LocalUiLink {
 		if (!this.exchange.read(this.latest) || (this.latest.cameraCommandsRun < this.cameraCommandsSent)) {
 			return this.crossing;
 		}
+		if (this.settlesAfter != 0) {
+			// a frame made after the move's command has run says whether the camera has got there
+			if (!this.latest.cameraSettled) {
+				return this.crossing;
+			}
+			this.settlesAfter = 0;
+		}
 		return this.snapshot;
+	}
+
+	/**
+	 * A camera command that starts a move whose end the camera decides (a pan, a camera setup, a reset): reads go to the
+	 * render thread until a frame shows the camera has arrived, then back to the snapshot.
+	 */
+	public void sendCameraUntilSettled(final Runnable command) {
+		sendCamera(command);
+		if (this.sink != null) {
+			this.settlesAfter = this.cameraCommandsSent;
+		}
 	}
 
 	/** Render thread, once per frame after the camera moved: the state the next reads of scripts will see. */
@@ -306,6 +329,7 @@ public final class LocalUiLink {
 		final LocalUiSnapshot s = this.capture;
 		s.renderFrame = this.published + 1;
 		s.cameraCommandsRun = this.cameraCommandsRun;
+		s.cameraSettled = camera.isSettled();
 		s.targetX = camera.getNoisyTargetX();
 		s.targetY = camera.getNoisyTargetY();
 		s.targetZ = camera.getNoisyTargetZ();

@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -172,6 +173,39 @@ class SimThreadTest {
 			assertFalse(thread.shutdown(50));
 			assertTrue(stepEnded.get());
 			assertFalse(thread.isBusy());
+		});
+	}
+
+	@Test
+	void shutdownFromTheCallTheThreadWaitsOnFailsInsteadOfWaiting() {
+		assertTimeoutPreemptively(LIMIT, () -> {
+			final SimThread[] holder = new SimThread[1];
+			final AtomicReference<RuntimeException> refused = new AtomicReference<>();
+			holder[0] = new SimThread(new Steps() {
+				@Override
+				public int step(final int pendingSteps) {
+					holder[0].callOnRender(() -> {
+						try {
+							holder[0].shutdown(1000);
+						}
+						catch (final IllegalStateException e) {
+							refused.set(e);
+						}
+						return null;
+					});
+					return SimThread.STEPPED;
+				}
+			});
+			final SimThread thread = holder[0];
+			thread.start();
+			thread.grant(1, 10);
+			final long end = System.nanoTime() + LIMIT.toNanos();
+			while ((refused.get() == null) && (System.nanoTime() < end)) {
+				thread.serve();
+				Thread.onSpinWait();
+			}
+			assertTrue(refused.get() != null);
+			assertTrue(thread.shutdown(1000));
 		});
 	}
 }
