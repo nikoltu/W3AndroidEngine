@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CShopEvents;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
@@ -11,9 +10,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstract
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 
 public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 	private final CAbilityInventory inventory;
@@ -75,55 +71,18 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
-		if (!isItemHeldByGiver()) {
-			// Measured on 1.29: an item that left the unit on the way (dropped, given on, removed) is not handed over or
-			// pawned on arrival; the order only runs out.
-			return this.unit.pollNextOrderBehavior(simulation);
-		}
 		if (receivesItems(simulation)) {
 			// Measured on 1.29: the item keeps the position it had, it does not move to the new holder.
 			this.inventory.dropItem(simulation, this.unit, this.targetItem, this.targetItem.getX(),
 					this.targetItem.getY(), true);
-			if (isItemFree()) {
-				this.targetHero.getInventoryData().giveItem(simulation, this.targetHero, this.targetItem, false);
-			}
+			this.targetHero.getInventoryData().giveItem(simulation, this.targetHero, this.targetItem, false);
 		}
 		else {
 			final CAbilityShopPurhaseItem shopPurchaseItemAbility = this.targetHero
 					.getFirstAbilityOfType(CAbilityShopPurhaseItem.class);
-			/*
-			 * note: below: pawnable check is not enforced by ability targeting because of
-			 * the dual targets "drop item @ unit" concept, which is a bit of a hack
-			 */
-			if ((shopPurchaseItemAbility != null) && !this.targetItem.isPawnable()) {
-				simulation.getCommandErrorListener().showInterfaceError(this.unit.getPlayerIndex(),
-						CommandStringErrorKeys.ITEM_CANNOT_BE_PAWNED);
-			}
-			else if (shopPurchaseItemAbility != null) {
-				this.inventory.dropItem(simulation, this.unit, this.targetItem, this.target.getX(),
-						this.target.getY(), true);
-				if (!isItemFree()) {
-					// A drop event's trigger took the item again: nothing is sold.
-					return this.unit.pollNextOrderBehavior(simulation);
-				}
-				final CPlayer player = simulation.getPlayer(this.unit.getPlayerIndex());
-
-				final int goldCost = this.targetItem.getItemType().getGoldCost();
-				if (goldCost != 0) {
-					final int goldGained = simulation.getGameplayConstants().getPawnItemValue(goldCost);
-					player.addGold(goldGained);
-					simulation.unitGainResourceEvent(this.targetHero, player.getId(), ResourceType.GOLD, goldGained);
-				}
-				final int lumberCost = this.targetItem.getItemType().getLumberCost();
-				if (lumberCost != 0) {
-					final int lumberGained = simulation.getGameplayConstants().getPawnItemValue(lumberCost);
-					player.addLumber(lumberGained);
-					simulation.unitGainResourceEvent(this.targetHero, player.getId(), ResourceType.LUMBER,
-							lumberGained);
-				}
-				CShopEvents.firePawnItemEvents(simulation, this.unit, this.targetItem, this.targetHero);
-				simulation.removeItem(this.targetItem);
-				simulation.unitSoundEffectEvent(this.targetHero, shopPurchaseItemAbility.getAlias());
+			if (shopPurchaseItemAbility != null) {
+				com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CItemPawn.pawn(
+						simulation, this.unit, this.inventory, this.targetItem, this.targetHero);
 			}
 			else {
 				this.inventory.dropItem(simulation, this.unit, this.targetItem, this.target.getX(),
@@ -133,15 +92,6 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 		return this.unit.pollNextOrderBehavior(simulation);
 	}
 
-	private boolean isItemHeldByGiver() {
-		return !this.targetItem.isRemoved() && ((this.inventory.getSlot(this.targetItem) >= 0)
-				|| (this.inventory.getLoadoutSlot(this.targetItem) >= 0));
-	}
-
-	private boolean isItemFree() {
-		return !this.targetItem.isRemoved() && (this.targetItem.getContainedInventory() == null);
-	}
-
 	@Override
 	protected CBehavior updateOnInvalidTarget(final CSimulation simulation) {
 		return this.unit.pollNextOrderBehavior(simulation);
@@ -149,7 +99,8 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 
 	@Override
 	protected boolean checkTargetStillValid(final CSimulation simulation) {
-		return this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
+		return this.inventory.getSlot(this.targetItem) >= 0 && !this.targetItem.isRemoved()
+				&& this.target.visit(AbilityTargetStillAliveVisitor.INSTANCE);
 	}
 
 	@Override

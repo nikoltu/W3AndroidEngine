@@ -1,5 +1,20 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.util.function.Supplier;
+import com.etheller.warsmash.input.touch.ArenaSetting;
+import com.etheller.warsmash.input.touch.ArenaSettings;
+import com.etheller.warsmash.input.touch.PointerEvent;
+import com.etheller.warsmash.input.touch.TouchHudGeometry;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidgetFilterFunction;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
 import java.io.IOException;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
@@ -12,12 +27,11 @@ import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 
 import com.etheller.warsmash.launcher.ButtonFlash;
 import com.etheller.warsmash.parsers.jass.ai.AITrace;
@@ -51,11 +65,7 @@ import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.FocusableFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.interpreter.ast.scope.GlobalScope;
-import com.etheller.warsmash.input.touch.ArenaSetting;
-import com.etheller.warsmash.input.touch.ArenaSettings;
 import com.etheller.warsmash.input.touch.PointKind;
-import com.etheller.warsmash.input.touch.PointerEvent;
-import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.input.touch.VirtualCursor;
@@ -76,13 +86,10 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
-import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
-import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.parsers.jass.OsKeys;
 import com.etheller.warsmash.parsers.jass.Jass2.RootFrameListener;
 import com.etheller.warsmash.units.DataTable;
-import com.etheller.warsmash.util.DebugPaths;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.lan.LanPlay;
 import com.etheller.warsmash.lan.LockstepTurnManager;
@@ -105,34 +112,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraPreset;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraRates;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.UnitIconUI;
-import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.CommandButtonListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.OncePerStep;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.PlayerPanelState;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameSource;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
-import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidgetFilterFunction;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
@@ -154,12 +143,17 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.MeleeUIAbility
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableActionFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandCardCommandListener;
+import com.etheller.warsmash.input.touch.RtsOverlayState;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandErrorListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.QueueIconListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.replay.ReplayPanel;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.OncePerStep;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
 public class MeleeUI implements CUnitStateListener, CommandButtonListener, CommandCardCommandListener,
 		QueueIconListener, CommandErrorListener, CPlayerStateListener, WarsmashUI, WarsmashToggleableUI,
@@ -192,6 +186,59 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	final MeleeUIInfoPanel infoPanel = new MeleeUIInfoPanel(this);
 	final MeleeUITooltips tooltips = new MeleeUITooltips(this);
 	final MeleeUIInput input = new MeleeUIInput(this);
+	MeleeUIRpg rpg;
+	private final RpgControlAdapter rpgAdapter = new RpgControlAdapter(this);
+
+	@Override
+	public void controlSchemeChanged(final com.etheller.warsmash.input.touch.ControlScheme scheme) {
+		if (!TouchInputRouter.isHeroArenaActive()) {
+			closeArenaControls();
+		}
+		this.rpgAdapter.changeScheme(scheme);
+	}
+
+	void resetMobileLayout() {
+		this.mobileLayout = false;
+		this.mobileConsoleHidden = false;
+		this.cinematics.refreshInterfaceVisibility();
+	}
+
+	private boolean mobileControlsActive() {
+		return (this.rpg != null) && this.rpg.isActive();
+	}
+	/** The mobile controls' layout (world on the whole screen) and whether they hide the console now. */
+	/** The pointer id the mouse uses for the mobile controls; touches have their own, 0 and up. */
+	static final int MOUSE_POINTER = -1;
+
+	boolean isMobileLayout() {
+		return this.mobileLayout;
+	}
+	private boolean mobileLayout;
+	boolean mobileConsoleHidden;
+	/** Where the console had the minimap before the mobile controls moved it; null while it is there. */
+	private com.badlogic.gdx.math.Rectangle consoleMinimapArea;
+
+	/** Puts the minimap at a screen rectangle (pixels, y up), as the mobile controls lay it out. */
+	void placeMinimapOnScreen(final float x, final float yUp, final float width, final float height) {
+		if (this.consoleMinimapArea == null) {
+			this.consoleMinimapArea = this.meleeUIMinimap.getDisplayArea();
+		}
+		final int screenHeight = Gdx.graphics.getHeight();
+		final com.badlogic.gdx.math.Vector2 low = this.uiViewport
+				.unproject(new com.badlogic.gdx.math.Vector2(x, screenHeight - yUp));
+		final com.badlogic.gdx.math.Vector2 high = this.uiViewport
+				.unproject(new com.badlogic.gdx.math.Vector2(x + width, screenHeight - (yUp + height)));
+		this.meleeUIMinimap.setDisplayArea(new com.badlogic.gdx.math.Rectangle(Math.min(low.x, high.x),
+				Math.min(low.y, high.y), Math.abs(high.x - low.x), Math.abs(high.y - low.y)));
+	}
+
+	/** Gives the console its minimap back where it was. */
+	void restoreMinimapArea() {
+		if (this.consoleMinimapArea != null) {
+			this.meleeUIMinimap.setDisplayArea(this.consoleMinimapArea);
+			this.consoleMinimapArea = null;
+		}
+	}
 	final MeleeUIControlGroups groups = new MeleeUIControlGroups(this);
 	private HudLayoutEditor layoutEditor;
 	final MeleeUIMenus menus = new MeleeUIMenus(this);
@@ -304,7 +351,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	float questButtonFlashTime = ButtonFlash.OFF;
 	MeleeScoreScreen scoreScreen;
 	final CPlayerUnitOrderListener unitOrderListener;
-	/** The player's order listener without the watch of the Hero Arena scheme, for the orders the minions think of. */
 	private final CPlayerUnitOrderListener minionOrders;
 	CAbilityView activeCommand;
 	int activeCommandOrderId;
@@ -427,7 +473,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	int draggingMouseButton;
 	MusicPlayer musicPlayer;
 	private int shownButtonEffectsVersion;
-	final List<CTimerDialog> timerDialogs = new java.util.concurrent.CopyOnWriteArrayList<>();
+	final List<CTimerDialog> timerDialogs = new ArrayList<>();
 	final List<CScriptDialog> scriptDialogs = new ArrayList<>();
 	int lastScriptDialogShown;
 	/** The dialog shown last; the only one that can be on the screen. */
@@ -446,10 +492,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 				if (dialog.getHandleId() == dialogHandleId) {
 					for (final CScriptDialogButton button : dialog.getButtons()) {
 						if (button.getHandleId() == buttonHandleId) {
-							final War3MapViewer viewer = MeleeUI.this.war3MapViewer;
-							final boolean clickedHere = playerIndex == viewer.getLocalPlayerIndex();
-							runSimulationDriven(
-									() -> button.click(dialog, viewer.simulation.getPlayer(playerIndex), clickedHere));
+							runSimulationDriven(() -> button.click(dialog, MeleeUI.this.war3MapViewer.simulation.getPlayer(playerIndex), playerIndex == MeleeUI.this.war3MapViewer.getLocalPlayerIndex()));
 							return;
 						}
 					}
@@ -519,12 +562,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			}
 		}
 	};
-	/**
-	 * The commands are applied in the simulation's steps, but what they do belongs to the interface and the game's
-	 * screens: a dialog's quit button leaves the game. With the simulation on its own thread the step waits while the
-	 * render thread does it, as for a script's native; the render thread holds the simulation then, so leaving the game
-	 * from there does not wait for the step.
-	 */
+	/** Interface commands finish on the render thread before the simulation resumes. */
 	private CPlayerCommandHost onRenderThread(final CPlayerCommandHost host) {
 		final War3MapViewer viewer = this.war3MapViewer;
 		return new CPlayerCommandHost() {
@@ -604,7 +642,14 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	private boolean worldFrameFullScreen;
 	private Rectangle scriptWorldRect;
 	private int worldFrameWidth;
+	/** The picture shape the world was last laid out for, so a change from the panel takes effect at once. */
+	private int appliedAspect = -1;
+	private int lastResizeWidth;
+	private int lastResizeHeight;
 	private int worldFrameHeight;
+	/** The black parts left around the world when the player asked for a fixed picture shape; none when it fills. */
+	private final Rectangle[] worldBars = { new Rectangle(), new Rectangle() };
+	private int worldBarCount;
 
 	boolean swallowNextTypedChar;
 
@@ -612,6 +657,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	final UnitFrameView unitView;
 	private final Thread renderThread = Thread.currentThread();
+	/** Simulation thread: what it asked the interface to do, run on the render thread between frames. */
 	private final ConcurrentLinkedQueue<Runnable> simulationCalls = new ConcurrentLinkedQueue<>();
 	// Kinds of change of the selected unit, each sent at most once per step (see unitStateChanged).
 	static final int UNIT_LIFE = 0;
@@ -622,7 +668,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	static final int UNIT_RALLY = 5;
 	static final int UNIT_WAYPOINTS = 6;
 	static final int UNIT_STATE_KINDS = 7;
-	/** Simulation thread: the changes of the selected unit sent to the interface. */
 	private final OncePerStep unitStateSent = new OncePerStep(UNIT_STATE_KINDS);
 
 	public MeleeUI(final DataSource dataSource, final ExtendViewport uiViewport, final Scene uiScene,
@@ -667,7 +712,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.cameraManager.target.y = startLocation[1];
 		this.cameraManager.setStepClock(this.war3MapViewer.simulation::getGameTurnTick,
 				(x, y) -> Math.max(smoothedGroundHeight(x, y), war3MapViewer.terrain.getWaterHeight(x, y)));
-		this.cameraManager.setPresentedClock(this.war3MapViewer::getPresentedTick);
 
 		this.widthRatioCorrection = this.uiViewport.getMinWorldWidth() / 1600f;
 		this.heightRatioCorrection = this.uiViewport.getMinWorldHeight() / 1200f;
@@ -800,12 +844,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		// =================================
 		// Load major UI components
 		// =================================
-		// A console without the art for a wider screen is stretched over it, as the older versions do.
-		if ((this.uiViewport instanceof HudViewport) && "ConsoleTexture05".equals(this.rootFrame.trySkinField("ConsoleTexture05"))) {
-			((HudViewport) this.uiViewport).setStretched(true);
-			this.uiViewport.update(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
-			((HudViewport) this.uiViewport).centerOnDesign(this.uiViewport.getCamera());
-		}
 		// Console UI is the background with the racial theme
 		this.consoleUI = this.rootFrame.createSimpleFrame("ConsoleUI", this.rootFrame, 0);
 		this.consoleUI.setSetAllPoints(true);
@@ -979,20 +1017,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	 * Scripts and the game's own changes reach the interface in the middle of a step. What they make it do belongs to
 	 * the game already and happens again in a replay, so it stays out of the player's command stream.
 	 */
-	void runSimulationDriven(final Runnable action) {
-		this.simulationDrivenDepth++;
-		try {
-			action.run();
-		}
-		finally {
-			this.simulationDrivenDepth--;
-		}
-	}
-
-	boolean isSimulationDriven() {
-		return this.simulationDrivenDepth > 0;
-	}
-
 	/**
 	 * What the simulation tells the interface (a unit removed, a script selecting) happens in the next frame when the
 	 * simulation runs on its own thread: that thread never touches what the interface draws from.
@@ -1052,6 +1076,20 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		}
 	}
 
+	void runSimulationDriven(final Runnable action) {
+		this.simulationDrivenDepth++;
+		try {
+			action.run();
+		}
+		finally {
+			this.simulationDrivenDepth--;
+		}
+	}
+
+	boolean isSimulationDriven() {
+		return this.simulationDrivenDepth > 0;
+	}
+
 	public void setReservedLocalHeroButtons(final int reserved) {
 		this.groups.setReservedLocalHeroButtons(reserved);
 	}
@@ -1079,44 +1117,31 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.messages.showUpgradeCompleteAlert(playerIndex, queuedRawcode, level);
 	}
 
-	/**
-	 * A dialog or page is laid out at the design's own size, so the interface size is not applied while one is open;
-	 * it follows what is shown, so it is back as soon as the last one closes, however it was closed.
-	 */
-	private void followDialogScale() {
-		if (!(this.uiViewport instanceof HudViewport)) {
-			return;
-		}
-		boolean open = (this.scoreScreen != null) && this.scoreScreen.isVisible();
-		for (int i = 0; !open && (i < this.modalFrames.length); i++) {
-			open = this.modalFrames[i].isVisible();
-		}
-		for (int i = 0; !open && (i < this.scriptDialogs.size()); i++) {
-			open = this.scriptDialogs.get(i).isVisible();
-		}
-		open |= (this.lanOverlay != null) && this.lanOverlay.isShown();
-		((HudViewport) this.uiViewport).setUnscaled(open);
-	}
-
 	@Override
 	public void update(final float deltaTime) {
 		showScoreScreenAfterLeave();
-		if (!this.war3MapViewer.isSimulationThreaded()) {
-			// with the thread on, a step may be under way: its calls run when it ends, as the step's own
-			runSimulationCalls();
-		}
 		this.menus.pollResourceBar();
+		if (this.rpg != null) {
+			this.rpg.update(deltaTime);
+		}
+		final boolean mobileLayout = this.rpg != null;
+		final boolean hideConsole = mobileLayout && this.rpg.hidesConsole();
+		if ((mobileLayout != this.mobileLayout) || (hideConsole != this.mobileConsoleHidden)) {
+			this.mobileLayout = mobileLayout;
+			this.mobileConsoleHidden = hideConsole;
+			this.cinematics.refreshInterfaceVisibility();
+		}
 		this.input.flushScriptSelection();
 		this.input.dropGoneWidgetSelection();
 		this.war3MapViewer.scriptUiState.flushFrames();
 		updateArenaHud();
 		updateWorldFrameViewport();
 		this.originFrames.update();
-		followDialogScale();
 		this.menus.updateAlliesButton();
 		if (this.replayPanel != null) {
 			this.replayPanel.update(deltaTime);
-			if (this.war3MapViewer.getViewingPlayerIndex() != this.war3MapViewer.getLocalPlayerIndex()) {
+			if (!this.unitView.isFrameMode()
+					&& this.war3MapViewer.getViewingPlayerIndex() != this.war3MapViewer.getLocalPlayerIndex()) {
 				// The resource bar's events are the local player's; another player's resources are looked up.
 				this.menus.refreshResourceBar();
 			}
@@ -1175,6 +1200,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 				Gdx.input.setCursorPosition(mouseX, mouseY);
 			}
 		}
+		if (this.rpg != null) this.rpg.beginLolBars(deltaTime);
 		this.hpBarFrameIndex = 0;
 		this.heroBarIndex = 0;
 		this.mouseOverBarsShown = false;
@@ -1182,8 +1208,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		final boolean scoreScreenShown = (this.scoreScreen != null) && this.scoreScreen.isVisible();
 		if (!this.allowDrag) {
 			// While a building's placement ghost follows the cursor, what it passes over gets no bar or hover text.
-			if ((this.mouseOverUnit != null) && !scoreScreenShown && isSelectionOn(PRE_SELECT_OFF)
-					&& (this.cursorModelInstance == null) && this.input.isUnitSelectable(this.mouseOverUnit)) {
+			if ((this.mouseOverUnit != null) && !scoreScreenShown && !mobileControlsActive()
+					&& isSelectionOn(PRE_SELECT_OFF) && (this.cursorModelInstance == null)
+					&& this.input.isUnitSelectable(this.mouseOverUnit)) {
 				this.mouseOverBarsShown = true;
 				final SimpleStatusBarFrame simpleStatusBarFrame;
 				if (this.mouseOverUnit instanceof RenderUnit) {
@@ -1194,9 +1221,8 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 					this.tooltips.positionHealthBar(simpleStatusBarFrame, this.mouseOverUnit, 1.0f);
 					this.tooltips.hideUnderTopHud(simpleStatusBarFrame, simpleStatusBarFrame);
 				}
-				// A finger has no hover: the unit under the last touch would keep its tip until the next touch.
-				final String hoverTipTextValue = VirtualCursor.isFingerInput() ? null
-						: this.tooltips.getWorldFrameHoverTipText(this.war3MapViewer.simulation, this.mouseOverUnit);
+				final String hoverTipTextValue = this.tooltips.getWorldFrameHoverTipText(this.war3MapViewer.simulation,
+						this.mouseOverUnit);
 				this.hovertipFrame.setVisible(hoverTipTextValue != null);
 				if (hoverTipTextValue != null) {
 					this.rootFrame.setText(this.hovertipText, hoverTipTextValue);
@@ -1253,9 +1279,20 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			this.dragSelectPreviewUnits = this.dragSelectPreviewUnitsUpcoming;
 			this.dragSelectPreviewUnitsUpcoming = temp;
 		}
-		if (this.consoleUI.isVisible() && !scoreScreenShown) {
-			// Alt shows every bar, or hides them when the option shows them always; the heroes' stay either way.
-			this.tooltips.showStatusBars(GameOptions.get().isAlwaysShowStatusBars() != MeleeUIInput.isAltDown());
+		final com.etheller.warsmash.input.touch.ControlScheme activeScheme = currentControlScheme();
+		if (!scoreScreenShown && activeScheme.isRpgLike()) {
+			if ((this.rpg != null) && this.rpg.isActive() && RtsOverlayState.get().healthBars(activeScheme)) {
+				this.tooltips.showStatusBars(true);
+			}
+		}
+		else if (this.consoleUI.isVisible() && !scoreScreenShown && !mobileControlsActive()) {
+			if (RtsOverlayState.supportsEnhancedOverlay(activeScheme)) {
+				this.tooltips.showStatusBars(RtsOverlayState.get().healthBars(activeScheme) != MeleeUIInput.isAltDown());
+			}
+			else {
+				// Alt shows every bar, or hides them when the option shows them always; the heroes' stay either way.
+				this.tooltips.showStatusBars(GameOptions.get().isAlwaysShowStatusBars() != MeleeUIInput.isAltDown());
+			}
 		}
 		for (int i = this.hpBarFrameIndex; i < this.hpBarFrames.size(); i++) {
 			this.hpBarFrames.get(i).setVisible(false);
@@ -1265,8 +1302,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (this.simpleProgressIndicator.isVisible() && (this.simpleProgressIndicatorDurationRemaining > 0)) {
 			// NOTE: this is some approximation, not an accurate bar visual
 			this.simpleProgressIndicatorDurationRemaining -= deltaTime;
-			this.simpleProgressIndicator.setValue(TimedLifeBar.fraction(
-					this.simpleProgressIndicatorDurationRemaining, this.simpleProgressIndicatorDurationMax));
+			this.simpleProgressIndicator
+					.setValue(this.simpleProgressIndicatorDurationRemaining / this.simpleProgressIndicatorDurationMax);
+			;
 		}
 
 		this.cursorScene.show = this.uiScene.show;
@@ -1359,6 +1397,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		}
 		if (this.selectedUnit != null) {
 			this.infoPanel.updateBuildTimeIndicators();
+			this.infoPanel.refreshCargoIfChanged();
 		}
 		if ((this.mouseOverUIFrame == null) && !Float.isNaN(this.panelTipX)) {
 			this.panelTipRefreshTime += deltaTime;
@@ -1409,14 +1448,14 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			this.messages.layoutTimerDialogs();
 			this.messages.updateLeaderboard();
 			if (!this.timerDialogs.isEmpty()) {
-				// the countdown comes with the frame, written at the simulation's time
-				final PlayerPanelState panel = this.commands.frameState(false).panel;
-				for (final CTimerDialog timerDialog : this.timerDialogs) {
-					timerDialog.update(this.rootFrame, panel.timerSecondsOf(timerDialog.getHandleId()));
-				}
+				// a timer is read at the simulation's time, which the simulation thread moves on
+				this.war3MapViewer.whileSimulationHeld(() -> {
+					for (final CTimerDialog timerDialog : this.timerDialogs) {
+						timerDialog.update(this.rootFrame, (int) timerDialog.getRemainingSeconds(this.war3MapViewer.simulation));
+					}
+				});
 			}
 		}
-		this.commands.updateFlags();
 		this.groups.updateHeroBar();
 		updateArenaRoster();
 		this.groups.updateIdleWorkers();
@@ -1438,6 +1477,20 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	private static final float DIALOG_WORLD_DIM = 0.61f;
 	private static final float DIALOG_BUTTON_DIM = 0.53f;
 	private final Rectangle dialogDimPortrait = new Rectangle();
+
+	boolean isModalOpen() {
+		if (isScriptDialogShown() || ((this.scoreScreen != null) && this.scoreScreen.isVisible())) {
+			return true;
+		}
+		if (this.modalFrames != null) {
+			for (final UIFrame frame : this.modalFrames) {
+				if (frame.isVisible()) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
 
 	boolean isScriptDialogShown() {
 		for (final CScriptDialog dialog : this.scriptDialogs) {
@@ -1495,6 +1548,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public void render(final SpriteBatch batch, final GlyphLayout glyphLayout) {
+		applyAspectIfChanged();
 		// The dialogs are drawn by renderModal, over the minimap and the interface's 3D models drawn after this.
 		for (int i = 0; i < this.modalFrames.length; i++) {
 			this.modalFramesShown[i] = this.modalFrames[i].isVisible();
@@ -1508,9 +1562,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			if (black != null) {
 				renderDialogWorldDim(batch, black);
 			}
-		}
-		if (DebugPaths.isOn()) {
-			renderPathDebug(batch);
 		}
 		// The console and the minimap here; the frames made after the minimap are drawn by renderUpper, over the
 		// console's models.
@@ -1536,15 +1587,17 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (this.scoreScreen.isVisible()) {
 			return;
 		}
-		final SimFrame presented = this.unitView.presentedFrame();
-		this.timeIndicator.setSequence(
-				(presented != null ? presented.falseTimeOfDay : this.war3MapViewer.simulation.isFalseTimeOfDay()) ? 1
-						: 0);
-		this.timeIndicator.setFrameByRatio((presented != null ? presented.timeOfDay
-				: this.war3MapViewer.simulation.getGameTimeOfDay())
+		if (this.rpg != null) {
+			this.rpg.renderWorldBars(batch);
+		}
+		this.timeIndicator.setSequence(this.war3MapViewer.simulation.isFalseTimeOfDay() ? 1 : 0);
+		this.timeIndicator.setFrameByRatio(this.war3MapViewer.simulation.getGameTimeOfDay()
 				/ this.war3MapViewer.simulation.getGameplayConstants().getGameDayHours());
 		for (final TextTag textTag : this.war3MapViewer.textTags) {
-			if (textTag.isVisible() && textTag.isShownTo(this.war3MapViewer.getLocalPlayerIndex())) {
+			final com.etheller.warsmash.input.touch.ControlScheme tagScheme = currentControlScheme();
+			if (textTag.isVisible() && textTag.isShownTo(this.war3MapViewer.getLocalPlayerIndex())
+					&& shouldRenderTextTag(textTag, tagScheme,
+							com.etheller.warsmash.input.touch.RtsOverlayState.get().damageFloatText(tagScheme))) {
 				this.war3MapViewer.worldScene.camera.worldToScreen(screenCoordsVector, textTag.getPosition());
 				if (this.war3MapViewer.worldScene.camera.rect.contains(screenCoordsVector.x,
 						(Gdx.graphics.getHeight() - screenCoordsVector.y))) {
@@ -1586,6 +1639,23 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		}
 	}
 
+	private com.etheller.warsmash.input.touch.ControlScheme currentControlScheme() {
+		final TouchInputRouter router = TouchInputRouter.installedRouter();
+		return router == null ? com.etheller.warsmash.input.touch.ControlScheme.MOUSE_KEYBOARD : router.scheme();
+	}
+
+	public static boolean shouldRenderTextTag(final TextTag textTag,
+			final com.etheller.warsmash.input.touch.ControlScheme scheme, final boolean rpgDamageEnabled) {
+		if (!textTag.isRpgOnly()) {
+			return true;
+		}
+		if (textTag.getConfigType() == com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType.DAMAGE) {
+			return com.etheller.warsmash.input.touch.RtsOverlayState.supportsEnhancedOverlay(scheme)
+					&& rpgDamageEnabled;
+		}
+		return scheme.isRpgLike();
+	}
+
 	private int upperLayerStart() {
 		final int minimapIndex = this.minimapLayer == null ? -1
 				: this.rootFrame.getChildFrames().indexOf(this.minimapLayer);
@@ -1624,11 +1694,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			for (int group = 0; group < ControlGroupBar.SLOT_COUNT; group++) {
 				final List<RenderUnit> members = group < this.controlGroups.size() ? this.controlGroups.get(group)
 						: Collections.<RenderUnit>emptyList();
-				groupSizes[group] = this.groups.livingCount(members);
-				if (this.unitView.isFrameMode()) {
-					groupIcons[group] = this.groups.controlGroupIcon(group);
-					continue;
-				}
+				groupSizes[group] = MeleeUIControlGroups.livingCount(members);
 				final CUnit strongest = MeleeUIControlGroups.strongestUnit(members);
 				final UnitIconUI strongestUI = strongest == null ? null
 						: this.war3MapViewer.getAbilityDataUI().getUnitUI(strongest.getTypeId());
@@ -1644,6 +1710,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		}
 		if (fadingBatch != null) {
 			fadingBatch.setAlphaScale(1f);
+		}
+		if (this.rpg != null) {
+			this.rpg.render(batch);
 		}
 		if (this.layoutEditor != null) {
 			this.layoutEditor.render(batch, this.rootFrame.getFont20());
@@ -1703,8 +1772,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 				return false;
 			}
 			if (child.isVisible() && !((child instanceof AbstractRenderableFrame)
-					&& (((AbstractRenderableFrame) child).isHiddenByAncestor()
-							|| ((AbstractRenderableFrame) child).isTransparent()))
+					&& ((AbstractRenderableFrame) child).isHiddenByAncestor())
 					&& (child.getFrameChildUnderMouse(AbstractRenderableFrame.childX(this.rootFrame, child, x),
 							AbstractRenderableFrame.childY(this.rootFrame, child, y)) != null)) {
 				return true;
@@ -1743,11 +1811,12 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public void rallyPointChanged() {
-		// the flags follow the frame, which carries where they stand (see MeleeUICommands.updateFlags)
+		unitStateChanged(this.unitStateSent, UNIT_RALLY, this.commands::rallyPointChanged);
 	}
 
 	@Override
 	public void waypointsChanged() {
+		unitStateChanged(this.unitStateSent, UNIT_WAYPOINTS, this.commands::waypointsChanged);
 	}
 
 	@Override
@@ -1775,7 +1844,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public void resize(final int width, final int height) {
-		this.rootFrame.updateRootBounds();
+		this.lastResizeWidth = width;
+		this.lastResizeHeight = height;
+		this.appliedAspect = RtsOverlayState.get().aspect();
 		this.cameraManager.resize(setupWorldFrameViewport(width, height));
 		this.infoPanel.positionPortrait();
 		this.groups.anchorHeroBar();
@@ -1797,8 +1868,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	 * area above the console.
 	 */
 	void updateWorldFrameViewport() {
-		// The Hero Arena console stands over the world, which fills the screen under it.
-		final boolean fullScreen = (this.reforgedCinematics && this.cinematicPanel.isVisible()) || this.arenaHudOn;
+		final boolean fullScreen = (this.reforgedCinematics && this.cinematicPanel.isVisible()) || this.mobileLayout || this.arenaHudOn;
 		final Rectangle scriptRect = scriptWorldRectangle();
 		final boolean scriptChanged = (scriptRect == null) ? (this.scriptWorldRect != null)
 				: !scriptRect.equals(this.scriptWorldRect);
@@ -1971,8 +2041,10 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.worldFrameWidth = width;
 		this.worldFrameHeight = height;
 		if (this.scriptWorldRect != null) {
+			// A script that sets its own world rectangle knows what it wants, so no bar is put around it.
 			this.tempRect.set(this.scriptWorldRect);
 			this.cameraManager.setProjectionHeightScale(1);
+			this.worldBarCount = 0;
 			return this.tempRect;
 		}
 		this.tempRect.x = 0;
@@ -1981,6 +2053,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			this.tempRect.y = 0;
 			this.tempRect.height = height;
 			this.cameraManager.setProjectionHeightScale(1);
+			applyWorldAspect(width, height);
 			return this.tempRect;
 		}
 		// The classic world is projected into the strip between the top bar (0.015 of the 0.6 high UI) and the console
@@ -1995,7 +2068,72 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.tempRect.y = height - (int) viewportHeight;
 		this.tempRect.height = (int) viewportHeight;
 		this.cameraManager.setProjectionHeightScale(viewportHeight / stripHeight);
+		applyWorldAspect(width, height);
 		return this.tempRect;
+	}
+
+	/**
+	 * Shrinks the world to the picture shape the player chose and notes the bars that stay black, so a phone can show
+	 * the same framing as a desktop. Only the world moves: the interface keeps the whole screen, because its layout is
+	 * built from proportions of the screen and would be cut otherwise.
+	 */
+	private void applyWorldAspect(final int width, final int height) {
+		this.worldBarCount = 0;
+		final float ratio = RtsOverlayState.get().aspectRatio();
+		if ((ratio <= 0) || (this.tempRect.width <= 0) || (this.tempRect.height <= 0)) {
+			return;
+		}
+		final float current = this.tempRect.width / this.tempRect.height;
+		float worldWidth = this.tempRect.width;
+		float worldHeight = this.tempRect.height;
+		if (current > ratio) {
+			worldWidth = worldHeight * ratio;
+		}
+		else if (current < ratio) {
+			worldHeight = worldWidth / ratio;
+		}
+		else {
+			return;
+		}
+		final float left = this.tempRect.x + ((this.tempRect.width - worldWidth) / 2f);
+		final float bottom = this.tempRect.y + ((this.tempRect.height - worldHeight) / 2f);
+		if (current > ratio) {
+			this.worldBars[0].set(0, 0, left, height);
+			this.worldBars[1].set(left + worldWidth, 0, Math.max(0, width - (left + worldWidth)), height);
+			this.worldBarCount = 2;
+		}
+		else {
+			this.worldBars[0].set(0, 0, width, bottom);
+			this.worldBars[1].set(0, bottom + worldHeight, width, Math.max(0, height - (bottom + worldHeight)));
+			this.worldBarCount = 2;
+		}
+		this.tempRect.set(left, bottom, worldWidth, worldHeight);
+	}
+
+	/**
+	 * Re-lays the world out when the player picks another picture shape while a game runs, so the choice needs no
+	 * restart and no resize of the window.
+	 */
+	private void applyAspectIfChanged() {
+		if (this.appliedAspect == RtsOverlayState.get().aspect()) {
+			return;
+		}
+		this.appliedAspect = RtsOverlayState.get().aspect();
+		if ((this.lastResizeWidth > 0) && (this.lastResizeHeight > 0)) {
+			this.cameraManager.resize(setupWorldFrameViewport(this.lastResizeWidth, this.lastResizeHeight));
+		}
+	}
+
+	/**
+	 * @param out filled with the black bars around the world, if any
+	 * @return how many of the two entries were filled
+	 */
+	public int worldBars(final Rectangle[] out) {
+		final int count = this.worldBarCount;
+		for (int i = 0; (i < count) && (i < out.length); i++) {
+			out[i].set(this.worldBars[i]);
+		}
+		return Math.min(count, out.length);
 	}
 
 	public void positionPortrait() {
@@ -2074,7 +2212,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	@Override
 	public void heroTokensChanged() {
 		// A hero token makes the heroes an altar trains free, which its buttons show.
-		this.infoPanel.reloadSelectedUnitUI(this.selectedUnit);
+		reloadSelectedUnitPanel();
 	}
 
 	@Override
@@ -2131,6 +2269,11 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		return this.selectedUnit;
 	}
 
+	/** How many units the player has selected, which a map's platform natives can ask for. */
+	public int getSelectedUnitCount() {
+		return this.selectedUnits == null ? 0 : this.selectedUnits.size();
+	}
+
 	/** Window pixel (from the top left) of the middle of a command card button; false when it is not shown. */
 	public boolean commandCardScreenPoint(final int column, final int row, final int[] out) {
 		if ((row < 0) || (row >= COMMAND_CARD_HEIGHT) || (column < 0) || (column >= COMMAND_CARD_WIDTH)) {
@@ -2145,22 +2288,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		out[0] = Math.round(screenCoordsVector.x);
 		out[1] = Gdx.graphics.getHeight() - Math.round(screenCoordsVector.y);
 		return true;
-	}
-
-	private final float[] ringProbe = new float[3];
-
-	/** Test input: the middle of a part of the Hero Arena console in window pixels, y down; false when not shown. */
-	public boolean arenaPartScreenPoint(final String part, final int index, final float[] out) {
-		if ("ring".equals(part)) {
-			// the left thumb's ring (the stick), whether or not the console is up
-			if (!touchRing(this.ringProbe)) {
-				return false;
-			}
-			out[0] = this.ringProbe[0];
-			out[1] = this.ringProbe[1];
-			return true;
-		}
-		return this.arenaHudOn && (this.arenaHud != null) && this.arenaHud.partScreenPoint(part, index, out);
 	}
 
 	/** Opens the editor of the touch buttons on this interface; the game stands still while it is open. */
@@ -2215,6 +2342,8 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			}
 			return true;
 		}
+		if ((this.rpg != null) && ((keycode == Input.Keys.ESCAPE) || (keycode == Input.Keys.BACK))
+				&& this.rpg.closeShop()) return true;
 		sendScriptKeyEvent(keycode, true);
 		return this.input.keyDown(keycode);
 	}
@@ -2227,11 +2356,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	@Override
 	public UIFrame getNamedFrame(final String name) {
 		return this.originFrames.getNamed(name);
-	}
-
-	@Override
-	public boolean mayNameFrame(final String name) {
-		return this.originFrames.mayName(name);
 	}
 
 	@Override
@@ -2274,6 +2398,15 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		return this.mouseOverUnit instanceof RenderUnit ? ((RenderUnit) this.mouseOverUnit).getSimulationUnit() : null;
 	}
 
+	/**
+	 * Whether a trigger of the local player listens for the input event. With the simulation on its own thread it is
+	 * what the frame on screen says, since the player's trigger lists are changed by that thread; here the player.
+	 */
+	boolean localPlayerListens(final JassGameEventsWar3 eventType) {
+		final CPlayer player = this.war3MapViewer.simulation.getPlayer(this.war3MapViewer.getLocalPlayerIndex());
+		return (player != null) && player.hasPlayerEvents(eventType);
+	}
+
 	/** A key the player presses reaches the key triggers of a script as a player command, like every input. */
 	private void sendScriptKeyEvent(final int keycode, final boolean down) {
 		final int localPlayerIndex = this.war3MapViewer.getLocalPlayerIndex();
@@ -2289,52 +2422,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 				down ? JassGameEventsWar3.EVENT_PLAYER_KEY_DOWN : JassGameEventsWar3.EVENT_PLAYER_KEY_UP)) {
 			this.unitOrderListener.keyEvent(virtualKey, OsKeys.heldMetaKeys(Gdx.input), down);
 		}
-	}
-
-	/**
-	 * Whether a trigger of the local player listens for the input event. With frames it is what the frame on screen
-	 * says, since the player's trigger lists are changed by the simulation thread.
-	 */
-	boolean localPlayerListens(final JassGameEventsWar3 eventType) {
-		final PresentationClock clock = this.war3MapViewer.getPresentation();
-		if (clock == null) {
-			final CPlayer player = this.war3MapViewer.simulation.getPlayer(this.war3MapViewer.getLocalPlayerIndex());
-			return (player != null) && player.hasPlayerEvents(eventType);
-		}
-		final SimFrame frame = clock.frameBefore();
-		if ((frame == null) || !frame.ui.playersWritten) {
-			return false;
-		}
-		final int bit;
-		switch (eventType) {
-		case EVENT_PLAYER_KEY_DOWN:
-			bit = UiFrameState.EVENT_KEY_DOWN;
-			break;
-		case EVENT_PLAYER_KEY_UP:
-			bit = UiFrameState.EVENT_KEY_UP;
-			break;
-		case EVENT_PLAYER_MOUSE_DOWN:
-			bit = UiFrameState.EVENT_MOUSE_DOWN;
-			break;
-		case EVENT_PLAYER_MOUSE_UP:
-			bit = UiFrameState.EVENT_MOUSE_UP;
-			break;
-		case EVENT_PLAYER_MOUSE_MOVE:
-			bit = UiFrameState.EVENT_MOUSE_MOVE;
-			break;
-		default:
-			int arrow = -1;
-			for (int i = 0; i < UiFrameState.ARROW_EVENTS.length; i++) {
-				if (UiFrameState.ARROW_EVENTS[i] == eventType) {
-					arrow = i;
-				}
-			}
-			if (arrow < 0) {
-				return false;
-			}
-			bit = 1 << (UiFrameState.EVENT_ARROW_FIRST_BIT + arrow);
-		}
-		return (frame.ui.localPlayerEvents & bit) != 0;
 	}
 
 	public boolean keyTyped(final char character) {
@@ -2357,6 +2444,10 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if ((this.layoutEditor != null) && this.layoutEditor.mouse(0, screenX, screenY)) {
 			return true;
 		}
+		if ((this.rpg != null) && (button == Input.Buttons.LEFT)
+				&& this.rpg.pointerDown(MOUSE_POINTER, screenX, screenY)) {
+			return true;
+		}
 		this.input.sendMouseEvent(JassGameEventsWar3.EVENT_PLAYER_MOUSE_DOWN, screenX, screenY, worldScreenY, button);
 		return this.input.touchDown(screenX, screenY, worldScreenY, button);
 	}
@@ -2366,8 +2457,33 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if ((this.layoutEditor != null) && this.layoutEditor.mouse(1, screenX, screenY)) {
 			return true;
 		}
+		if ((this.rpg != null) && this.rpg.pointerUp(MOUSE_POINTER, screenX, screenY, false)) {
+			return true;
+		}
 		this.input.sendMouseEvent(JassGameEventsWar3.EVENT_PLAYER_MOUSE_UP, screenX, screenY, worldScreenY, button);
 		return this.input.touchUp(screenX, screenY, worldScreenY, button);
+	}
+
+	@Override
+	public boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+		if (this.rpg != null) {
+			switch (action) {
+			case com.etheller.warsmash.input.touch.TouchTarget.POINTER_DOWN:
+				return this.rpg.pointerDown(pointerId, x, y);
+			case com.etheller.warsmash.input.touch.TouchTarget.POINTER_MOVE: {
+				final boolean taken = this.rpg.pointerMoved(pointerId, x, y);
+				this.rpg.consumeTakeover();
+				return taken;
+			}
+			case com.etheller.warsmash.input.touch.TouchTarget.POINTER_UP:
+				return this.rpg.pointerUp(pointerId, x, y, false);
+			case com.etheller.warsmash.input.touch.TouchTarget.POINTER_CANCEL:
+				return this.rpg.pointerUp(pointerId, x, y, true);
+			default:
+				return false;
+			}
+		}
+		return false;
 	}
 
 	public void assignControlGroup(final int group, final boolean add) {
@@ -2389,6 +2505,12 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	@Override
 	public boolean touchDragged(final int screenX, final int screenY, final float worldScreenY, final int pointer) {
 		if ((this.layoutEditor != null) && this.layoutEditor.mouse(2, screenX, screenY)) {
+			return true;
+		}
+		if ((this.rpg != null) && this.rpg.pointerMoved(MOUSE_POINTER, screenX, screenY)) {
+			if (this.rpg.consumeTakeover()) {
+				this.input.cancelPointerDrag();
+			}
 			return true;
 		}
 		this.input.sendMouseEvent(JassGameEventsWar3.EVENT_PLAYER_MOUSE_MOVE, screenX, screenY, worldScreenY, 0);
@@ -2418,6 +2540,27 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	@Override
 	public boolean isOwnOrderTargetAt(final int screenX, final int screenY) {
 		return this.input.isOwnOrderTargetAt(screenX, screenY);
+	}
+
+	@Override
+	public boolean isOverMinimap(final int screenX, final int screenY) {
+		return this.input.isOverMinimap(screenX, screenY);
+	}
+
+	@Override
+	public int autoSelectionCapabilities() {
+		return this.input.autoSelectionCapabilities();
+	}
+
+	@Override
+	public com.etheller.warsmash.input.touch.AutoMouseResolver.TargetKind autoTargetKindAt(final int screenX,
+			final int screenY) {
+		return this.input.autoTargetKindAt(screenX, screenY);
+	}
+
+	@Override
+	public void attackMoveAt(final int screenX, final int screenY) {
+		this.input.attackMoveAt(screenX, screenY);
 	}
 
 	@Override
@@ -2472,9 +2615,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public int touchOverlaySlotAt(final int screenX, final int screenY) {
-		if (this.smashEscMenu.isVisible()) {
-			return -1;
-		}
 		return this.groups.touchOverlaySlotAt(screenX, screenY);
 	}
 
@@ -2526,7 +2666,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public boolean touchScrollBounds(final float[] out) {
-		if (!this.userControlEnabled || this.cinematicPanel.isVisible() || this.smashEscMenu.isVisible()) {
+		if (!this.userControlEnabled || this.cinematicPanel.isVisible()) {
 			return false;
 		}
 		final float left = this.uiViewport.getScreenX();
@@ -2551,6 +2691,34 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.cameraManager.touchScroll(right, up);
 	}
 
+	private void closeArenaControls() {
+		this.arenaFollow = false;
+		this.arenaHeldSlot = -1;
+		if (this.arenaLock != null) {
+			this.arenaLock.clear();
+		}
+		this.arenaLockedUnit = null;
+		this.stickDriving = false;
+		if (this.stick != null) {
+			this.stick.release();
+			this.stick = null;
+		}
+		this.stickUnits = Collections.emptyList();
+		if (this.arenaBar != null) {
+			this.arenaBar.dispose();
+			this.arenaBar = null;
+		}
+		if (this.ringView != null) {
+			this.ringView.dispose();
+			this.ringView = null;
+		}
+		this.arenaSkin = null;
+		this.arenaChosenHero = null;
+		this.arenaCheckedSelection = null;
+		this.arenaDeadHero = null;
+		this.arenaFollowAsked = false;
+	}
+
 	/** The player's Hero Arena settings, changed live from Options. */
 	ArenaSettings arenaSettings() {
 		return TouchInputRouter.installedArenaSettings();
@@ -2558,8 +2726,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	/** Whether the Hero Arena scheme is in force, which brings the ring and the bar of the teams' heroes. */
 	boolean arenaSchemeOn() {
-		return TouchInputRouter.isActive()
-				&& (TouchInputRouter.installedRouter().touchLayout() == TouchLayout.HERO_ARENA)
+		return TouchInputRouter.isHeroArenaActive()
 				&& !this.war3MapViewer.isReplayPlayback();
 	}
 
@@ -3260,7 +3427,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	/** Whether the pick-up buttons over items on the ground are shown: under a touch scheme, game in the player's hands. */
 	private boolean itemPickupShown() {
-		return TouchInputRouter.isActive() && arenaShown() && arenaSettings().on(ArenaSetting.ITEM_PICKUP)
+		return TouchInputRouter.isNativeTouch() && arenaShown() && arenaSettings().on(ArenaSetting.ITEM_PICKUP)
 				&& !this.war3MapViewer.isReplayPlayback()
 				&& (this.activeCommand == null) && (this.draggingItem == null)
 				&& !(this.arenaHudOn && this.arenaHud.window().isModal());
@@ -4238,7 +4405,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (place.mine && place.known && (place.heroId != 0)) {
 			// Held by the touch target; the slot is the roster's copy, made while the simulation was held.
 			final int handle = place.heroId;
-			this.groups.heroButtonPressed(handle, handle, place.dead);
+			if (!place.dead) {
+				this.groups.heroButtonPressed(this.war3MapViewer.simulation.getUnit(handle));
+			}
 		}
 	}
 
@@ -4356,6 +4525,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 
 	@Override
 	public void dispose() {
+		this.rpgAdapter.close();
 		if (this.layoutEditor != null) {
 			this.layoutEditor.dispose();
 		}
@@ -4364,6 +4534,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		}
 		this.shapeRenderer.dispose();
 		this.meleeUIMinimap.dispose();
+		if (this.arenaHud != null) {
+			this.arenaHud.dispose();
+		}
 		if (this.cursorModelUnderneathPathingRedGreenPixmapTexture != null) {
 			this.cursorModelUnderneathPathingRedGreenPixmapTexture.dispose();
 		}
@@ -4378,16 +4551,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		}
 		if (this.ringView != null) {
 			this.ringView.dispose();
-		}
-		if (this.arenaHud != null) {
-			this.arenaHud.dispose();
-		}
-		if (this.pathDebug != null) {
-			this.pathDebug.dispose();
-			this.pathDebug = null;
-		}
-		if (this.itemPickupHud != null) {
-			this.itemPickupHud.dispose();
 		}
 	}
 
@@ -4897,7 +5060,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		if (showScoreScreen
 				&& !resultShownByLauncher(this.resultShownOutside, this.war3MapViewer.getCampaign())) {
 			this.war3MapViewer.gameEnded();
-			gameClosed();
 			this.cinematics.updateInterfaceVisibility(false);
 			this.cinematicPanel.setVisible(false);
 			this.war3MapViewer.setWorldHidden(true);
@@ -4942,36 +5104,6 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 						+ SCRIPT_DIALOG_PAUSE_STEPS));
 	}
 
-	private static final int LEAVE_WAIT_FRAMES = 300;
-	private int leaveWaitFrames = -1;
-
-	/**
-	 * Leaving through the game menu is a command, applied in a simulation step (with the simulation on its own thread,
-	 * a later one than the click); the score screen takes the local player's result when it opens, so it opens once
-	 * the leave has happened.
-	 */
-	void endGameAfterLeave() {
-		this.leaveWaitFrames = 0;
-	}
-
-	private void showScoreScreenAfterLeave() {
-		if (this.leaveWaitFrames < 0) {
-			return;
-		}
-		final boolean[] left = new boolean[1];
-		this.war3MapViewer.whileSimulationHeld(() -> left[0] = localPlayerLeft());
-		if (left[0] || (++this.leaveWaitFrames >= LEAVE_WAIT_FRAMES)) {
-			this.leaveWaitFrames = -1;
-			endGame(true);
-		}
-	}
-
-	/** A player who has lost or left no longer stops the game with a dialog (the defeat dialog of a melee game). */
-	private boolean localPlayerLeft() {
-		return this.war3MapViewer.simulation.getPlayer(this.war3MapViewer.getLocalPlayerIndex())
-				.getRemovedResult() != null;
-	}
-
 	@Override
 	public void clearDialog(final CScriptDialog dialog) {
 		this.messages.clearDialog(dialog);
@@ -4982,8 +5114,7 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		afterSimulation(() -> runSimulationDriven(() -> deselectRemovedUnit(whichUnit)));
 	}
 
-	// By the selected peers' units, not the peer of the removed one: when this runs a frame after the removal that peer
-	// may be gone already, and its handle may name a unit made since.
+	// A reused handle must never deselect a newer unit.
 	private void deselectRemovedUnit(final CUnit removed) {
 		if (this.selectedUnits != null) {
 			for (final RenderUnit selected : this.selectedUnits) {
@@ -5076,24 +5207,22 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	};
 
 	/**
+	 * Builds the command card of the selected units again, as a map platform's X_RefreshCommandBar asks, so that a
+	 * button the script has just changed shows as it is now.
+	 */
+	public void refreshCommandBar() {
+		if (this.selectedUnit != null) {
+			this.commands.clearAndRepopulateCommandCard();
+		}
+	}
+
+	/**
 	 * The first tap on one of the player's units reads, in the frame of the tap, what a game otherwise reads only
 	 * then: the icons of the unit's command card (read on first use to keep a game's load short), the bars over it
 	 * and the top of its model. Reading them for one unit of each kind the player starts with, behind the loading
 	 * screen, keeps the first taps of a game from stalling for a few hundred milliseconds.
 	 */
-	public void warmSelection() {
-		this.war3MapViewer.whileSimulationHeld(this::warmSelectionUnits);
-		for (final SimpleStatusBarFrame bar : this.hpBarFrames) {
-			bar.setVisible(false);
-		}
-		this.hpBarFrameIndex = 0;
-		this.heroBarIndex = 0;
-		this.tooltips.hideUnusedHeroBars();
-		this.tooltips.hideUnusedLockMarker();
-	}
-
-	private void warmSelectionUnits() {
-		final long start = System.nanoTime();
+	public void warmSelection() {		final long start = System.nanoTime();
 		final Set<War3ID> kinds = new HashSet<>();
 		final int localPlayerIndex = this.war3MapViewer.getLocalPlayerIndex();
 		for (final RenderWidget widget : this.war3MapViewer.widgets) {
@@ -5113,6 +5242,13 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 				break;
 			}
 		}
+		for (final SimpleStatusBarFrame bar : this.hpBarFrames) {
+			bar.setVisible(false);
+		}
+		this.hpBarFrameIndex = 0;
+		this.heroBarIndex = 0;
+		this.tooltips.hideUnusedHeroBars();
+		this.tooltips.hideUnusedLockMarker();
 	}
 
 	PortraitLipSync lipSync() {
@@ -5184,5 +5320,29 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	@Override
 	public void enableUserControl(final boolean value) {
 		this.cinematics.enableUserControl(value);
+	}
+
+	private static final int LEAVE_WAIT_FRAMES = 300;
+	private int leaveWaitFrames = -1;
+
+	void endGameAfterLeave() {
+		this.leaveWaitFrames = 0;
+	}
+
+	private void showScoreScreenAfterLeave() {
+		if (this.leaveWaitFrames < 0) {
+			return;
+		}
+		final boolean[] left = new boolean[1];
+		this.war3MapViewer.whileSimulationHeld(() -> left[0] = localPlayerLeft());
+		if (left[0] || (++this.leaveWaitFrames >= LEAVE_WAIT_FRAMES)) {
+			this.leaveWaitFrames = -1;
+			endGame(true);
+		}
+	}
+
+	private boolean localPlayerLeft() {
+		return this.war3MapViewer.simulation.getPlayer(this.war3MapViewer.getLocalPlayerIndex())
+				.getRemovedResult() != null;
 	}
 }

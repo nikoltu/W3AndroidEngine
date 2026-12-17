@@ -178,7 +178,11 @@ public class LauncherActivity extends AndroidApplication {
 	private ProfileData returnData;
 	final LanPage lanPage = new LanPage(this);
 	final LobbyPage lobbyPage = new LobbyPage(this);
+	HallPage hallPage;
 	final LauncherDialogs dialogs = new LauncherDialogs(this);
+	/** The hall's floating entry over the launcher's pages: the same pill the game shows, with the hall's state. */
+	private com.etheller.warsmash.android.hall.HallOverlay hallBall;
+	private com.etheller.warsmash.android.hall.HallManager.Listener hallBallListener;
 
 	private static LanLauncherModel lanModel;
 	private static AndroidLanEnv lanEnv;
@@ -214,6 +218,12 @@ public class LauncherActivity extends AndroidApplication {
 			if (lanModel == null) {
 				lanEnv = new AndroidLanEnv(getApplicationContext());
 				lanModel = new LanLauncherModel(lanEnv);
+				// The search asks the hall's members directly: a virtual network made of mobile data carries no
+				// broadcasts, so only the addresses EasyTier reports can be probed.
+				final LanLauncherModel model = lanModel;
+				com.etheller.warsmash.android.hall.HallManager.get(getApplicationContext())
+						.addListener(state -> model.setHallHosts(com.etheller.warsmash.android.hall.HallManager
+								.get(getApplicationContext()).memberAddresses()));
 			}
 			lanModel.attention().setReducedMotion(!ValueAnimator.areAnimatorsEnabled());
 			return lanModel;
@@ -265,6 +275,10 @@ public class LauncherActivity extends AndroidApplication {
 	@Override
 	protected void onCreate(final Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
+		this.customContent.restoreExport(savedInstanceState);
+		// The hall page asks for the application context, which an activity has only after super.onCreate; built with
+		// the other pages' field initializers it was made before the base context was attached and crashed startup.
+		this.hallPage = new HallPage(this);
 		if (GlesSupport.redirect(this)) {
 			return;
 		}
@@ -284,7 +298,7 @@ public class LauncherActivity extends AndroidApplication {
 		DataPackage.restoreInterrupted(new File(EngineResources.appFolder(this), "data"));
 		final File iniFile = SkinCache.iniFile(this);
 		try {
-			this.ini = iniFile.isFile() ? AndroidLauncher.loadWarsmashIni(iniFile) : null;
+			this.ini = iniFile.isFile() ? AndroidLauncher.loadWarsmashIni(this, iniFile) : null;
 			LauncherLanguage.useData(this.ini);
 		}
 		catch (final IOException e) {
@@ -304,7 +318,7 @@ public class LauncherActivity extends AndroidApplication {
 		getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
 		final float screenW = Math.max(metrics.widthPixels, metrics.heightPixels);
 		final float screenH = Math.min(metrics.widthPixels, metrics.heightPixels);
-		this.board = LauncherBoard.device(screenW, screenH);
+		this.board = LauncherBoard.fullScreenDevice(screenW, screenH);
 		this.scale = this.board.scale;
 		final FrameLayout outer = new FrameLayout(this);
 		outer.setBackgroundColor(Color.BLACK);
@@ -314,6 +328,7 @@ public class LauncherActivity extends AndroidApplication {
 		addSceneView();
 		setContentView(outer);
 		this.dialogs.trackOnscreenKeyboard();
+		installHallBall();
 		this.catalog = newCatalog();
 		takeReturn();
 		if (this.cache.isCurrent()) {
@@ -589,6 +604,8 @@ public class LauncherActivity extends AndroidApplication {
 
 	@Override
 	protected void onResume() {
+		// A hall of the previous run comes back with its tunnel; its invitation was saved when it was made.
+		com.etheller.warsmash.android.hall.HallManager.get(this).restore();
 		super.onResume();
 		this.resumed = true;
 		currentActivity = this;
@@ -686,6 +703,17 @@ public class LauncherActivity extends AndroidApplication {
 	@Override
 	protected void onDestroy() {
 		stopMusic();
+		if (this.hallBallListener != null) {
+			com.etheller.warsmash.android.hall.HallManager.get(this).removeListener(this.hallBallListener);
+			this.hallBallListener = null;
+		}
+		if (this.hallBall != null) {
+			this.hallBall.dispose();
+			this.hallBall = null;
+		}
+		if (this.hallPage != null) {
+			this.hallPage.dispose();
+		}
 		if (this.clicks != null) {
 			this.clicks.release();
 			this.clicks = null;
@@ -703,7 +731,9 @@ public class LauncherActivity extends AndroidApplication {
 		return this.optionsPage.hotkeys.handleKey(event) || super.dispatchKeyEvent(event);
 	}
 
+	// API 33+ uses BackCallbacks; older systems use this override.
 	@Override
+	@android.annotation.SuppressLint("GestureBackNavigation")
 	@SuppressWarnings("deprecation")
 	public void onBackPressed() {
 		goBack();
@@ -731,6 +761,9 @@ public class LauncherActivity extends AndroidApplication {
 		else if ((this.shown == PAGE_LAN) && lan().inSession()) {
 			// A lobby is left with its own button, which asks a host once more.
 			this.lobbyPage.leave();
+		}
+		else if (this.shown == PAGE_OPTIONS && this.optionsPage.backFromHub()) {
+			return;
 		}
 		else if ((this.shown == PAGE_OPTIONS) || (this.shown == PAGE_CUSTOM_CAMPAIGNS) || (this.shown == PAGE_CAMPAIGN)
 				|| (this.shown == PAGE_LAN)
@@ -781,6 +814,12 @@ public class LauncherActivity extends AndroidApplication {
 	static final String HINT_TAG = "launcher-hint";
 
 	void setPage(final FrameLayout view, final int kind) {
+		if ((this.shown == PAGE_CUSTOM) && (kind != PAGE_CUSTOM)) {
+			this.customPage.libraryPageLeft();
+		}
+		if ((this.shown == PAGE_CUSTOM_CAMPAIGNS) && (kind != PAGE_CUSTOM_CAMPAIGNS)) {
+			this.campaignPage.libraryPageLeft();
+		}
 		for (final BackdropView backdrop : this.backdrops) {
 			backdrop.stop();
 		}
@@ -790,6 +829,9 @@ public class LauncherActivity extends AndroidApplication {
 		this.page = view;
 		if ((this.shown == PAGE_LAN) && (kind != PAGE_LAN) && (lanModel != null)) {
 			lanModel.pageHidden();
+			if (this.hallPage != null) {
+				this.hallPage.hide();
+			}
 		}
 		this.shown = kind;
 		if (kind != PAGE_MAPS) {
@@ -818,7 +860,12 @@ public class LauncherActivity extends AndroidApplication {
 				this.root.removeView(previous);
 			}
 		}
+		if (this.hallBall != null) {
+			// The page is added over the dot; the dot must stay on top of it to be dragged and tapped.
+			this.hallBall.bringToFront();
+		}
 		loadClicks();
+		updateHallBall(kind);
 		this.toasts.poke();
 		if (this.resumed) {
 			for (final BackdropView backdrop : this.backdrops) {
@@ -831,6 +878,31 @@ public class LauncherActivity extends AndroidApplication {
 			this.buildingSceneViews[i] = null;
 		}
 		updateMusic();
+	}
+
+	/**
+	 * The hall's floating dot over the launcher: on the LAN pages, while this phone is in a hall, it carries the
+	 * connection's colour, can be dragged anywhere and tapped for the members, their latency and the invitation.
+	 */
+	private void installHallBall() {
+		final com.etheller.warsmash.android.hall.HallOverlay ball = new com.etheller.warsmash.android.hall.HallOverlay(
+				this, true);
+		this.hallBall = ball;
+		ball.setVisibility(View.GONE);
+		this.root.addView(ball, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.MATCH_PARENT));
+		this.hallBallListener = state -> runOnUiThread(() -> updateHallBall(this.shown));
+		com.etheller.warsmash.android.hall.HallManager.get(this).addListener(this.hallBallListener);
+		updateHallBall(this.shown);
+	}
+
+	/** The pill is shown on the LAN and hall pages; on the others it would only cover them. */
+	private void updateHallBall(final int kind) {
+		if (this.hallBall == null) {
+			return;
+		}
+		final boolean inHall = com.etheller.warsmash.android.hall.HallManager.get(this).state().active();
+		this.hallBall.setVisibility(new KxFeatures(this).enabled(KxFeatures.Item.HALL_BALL) && inHall && (kind == PAGE_LAN) ? View.VISIBLE : View.GONE);
 	}
 
 	/** Asks the renderer for a layer's scene; the view's still gives way when the scene is drawn. */
@@ -925,14 +997,15 @@ public class LauncherActivity extends AndroidApplication {
 		final Bitmap still = this.art.poster(scene);
 		final float aspect = still != null ? still.getWidth() / (float) still.getHeight()
 				: CampaignChoice.RECORDING_ASPECT;
-		final ScenePlacement placed = ScenePlacement.onBoard(recorded, b, aspect);
+		final KxFeatures features = new KxFeatures(this);
+		final ScenePlacement placed = features.placement(recorded, b, aspect);
 		final RectF place = new RectF(px(placed.x), px(placed.y), px(placed.x + placed.w), px(placed.y + placed.h));
 		final Drawable shown = still != null ? new LauncherKit.PlacedDrawable(still, place) : stand;
 		final BackdropView view = new BackdropView(this, shown, animated() ? this.art.recording(scene) : null, place);
 		this.building.add(view);
 		if (!view.hasRecording() && animated() && (this.renderer != null)) {
-			// The live scene is placed as its recording would be.
-			final ScenePlacement live = ScenePlacement.onBoard(recorded, b, CampaignChoice.RECORDING_ASPECT);
+			// Keep live scenes aligned with their recordings when switching the rail on or off.
+			final ScenePlacement live = features.placement(recorded, b, CampaignChoice.RECORDING_ASPECT);
 			final Rectangle clip = glRect(0, 0, b.width, b.height);
 			this.buildingScenes[layer] = new GlueBackdropRenderer.Request(++this.sceneRequests, skinField,
 					fallbackField, fog, fogVersion, glRect(live.x, live.y, live.w, live.h), clip);
@@ -1075,16 +1148,36 @@ public class LauncherActivity extends AndroidApplication {
 	}
 
 	@Override
+	protected void onSaveInstanceState(final Bundle outState) {
+		super.onSaveInstanceState(outState);
+		this.customContent.saveExport(outState);
+	}
+
+	@Override
 	protected void onActivityResult(final int requestCode, final int resultCode, final Intent data) {
 		super.onActivityResult(requestCode, resultCode, data);
-		if ((resultCode != RESULT_OK) || (data == null) || (data.getData() == null)) {
+		if (requestCode == HallPage.REQUEST_VPN) {
+			this.hallPage.onVpnResult(resultCode == RESULT_OK);
 			return;
 		}
-		if (requestCode == CustomContentActions.REQUEST_FOLDER) {
+		if (requestCode == CustomContentActions.REQUEST_EXPORT) {
+			this.customContent.exportChosen(resultCode == RESULT_OK && data != null ? data.getData() : null);
+			return;
+		}
+		if ((resultCode != RESULT_OK) || (data == null)) {
+			return;
+		}
+		if (requestCode == CustomContentActions.REQUEST_MAP) {
+			this.customContent.mapsChosen(data);
+		}
+		else if (data.getData() == null) {
+			return;
+		}
+		else if (requestCode == CustomContentActions.REQUEST_FOLDER) {
 			this.customContent.folderChosen(data);
 		}
-		else if (requestCode == CustomContentActions.REQUEST_MAP) {
-			this.customContent.mapChosen(data.getData());
+		else if (requestCode == CustomContentActions.REQUEST_MOD) {
+			this.customContent.modChosen(data.getData());
 		}
 	}
 
@@ -1105,7 +1198,7 @@ public class LauncherActivity extends AndroidApplication {
 		}
 		final File iniFile = SkinCache.iniFile(this);
 		try {
-			this.ini = AndroidLauncher.loadWarsmashIni(iniFile);
+			this.ini = AndroidLauncher.loadWarsmashIni(this, iniFile);
 			LauncherLanguage.useData(this.ini);
 		}
 		catch (final IOException e) {

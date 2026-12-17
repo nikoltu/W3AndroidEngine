@@ -164,6 +164,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrameWriter;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ProxyTextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameSource;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameWriter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
@@ -403,6 +404,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private boolean replayNotSaved;
 	volatile boolean gameEnded;
 	private Runnable gameEndScreen;
+	private Runnable beforeRenderHook;
 
 	final Map<String, ArgbImage> filePathToPathingMap = new HashMap<>();
 	private CPathingTextures pathingTextures;
@@ -1196,6 +1198,24 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		if (this.simThread != null) {
 			this.simThread.savedGameLoaded();
 			this.simThread.playFrames();
+		}
+	}
+
+	public TextTag snapshotTextTag(final ProxyTextTag tag) {
+		return this.simThread == null ? tag.snapshot(null) : this.simThread.snapshotTextTag(tag);
+	}
+
+	/**
+	 * Render thread, a loaded game: puts back the floating text the save held. In frame mode the simulation's tags
+	 * are stand-ins that send events, so each gets the tag the real controller draws again.
+	 */
+	public void restoreSavedTextTags(final List<TextTag> tags) {
+		this.textTags.clear();
+		if (this.simThread != null) {
+			this.simThread.restoreSavedTextTags(tags);
+		}
+		else {
+			this.textTags.addAll(tags);
 		}
 	}
 
@@ -3104,6 +3124,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				if (source == null) {
 					source = new UiFrameSource(new UiFrameWriter(this.abilityDataUI, this.gameUI.getTemplates(),
 							this.miscData, getAllObjectData().getUnits(), this.localPlayerIndex));
+					source.writer().setViewingPlayerIndex(getViewingPlayerIndex());
 					this.uiFrameSource = source;
 				}
 			}
@@ -3547,6 +3568,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public void setReplayVision(final int playerIndex, final boolean fogShown) {
 		MapViewerVision.setReplayVision(this, playerIndex, fogShown);
+		final UiFrameSource source = this.uiFrameSource;
+		if (source != null) {
+			source.writer().setViewingPlayerIndex(getViewingPlayerIndex());
+			source.inputsChanged();
+		}
 	}
 
 	/**
@@ -4267,5 +4293,15 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 
 	public float getSelectionCircleScaleFactor() {
 		return this.selectionCircleScaleFactor;
+	}
+
+	public void setBeforeRenderHook(final Runnable beforeRenderHook) {
+		this.beforeRenderHook = beforeRenderHook;
+	}
+
+	void runBeforeRenderHook() {
+		if (this.beforeRenderHook != null) {
+			this.beforeRenderHook.run();
+		}
 	}
 }

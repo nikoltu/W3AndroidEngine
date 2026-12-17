@@ -218,6 +218,9 @@ public final class MapListCache {
 		for (final File child : children) {
 			final String childName = name + "/" + child.getName();
 			if (child.isDirectory()) {
+				if (MapListContainer.isListedMap(child.getName())) {
+					addFileFacts(facts, child, childName);
+				}
 				final boolean maps = child.getName().equalsIgnoreCase("Maps");
 				if ((depth < MAP_FOLDER_DEPTH) && (inMaps || maps || (depth == 0))) {
 					addMapFacts(facts, child, childName, depth + 1, inMaps || maps);
@@ -378,7 +381,7 @@ public final class MapListCache {
 			Problem problem = Problem.UNREADABLE;
 			War3Map map = null;
 			try {
-				map = new War3Map(data, path, true);
+				map = War3Map.openForListing(data, path);
 				problem = Problem.NO_INFORMATION;
 				final War3MapW3i info = map.readMapInformation();
 				final WTS wts = Warcraft3MapObjectData.loadWTS(map);

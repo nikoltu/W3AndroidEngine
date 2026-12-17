@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
+import com.etheller.warsmash.launcher.KxRuntime;
+
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Vector2;
@@ -62,6 +64,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	private final CasterSoundLoops<War3ID> casterLoops = new CasterSoundLoops<>();
 	private int casterLoopsPruneAt = CASTER_LOOPS_PRUNE_FROM;
 	private final Map<String, UnitSound> keyToCombatSound = new HashMap<>();
+	private final RpgAttackSounds rpgAttackSounds = new RpgAttackSounds();
 
 	public War3MapRenderController(final War3MapViewer viewer) {
 		this.viewer = viewer;
@@ -309,6 +312,31 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	}
 
 	@Override
+	public void spawnFloatingDamage(final CUnit source, final CUnit target, final float amount, final boolean spell) {
+		final com.etheller.warsmash.input.touch.TouchInputRouter router =
+				com.etheller.warsmash.input.touch.TouchInputRouter.installedRouter();
+		final com.etheller.warsmash.input.touch.ControlScheme scheme = (router == null) ? null : router.scheme();
+		if ((target == null) || (amount < 1f)
+				|| !com.etheller.warsmash.input.touch.RtsOverlayState.supportsEnhancedOverlay(scheme)
+				|| !com.etheller.warsmash.input.touch.RtsOverlayState.get().damageFloatText(scheme)) {
+			return;
+		}
+		final int localPlayer = this.viewer.getLocalPlayerIndex();
+		if (!target.isVisible(this.viewer.simulation, localPlayer)) {
+			return;
+		}
+		final boolean localSource = (source != null) && (source.getPlayerIndex() == localPlayer);
+		final boolean localTarget = target.getPlayerIndex() == localPlayer;
+		if (!localSource && !localTarget) {
+			return;
+		}
+		final TextTag damageTag = spawnTextTag(target, TextTagConfigType.DAMAGE, Math.round(amount));
+		if (damageTag != null) {
+			damageTag.setRpgOnly(true);
+		}
+	}
+
+	@Override
 	public void spawnUnitConstructionSound(final CUnit constructingUnit,
 			final CUnit constructedStructure) {
 		spawnUnitConstructionSound(constructedStructure, constructedStructure.getX(), constructedStructure.getY());
@@ -321,6 +349,17 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 		if ((constructingBuilding != null) && this.viewer.isSoundHeardAt(x, y)) {
 			constructingBuilding.playUnitResponse(this.viewer.worldScene.audioContext,
 					this.viewer.unitToRenderPeer.get(constructedStructure));
+		}
+	}
+
+	@Override
+	public void spawnAttackSwingSound(final CUnit source, final String weaponSound,
+			final com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType weaponType) {
+		if (!KxRuntime.SOUND.enabled()) return;
+		final RenderWidget peer = this.viewer.getRenderPeer(source);
+		if ((peer != null) && this.viewer.isSoundHeardAt(source.getX(), source.getY())) {
+			this.rpgAttackSounds.play(this.viewer.worldScene.audioContext, weaponSound, weaponType,
+					source.getX(), source.getY(), peer.getZ());
 		}
 	}
 
@@ -868,6 +907,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			text = "miss!";
 			break;
 		case MANA_BURN:
+		case DAMAGE:
 			text = "-" + displayAmount;
 			break;
 		default:
@@ -914,6 +954,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 				message, textTagConfig.getColor(), textTagConfig.getLifetime(),
 				textTagConfig.getFadeStart(), textTagConfig.getHeight(),
 				War3MapViewer.BUILTIN_TEXT_TAG_REPORTED_HANDLE_ID);
+		textTag.setConfigType(configType);
 		textTag.setCenteredOnPoint(true);
 		this.viewer.textTags.add(textTag);
 		return textTag;

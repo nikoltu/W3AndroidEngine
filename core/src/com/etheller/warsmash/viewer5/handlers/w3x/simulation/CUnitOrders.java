@@ -97,6 +97,7 @@ final class CUnitOrders {
 	}
 
 	static void order(final CUnit self, final CSimulation game, final COrder order, final boolean queue, final boolean autoOrder) {
+		if ((order != null) && !order.isValid(game, self)) return;
 		if (self.isDead() || CAbilityMirrorImage.isHidingCaster(self)) {
 			return;
 		}
@@ -141,6 +142,7 @@ final class CUnitOrders {
 				final boolean eventsFirst = ability.firesOrderEventsBeforeQueueCheck(order.getOrderId());
 				if (eventsFirst) {
 					order.fireEvents(game, self);
+					if (!order.isValid(game, self)) return;
 				}
 				// Allow the ability to response to the order without actually placing itself in
 				// the queue, nor modifying (interrupting) the queue.
@@ -201,7 +203,7 @@ final class CUnitOrders {
 			self.stateNotifier.waypointsChanged();
 		} else if (queue && (self.orders.currentBehavior != self.stopBehavior)
 				&& (self.orders.currentBehavior != self.holdPositionBehavior)) {
-			if (order.getOrderId() == OrderIds.patrol) {
+			if ((order != null) && (order.getOrderId() == OrderIds.patrol)) {
 				if (self.orders.defaultBehavior == self.patrolBehavior) {
 					self.patrolBehavior.addPatrolPoint(order.getTarget(game));
 				} else {

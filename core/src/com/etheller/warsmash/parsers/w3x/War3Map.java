@@ -7,16 +7,21 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.SeekableByteChannel;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.zip.Checksum;
 
 import com.etheller.warsmash.util.FileReadChannel;
+import com.etheller.warsmash.util.Log;
 import org.apache.commons.compress.utils.SeekableInMemoryByteChannel;
 
+import com.etheller.warsmash.datasources.BorrowedDataSource;
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.FolderDataSource;
@@ -72,27 +77,32 @@ public class War3Map implements DataSource {
 	}
 
 	/**
-	 * @param fromDisk
-	 *            read an archive that lies in a file from the file whatever its size, as a list of maps does, which
-	 *            opens each map only to read a few of its files and keeps none of the archive in the heap
+	 * Lightweight map open for catalog listing: streams on-disk archives directly without copying whole maps into RAM,
+	 * skips external mod map-override layers, and suppresses per-map language log spam.
 	 */
-	public War3Map(final DataSource dataSource, final String mapFileName, final boolean fromDisk) {
+	public static War3Map openForListing(final DataSource dataSource, final String mapFileName) {
+		return new War3Map(dataSource, mapFileName, true);
+	}
+
+	private War3Map(final DataSource dataSource, final String mapFileName, final boolean forListing) {
 		try {
 			// Slightly complex. Here's the theory:
-			// 1.) Copy map into RAM
-			// 2.) Setup a Data Source that will read assets
-			// from either the map or the game, giving the map priority.
+			// 1.) Open map archive (streaming from disk when listing or above IN_MEMORY_LIMIT)
+			// 2.) Setup a Data Source that will read assets from either the map or the game, giving the map priority.
 
 			// A mission of the custom campaign being played is in the campaign's own archive.
-			final DataSource campaign = War3Campaign.playingContents();
+			final DataSource campaign = forListing ? null : War3Campaign.playingContents();
 			this.campaignContentsDataSource = campaign;
 			final DataSource holder = (campaign != null) && campaign.has(mapFileName) ? campaign : dataSource;
 			if (!holder.has(mapFileName) && isUnpackedMap(holder, mapFileName)) {
 				open(dataSource, new UnpackedMapDataSource(holder, mapFileName));
+				if (!forListing) {
+					logLanguage(mapFileName);
+				}
 				return;
 			}
 			final File onDisk = holder.fileOnDisk(mapFileName);
-			if ((onDisk != null) && (fromDisk || (onDisk.length() > IN_MEMORY_LIMIT))) {
+			if ((onDisk != null) && (forListing || (onDisk.length() > IN_MEMORY_LIMIT))) {
 				this.internalMpqContentsDataSource = openFromFile(onDisk);
 			}
 			else {
@@ -102,9 +112,14 @@ public class War3Map implements DataSource {
 			this.mapContentsDataSource = LayeredDataSource.overMap(
 					localized(this.internalMpqContentsDataSource, GameLanguage.inGame()),
 					LayeredDataSource.graphicsOf(dataSource), GameLanguage.inGame());
-			this.baseDataSource = layered(dataSource, campaign, this.mapContentsDataSource);
+			this.baseDataSource = forListing
+					? new CompoundDataSource(Arrays.asList(dataSource, this.mapContentsDataSource))
+					: layered(dataSource, campaign, this.mapContentsDataSource);
 			this.dataSource = this.baseDataSource;
 			this.graphics = LayeredDataSource.graphicsOf(dataSource);
+			if (!forListing) {
+				logLanguage(mapFileName);
+			}
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -117,6 +132,7 @@ public class War3Map implements DataSource {
 	public War3Map(final DataSource dataSource, final File mapFileName) {
 		try {
 			open(dataSource, mapFileName);
+			logLanguage(mapFileName.getPath());
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -128,6 +144,13 @@ public class War3Map implements DataSource {
 
 	private void open(final DataSource dataSource, final File mapFileName) throws IOException, MPQException {
 		open(dataSource, mapFileName.isDirectory() ? new FolderDataSource(mapFileName.toPath()) : openFromFile(mapFileName));
+	}
+
+	private void logLanguage(final String mapName) {
+		final File strings = this.mapContentsDataSource.fileOnDisk("war3map.wts");
+		Log.info("Map text: map=" + mapName + ", locale=" + GameLanguage.inGame() + ", graphics=" + this.graphics
+				+ ", hasWts=" + this.mapContentsDataSource.has("war3map.wts") + ", source="
+				+ (strings == null ? this.mapContentsDataSource.originOf("war3map.wts") : strings.getPath()));
 	}
 
 	private void open(final DataSource dataSource, final DataSource mapFiles) {
@@ -179,12 +202,25 @@ public class War3Map implements DataSource {
 
 	/**
 	 * The game data, then the files of the custom campaign being played (its object data and imports), then the map's
-	 * own files, each over the ones before.
+	 * own files, and finally any high-priority map-overriding external mod archives, each over the ones before.
 	 */
 	static CompoundDataSource layered(final DataSource game, final DataSource campaign,
 			final DataSource map) {
-		return new CompoundDataSource(
-				campaign == null ? Arrays.asList(game, map) : Arrays.asList(game, campaign, map));
+		final List<DataSource> overrides = game == null ? Collections.emptyList() : game.mapOverrides();
+		if (overrides.isEmpty()) {
+			return new CompoundDataSource(
+					campaign == null ? Arrays.asList(game, map) : Arrays.asList(game, campaign, map));
+		}
+		final List<DataSource> layers = new ArrayList<>((campaign == null ? 2 : 3) + overrides.size());
+		layers.add(game);
+		if (campaign != null) {
+			layers.add(campaign);
+		}
+		layers.add(map);
+		for (final DataSource override : overrides) {
+			layers.add(new BorrowedDataSource(override));
+		}
+		return new CompoundDataSource(layers);
 	}
 
 	/**
@@ -205,7 +241,11 @@ public class War3Map implements DataSource {
 			return true;
 		}
 		final String prefix = folder.replace('/', '\\').toLowerCase(Locale.ROOT);
-		for (final String path : contents.getListfile()) {
+		final Collection<String> files = contents.getListfile();
+		if (files == null) {
+			return false;
+		}
+		for (final String path : files) {
 			if (path.replace('/', '\\').toLowerCase(Locale.ROOT).startsWith(prefix)) {
 				return true;
 			}

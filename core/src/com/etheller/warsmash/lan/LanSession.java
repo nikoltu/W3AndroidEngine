@@ -254,6 +254,18 @@ public final class LanSession {
 		return this.client;
 	}
 
+	/** Last client-to-host PING/PONG RTT, including transport queues; -1 when unavailable. Nonblocking. */
+	public int rttMs() {
+		final LanClient c = this.client;
+		return this.closed || c == null ? -1 : c.rttMs();
+	}
+
+	/** The actual START settings, read-only to callers; null before START or after close. Nonblocking. */
+	public LanGameSetup setup() {
+		final LanClient c = this.client;
+		return this.closed || c == null ? null : c.setup();
+	}
+
 	/** The host this machine runs: the one it made, or the one it became when the game's host was gone. */
 	public LanHost host() {
 		final LanHost h = this.host;

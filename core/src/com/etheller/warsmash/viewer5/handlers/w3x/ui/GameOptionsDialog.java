@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import com.etheller.warsmash.input.touch.ControlScheme;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -306,7 +307,7 @@ final class GameOptionsDialog {
 	 */
 	private void addTouchLayoutRow() {
 		final UIFrame above = frame("NewHeroBarsCheckBox");
-		if (!this.host.offersTouchLayoutEditor() || !TouchInputRouter.isActive() || (above == null)
+		if (!this.host.offersTouchLayoutEditor() || (TouchInputRouter.installedRouter() == null) || (above == null)
 				|| !(above.getParent() instanceof AbstractUIFrame)
 				|| (this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate") == null)) {
 			return;
@@ -319,6 +320,7 @@ final class GameOptionsDialog {
 		this.schemeButton = scheme;
 		showTouchScheme(scheme);
 		scheme.setOnClick(() -> {
+			if (!TouchInputRouter.isNativeTouch()) return;
 			final TouchHudLayoutStore store = TouchHudLayoutStore.Holder.get();
 			final TouchLayout[] all = TouchLayout.selectable((store != null) && store.experimentalControls());
 			final TouchLayout next = all[(TouchLayout.indexOf(all, TouchInputRouter.installedRouter().touchLayout()) + 1)
@@ -338,6 +340,7 @@ final class GameOptionsDialog {
 			createArenaPage();
 			arena.setOnClick(this::enterArena);
 		}
+		showTouchScheme(scheme);
 	}
 
 	/** Whether the touch scheme in force has a layout the player can edit here: the Hero Arena stick. */
@@ -355,8 +358,19 @@ final class GameOptionsDialog {
 		return layout == TouchLayout.HERO_ARENA;
 	}
 
+	static boolean offersLayoutEditor(final ControlScheme scheme, final TouchLayout layout) {
+		return scheme.usesNativeTouchLayout() && (layout == TouchLayout.HERO_ARENA);
+	}
+
+	/** Whether the touch scheme in force hides the multiboards until the player turns them on here: the Hero Arena. */
+	static boolean offersMultiboardChoice(final ControlScheme scheme, final TouchLayout layout) {
+		return offersLayoutEditor(scheme, layout);
+	}
+
 	private void showTouchScheme(final GlueTextButtonFrame button) {
-		final TouchLayout layout = TouchInputRouter.installedRouter().touchLayout();
+		final boolean nativeTouch = TouchInputRouter.isNativeTouch();
+		button.setVisible(nativeTouch);
+		final TouchLayout layout = nativeTouch ? TouchInputRouter.installedRouter().touchLayout() : TouchLayout.CLASSIC;
 		if (this.arenaButton != null) {
 			this.arenaButton.setVisible(offersArenaSettings(layout) && (this.arenaTitle != null));
 		}
@@ -1113,7 +1127,7 @@ final class GameOptionsDialog {
 
 	private void fit() {
 		// The two touch buttons take two lines under the usual ones, so the gameplay panel is taller with them.
-		final float extra = (this.touchRows && (this.activePanel == this.gameplayPanel)) ? TOUCH_ROWS_HEIGHT : 0;
+		final float extra = (this.touchRows && TouchInputRouter.isNativeTouch() && (this.activePanel == this.gameplayPanel)) ? TOUCH_ROWS_HEIGHT : 0;
 		this.optionsPanel.setHeight(GameUI.convertY(this.uiViewport, PANEL_HEIGHT + extra));
 		SavedGameDialog.fit(this.holder, this.backdrop, this.optionsPanel, this.rootFrame, this.uiViewport);
 	}

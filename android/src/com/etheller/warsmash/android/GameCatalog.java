@@ -22,6 +22,10 @@ final class GameCatalog extends com.etheller.warsmash.launcher.GameCatalog {
 	private GameCatalog(final Context context, final DataTable ini, final String dataKey, final Handler main) {
 		super(ini, dataKey, com.etheller.warsmash.android.Profiles.saves(context), () -> currentProfile(context),
 				mapListFile(context), main::post);
+		shareMaps(context);
+	}
+
+	static void shareMaps(final Context context) {
 		MapListCache.setShared(mapListFile(context));
 	}
 

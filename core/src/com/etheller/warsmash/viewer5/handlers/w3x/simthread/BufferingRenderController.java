@@ -567,6 +567,16 @@ public final class BufferingRenderController implements SimulationRenderControll
 		emit();
 	}
 
+	/**
+	 * A loaded game: binds a text tag a save restored to this controller under a fresh id, the one the render side
+	 * maps the tag it draws to. Render thread, before the simulation runs again.
+	 */
+	public int restoreTextTag(final ProxyTextTag tag) {
+		final int id = this.nextProxyId++;
+		tag.rebind(this, id);
+		return id;
+	}
+
 	@Override
 	public void spawnEffectOnUnit(final CUnit unit, final String effectPath) {
 		final RenderEvent event = begin(RenderCallCodes.EFFECT_ON_UNIT);
@@ -882,6 +892,24 @@ public final class BufferingRenderController implements SimulationRenderControll
 		event.a = handle(unit);
 		event.f0 = scale;
 		event.c = multiplier ? 1 : 0;
+		emit();
+	}
+
+	@Override
+	public void spawnFloatingDamage(final CUnit source, final CUnit target, final float amount, final boolean spell) {
+		final RenderEvent event = begin(RenderCallCodes.FLOATING_DAMAGE);
+		event.a = handle(source);
+		event.b = handle(target);
+		event.c = spell ? 1 : 0;
+		event.f0 = amount;
+		emit();
+	}
+
+	@Override
+	public void spawnAttackSwingSound(final CUnit source, final String weaponSound, final com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType weaponType) {
+		final RenderEvent event = begin(RenderCallCodes.ATTACK_SWING_SOUND);
+		event.a = handle(source);
+		event.o0 = new Object[] { weaponSound, weaponType };
 		emit();
 	}
 }

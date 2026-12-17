@@ -27,7 +27,7 @@ class LauncherLanguageTest {
 	private static final Pattern STRING = Pattern.compile("<string name=\"([^\"]+)\"[^>]*>(.*?)</string>",
 			Pattern.DOTALL);
 	private static final Pattern PLACE = Pattern.compile("%(\\d+\\$)?[sd]|%%|\\|c[0-9a-fA-F]{8}|\\|r");
-	private static final String[] FILES = { "strings.xml", "strings_lan_host.xml" };
+	private static final String[] FILES = { "strings.xml", "strings_lan_host.xml", "strings_hall.xml", "strings_latency.xml" };
 
 	@AfterEach
 	void englishAgain() {
@@ -73,15 +73,27 @@ class LauncherLanguageTest {
 	}
 
 	@Test
-	void everyTranslationHasEveryTextWithItsPlaces() throws IOException {
+	void simplifiedChineseSetupHasBothImportChoices() throws IOException {
+		final Map<String, String> words = read(new File("../android/res/values-zh-rCN/strings.xml"));
+		assertEquals("未找到魔兽争霸 III", words.get("setup_absent_title"));
+		assertTrue(words.get("setup_absent_line").contains("冰封王座"));
+		assertEquals("导入文件", words.get("data_folder_import_file"));
+		assertEquals("选择文件夹", words.get("setup_choose_folder"));
+	}
+
+	@Test
+	void everyTranslationResolvesEveryTextWithItsPlaces() throws IOException {
 		final File res = new File("../android/res");
 		for (final String code : LauncherLanguage.codes()) {
 			for (final String file : FILES) {
 				final Map<String, String> english = read(new File(new File(res, "values"), file));
 				final Map<String, String> translated = read(new File(new File(res, LauncherLanguage.folder(code)), file));
-				assertEquals(new ArrayList<>(english.keySet()), new ArrayList<>(translated.keySet()), code + " " + file);
+				// Android and LauncherLanguage both fall back to the base values for untranslated custom features.
+				assertTrue(english.keySet().containsAll(translated.keySet()), code + " " + file);
+				final Map<String, String> resolved = new LinkedHashMap<>(english);
+				resolved.putAll(translated);
 				for (final Map.Entry<String, String> entry : english.entrySet()) {
-					assertEquals(places(entry.getValue()), places(translated.get(entry.getKey())),
+					assertEquals(places(entry.getValue()), places(resolved.get(entry.getKey())),
 							code + " " + entry.getKey());
 				}
 			}

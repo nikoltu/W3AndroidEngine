@@ -1,5 +1,6 @@
 package com.etheller.warsmash;
 
+import com.etheller.warsmash.input.touch.PointerEvent;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -35,7 +36,6 @@ import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.input.touch.SliderHost;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.PointKind;
-import com.etheller.warsmash.input.touch.PointerEvent;
 import com.etheller.warsmash.input.touch.HeldTouchTarget;
 import com.etheller.warsmash.input.touch.TouchTarget;
 import com.etheller.warsmash.movie.Movie;
@@ -118,6 +118,8 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	private Texture solidGreenTexture;
 
 	private ShapeRenderer shapeRenderer;
+	/** The black bars left around the world when a fixed picture shape is chosen; two is the most there can be. */
+	private final Rectangle[] worldBars = { new Rectangle(), new Rectangle() };
 
 
 	private Scene uiScene;
@@ -447,7 +449,6 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 		this.uiViewport = new HudViewport(aspect3By4Width, aspect3By4Height, this.uiCamera);
 		this.uiViewport.setRequestedScale(TouchInputRouter.hudScale());
-		this.uiViewport.setScaleListener(this::refitInterface);
 		this.uiViewport.update(width, height);
 
 		this.uiViewport.centerOnDesign(this.uiCamera);
@@ -632,7 +633,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 	}
 
 	public static DataSource parseDataSources(final DataTable warsmashIni) {
-		return parseDataSources(warsmashIni, GameLanguage.configured(warsmashIni), true);
+		return parseDataSources(warsmashIni, GameLanguage.effective(warsmashIni), true);
 	}
 
 	/**
@@ -656,12 +657,16 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 			subdirDataSourcesList.add(new SubdirDataSource(baseCompoundDataSource, prefix + "\\"));
 		}
 		subdirDataSourcesList.add(baseCompoundDataSource);
-		return new CompoundDataSource(subdirDataSourcesList);
+		final List<DataSource> mapOverrides = new ArrayList<>();
+		com.etheller.warsmash.launcher.CustomMods.mount(warsmashIni, subdirDataSourcesList, mapOverrides);
+		final CompoundDataSource compound = new CompoundDataSource(subdirDataSourcesList);
+		compound.addMapOverrides(mapOverrides);
+		return compound;
 	}
 
 	public static void parseDataSourceDescriptors(final DataTable warsmashIni,
 			final List<DataSourceDescriptor> dataSourcesList, final List<String> allCascPrefixes) {
-		parseDataSourceDescriptors(warsmashIni, dataSourcesList, allCascPrefixes, GameLanguage.configured(warsmashIni),
+		parseDataSourceDescriptors(warsmashIni, dataSourcesList, allCascPrefixes, GameLanguage.effective(warsmashIni),
 				true);
 	}
 
@@ -677,6 +682,8 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		if (noteLanguage) {
 			GameLanguage.useForSkin(language);
 			GameLanguage.useInGame(warsmashIni);
+			Log.info("Game language: configured=" + GameLanguage.configured(warsmashIni)
+					+ ", effective=" + GameLanguage.inGame());
 		}
 		for (int i = 0; i < dataSourcesConfig.size(); i++) {
 			final String numberText = (i < 10 ? "0" : "") + i;
@@ -735,14 +742,6 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		if ((layer != null) && new File(layer).isDirectory()) {
 			sources.add(new FolderDataSourceDescriptor(layer));
 		}
-	}
-
-	/** The interface's scale changed with a dialog opening or closing: everything laid out by it is fitted again. */
-	private void refitInterface() {
-		if (this.meleeUI != null) {
-			this.meleeUI.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
-		}
-		updateUIScene();
 	}
 
 	private void updateUIScene() {
@@ -804,14 +803,38 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		PerfStats.renderEnd();
 	}
 
-	private void renderLibGDXContent(final int layer) {
+	/**
+	 * Paints the parts of the screen the world does not cover when the player asked for a fixed picture shape, so a
+	 * wide phone shows the framing of a 16:9 or a 4:3 screen instead of stretching the map over every pixel. The
+	 * interface is drawn afterwards on top, so the bars sit behind it and only the world is boxed in.
+	 */
+	private void fillWorldBars() {
+		final int count = this.meleeUI.worldBars(this.worldBars);
+		if (count <= 0) {
+			return;
+		}
+		Gdx.gl30.glDisable(GL30.GL_SCISSOR_TEST);
+		this.shapeRenderer.setProjectionMatrix(this.uiCamera.combined);
+		this.shapeRenderer.begin(ShapeRenderer.ShapeType.Filled);
+		this.shapeRenderer.setColor(0, 0, 0, 1);
+		for (int i = 0; i < count; i++) {
+			final Rectangle bar = this.worldBars[i];
+			if ((bar.width > 0) && (bar.height > 0)) {
+				this.shapeRenderer.rect(bar.x, bar.y, bar.width, bar.height);
+			}
+		}
+		this.shapeRenderer.end();
+		Gdx.gl30.glEnable(GL30.GL_SCISSOR_TEST);
+	}
 
+	private void renderLibGDXContent(final int layer) {
 		Gdx.gl30.glClear(GL30.GL_DEPTH_BUFFER_BIT);
 		WarsmashGdxGame.leaveViewerState(this.viewer.webGL);
 
 		Gdx.gl30.glActiveTexture(GL30.GL_TEXTURE0);
 
 		this.uiViewport.apply();
+		fillWorldBars();
 		this.batch.setColor(1, 1, 1, 1);
 		this.batch.setProjectionMatrix(this.uiCamera.combined);
 		final int drawsBefore = this.batch.totalRenderCalls;
@@ -836,6 +859,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		if (this.disposed) {
 			return;
 		}
+		com.etheller.warsmash.input.touch.TouchInputRouter.detachProcessor(this);
 		this.disposed = true;
 		endSession();
 		DataErrors.logReport("map end");
@@ -1099,7 +1123,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 	/** Test input: the middle of a part of the Hero Arena console in window pixels, y down; false when not shown. */
 	public boolean arenaPartScreenPoint(final String part, final int index, final float[] out) {
-		return this.baseMeleeUI != null && this.baseMeleeUI.arenaPartScreenPoint(part, index, out);
+		return false;
 	}
 
 	/** Back from a platform that delivers it as an action rather than a key: the same as the Back key. */
@@ -1240,6 +1264,28 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 
 		@Override
+		public boolean isOverMinimap(final int screenX, final int screenY) {
+			return WarsmashGdxMapScreen.this.meleeUI.isOverMinimap(screenX, screenY);
+		}
+
+		@Override
+		public int autoSelectionCapabilities() {
+			return WarsmashGdxMapScreen.this.meleeUI.autoSelectionCapabilities();
+		}
+
+		@Override
+		public com.etheller.warsmash.input.touch.AutoMouseResolver.TargetKind autoTargetKindAt(final int screenX,
+				final int screenY) {
+			return WarsmashGdxMapScreen.this.meleeUI.autoTargetKindAt(screenX, screenY);
+		}
+
+		@Override
+		public void attackMoveAt(final int screenX, final int screenY) {
+			runDeferredMove();
+			WarsmashGdxMapScreen.this.meleeUI.attackMoveAt(screenX, screenY);
+		}
+
+		@Override
 		public boolean touchScrollBounds(final float[] out) {
 			return WarsmashGdxMapScreen.this.meleeUI.touchScrollBounds(out);
 		}
@@ -1291,14 +1337,14 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 
 		@Override
-		public boolean touchItemPickup(final PointerEvent.Action action, final int pointerId, final float screenX,
-				final float screenY) {
-			return WarsmashGdxMapScreen.this.meleeUI.touchItemPickup(action, pointerId, screenX, screenY);
+		public boolean touchClearSelection() {
+			return WarsmashGdxMapScreen.this.meleeUI.touchClearSelection();
 		}
 
 		@Override
-		public boolean touchClearSelection() {
-			return WarsmashGdxMapScreen.this.meleeUI.touchClearSelection();
+		public boolean touchItemPickup(final PointerEvent.Action action, final int pointerId, final float screenX,
+				final float screenY) {
+			return WarsmashGdxMapScreen.this.meleeUI.touchItemPickup(action, pointerId, screenX, screenY);
 		}
 
 		@Override
@@ -1390,6 +1436,16 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		@Override
 		public void dragControlGroupSlot(final int slot, final int screenX, final int screenY, final boolean drop) {
 			WarsmashGdxMapScreen.this.meleeUI.dragControlGroupSlot(slot, screenX, screenY, drop);
+		}
+
+		@Override
+		public boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+			return WarsmashGdxMapScreen.this.meleeUI.mobileControlPointer(pointerId, action, x, y);
+		}
+
+		@Override
+		public void controlSchemeChanged(final com.etheller.warsmash.input.touch.ControlScheme scheme) {
+			WarsmashGdxMapScreen.this.meleeUI.controlSchemeChanged(scheme);
 		}
 	}
 
@@ -1513,10 +1569,15 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 		}
 		if ((Gdx.app.getType() == ApplicationType.Android) && (this.viewer != null)
 				&& !this.screenManager.isDeviceAsleep()) {
-			// The system takes the apps that hold the most memory first; the textures are read again when the app
-			// comes back, the ones last drawn first.
-			final long freed = this.viewer.evictAllTextures();
-			Gdx.app.log("Warsmash", "Textures let go in the background: " + (freed >> 20) + " MB");
+			// Keep exactly the window resume() would otherwise have to prefetch. Still check for lost textures on return.
+			final WarsmashGdxMultiScreenGame.BackgroundTextures policy = this.screenManager.backgroundTextures();
+			final long freed;
+			switch (policy) {
+			case KEEP_ALL: freed = 0; break;
+			case KEEP_RECENT: freed = this.viewer.evictTexturesUnusedFor(RESUME_RESTORE_FRAMES); break;
+			default: freed = this.viewer.evictAllTextures();
+			}
+			Gdx.app.log("Warsmash", "Textures let go in the background: " + (freed >> 20) + " MB (" + policy + ")");
 		}
 	}
 
@@ -1636,6 +1697,7 @@ public class WarsmashGdxMapScreen implements InputProcessor, Screen, TouchTarget
 
 	@Override
 	public void hide() {
+		com.etheller.warsmash.input.touch.TouchInputRouter.detachProcessor(this);
 		Gdx.input.setCatchKey(Input.Keys.BACK, false);
 		this.meleeUI.gameClosed();
 		endSession();

@@ -414,6 +414,8 @@ class LanManyTest {
 		player.loop.shutdown();
 		waitFor("the next host", 20000, () -> rr.promoted != null || ro.promoted != null);
 		assertNotNull(rr.promoted, "the referee before the observer");
+		final int refereeId = referee.client.participantId();
+		waitFor("observer follows the new host", () -> observer.client.hostId() == refereeId);
 		assertNull(ro.promoted);
 		// the client fields are written on its network loop; the observer may not have taken the move in yet
 		waitFor("the observer follows the referee", () -> observer.client.hostId() == referee.client.participantId());

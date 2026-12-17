@@ -3,6 +3,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWeatherEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.badlogic.gdx.audio.Sound;
+import com.badlogic.gdx.graphics.Color;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.BufferingRenderController;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderLightningEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PendingEffect;
@@ -41,6 +43,7 @@ import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ProxyTextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
@@ -77,6 +80,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	private static final Map<Class<?>, Boolean> REPLACEABLE_CLASSES = new ConcurrentHashMap<>();
 
 	private final Map<SpellEffectModel, SavedEffectModel> effectModels = new IdentityHashMap<>();
+	private final Map<ProxyTextTag, TextTag> savedTags = new IdentityHashMap<>();
 	private final Map<TextTag, SavedTextTag> textTags = new IdentityHashMap<>();
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
@@ -360,6 +364,14 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	}
 
 	static boolean isDroppedClass(final Class<?> type) {
+		if (type == BufferingRenderController.class) {
+			// The simulation thread's event buffer: runtime caches and render queues, never game state.
+			return true;
+		}
+		if (type == Color.class) {
+			// A colour is a value (four floats), not a graphics resource; tags saved with their colour come back whole.
+			return false;
+		}
 		if (CTimerDialog.class.isAssignableFrom(type)) {
 			return false;
 		}
@@ -376,7 +388,16 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	}
 
 	@Override
+	public Class<?> allocationType(final Class<?> stored) {
+		return ProxyTextTag.loadType(stored, this.viewer.hasSimulationThread());
+	}
+
+	@Override
 	public Object replace(final Object object) {
+		if (object instanceof ProxyTextTag) {
+			// Globals, hashtables and the simulation's active list must share a single saved handle.
+			return this.savedTags.computeIfAbsent((ProxyTextTag) object, this.viewer::snapshotTextTag);
+		}
 		if (!isReplaceable(object.getClass())) {
 			return object;
 		}

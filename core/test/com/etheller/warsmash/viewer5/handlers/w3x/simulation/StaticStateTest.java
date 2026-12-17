@@ -176,6 +176,10 @@ class StaticStateTest {
 			"GameUI.java", "GameDataConstants.java"));
 
 	private static final Set<String> RENDER_ALLOWED = new HashSet<>(Arrays.asList(
+			// Fixed RPG interface colors; these arrays contain no game objects and are read only.
+			"w3x.ui.MeleeUIRpg#LOOT_BRONZE", "w3x.ui.MeleeUIRpg#LOOT_JADE",
+			"w3x.ui.MeleeUIRpg#TINT_GOLD", "w3x.ui.MeleeUIRpg#TINT_TEAL",
+			"w3x.ui.MeleeUIRpg#TINT_SLATE", "w3x.ui.MeleeUIRpg#TINT_DANGER",
 			"w3x.simthread.SimThreadGuard#simThread", "w3x.simthread.SimThreadGuard#glThread", "w3x.simthread.SimThreadGuard#renderOwnsSimulation",
 			"w3x.simthread.SimThreadGuard#renderHoldsSimulation", "w3x.simthread.SimThreadGuard#threadsAlternate", "w3x.simthread.SimThreadMode#current",
 			// Debug list of calls that crossed threads, only filled with -Dwarsmash.simthread.guard=collect.
@@ -250,7 +254,30 @@ class StaticStateTest {
 			"mdx.MdxModel#reportedStreamConversion"));
 
 	private static final Set<String> PROCESS_ALLOWED = new HashSet<>(Arrays.asList(
+			// Compatibility lookup tables initialized once; profiles describe map names, never live maps.
+			"core.compat.BitStringFamily#NAMES", "core.compat.CompatModule#FAMILIES",
+			"core.compat.CompatProfiles#ENTRIES", "core.compat.DzApiFamily#NAMES", "core.compat.XFamily#NAMES",
+			// Custom key mappings, default layout coordinates, themes and palettes are process-wide constants.
+			"core.input.touch.LolCommandGrid#KEYS", "core.input.touch.LolCommandGrid#LETTERS",
+			"core.input.touch.RpgHealthBarPalette#DEFAULTS", "core.input.touch.RpgHudLayout#SKILL_MODULES",
+			"core.input.touch.RpgHudLayout#LOL_UTILITY_MODULES", "core.input.touch.RpgHudLayout#SKILL_ANGLES",
+			"core.input.touch.RpgHudLayout#EXTRA_SKILL_ANGLES", "core.input.touch.RtsKeyCatalog#ENTRIES",
+			"core.input.touch.RtsKeyCatalog#BY_ACTION", "core.input.touch.RtsKeyCatalog#CODES",
+			"core.input.touch.RtsKeyCatalog#GROUP_LABELS", "core.input.touch.RtsKeyCatalog#KEY_LABELS",
+			"core.input.touch.RtsKeySkin#THEMES", "core.input.touch.RtsOverlayState#ASPECTS",
+			"core.input.touch.RtsOverlayState#ASPECT_NAMES", "core.input.touch.RtsOverlayState#RENDER_SCALES",
+			"core.input.touch.RtsOverlayState#DEFAULT_RPG_ZOOM_PRESETS",
+			// Physical and virtual modifier state belongs to the installed input device, not to the simulation.
+			"core.input.touch.VirtualModifiers#fingerShift", "core.input.touch.VirtualModifiers#keyShift",
+			"core.input.touch.VirtualModifiers#keyCtrl", "core.input.touch.VirtualModifiers#keyAlt",
+			"core.input.touch.VirtualModifiers#penButtonShift", "core.input.touch.VirtualModifiers#penButtonCtrl",
+			// Fixed public relay addresses and help text.
+			"core.lan.hall.HallRoomCode#BUILT_IN", "core.launcher.ControlTips#RTS",
 			"core.util.PerfStats#simThreadSeen",
+			// The platform's raster icon decoder: one process-wide strategy reference, installed before a game starts.
+			"core.util.IconImageLoader#rasterDecoder",
+			// Immutable published copy of player preferences, refreshed before each Android launch. No map references.
+			"core.launcher.KxRuntime#active",
 			// The map site list asks no faster than a set gap and reads the site's robots.txt once per run.
 			"core.launcher.EpicWar#lastRequest", "core.launcher.EpicWar#robotsChecked",
 			// Process-wide caches bounded by their key space or their size: the build info, the CASC mounts and parsed
@@ -304,7 +331,6 @@ class StaticStateTest {
 			"core.input.touch.VirtualCursor#mouseX", "core.input.touch.VirtualCursor#mouseY", "core.input.touch.VirtualCursor#touchDevice", "core.input.touch.VirtualCursor#mouseCaptured",
 			"core.input.touch.CapturedMouse#samples", "core.input.touch.CapturedMouse#active", "core.input.touch.CapturedMouse#activeChanged",
 			"core.input.touch.CapturedMouse#x", "core.input.touch.CapturedMouse#y", "core.input.touch.CapturedMouse#buttons", "core.input.touch.CapturedMouse#sensitivity", "core.input.touch.CapturedMouse#SENSITIVITY_FACTORS",
-			"core.input.touch.VirtualModifiers#shift",
 			// The one LAN session of the process (it belongs to the player, not to a game), and the test program's
 			// view of it.
 			"core.lan.LanSessions#current", "core.lan.LanSessions#network", "core.lan.LanSessions#rejoinStore", "core.lan.LanProperties#applied",

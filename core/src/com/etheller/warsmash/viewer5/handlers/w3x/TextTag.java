@@ -7,6 +7,7 @@ import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.warsmash.parsers.fdf.frames.ColorCodedText;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType;
 
 public class TextTag implements CHandle {
 	public static final int NO_RECEIVING_PLAYER = -1;
@@ -39,8 +40,11 @@ public class TextTag implements CHandle {
 	private boolean centered;
 	private boolean centeredOnPoint;
 	private int receivingPlayer = NO_RECEIVING_PLAYER;
+	private TextTagConfigType configType;
+	private boolean rpgOnly;
+	/** Layout cache of the frame being drawn; worked out again whenever the frame needs it. */
 	@SavedTransient
-	private ColorCodedText layout;
+	private ColorCodedText layout = new ColorCodedText();
 
 	public TextTag(final Vector3 position, final Vector2 velocity, final String text, final Color color,
 			final float lifetimeDuration, final float fadeStart, final float fontHeight, final int handleId) {
@@ -108,6 +112,8 @@ public class TextTag implements CHandle {
 		target.setReceivingPlayer(this.receivingPlayer);
 		target.setHandleId(this.handleId);
 		target.gameAge = this.gameAge;
+		target.configType = this.configType;
+		target.rpgOnly = this.rpgOnly;
 	}
 
 	/** The tag the render side draws for this one: itself, unless it is a stand-in. Null when none is drawn. */
@@ -285,11 +291,35 @@ public class TextTag implements CHandle {
 		return (this.receivingPlayer == NO_RECEIVING_PLAYER) || (this.receivingPlayer == playerIndex);
 	}
 
+	public TextTagConfigType getConfigType() {
+		return this.configType;
+	}
+
+	public void setConfigType(final TextTagConfigType configType) {
+		this.configType = configType;
+	}
+
+	public boolean isRpgOnly() {
+		return this.rpgOnly;
+	}
+
+	public void setRpgOnly(final boolean rpgOnly) {
+		this.rpgOnly = rpgOnly;
+	}
+
 	/** The text laid out for drawing, kept by the renderer between frames. */
 	public ColorCodedText getLayout() {
-		if (this.layout == null) {
-			this.layout = new ColorCodedText();
+		ColorCodedText result = this.layout;
+		if (result == null) {
+			result = new ColorCodedText();
+			this.layout = result;
 		}
-		return this.layout;
+		return result;
+	}
+
+	/** Only the drawn tag accumulates these values. Keep the simulation's independent expiration clock. */
+	public void copyPresentationFrom(final TextTag drawn) {
+		this.screenCoordTravelOffset.set(drawn.screenCoordTravelOffset);
+		this.lifetime = drawn.lifetime;
 	}
 }

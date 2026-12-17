@@ -537,6 +537,16 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	public static final byte TIMER_ADDED = 1;
 	public static final byte TIMER_ACTIVE = 2;
 
+	/** Queue membership was absent in older saves; rebuild it from the restored queues once. */
+	public void restoreTimerQueueStates() {
+		for (final CTimer timer : this.addedTimers) {
+			timer.setQueueState(TIMER_ADDED);
+		}
+		for (final CTimer timer : timers().inOrder()) {
+			timer.setQueueState(TIMER_ACTIVE);
+		}
+	}
+
 	// A timer knows which of the two lists holds it, so one that is in neither is not searched for in them.
 	private void removeFromQueues(final CTimer timer) {
 		final byte state = timer.getQueueState();
@@ -2223,6 +2233,9 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 	}
 
 	private CTimerQueue timers() {
+		if (this.timerQueue == null) {
+			this.timerQueue = new CTimerQueue();
+		}
 		final LinkedList<CTimer> saved = this.activeTimers;
 		if (saved != null) {
 			// Read once every object of the save has its added fields, so the timers' keys are complete.
@@ -3314,4 +3327,14 @@ public class CSimulation implements CPlayerAPI, CSightWorld, HandleIdSource, Sav
 		}
 	}
 
+
+	public void unitFloatingDamageEvent(final CUnit source, final CUnit damagedUnit, final float amount,
+			final boolean spell) {
+		this.simulationRenderController.spawnFloatingDamage(source, damagedUnit, amount, spell);
+	}
+
+	public void unitAttackSwingEvent(final CUnit source, final String weaponSound,
+			final com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType weaponType) {
+		this.simulationRenderController.spawnAttackSwingSound(source, weaponSound, weaponType);
+	}
 }

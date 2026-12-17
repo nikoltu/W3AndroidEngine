@@ -3377,7 +3377,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			schemeTips[scheme.ordinal()] = ControlTips.tip(scheme, engine.touchLayout(), this::s);
 		}
 		groups.add(group(oc, "options_control_scheme", "options_control_scheme_tip").add(oc.radio("scheme",
-				new String[] { s("options_scheme_mouse"), s("options_scheme_touch") }, null,
+				new String[] { s("options_scheme_mouse"), s("options_scheme_touch"), s("options_scheme_rts"),
+						s("options_scheme_rpg"), s("options_scheme_auto_lr"), s("options_scheme_custom") }, null,
 				engine.controlScheme(ControlScheme.MOUSE_KEYBOARD).ordinal(), choice -> {
 					final ControlScheme scheme = ControlScheme.values()[choice];
 					engine.setControlScheme(scheme);

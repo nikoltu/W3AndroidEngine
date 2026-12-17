@@ -139,6 +139,21 @@ public final class RenderEventPlayer {
 		this.animations = animations;
 	}
 
+	public TextTag snapshotTextTag(final ProxyTextTag proxy) {
+		final Object drawn = this.proxied.get(proxy.getProxyId());
+		return proxy.snapshot(drawn instanceof TextTag ? (TextTag) drawn : null);
+	}
+
+	/**
+	 * Loaded game, render thread: makes the tag the real controller draws for a text tag a save restored and maps it
+	 * to the proxy under the id the proxy sends its later changes with.
+	 */
+	public void restoreTextTag(final int proxyId, final TextTag saved) {
+		final TextTag live = this.target.createTextTag();
+		saved.copyStateTo(live);
+		this.proxied.put(proxyId, live);
+	}
+
 	/** Applies the events of the frame it has not applied yet. */
 	public void playFrame(final SimFrame frame) {
 		final int count = frame.eventCount();
@@ -315,6 +330,14 @@ public final class RenderEventPlayer {
 					null, null, null, e.o0 instanceof WorldPeerData.InstantAttack
 							? ((WorldPeerData.InstantAttack) e.o0).missileArt : (String) e.o0),
 					widget(e.b));
+			break;
+		case RenderCallCodes.FLOATING_DAMAGE:
+			this.target.spawnFloatingDamage(unit(e.a), unit(e.b), e.f0, e.c != 0);
+			break;
+		case RenderCallCodes.ATTACK_SWING_SOUND:
+			final Object[] attackSound = (Object[]) e.o0;
+			this.target.spawnAttackSwingSound(unit(e.a), (String) attackSound[0],
+					(com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType) attackSound[1]);
 			break;
 		case RenderCallCodes.DAMAGE_SOUND: {
 			final String[] sounds = (String[]) e.o0;

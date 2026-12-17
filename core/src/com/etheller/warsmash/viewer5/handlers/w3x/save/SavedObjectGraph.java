@@ -106,6 +106,11 @@ public final class SavedObjectGraph {
 
 		Object resolveExternal(String name);
 
+		/** Choose the runtime subtype before references to this object are resolved. */
+		default Class<?> allocationType(final Class<?> stored) {
+			return stored;
+		}
+
 		void reportDropped(Class<?> holder, String field, Object object);
 
 		/**
@@ -1164,14 +1169,15 @@ public final class SavedObjectGraph {
 
 	private static boolean isMapTypeByName(final Class<?> type) {
 		return (type == HashMap.class) || (type == LinkedHashMap.class) || (type == TreeMap.class) || (type == LinkedTreeMap.class)
-				|| (type == IdentityHashMap.class)
+				|| (type == IdentityHashMap.class) || (type == ConcurrentHashMap.class)
 				|| type.getName().startsWith("java.util.Collections$") && Map.class.isAssignableFrom(type);
 	}
 
 	/** The map class rebuilt on loading; an identity map stays one, its keys need not compare equal. */
 	private static String mapName(final Class<?> type) {
 		return (type == LinkedHashMap.class) || (type == TreeMap.class) || (type == LinkedTreeMap.class)
-				|| (type == IdentityHashMap.class) ? type.getName() : HashMap.class.getName();
+				|| (type == IdentityHashMap.class) || (type == ConcurrentHashMap.class) ? type.getName()
+						: HashMap.class.getName();
 	}
 
 	/**
@@ -1386,7 +1392,8 @@ public final class SavedObjectGraph {
 						this.retiredObjects.set(id);
 						return null;
 					}
-					return ObjectAllocator.allocate(this.classes[classId].type());
+					final Class<?> stored = this.classes[classId].type();
+					return ObjectAllocator.allocate(this.rules.allocationType(stored).asSubclass(stored));
 				}
 				default:
 					throw new IOException("Unknown object kind " + kind);
