@@ -81,6 +81,7 @@ class NewFormShownTest {
 	NewFormShownTest() {
 		TestObjects.set(this.unit, "location", new float[] { 100, 200, 0 });
 		TestObjects.set(this.unit, "turn", new DrawnTurn());
+		TestObjects.set(this.unit, "track", new StepTrack());
 		TestObjects.set(this.unit, "simulationUnit", this.hero);
 		TestObjects.set(this.unit, "shownToLocalPlayer", true);
 		this.unit.instance = this.shown;

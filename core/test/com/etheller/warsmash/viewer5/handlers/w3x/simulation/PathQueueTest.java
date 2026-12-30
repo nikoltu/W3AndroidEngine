@@ -10,6 +10,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -185,5 +187,41 @@ class PathQueueTest {
 		assertEquals(0, queued(world, 1) + queued(world, 2) + queued(world, 3));
 		assertTrue((crowd - queued(world, 0)) <= 4, "the crowd got " + (crowd - queued(world, 0)));
 		assertTrue(queued(world, 0) > 30);
+	}
+
+	/**
+	 * On a very large map a computer player's search across it takes many steps. A human player's orders, given one after
+	 * the other, are answered in the step they are given in: they do not wait for it.
+	 */
+	@Test
+	void onAVeryLargeMapAHumanOrderDoesNotWaitForALongSearchOfAComputerPlayer() throws IOException {
+		final int cells = 1100;
+		final short wall = (short) (PathingFlags.UNWALKABLE | PathingFlags.UNBUILDABLE);
+		final short[] pathing = new short[cells * cells];
+		for (int x = 100; x < cells; x += 100) {
+			for (int y = 0; y < cells; y++) {
+				if (((x / 100) % 2) == 0 ? (y >= 8) : (y < (cells - 8))) {
+					pathing[(y * cells) + x] = wall;
+				}
+			}
+		}
+		final WalkingWorld world = new WalkingWorld(cells, pathing);
+		final List<CPlayer> players = new ArrayList<>();
+		for (int i = 0; i < 16; i++) {
+			final CPlayer player = TestObjects.allocate(CPlayer.class);
+			TestObjects.set(player, "mapControl", i == 0 ? CMapControl.USER : CMapControl.COMPUTER);
+			players.add(player);
+		}
+		TestObjects.set(world.simulation, "players", players);
+		final CUnit human = unit(world, 0, 0);
+		final CUnit computer = unit(world, 1, 0);
+		world.order(computer, new AbilityPointTarget((cells * 32) - 200, 1000));
+		world.step();
+		for (int i = 0; i < 6; i++) {
+			world.order(human, new AbilityPointTarget(1000 + (i * 100), 1500));
+			world.step();
+			assertEquals(1, queued(world, 1), "the long search goes on");
+			assertEquals(0, queued(world, 0), "order " + i);
+		}
 	}
 }

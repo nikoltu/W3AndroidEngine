@@ -7,6 +7,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorGiveItemToHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 
@@ -64,6 +66,12 @@ public class COrderDropItemAtTargetWidget implements COrder {
 		final CItem itemToDrop = heldItemToDrop(game, caster, abilityForHandle, this.itemHandleId);
 		final CWidget targetWidget = game.getWidget(this.targetHeroHandleId);
 		if ((itemToDrop == null) || !(targetWidget instanceof CUnit)) {
+			return caster.pollNextOrderBehavior(game);
+		}
+		// An item that cannot be dropped can still be sold: "pawnable" is a field of its own.
+		if (!itemToDrop.isDroppable() && !CBehaviorGiveItemToHero.pawnsItems(game, (CUnit) targetWidget)) {
+			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
+					CommandStringErrorKeys.ITEM_MUST_REMAIN_IN_YOUR_INVENTORY);
 			return caster.pollNextOrderBehavior(game);
 		}
 		final CAbilityInventory ability = (CAbilityInventory) abilityForHandle;

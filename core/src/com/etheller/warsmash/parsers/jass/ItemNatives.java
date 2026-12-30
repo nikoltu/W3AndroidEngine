@@ -27,6 +27,7 @@ import com.etheller.warsmash.parsers.jass.triggers.CItemPool;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorGiveItemToHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -770,6 +771,11 @@ final class ItemNatives extends CommonNatives {
 							|| !inventoryData.isHeld(whichItem) || whichUnit.isIllusion()) {
 						return BooleanJassValue.FALSE;
 					}
+					// Measured on 1.29: an item that cannot be dropped is not handed on by a script either.
+					if (!whichItem.isDroppable()
+							&& !CBehaviorGiveItemToHero.pawnsItems(this.simulation, (CUnit) target)) {
+						return BooleanJassValue.FALSE;
+					}
 					this.simulation.getDefaultPlayerUnitOrderExecutor(whichUnit.getPlayerIndex())
 							.issueDropItemAtTargetOrder(whichUnit.getHandleId(), inventoryData.getHandleId(),
 									OrderIds.dropitem, whichItem.getHandleId(), target.getHandleId(), false);
@@ -786,7 +792,7 @@ final class ItemNatives extends CommonNatives {
 					final float y = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final CAbilityInventory inventoryData = usableInventory(whichUnit);
 					if (whichUnit.isScriptPaused() || (inventoryData == null) || (whichItem == null) || !inventoryData.isHeld(whichItem)
-							|| whichUnit.isIllusion()) {
+							|| whichUnit.isIllusion() || !whichItem.isDroppable()) {
 						return BooleanJassValue.FALSE;
 					}
 					this.simulation.getDefaultPlayerUnitOrderExecutor(whichUnit.getPlayerIndex())

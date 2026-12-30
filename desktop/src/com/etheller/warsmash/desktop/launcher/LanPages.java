@@ -239,6 +239,62 @@ final class LanPages {
 		return this.pictureRegion;
 	}
 
+	/** The lobby's map file whose picture was asked for, that picture and the art it was made with. */
+	private String lobbyPicturePath;
+	private ArgbImage lobbyPicture;
+	private TextureRegion lobbyPictureRegion;
+	private LauncherArt lobbyPictureArt;
+
+	/** What that map file says of itself, for everybody in the lobby; null until read. */
+	private GameCatalog.MapDetails lobbyMap;
+
+	/** The number of the force the map puts a slot in, or -1 when it does not group its players. */
+	private int forceOf(final int slot) {
+		if ((this.lobbyMap != null) && this.lobbyMap.customForces && (this.lobbyMap.forces.size() > 1)) {
+			for (final GameCatalog.Slot s : this.lobbyMap.slots) {
+				if (s.id == slot) {
+					return s.force;
+				}
+			}
+		}
+		return -1;
+	}
+
+	/** The picture of the lobby's map once this machine has the file and has read it; null until then. */
+	private TextureRegion lobbyPicture() {
+		final File file = this.model.lobbyMapFile();
+		if ((file == null) || (this.s.catalog == null)) {
+			this.lobbyPicturePath = null;
+			this.lobbyMap = null;
+			return null;
+		}
+		final String path = file.getAbsolutePath();
+		if (!path.equals(this.lobbyPicturePath)) {
+			this.lobbyPicturePath = path;
+			this.lobbyMap = null;
+			showLobbyPicture(null);
+			this.s.catalog.mapDetails(path, details -> {
+				if (path.equals(this.lobbyPicturePath)) {
+					this.lobbyMap = details;
+					showLobbyPicture(details == null ? null : details.minimap);
+				}
+			});
+		}
+		if ((this.lobbyPictureArt != this.s.art) && (this.lobbyPicture != null)) {
+			showLobbyPicture(this.lobbyPicture);
+		}
+		return this.lobbyPictureRegion;
+	}
+
+	private void showLobbyPicture(final ArgbImage picture) {
+		if (this.lobbyPictureArt == this.s.art) {
+			this.s.art.release(this.lobbyPictureRegion);
+		}
+		this.lobbyPicture = picture;
+		this.lobbyPictureArt = this.s.art;
+		this.lobbyPictureRegion = picture == null ? null : this.s.art.region(picture);
+	}
+
 	// ------------------------------------------------------------- page state
 
 	/** The rail's LAN entry was chosen. */
@@ -768,7 +824,18 @@ final class LanPages {
 			}
 		}
 		final int watchRows = view.watchers.size() + (view.canWatch ? 2 : 0);
-		final float contentH = ((view.rows.size() + (watchRows > 0 ? 1 : 0) + watchRows) * (rowH + gp));
+		// As in Warcraft's own lobby the slots stand under the names the map gives its forces (nations, tribes).
+		lobbyPicture();
+		final List<LanLobbyView.Row> rows = new java.util.ArrayList<>(view.rows);
+		rows.sort(java.util.Comparator.comparingInt(row -> forceOf(row.slot)));
+		final float headH = t ? 60 : 40;
+		int heads = 0;
+		for (int i = 0; i < rows.size(); i++) {
+			final int force = forceOf(rows.get(i).slot);
+			heads += (force >= 0) && ((i == 0) || (force != forceOf(rows.get(i - 1).slot))) ? 1 : 0;
+		}
+		final float contentH = ((view.rows.size() + (watchRows > 0 ? 1 : 0) + watchRows) * (rowH + gp))
+				+ (heads * headH);
 		final float offset = g.beginList("lanSlots", x0 - 4, listTop, leftW - (2 * pf) - 4, listH, contentH);
 		float y = listTop - offset;
 		final String[] races = this.s.glueList(CustomGame.RACES, 0);
@@ -781,7 +848,15 @@ final class LanPages {
 			teams[i] = Integer.toString(i + 1);
 		}
 		final String[] handicaps = { "100%", "90%", "80%", "70%", "60%", "50%" };
-		for (final LanLobbyView.Row row : view.rows) {
+		int lastForce = -1;
+		for (final LanLobbyView.Row row : rows) {
+			final int force = forceOf(row.slot);
+			if ((force >= 0) && (force != lastForce) && (force < this.lobbyMap.forces.size())) {
+				g.text(GlueText.plain(this.lobbyMap.forces.get(force)), x0, y, leftW - (2 * pf) - 24, headH,
+						t ? 34 : 21, g.palette.gold, Align.left);
+				y += headH;
+			}
+			lastForce = force;
 			final float ry = y + ((rowH - ph) / 2);
 			drawSlot(g, view, row, x0, x1, xr, y, ry, rowH, ph, pp, nameW, raceW, teamW, colW, hcW, rdW, gp, t, races,
 					teams, colorNames, handicaps);

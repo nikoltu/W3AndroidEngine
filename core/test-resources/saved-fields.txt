@@ -1256,6 +1256,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation
 	handleIdToItem java.util.Map
 	handleIdToUnit java.util.Map
 	harmfulAreas com.etheller.warsmash.viewer5.handlers.w3x.simulation.CHarmfulAreas
+	humanPathfindingGraph com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor$SharedGraph
 	itemData com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CItemData
 	items java.util.List
 	lastFogModifierPlace int
@@ -2895,6 +2896,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.uni
 	baseOrderId int
 	detectLevels byte
 	effectDelay float
+	effectId com.etheller.warsmash.util.War3ID
 	hasEffectDelay boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.unit.CAbilityAreaDetection$1
 	val$playerIndex int
@@ -2905,6 +2907,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.uni
 	attacksPrevented int
 	buffId com.etheller.warsmash.util.War3ID
 	channelEndTick int
+	effectId com.etheller.warsmash.util.War3ID
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.unit.CAbilityCloud$1
 	val$cloud com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.unit.CAbilityControlMagic
@@ -3350,6 +3353,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.c
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityNeutralDetection
 	areaOfEffect float
 	detectLevels byte
+	effectId com.etheller.warsmash.util.War3ID
 	goldCost int
 	lumberCost int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityPermanentImmolation
@@ -3857,6 +3861,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.farse
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.farseer.CAbilityFarSight
 	areaOfEffect float
 	detectLevels byte
+	effectId com.etheller.warsmash.util.War3ID
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.farseer.CAbilityFeralSpirit
 	areaOfEffect float
 	buffId com.etheller.warsmash.util.War3ID
@@ -4012,13 +4017,15 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.dr
 	castRange float
 	targetsAllowed java.util.EnumSet
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.lich.CAbilityDeathAndDecay
-	areaEffect com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel
 	areaOfEffect float
 	buildingFactor float
 	channelEndTick int
+	effectId com.etheller.warsmash.util.War3ID
 	maxLifeFractionPerSecond float
+	nextArtTick int
 	nextHitTicks java.util.Map
 	nextPulseTick int
+	sound com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.lich.CAbilityFrostNova
 	areaDamage float
 	areaOfEffect float
@@ -8920,6 +8927,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProces
 	epochTick int
 	firstPlayer int
 	lastJobId int
+	map com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor$SharedGraph
 	owner com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor
 	pathableEpoch int
 	reservedFor com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor

@@ -215,6 +215,41 @@ class ItemsMovedTest {
 		game.close();
 	}
 
+	/** What cannot be dropped is not laid down and not handed over, but a shop that buys items still takes it. */
+	@Test
+	void whatCannotBeDroppedCanOnlyBeSold() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new Packs());
+		game.playTo(2);
+		final CUnit hero = game.place("Xh01", 0, 600, 600);
+		final CUnit other = game.place("Xh01", 0, 700, 600);
+		final CUnit shop = game.place("x0p1", 0, 600, 900);
+		final CItem bound = item(game, "xi01");
+		final CItem free = item(game, "xi01");
+		bound.setDroppable(false);
+		assertTrue(flag(game.call("UnitAddItem", hero, bound)));
+		assertTrue(flag(game.call("UnitAddItem", hero, free)));
+		final CPlayerUnitOrderExecutor player = new CPlayerUnitOrderExecutor(game.game, 0);
+		final int inventory = hero.getInventoryData().getHandleId();
+		for (final CItem item : new CItem[] { bound, free }) {
+			player.issueDropItemAtPointOrder(hero.getHandleId(), inventory, OrderIds.dropitem, item.getHandleId(), 620, 620,
+					false);
+			game.playTo(game.game.getGameTurnTick() + 60);
+		}
+		assertTrue(hero.getInventoryData().getSlot(bound) >= 0);
+		assertEquals(-1, hero.getInventoryData().getSlot(free));
+		player.issueDropItemAtTargetOrder(hero.getHandleId(), inventory, OrderIds.dropitem, bound.getHandleId(),
+				other.getHandleId(), false);
+		game.playTo(game.game.getGameTurnTick() + 60);
+		assertTrue(hero.getInventoryData().getSlot(bound) >= 0);
+		final int gold = game.game.getPlayer(0).getGold();
+		player.issueDropItemAtTargetOrder(hero.getHandleId(), inventory, OrderIds.dropitem, bound.getHandleId(),
+				shop.getHandleId(), false);
+		game.playTo(game.game.getGameTurnTick() + 100);
+		assertEquals(-1, hero.getInventoryData().getSlot(bound));
+		assertEquals(gold + 50, game.game.getPlayer(0).getGold());
+		game.close();
+	}
+
 	/** Two heroes gain the same levels; one of them wears and takes off what comes. */
 	@Test
 	void bonusesPutOnAndOffInAnyOrderLeaveNothingBehind() throws IOException {

@@ -1944,6 +1944,11 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return this.presentation;
 	}
 
+	/** The game time now in steps, with the part of the next one that has passed. */
+	public double getGameSteps() {
+		return this.simulation.getGameTurnTick() + (this.updateTime / (double) WarsmashConstants.SIMULATION_STEP_TIME);
+	}
+
 	/** The time of day of the step the picture shows; with the thread on, the simulation's own is a step ahead. */
 	private float presentedTimeOfDay() {
 		if (isSimulationThreaded() && (this.presentation != null)) {

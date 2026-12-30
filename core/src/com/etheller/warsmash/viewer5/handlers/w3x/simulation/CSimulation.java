@@ -205,6 +205,8 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private final CWorldCollision worldCollision;
 	private final CPathfindingProcessor[] pathfindingProcessors;
 	private CPathfindingProcessor.SharedGraph pathfindingGraph;
+	/** On a map of long ways, the search arrays of the human players. */
+	private CPathfindingProcessor.SharedGraph humanPathfindingGraph;
 	/** Null unless the two-stage search is switched on (see TwoStagePathing). */
 	private TwoStagePathing twoStagePathing;
 	private final int mapVersion;
@@ -1668,16 +1670,34 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		final int playerIndex = queueItem.getUnit().getPlayerIndex();
 		CPathfindingProcessor pathfindingProcessor = this.pathfindingProcessors[playerIndex];
 		if (pathfindingProcessor == null) {
-			if (this.pathfindingGraph == null) {
-				this.pathfindingGraph = new CPathfindingProcessor.SharedGraph();
-			}
 			pathfindingProcessor = new CPathfindingProcessor(this.pathingGrid, this.worldCollision,
-					this.pathfindingGraph);
+					searchGraphOf(playerIndex));
 			this.pathfindingProcessors[playerIndex] = pathfindingProcessor;
 		}
 		pathfindingProcessor.findNaiveSlowPath(ignoreIntersectionsWithThisUnit, ignoreIntersectionsWithThisSecondUnit,
 				startX, startY, goal, movementType, collisionSize, allowSmoothing, queueItem,
 				getPlayer(playerIndex).getController() == CMapControl.USER);
+	}
+
+	/**
+	 * The search arrays a player's searches use, one search at a time. On a very large map a computer player's ship looks
+	 * for its way across the sea for a second or two, and a human player's order, which may break into such a search only
+	 * once, waited for it: the unit went on along its old way or pushed against the shore. There the human players have
+	 * arrays of their own, and ask the same parts of the map as everyone. On other maps the searches are short, and all
+	 * players share the arrays.
+	 */
+	private CPathfindingProcessor.SharedGraph searchGraphOf(final int playerIndex) {
+		if (this.pathfindingGraph == null) {
+			this.pathfindingGraph = new CPathfindingProcessor.SharedGraph();
+		}
+		if ((getPlayer(playerIndex).getController() != CMapControl.USER)
+				|| !CPathfindingProcessor.SharedGraph.searchesLong(this.pathingGrid)) {
+			return this.pathfindingGraph;
+		}
+		if (this.humanPathfindingGraph == null) {
+			this.humanPathfindingGraph = new CPathfindingProcessor.SharedGraph(this.pathfindingGraph);
+		}
+		return this.humanPathfindingGraph;
 	}
 
 	/** Makes the path search data a unit of a type needs for its first search, while the game is still loading. */
@@ -1736,11 +1756,17 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		if (this.pathfindingGraph != null) {
 			this.pathfindingGraph.beginSave();
 		}
+		if (this.humanPathfindingGraph != null) {
+			this.humanPathfindingGraph.beginSave();
+		}
 	}
 
 	public void endSave() {
 		if (this.pathfindingGraph != null) {
 			this.pathfindingGraph.endSave();
+		}
+		if (this.humanPathfindingGraph != null) {
+			this.humanPathfindingGraph.endSave();
 		}
 	}
 
@@ -4121,7 +4147,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 					manaInitial + (unit.getMaximumMana() - unitTypeInstance.getManaMaximum())));
 		}
 		final ArgbImage buildingPathingPixelMap = unitTypeInstance.getBuildingPathingPixelMap();
-		if (buildingPathingPixelMap != null) {
+		// A unit that is no building stands on no ground of its own, also when it has a pathing texture (a shop made
+		// into a ship would leave it behind). Measured on 1.29: it is still placed like a unit that has one.
+		if ((buildingPathingPixelMap != null) && unit.isBuilding()) {
 			unit.regeneratePathingInstance(this, buildingPathingPixelMap);
 		}
 	}

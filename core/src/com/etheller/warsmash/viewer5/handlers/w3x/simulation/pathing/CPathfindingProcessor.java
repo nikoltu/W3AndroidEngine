@@ -282,6 +282,27 @@ public class CPathfindingProcessor implements SavedAddedFields {
 		private int epochTick;
 		private CPathfindingProcessor owner;
 		private CPathfindingProcessor reservedFor;
+		/** Null, or the graph whose parts of the map this one asks: it then has search arrays of its own only. */
+		@SavedDefault("null")
+		private SharedGraph map;
+
+		public SharedGraph() {
+		}
+
+		/** Search arrays apart from those of {@code map}, over the same parts of the map. */
+		public SharedGraph(final SharedGraph map) {
+			this.map = map;
+		}
+
+		private SharedGraph map() {
+			return this.map == null ? this : this.map;
+		}
+
+		/** Whether the map is so large that a search across it goes on for many game steps. */
+		public static boolean searchesLong(final PathingGrid pathingGrid) {
+			return ((long) (pathingGrid.getWidth() + 1) * (pathingGrid.getHeight() + 1)) > SearchGrid.FLAT_POINTS;
+		}
+
 		/** The player whose searches go first in the next tick: the first one the last tick had nothing left for. */
 		@SavedDefault("0")
 		private int firstPlayer;
@@ -1074,7 +1095,7 @@ public class CPathfindingProcessor implements SavedAddedFields {
 
 		ReachedGround(final PathfindingJob job, final int gates) {
 			final boolean corners = job.searchGrid == CPathfindingProcessor.this.graph.corners;
-			this.reach = CPathfindingProcessor.this.graph.reachability(CPathfindingProcessor.this.pathingGrid,
+			this.reach = CPathfindingProcessor.this.graph.map().reachability(CPathfindingProcessor.this.pathingGrid,
 					job.movementType, job.collisionSize, corners);
 			this.local = (this.reach != null) ? null
 					: new LocalParts(CPathfindingProcessor.this.pathingGrid, Reachability.ground(job.movementType),
@@ -2336,7 +2357,7 @@ public class CPathfindingProcessor implements SavedAddedFields {
 	 */
 	private void prepareTerrain(final PathfindingJob job, final SearchGrid grid) {
 		this.terrainKnown = grid.regular
-				? this.graph.knownReachability(this.pathingGrid, job.movementType, this.footprintCells,
+				? this.graph.map().knownReachability(this.pathingGrid, job.movementType, this.footprintCells,
 						grid == this.graph.corners)
 				: null;
 		if (grid.regular && (this.footprintCells <= SearchGrid.MAX_FOOTPRINT_CELLS)) {
@@ -2549,7 +2570,7 @@ public class CPathfindingProcessor implements SavedAddedFields {
 		if (PathingProfile.ENABLED) {
 			PathingProfile.enter(PathingProfile.Part.REGION_FIELD);
 		}
-		final RegionGraph regions = this.graph.regionGraph(this.pathingGrid, job.movementType, job.collisionSize,
+		final RegionGraph regions = this.graph.map().regionGraph(this.pathingGrid, job.movementType, job.collisionSize,
 				grid == this.graph.corners);
 		if (this.corridorGoalX == null) {
 			this.corridorGoalX = new int[9];
@@ -3324,17 +3345,23 @@ public class CPathfindingProcessor implements SavedAddedFields {
 	/**
 	 * One tick of all players' searches, an array slot for each player. With searches of one player alone that is his
 	 * {@link #update}. With several, all of them share the work of one step, in equal turns, round after round, the players
-	 * in the order of their numbers from the one that had to wait. There is one search state, so a search under way is
-	 * taken on to its end, over as many steps as it needs, before the next player's turn.
+	 * in the order of their numbers from the one that had to wait. There is one search state for each set of search
+	 * arrays, so a search under way is taken on to its end, over as many steps as it needs, before the next player's turn
+	 * in the same arrays. Where the human players have arrays of their own, their searches go first.
 	 */
 	public static void updateAll(final CPathfindingProcessor[] processors, final CSimulation simulation) {
-		final int players = processors.length;
 		int waiting = 0;
-		SharedGraph graph = null;
+		SharedGraph shared = null;
+		SharedGraph apart = null;
 		for (final CPathfindingProcessor processor : processors) {
 			if ((processor != null) && !processor.moveQueue.isEmpty()) {
 				waiting++;
-				graph = processor.graph;
+				if (processor.graph.map == null) {
+					shared = processor.graph;
+				}
+				else {
+					apart = processor.graph;
+				}
 			}
 		}
 		if (waiting < 2) {
@@ -3345,13 +3372,35 @@ public class CPathfindingProcessor implements SavedAddedFields {
 			}
 			return;
 		}
-		boolean humanWaits = false;
 		for (final CPathfindingProcessor processor : processors) {
 			if (processor != null) {
 				processor.gameTurnTick = simulation.getGameTurnTick();
 				processor.beginTick();
+			}
+		}
+		final int share = Math.max(LEAST_SHARE, STEP_ITERATIONS / waiting);
+		int spent = 0;
+		if (apart != null) {
+			spent = updateGraph(processors, simulation, apart, STEP_ITERATIONS, share);
+		}
+		if (shared != null) {
+			updateGraph(processors, simulation, shared, Math.max(LEAST_SHARE, STEP_ITERATIONS - spent), share);
+		}
+	}
+
+	/** The turns of the players whose searches use these arrays; returns the work done, in iterations. */
+	private static int updateGraph(final CPathfindingProcessor[] processors, final CSimulation simulation,
+			final SharedGraph graph, final int budget, final int share) {
+		final int players = processors.length;
+		int waiting = 0;
+		boolean humanWaits = false;
+		for (final CPathfindingProcessor processor : processors) {
+			if ((processor != null) && (processor.graph == graph)) {
 				final PathfindingJob head = processor.moveQueue.peek();
-				humanWaits |= (head != null) && head.humanOrder && !head.jobStarted;
+				if (head != null) {
+					waiting++;
+					humanWaits |= head.humanOrder && !head.jobStarted;
+				}
 			}
 		}
 		final boolean interrupts = humanWaits && (graph.owner != null)
@@ -3363,7 +3412,7 @@ public class CPathfindingProcessor implements SavedAddedFields {
 		for (int pass = 0; pass < 3; pass++) {
 			for (int i = 0; i < players; i++) {
 				final CPathfindingProcessor processor = processors[(graph.firstPlayer + i) % players];
-				if ((processor == null) || processor.moveQueue.isEmpty()) {
+				if ((processor == null) || (processor.graph != graph) || processor.moveQueue.isEmpty()) {
 					continue;
 				}
 				final PathfindingJob head = processor.moveQueue.peek();
@@ -3375,8 +3424,6 @@ public class CPathfindingProcessor implements SavedAddedFields {
 			}
 		}
 		graph.reservedFor = null;
-		final int budget = STEP_ITERATIONS;
-		final int share = Math.max(LEAST_SHARE, budget / waiting);
 		int spent = 0;
 		int next = 0;
 		// until the step's work is done or nobody has a search left that may begin
@@ -3399,6 +3446,7 @@ public class CPathfindingProcessor implements SavedAddedFields {
 		if ((graph.reservedFor != null) && graph.reservedFor.moveQueue.isEmpty()) {
 			graph.reservedFor = null;
 		}
+		return spent;
 	}
 
 	private boolean isTurnDue(final PathfindingJob head) {
@@ -4930,7 +4978,7 @@ public class CPathfindingProcessor implements SavedAddedFields {
 				: NEAREST_PATHABLE_FINE_STEP;
 		final int rings = (int) (NEAREST_PATHABLE_RADIUS / step);
 		// Most points of a wide stretch of blocked ground are told by the parts of the map, a byte each.
-		Reachability terrain = this.graph.knownReachability(this.pathingGrid, job.movementType, this.footprintCells);
+		Reachability terrain = this.graph.map().knownReachability(this.pathingGrid, job.movementType, this.footprintCells);
 		if (terrain != null) {
 			if (this.ringColumns == null) {
 				this.ringColumns = new int[(2 * MAX_NEAREST_RINGS) + 1];

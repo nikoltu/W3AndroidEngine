@@ -69,6 +69,7 @@ public class RenderUnit implements RenderWidget {
 	private float lastSimY;
 	private int lastSimTick = -1;
 	private float simRate;
+	private final StepTrack track = new StepTrack();
 	public float selectionScale;
 	public UnitSoundset soundset;
 	private RenderUnitType portraitType;
@@ -248,6 +249,7 @@ public class RenderUnit implements RenderWidget {
 			replaceLook(this.instance, instance);
 		}
 
+		this.track.reset();
 		this.location[0] = x;
 		this.location[1] = y;
 		this.location[2] = z;
@@ -677,9 +679,6 @@ public class RenderUnit implements RenderWidget {
 		else {
 			final float simulationX = this.simulationUnit.getX();
 			final float simulationY = this.simulationUnit.getY();
-			final float simDx = simulationX - this.location[0];
-			final float simDy = simulationY - this.location[1];
-			final float distanceToSimulation = (float) Math.sqrt((simDx * simDx) + (simDy * simDy));
 			final int tick = map.simulation.getGameTurnTick();
 			if (this.lastSimTick < 0) {
 				this.lastSimX = simulationX;
@@ -696,19 +695,10 @@ public class RenderUnit implements RenderWidget {
 				this.lastSimY = simulationY;
 				this.lastSimTick = tick;
 			}
-			// A unit a script moves (SetUnitX/Y, a projectile dummy with a low move speed) is shown following the
-			// simulation at the rate it really moves, not at the speed it could walk.
-			final float speed = this.simulationUnit.getSpeed();
-			final float speedDelta = Math.max(speed, this.simRate * 1.25f) * deltaTime;
-			if ((distanceToSimulation > speedDelta) && (deltaTime < 1.0)) {
-				// The 1.0 here says that after 1 second of lag, units just teleport to show
-				// where they actually are
-				this.location[0] += (speedDelta * simDx) / distanceToSimulation;
-				this.location[1] += (speedDelta * simDy) / distanceToSimulation;
-			} else {
-				this.location[0] = simulationX;
-				this.location[1] = simulationY;
-			}
+			this.track.sample(tick, simulationX, simulationY);
+			this.track.show(map.getGameSteps());
+			this.location[0] = this.track.getX();
+			this.location[1] = this.track.getY();
 		}
 		final float dx = this.location[0] - prevX;
 		final float dy = this.location[1] - prevY;
@@ -1252,6 +1242,7 @@ public class RenderUnit implements RenderWidget {
 		}
 		this.location[0] = simulationX;
 		this.location[1] = simulationY;
+		this.track.reset();
 	}
 
 	@Override

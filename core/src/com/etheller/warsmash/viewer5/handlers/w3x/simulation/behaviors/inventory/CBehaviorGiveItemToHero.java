@@ -96,6 +96,12 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 		return this.unit.pollNextOrderBehavior(simulation);
 	}
 
+	/** Whether an item given to the unit is sold to it, not put in its inventory. */
+	public static boolean pawnsItems(final CSimulation simulation, final CUnit receiver) {
+		return !receivesItems(simulation, receiver)
+				&& (receiver.getFirstAbilityOfType(CAbilityShopPurhaseItem.class) != null);
+	}
+
 	private void handOver(final CSimulation simulation, final CItem item, final CUnit receiver) {
 		if (receivesItems(simulation, receiver)) {
 			// Measured on 1.29: the item keeps the position it had, it does not move to the new holder.

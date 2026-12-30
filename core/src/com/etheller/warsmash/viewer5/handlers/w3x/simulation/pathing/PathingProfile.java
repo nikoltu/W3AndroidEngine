@@ -141,6 +141,7 @@ public final class PathingProfile {
 	private static final List<long[]> topTicks = new ArrayList<>();
 	private static final Map<String, long[]> byType = new TreeMap<>();
 	private static final List<Float> waitTicks = new ArrayList<>();
+	private static final List<Float> humanWaitTicks = new ArrayList<>();
 	private static int game;
 	private static int lastReportTick;
 	private static long jobsAll;
@@ -422,6 +423,9 @@ public final class PathingProfile {
 		row[2] += iterations;
 		row[3] = Math.max(row[3], cost);
 		waitTicks.add((float) (gameTick - job.queuedTick));
+		if ((job.flags & F_HUMAN) != 0) {
+			humanWaitTicks.add((float) (gameTick - job.queuedTick));
+		}
 		if ((topJobs.size() < TOP) || (cost > topJobs.get(topJobs.size() - 1).cost())) {
 			topJobs.add(job);
 			topJobs.sort(Comparator.comparingLong(Job::cost).reversed());
@@ -470,6 +474,7 @@ public final class PathingProfile {
 		topTicks.clear();
 		byType.clear();
 		waitTicks.clear();
+		humanWaitTicks.clear();
 		for (final long[] row : byDistance) {
 			Arrays.fill(row, 0);
 		}
@@ -576,18 +581,8 @@ public final class PathingProfile {
 						row[0], ms(row[1]), (double) row[2] / row[0], ms(row[3])));
 			}
 		}
-		if (!waitTicks.isEmpty()) {
-			final float[] sorted = new float[waitTicks.size()];
-			for (int i = 0; i < sorted.length; i++) {
-				sorted[i] = waitTicks.get(i);
-			}
-			Arrays.sort(sorted);
-			out.append(String.format(Locale.ROOT,
-					"PATHPROF queue wait ticks (queued to answered): p50 %.0f p90 %.0f p99 %.0f max %.0f over %d searches%n",
-					sorted[sorted.length / 2], sorted[(int) (sorted.length * 0.9)],
-					sorted[Math.min(sorted.length - 1, (int) (sorted.length * 0.99))], sorted[sorted.length - 1],
-					sorted.length));
-		}
+		reportWaits(out, "all", waitTicks);
+		reportWaits(out, "human", humanWaitTicks);
 		out.append("PATHPROF top searches by cost (ms, type, distance, iterations, starts, updates worked, wait ticks, parts)\n");
 		for (final Job job : topJobs) {
 			final StringBuilder line = new StringBuilder(String.format(Locale.ROOT,
@@ -613,6 +608,19 @@ public final class PathingProfile {
 				Log.warn(e);
 			}
 		}
+	}
+
+	private static void reportWaits(final StringBuilder out, final String whose, final List<Float> waits) {
+		if (waits.isEmpty()) {
+			return;
+		}
+		final List<Float> sorted = new ArrayList<>(waits);
+		sorted.sort(null);
+		out.append(String.format(Locale.ROOT,
+				"PATHPROF queue wait ticks, %s (queued to answered): p50 %.0f p90 %.0f p99 %.0f max %.0f over %d searches%n",
+				whose, sorted.get(sorted.size() / 2), sorted.get((int) (sorted.size() * 0.9)),
+				sorted.get(Math.min(sorted.size() - 1, (int) (sorted.size() * 0.99))), sorted.get(sorted.size() - 1),
+				sorted.size()));
 	}
 
 	private static long totalCounted() {

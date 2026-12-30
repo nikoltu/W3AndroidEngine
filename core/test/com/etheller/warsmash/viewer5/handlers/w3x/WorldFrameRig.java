@@ -191,6 +191,8 @@ abstract class WorldFrameRig {
 
 	@BeforeEach
 	void aFight() throws Exception {
+		// every fight goes the same way: how much is uploaded depends on where the units are drawn
+		this.frame = 0;
 		final Constructor<GameOptions> options = GameOptions.class.getDeclaredConstructor();
 		options.setAccessible(true);
 		this.currentOptions = GameOptions.class.getDeclaredField("current");
