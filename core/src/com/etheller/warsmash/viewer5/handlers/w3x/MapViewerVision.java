@@ -159,13 +159,26 @@ final class MapViewerVision {
 		}
 	}
 
-	static byte fadeLineOfSightColor(final byte lastFogStateColor, final byte state) {
-		final short prevValue = (short) (lastFogStateColor & 0xFF);
-		final short newValue = (short) (state & 0xFF);
-		final short delta = (short) (newValue - prevValue);
-		final short appliedMagnitude = (short) Math.min(9, Math.abs(delta));
+	/**
+	 * Measured on 1.29: from black to grey, from grey to seen and from seen to grey take about this long each, in a
+	 * straight line, so from black to seen it is twice that. One fade still runs when the next fog update begins, so
+	 * the view opens in front of a walking unit without a halt.
+	 */
+	static final float FOG_FADE_SECONDS = 0.58f;
 
-		return (byte) ((prevValue + (appliedMagnitude * (delta < 0 ? -1 : 1))) & 0xFF);
+	/**
+	 * @param seenStep  the shades a cell may move by between seen and grey
+	 * @param blackStep the shades a cell may move by between grey and black
+	 */
+	static byte fadeLineOfSightColor(final byte lastFogStateColor, final byte state, final int seenStep,
+			final int blackStep) {
+		final int from = lastFogStateColor & 0xFF;
+		final int to = state & 0xFF;
+		final int grey = War3MapViewer.FOGGED_SHADE & 0xFF;
+		if (to > from) {
+			return (byte) (from < grey ? Math.min(from + seenStep, Math.min(to, grey)) : Math.min(from + blackStep, to));
+		}
+		return (byte) (from > grey ? Math.max(from - blackStep, Math.max(to, grey)) : Math.max(from - seenStep, to));
 	}
 
 	/**

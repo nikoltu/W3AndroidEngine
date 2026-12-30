@@ -363,6 +363,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	private final WeatherSquares weatherSquares = new WeatherSquares();
 	final CStackedSounds stackedSounds = new CStackedSounds();
 	final Vector3 stackedSoundsForward = new Vector3();
+	/** Kept, as it is handed over at every frame. */
+	final CStackedSounds.UnitLookup ownUnitLookup = (minX, minY, maxX, maxY) -> MapViewerUpdate.isOwnUnitIn(this, minX,
+			minY, maxX, maxY);
 	final List<com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUbersplat> scriptUbersplats = new ArrayList<>();
 	final Map<CImage, RenderImage> scriptImages = new IdentityHashMap<>();
 	/** Not among the effects: the models are made again from the trackables after a load. */
@@ -1119,8 +1122,8 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 	}
 
 	/**
-	 * The interface sounds of the data every graphics set shares: scripts wait by the lengths of their files, and a
-	 * graphics package may give a label other files.
+	 * The sounds of the data every graphics set shares: scripts wait by the lengths of their files, and a graphics
+	 * package may give a label other files.
 	 */
 	private KeyedSounds simulationSounds() {
 		if (this.simulationSounds == null) {
@@ -1130,8 +1133,12 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 			}
 			else {
 				try {
+					final DataTable[] others = MapViewerLoading.readOtherSounds(shared, this.worldEditStrings);
+					for (final DataTable table : others) {
+						getDialogueLabels().resolve(table, false);
+					}
 					this.simulationSounds = new KeyedSounds(
-							MapViewerLoading.readInterfaceSounds(shared, this.worldEditStrings), shared);
+							MapViewerLoading.readInterfaceSounds(shared, this.worldEditStrings), shared, others);
 				}
 				catch (final IOException e) {
 					throw new java.io.UncheckedIOException(e);
@@ -1777,7 +1784,7 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 				}
 			}
 			this.weatherSquares.update(this, this.weatherEffects);
-			MapViewerUpdate.updateStackedSounds(this);
+			MapViewerUpdate.updateStackedSounds(this, rawDeltaTime);
 			MapViewerUpdate.updateUnitIndicators(this, deltaTime);
 			this.scriptUbersplats.removeIf(splat -> !splat.update());
 			this.trackables.update(this, deltaTime);
@@ -3978,8 +3985,9 @@ public class War3MapViewer extends AbstractMdxModelViewer implements MdxAssetLoa
 		return this.observerFogOfWar != null;
 	}
 
-	public static byte fadeLineOfSightColor(final byte lastFogStateColor, final byte state) {
-		return MapViewerVision.fadeLineOfSightColor(lastFogStateColor, state);
+	public static byte fadeLineOfSightColor(final byte lastFogStateColor, final byte state, final int seenStep,
+			final int blackStep) {
+		return MapViewerVision.fadeLineOfSightColor(lastFogStateColor, state, seenStep, blackStep);
 	}
 
 	private MdxModel emptyModel;

@@ -212,6 +212,11 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 			this.modelInstance.setSequence(sequence.index);
 			this.standing = tag == PrimaryTag.STAND;
 		}
+		else if ((tag == PrimaryTag.STAND) && this.sequences.isEmpty()) {
+			// A model that is only a shape has no animation to play: it stands there until its owner ends it. Maps give
+			// heroes the weapons they carry with such models.
+			this.standing = true;
+		}
 	}
 
 	/** No animation is an exception, a stand neither: whether it repeats is what the model says of it. */

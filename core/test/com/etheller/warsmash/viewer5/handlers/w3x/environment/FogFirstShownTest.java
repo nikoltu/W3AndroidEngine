@@ -28,11 +28,18 @@ class FogFirstShownTest {
 			final byte[] shades = new byte[256];
 			shades[1] = (byte) 255;
 
-			terrain.uploadFogOfWar(new byte[] { 1, 1, 0, 0 }, shades, 1);
+			terrain.uploadFogOfWar(new byte[] { 1, 1, 0, 0 }, shades, 1, 5, 5);
 			assertArrayEquals(new byte[] { -1, -1, 0, 0 }, visual);
 
-			terrain.uploadFogOfWar(new byte[] { 0, 1, 1, 0 }, shades, 2);
-			assertArrayEquals(new byte[] { (byte) 246, -1, 9, 0 }, visual);
+			terrain.uploadFogOfWar(new byte[] { 0, 1, 1, 0 }, shades, 2, 0, 0);
+			assertArrayEquals(new byte[] { -1, -1, 0, 0 }, visual, "no whole shade is due yet");
+
+			terrain.uploadFogOfWar(new byte[] { 0, 1, 1, 0 }, shades, 2, 5, 5);
+			assertArrayEquals(new byte[] { (byte) 250, -1, 5, 0 }, visual);
+
+			terrain.uploadFogOfWar(new byte[] { 0, 1, 1, 0 }, shades, 2, 0, 0);
+			terrain.uploadFogOfWar(new byte[] { 0, 1, 1, 0 }, shades, 2, 5, 5);
+			assertArrayEquals(new byte[] { (byte) 245, -1, 10, 0 }, visual, "a frame without a shade does not end the fade");
 		}
 		finally {
 			restore.run();

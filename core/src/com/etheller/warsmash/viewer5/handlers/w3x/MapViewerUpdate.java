@@ -31,7 +31,7 @@ final class MapViewerUpdate {
 	private MapViewerUpdate() {
 	}
 
-	static void updateStackedSounds(final War3MapViewer viewer) {
+	static void updateStackedSounds(final War3MapViewer viewer, final float deltaTime) {
 		final Camera camera = viewer.worldScene.camera;
 		float targetX = camera.location.x;
 		float targetY = camera.location.y;
@@ -41,7 +41,19 @@ final class MapViewerUpdate {
 			targetX += forward.x * distance;
 			targetY += forward.y * distance;
 		}
-		viewer.stackedSounds.update(targetX, targetY, camera.directionX.x, camera.directionX.y);
+		viewer.stackedSounds.update(targetX, targetY, camera.directionX.x, camera.directionX.y, deltaTime,
+				viewer.ownUnitLookup);
+	}
+
+	static boolean isOwnUnitIn(final War3MapViewer viewer, final float minX, final float minY, final float maxX,
+			final float maxY) {
+		for (final RenderUnit unit : viewer.units) {
+			if ((unit.getX() >= minX) && (unit.getX() <= maxX) && (unit.getY() >= minY) && (unit.getY() <= maxY)
+					&& unit.isAliveAndOf(viewer.localPlayerIndex)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

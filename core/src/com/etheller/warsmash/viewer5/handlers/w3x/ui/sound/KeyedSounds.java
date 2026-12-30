@@ -9,11 +9,18 @@ import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 
 public class KeyedSounds {
 	private final DataTable uiSoundsTable;
+	/** Where a label the first table lacks is looked up. */
+	private final DataTable[] otherTables;
 	private final DataSource dataSource;
 	private final Map<String, UnitSound> keyToSound;
 
 	public KeyedSounds(final DataTable uiSoundsTable, final DataSource dataSource) {
+		this(uiSoundsTable, dataSource, new DataTable[0]);
+	}
+
+	public KeyedSounds(final DataTable uiSoundsTable, final DataSource dataSource, final DataTable... otherTables) {
 		this.uiSoundsTable = uiSoundsTable;
+		this.otherTables = otherTables;
 		this.dataSource = dataSource;
 		this.keyToSound = new HashMap<>();
 	}
@@ -40,9 +47,20 @@ public class KeyedSounds {
 	public UnitSound getSound(final String key) {
 		UnitSound sound = this.keyToSound.get(key);
 		if (sound == null) {
-			sound = UnitSound.create(this.dataSource, this.uiSoundsTable, key, "");
+			sound = UnitSound.create(this.dataSource, tableOf(key), key, "");
 			this.keyToSound.put(key, sound);
 		}
 		return sound;
+	}
+
+	private DataTable tableOf(final String key) {
+		if (this.uiSoundsTable.get(key) == null) {
+			for (final DataTable table : this.otherTables) {
+				if ((table != null) && (table.get(key) != null)) {
+					return table;
+				}
+			}
+		}
+		return this.uiSoundsTable;
 	}
 }

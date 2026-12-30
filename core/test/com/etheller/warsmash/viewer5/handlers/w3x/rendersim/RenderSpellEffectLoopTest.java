@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -135,6 +136,16 @@ class RenderSpellEffectLoopTest {
 		assertEquals(2, this.instance.sequence);
 		assertFalse(run(effect, 500));
 		assertTrue(run(effect, 1000));
+	}
+
+	/** The weapons maps give their heroes to carry are models without any animation. */
+	@Test
+	void aModelWithoutAnimationsStaysUntilItsOwnerEndsTheEffect() {
+		final RenderSpellEffect effect = effect(RenderSpellEffect.DEFAULT_ANIMATION_QUEUE);
+		assertFalse(run(effect, 5000));
+		assertSame(this.instance, effect.getModelInstance());
+		effect.setAnimations(RenderSpellEffect.DEATH_ONLY, true);
+		assertTrue(run(effect, 100));
 	}
 
 	@Test

@@ -2664,7 +2664,7 @@ public class Terrain implements GroundShading, GroundFog {
 			this.lastReloadMapping = mapping.clone();
 			this.legacyFogVersion++;
 		}
-		return uploadFogOfWar(states, mapping, this.legacyFogVersion);
+		return uploadFogOfWar(states, mapping, this.legacyFogVersion, 255, 255);
 	}
 
 	/**
@@ -2684,14 +2684,17 @@ public class Terrain implements GroundShading, GroundFog {
 	}
 
 	/**
-	 * Moves the drawn fog one fade step toward the given fog of war cells and sends it to the GPU when it changed.
+	 * Moves the drawn fog by so many shades toward the given fog of war cells and sends it to the GPU when it changed.
 	 *
 	 * @param states the cells of the fog of war as the game keeps them
 	 * @param shadeByState the shade each cell value is drawn with
 	 * @param version changes whenever states or shadeByState do, so that an unchanged fog costs nothing
-	 * @return false when the drawn fog already matched, so nothing was sent
+	 * @param seenStep the shades a cell may move by now between seen and grey, 0 when none is due yet
+	 * @param blackStep the same between grey and black
+	 * @return false when the drawn fog already matched
 	 */
-	public boolean uploadFogOfWar(final byte[] states, final byte[] shadeByState, final int version) {
+	public boolean uploadFogOfWar(final byte[] states, final byte[] shadeByState, final int version,
+			final int seenStep, final int blackStep) {
 		final GL30 gl = Gdx.gl30;
 		boolean changed = !this.fogOfWarMapAllocated;
 		// The fade only depends on the drawn fog, the fog states and their shades: when a pass found nothing to fade
@@ -2699,14 +2702,20 @@ public class Terrain implements GroundShading, GroundFog {
 		if (this.fogSettled && !changed && (version == this.settledFogVersion)) {
 			return false;
 		}
+		if ((seenStep == 0) && (blackStep == 0) && !changed && !this.fogUnshown) {
+			return !this.fogSettled;
+		}
 		final byte[] visual = this.visualFogArray;
 		boolean faded = false;
+		boolean waiting = false;
 		int firstChanged = Integer.MAX_VALUE;
 		int lastChanged = -1;
 		for (int i = 0, n = Math.min(visual.length, states.length); i < n; i++) {
 			final byte previous = visual[i];
 			final byte shade = shadeByState[states[i] & 0xFF];
-			final byte next = this.fogUnshown ? shade : War3MapViewer.fadeLineOfSightColor(previous, shade);
+			final byte next = this.fogUnshown ? shade
+					: War3MapViewer.fadeLineOfSightColor(previous, shade, seenStep, blackStep);
+			waiting |= next != shade;
 			if (next != previous) {
 				visual[i] = next;
 				faded = true;
@@ -2718,12 +2727,12 @@ public class Terrain implements GroundShading, GroundFog {
 		}
 		changed |= faded;
 		this.fogUnshown = false;
-		this.fogSettled = !faded;
+		this.fogSettled = !faded && !waiting;
 		this.settledFogVersion = version;
 		// The fog fades for a moment after each fog of war update and then stays; sending the whole texture every
 		// tick anyway cost phones several milliseconds a frame.
 		if (!changed) {
-			return false;
+			return waiting;
 		}
 		final int fogWidth = this.fogOfWarData.getWidth();
 		this.visualFogData.clear();

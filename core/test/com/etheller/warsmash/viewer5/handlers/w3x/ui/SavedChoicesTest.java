@@ -126,11 +126,8 @@ class SavedChoicesTest {
 		final MeleeUIMinimapPanel minimap = new MeleeUIMinimapPanel(ui);
 		@SuppressWarnings("unchecked")
 		final ArrayDeque<SpriteFrame> free = (ArrayDeque<SpriteFrame>) TestObjects.get(minimap, "freeMinimapPings");
-		@SuppressWarnings("unchecked")
-		final ArrayDeque<SpriteFrame> freeWide = (ArrayDeque<SpriteFrame>) TestObjects.get(minimap, "freeWidePings");
 		for (int i = 0; i < 4; i++) {
 			free.add(new SpriteFrame("ping", null, null, null));
-			freeWide.add(new SpriteFrame("wide ping", null, null, null));
 		}
 		TestObjects.set(ui, "minimapPanel", minimap);
 		ui.meleeUIMinimap = TestObjects.allocate(MeleeUIMinimap.class);
@@ -244,27 +241,27 @@ class SavedChoicesTest {
 	}
 
 	@Test
-	void thePingsWithExtraEffectsAreNotCutToTheMinimap() throws ReflectiveOperationException {
+	void thePingsOfScriptsAreNotCutToTheMinimap() throws ReflectiveOperationException {
 		final MeleeUI ui = screen();
 		final Scene shown = TestObjects.allocate(SimpleScene.class);
 		TestObjects.set(shown, "camera", new Camera());
 		shown.camera.rect.set(3, 4, 500, 600);
 		shown.show = true;
-		final Scene wide = TestObjects.allocate(SimpleScene.class);
-		TestObjects.set(wide, "camera", new Camera());
+		final Scene pings = TestObjects.allocate(SimpleScene.class);
+		TestObjects.set(pings, "camera", new Camera());
 		TestObjects.set(ui, "uiScene", shown);
-		TestObjects.set(ui.minimapPanel, "widePingScene", wide);
+		TestObjects.set(ui.minimapPanel, "pingScene", pings);
+		TestObjects.set(TestObjects.get(ui, "war3MapViewer"), "miscData",
+				new com.etheller.warsmash.units.DataTable(null));
+		ui.pingMinimap(200, 300, 30);
 		ui.pingMinimap(200, 300, 30, 10, 20, 30, false);
 		ui.pingMinimap(200, 300, 30, 10, 20, 30, true);
-		final List<?> running = (List<?>) TestObjects.get(ui.minimapPanel, "minimapPings");
-		assertEquals("ping", ((SpriteFrame) TestObjects.get(running.get(0), "frame")).getName());
-		final SpriteFrame large = (SpriteFrame) TestObjects.get(running.get(1), "frame");
-		assertEquals("wide ping", large.getName());
-		running.clear();
+		((List<?>) TestObjects.get(ui.minimapPanel, "minimapPings")).clear();
+		ui.meleeUIMinimap = null;
 		ui.minimapPanel.updateMinimapPings(0);
-		assertNull(wide.clip);
-		assertTrue(wide.show);
-		assertEquals(shown.camera.rect, wide.camera.rect);
+		assertNull(pings.clip);
+		assertTrue(pings.show);
+		assertEquals(shown.camera.rect, pings.camera.rect);
 	}
 
 	private static String describe(final SavedMinimapPing ping) {

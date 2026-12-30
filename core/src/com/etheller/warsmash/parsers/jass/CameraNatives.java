@@ -14,6 +14,7 @@ import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.parsers.jass.triggers.LocationJass;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -149,7 +150,8 @@ final class CameraNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final float x = arguments.get(0).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final float duration = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
+					final float duration = panSeconds(
+							arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue());
 					this.link.sendCamera(() -> meleeUI.getCameraManager().panToTimed(x, y, duration), duration);
 					return null;
 				});
@@ -172,10 +174,11 @@ final class CameraNatives extends CommonNatives {
 					final float zOffsetDest = arguments.get(2).visit(RealJassValueVisitor.getInstance())
 							.floatValue();
 					final float duration = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
+					final float seconds = panSeconds(duration);
 					this.link.sendCamera(() -> {
-						meleeUI.getCameraManager().panToTimed(x, y, duration);
+						meleeUI.getCameraManager().panToTimed(x, y, seconds);
 						meleeUI.getCameraManager().setTargetZOffset(zOffsetDest, duration);
-					}, duration);
+					}, seconds);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetCameraField",
@@ -500,5 +503,34 @@ final class CameraNatives extends CommonNatives {
 		default:
 			return true;
 		}
+	}
+	/**
+	 * How long a timed pan takes here. A script runs only on a step, so a camera that a map keeps panning after a unit
+	 * (a pan of 0.25 s every 0.27 s) would arrive before the next call and wait for it, moving by fits and starts. In a
+	 * timer's callback the pan ends one step after the duration counted from the timer's own time: never before the
+	 * next one that is due in time. Outside of one it takes whole steps.
+	 */
+	private float panSeconds(final float duration) {
+		final double due = this.simulation.getTimerFiringExactTime();
+		if ((duration <= 0) || Double.isNaN(due)) {
+			return wholeSteps(duration);
+		}
+		return duration + panLead((this.simulation.getGameTurnTick() * (double) WarsmashConstants.SIMULATION_STEP_TIME) - due);
+	}
+
+	/** What is left of a step after the time a timer's callback comes late. */
+	static float panLead(final double late) {
+		final float step = WarsmashConstants.SIMULATION_STEP_TIME;
+		return step - (float) Math.max(0, Math.min(step, late));
+	}
+
+	/** A duration taken up to whole game steps. */
+	static float wholeSteps(final float duration) {
+		if (duration <= 0) {
+			return duration;
+		}
+		// a duration of whole steps stays one, though the division does not come out even
+		return (float) StrictMath.ceil((duration / WarsmashConstants.SIMULATION_STEP_TIME) - 0.001)
+				* WarsmashConstants.SIMULATION_STEP_TIME;
 	}
 }

@@ -5776,10 +5776,10 @@ HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerUpdate;->beginScaledWorld
 PLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerUpdate;->playOpeningSteps(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;I)I
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerUpdate;->render(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerUpdate;->renderSky(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)V
-HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerUpdate;->updateStackedSounds(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)V
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerUpdate;->updateStackedSounds(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;F)V
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerUpdate;->updateUnitIndicators(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;F)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerVision;->applyMapTerrainFog(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;Lcom/etheller/warsmash/parsers/w3x/w3i/War3MapW3i;)V
-HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerVision;->fadeLineOfSightColor(BB)B
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerVision;->fadeLineOfSightColor(BBII)B
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerVision;->getFogShade(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;B)B
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerVision;->getViewingPlayerIndex(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)I
 HSPLcom/etheller/warsmash/viewer5/handlers/w3x/MapViewerVision;->isMaskedAreasPartiallyVisible(Lcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;)Z
@@ -6039,7 +6039,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->doSelectUnit(Ljava/
 PLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->emptyModel()Lcom/etheller/warsmash/viewer5/handlers/mdx/MdxModel;
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->enableAudio()Z
 PLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->faceFxLibrary()Lcom/etheller/warsmash/parsers/facefx/FaceFxLibrary;
-HPLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->fadeLineOfSightColor(BB)B
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->fadeLineOfSightColor(BBII)B
 PLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->getAbilityDataUI()Lcom/etheller/warsmash/viewer5/handlers/w3x/rendersim/ability/AbilityDataUI;
 PLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->getAllObjectData()Lcom/etheller/warsmash/parsers/w3x/objectdata/Warcraft3MapRuntimeObjectData;
 HPLcom/etheller/warsmash/viewer5/handlers/w3x/War3MapViewer;->getAllyColorFilter()Lcom/etheller/warsmash/viewer5/handlers/w3x/ui/AllyColorFilter;
@@ -10294,7 +10294,7 @@ PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/CSoundParameters;-
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/CSoundParameters;->unmixedVolume(FLcom/etheller/warsmash/viewer5/AudioContext;)F
 PLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/CSoundParameters;->updatePositionFromUnit()V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/CStackedSounds;-><init>()V
-HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/CStackedSounds;->update(FFFF)V
+HPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/CStackedSounds;->update(FFFFFLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/CStackedSounds$UnitLookup;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/SoundFileDuration$Reader;-><init>(Ljava/io/InputStream;)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/SoundFileDuration$Reader;->readFully([B)V
 SPLcom/etheller/warsmash/viewer5/handlers/w3x/simulation/sound/SoundFileDuration$Reader;->readFully([BII)V

@@ -24,7 +24,6 @@ import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
-import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
 
 /**
@@ -34,6 +33,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboar
  * bar. The button minimizes the board for the local player only; the script's MultiboardMinimize sets it again.
  */
 final class MeleeUIMultiboard {
+	private static final String DEFAULT_ICON = "MultiboardDefaultIcon";
 	private static final float BUTTON_SIZE = 0.024f;
 	/** The original draws its title text this much wider than the title font of the frame file does. */
 	private static final float TITLE_TEXT_SCALE = 1.075f;
@@ -44,7 +44,9 @@ final class MeleeUIMultiboard {
 	private static final float BODY_INSET_TOP = 0.0052f;
 	private static final float BODY_INSET_BOTTOM = 0.0074f;
 	/** Widens the title bar and the board past the grid; the board edge is drawn inside its frame. */
-	private static final float BODY_INSET_RIGHT = 0.0204f;
+	private static final float BODY_INSET_RIGHT = 0.016f;
+	/** Measured on 1.29: each column starts this much further than the widths before it add up to. */
+	private static final float COLUMN_GAP = 0.0008f;
 	private static final float ROW_HEIGHT = 0.014f;
 	private static final float ICON_SIZE = 0.0115f;
 	/** The least the rows shrink to when a larger interface leaves them too little room above the console. */
@@ -54,6 +56,8 @@ final class MeleeUIMultiboard {
 	private static final float TITLE_GAP = 0.0057f;
 	/** Cell widths are measured in these frame units, not in fractions of the 0.8 wide 4:3 area. */
 	private static final float SCREEN_WIDTH = 1.0f;
+	/** The widest a board's grid gets: the 4:3 area. */
+	private static final float WIDEST_GRID = 0.8f;
 	/** Rows further down than this, four screens, cannot be seen wherever the board is put, and get no frames. */
 	private static final float LOWEST_ROW = 4 * 0.6f;
 	/** Space kept after the widest content of a column the Hero Arena scheme has narrowed. */
@@ -494,9 +498,21 @@ final class MeleeUIMultiboard {
 			narrowColumns(columnWidths, this.columnContent, NARROW_PADDING);
 			squeezeColumns(columnWidths, ARENA_MAX_GRID);
 		}
+		// Measured on 1.29: the board is as wide as the cells of its first row, and every row lays out its own cells by
+		// their own widths (maps give a single cell 100 % for a text across the board). The narrowed board of the Hero
+		// Arena scheme stays in columns.
+		final boolean ownRowWidths = !this.narrowed && !rows.isEmpty();
 		float gridWidth = 0;
-		for (final float width : columnWidths) {
-			gridWidth += width;
+		if (ownRowWidths) {
+			for (final CMultiboard.Item item : rows.get(0)) {
+				gridWidth += (item.width * SCREEN_WIDTH) + COLUMN_GAP;
+			}
+			gridWidth = Math.min(gridWidth, WIDEST_GRID);
+		}
+		else {
+			for (final float width : columnWidths) {
+				gridWidth += width + COLUMN_GAP;
+			}
 		}
 		// A minimized board is only its title bar, as wide as its title: its columns are not on the screen.
 		if (this.localMinimized) {
@@ -522,10 +538,19 @@ final class MeleeUIMultiboard {
 				}
 				float x = BODY_INSET_X;
 				for (int column = 0; column < columnCount; column++) {
-					layoutCell(cell, row.get(column), x, y, columnWidths[column],
-							this.narrowed && this.iconShownCells[cell]);
+					float width = columnWidths[column];
+					float shownWidth = width;
+					if (ownRowWidths) {
+						width = row.get(column).width * SCREEN_WIDTH;
+						// the title may make the board wider than its first row
+						final float room = (titleWidth + TITLE_GAP + BUTTON_SIZE) - BODY_INSET_RIGHT - x;
+						// A cell that would start past the board's edge is not drawn, and one the edge cuts has no
+						// room past it for its text to run over.
+						shownWidth = room <= 0 ? -1 : width <= room ? width : room / FIT_MARGIN;
+					}
+					layoutCell(cell, row.get(column), x, y, shownWidth, this.narrowed && this.iconShownCells[cell]);
 					cell++;
-					x += columnWidths[column];
+					x += width + COLUMN_GAP;
 				}
 				y += rowHeight;
 			}
@@ -603,7 +628,9 @@ final class MeleeUIMultiboard {
 		if ((item.icon != null) && !item.icon.isEmpty()) {
 			return item.icon;
 		}
-		return this.narrowed ? null : ImageUtils.DEFAULT_ICON_PATH;
+		// data without a default icon leaves the cell empty
+		final String icon = this.narrowed ? DEFAULT_ICON : this.ui.rootFrame.trySkinField(DEFAULT_ICON);
+		return icon.equals(DEFAULT_ICON) ? null : icon;
 	}
 
 	private static boolean textShown(final CMultiboard.Item item) {
@@ -669,8 +696,8 @@ final class MeleeUIMultiboard {
 		final float unitX = GameUI.convertX(this.ui.uiViewport, 1f);
 		final float unitY = GameUI.convertY(this.ui.uiViewport, 1f);
 		if (!drawn.shows(item, x, y, width, this.rowShare, unitX, unitY, text.getFrameFont(), this.narrowed)) {
-			drawn.iconShown = knownIconShown || (!this.narrowed && iconShown(item));
-			drawn.textShown = textShown(item);
+			drawn.iconShown = (width >= 0) && (knownIconShown || (!this.narrowed && iconShown(item)));
+			drawn.textShown = (width >= 0) && textShown(item);
 			float textLeft = x;
 			if (drawn.iconShown) {
 				icon.setTexture(iconPath(item), root);
@@ -745,8 +772,8 @@ final class MeleeUIMultiboard {
 	}
 
 	/**
-	 * A cell shows one line: what wraps or does not fit the column is cut, at a word when the line has one, else at a
-	 * letter.
+	 * A cell wraps no line: what does not fit the column is cut, at a word when the line has one, else at a letter. The
+	 * line breaks of the map stay, and each line has the column's width.
 	 */
 	private static String fitToWidth(final StringFrame frame, final GameUI root, final String value,
 			final float columnWidth) {
@@ -755,8 +782,15 @@ final class MeleeUIMultiboard {
 		final float width = columnWidth * FIT_MARGIN;
 		final GlyphLayout layout = root.getGlyphLayout();
 		final BitmapFont font = frame.getFrameFont();
-		final String cut = LineCut.cut(value, line -> visibleWidth(layout, font, line) < width);
-		return cut.isEmpty() ? LineCut.firstLetter(value) : cut;
+		return LineCut.eachLine(value, line -> {
+			final String cut = LineCut.cut(line, part -> visibleWidth(layout, font, part) < width);
+			if (cut.isEmpty()) {
+				return LineCut.firstLetter(line);
+			}
+			// Measured on 1.29: a letter that starts before the end of the column is drawn whole.
+			return (cut.length() < line.length()) && !LineCut.endsAtWord(line, cut)
+					&& (visibleWidth(layout, font, cut) < columnWidth) ? LineCut.withNextLetter(line, cut) : cut;
+		});
 	}
 
 	private static float visibleWidth(final GlyphLayout layout, final BitmapFont font, final String value) {

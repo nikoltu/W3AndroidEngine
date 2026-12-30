@@ -105,6 +105,17 @@ final class MapViewerLoading {
 		viewer.uiSoundsTable = readInterfaceSounds(viewer.dataSource, worldEditStrings);
 	}
 
+	static DataTable[] readOtherSounds(final DataSource data, final WorldEditStrings worldEditStrings)
+			throws IOException {
+		final String[] names = { "UnitAckSounds", "UnitCombatSounds", "AnimSounds" };
+		final DataTable[] tables = new DataTable[names.length];
+		for (int i = 0; i < names.length; i++) {
+			tables[i] = new DataTable(worldEditStrings);
+			tables[i].readSLK(data, "UI\\SoundInfo\\" + names[i] + ".slk");
+		}
+		return tables;
+	}
+
 	static DataTable readInterfaceSounds(final DataSource data, final WorldEditStrings worldEditStrings)
 			throws IOException {
 		final DataTable sounds = new DataTable(worldEditStrings);
@@ -218,7 +229,9 @@ final class MapViewerLoading {
 	}
 
 	static void loadSounds(final War3MapViewer viewer) {
-		viewer.uiSounds = new KeyedSounds(viewer.uiSoundsTable, viewer.mapMpq);
+		// The sound of a map's own ability may be any label of the game: a unit's voice, a chop, a gun's shot.
+		viewer.uiSounds = new KeyedSounds(viewer.uiSoundsTable, viewer.mapMpq, viewer.unitAckSoundsTable,
+				viewer.unitCombatSoundsTable, viewer.animSoundsTable);
 	}
 
 	/**

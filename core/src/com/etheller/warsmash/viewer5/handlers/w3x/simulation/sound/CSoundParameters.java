@@ -15,9 +15,12 @@ final class CSoundParameters {
 	float x;
 	float y;
 	float z;
-	float minDistance = 99999;
-	float maxDistance = 99999;
-	float distanceCutoff = 99999;
+	/** The distance of a sound that was given none. */
+	static final float NO_DISTANCE = 99999;
+
+	float minDistance = NO_DISTANCE;
+	float maxDistance = NO_DISTANCE;
+	float distanceCutoff = NO_DISTANCE;
 	float coneInside = 0;
 	float coneOutside = 0;
 	int coneOutsideVolume = 127;

@@ -48,6 +48,26 @@ class ShownBoardsTest {
 		return board;
 	}
 
+	/** Measured on 1.29: the first row gives the board its width, and each row has the widths of its own cells. */
+	@Test
+	void aWideCellInALaterRowDoesNotWidenTheBoard() {
+		final CMultiboard board = shownBoard(2, 2);
+		board.setItemsWidth(0.05f);
+		this.stage.frame();
+		final float width = this.stage.multiboard.getWidth();
+		final CMultiboard.Item wide = board.getRows().get(1).get(0);
+		wide.width = 1.0f;
+		wide.value = "a text that runs across the board";
+		board.getRows().get(1).get(1).value = "beyond";
+		board.getRows().get(0).get(1).value = "second";
+		board.setTitle("changed");
+		this.stage.frame();
+		assertEquals(width, this.stage.multiboard.getWidth(), 0.001f);
+		assertTrue(this.stage.root.getFrameByName("SmashMultiboardCell1", 0).isVisible());
+		final UIFrame beyond = this.stage.root.getFrameByName("SmashMultiboardCell3", 0);
+		assertTrue((beyond == null) || !beyond.isVisible(), "a cell past the board's edge is not drawn");
+	}
+
 	private String text(final String name) {
 		return ((StringFrame) this.stage.root.getFrameByName(name, 0)).getText();
 	}

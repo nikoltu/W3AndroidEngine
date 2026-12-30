@@ -11,8 +11,18 @@ import java.util.Map;
  * one loop, heard from the area nearest to the camera target and only within the sound's distance cutoff.
  * Calibration (1.29 plays no sound in measurement runs): distances are taken from the camera target, not the eye, otherwise
  * the cutoff of 900 of the water loops would never be reached at the usual camera distance of 1650.
+ * Measured on 1.29: a sound without distances of its own, as the songs of a map's towns, plays only while the camera
+ * target is in the area and a unit of the player is there too, and fades out when one of them leaves.
  */
 public final class CStackedSounds {
+	/** By ear and by key press on 1.29: silent 0.8 to 1.2 seconds after the camera or the unit has left. */
+	static final float FADE_SECONDS = 1.2f;
+
+	/** Whether a unit of the player whose screen this is stands in a rectangle. */
+	public interface UnitLookup {
+		boolean isOwnUnitIn(float minX, float minY, float maxX, float maxY);
+	}
+
 	private final Map<CSoundFilename, Stack> stacks = new IdentityHashMap<>();
 
 	public void register(final CSound sound, final boolean byPosition, final float width, final float height) {
@@ -59,9 +69,14 @@ public final class CStackedSounds {
 	/**
 	 * @param rightX the horizontal direction to the right of the screen, for the side the sound comes from
 	 */
-	public void update(final float targetX, final float targetY, final float rightX, final float rightY) {
+	public void update(final float targetX, final float targetY, final float rightX, final float rightY,
+			final float deltaTime, final UnitLookup units) {
 		final float rightLength = (float) Math.sqrt((rightX * rightX) + (rightY * rightY));
 		for (final Stack stack : this.stacks.values()) {
+			if (stack.sound.getParameters().distanceCutoff >= CSoundParameters.NO_DISTANCE) {
+				updateSong(stack, targetX, targetY, deltaTime, units);
+				continue;
+			}
 			float nearest = Float.MAX_VALUE;
 			float nearestDX = 0;
 			float nearestDY = 0;
@@ -105,6 +120,39 @@ public final class CStackedSounds {
 		}
 	}
 
+	private static void updateSong(final Stack stack, final float targetX, final float targetY, final float deltaTime,
+			final UnitLookup units) {
+		boolean heard = false;
+		for (final Area area : stack.areas) {
+			if (!area.positioned) {
+				heard = true;
+				break;
+			}
+			if ((Math.abs(targetX - area.x) <= area.halfWidth) && (Math.abs(targetY - area.y) <= area.halfHeight)
+					&& units.isOwnUnitIn(area.x - area.halfWidth, area.y - area.halfHeight, area.x + area.halfWidth,
+							area.y + area.halfHeight)) {
+				heard = true;
+				break;
+			}
+		}
+		if (heard) {
+			stack.gain = 1;
+			if (stack.id == -1) {
+				stack.id = stack.sound.startStacked();
+			}
+		}
+		else {
+			stack.gain -= deltaTime / FADE_SECONDS;
+			if (stack.gain <= 0) {
+				stack.gain = 0;
+				stack.stop();
+			}
+		}
+		if (stack.id != -1) {
+			stack.sound.setStackedLevel(stack.id, stack.gain, 0);
+		}
+	}
+
 	public void stopAll() {
 		for (final Stack stack : this.stacks.values()) {
 			stack.stop();
@@ -116,6 +164,7 @@ public final class CStackedSounds {
 		private final CSoundFilename sound;
 		private final List<Area> areas = new ArrayList<>();
 		private long id = -1;
+		private float gain;
 
 		private Stack(final CSoundFilename sound) {
 			this.sound = sound;

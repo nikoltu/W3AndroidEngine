@@ -1532,6 +1532,12 @@ public class RenderUnit implements RenderWidget {
 		return unit.getUnitType().isNeutralBuildingShowMinimapIcon() ? LANDMARK_NEUTRAL_BUILDING : LANDMARK_NONE;
 	}
 
+	/** A living, not hidden unit of the player, as last drawn. */
+	public boolean isAliveAndOf(final int player) {
+		return !this.simulationUnit.isDead() && !this.simulationUnit.isHidden()
+				&& ((this.frameMode ? this.frameTeamPlayer : this.simulationUnit.getFakePlayerIndex()) == player);
+	}
+
 	/** The player the unit is drawn as, and what the local player takes it for; from the frames of the game. */
 	public int getFrameTeamPlayer() {
 		return this.frameTeamPlayer;
