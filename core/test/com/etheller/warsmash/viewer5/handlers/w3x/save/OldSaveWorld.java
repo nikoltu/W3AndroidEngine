@@ -303,6 +303,7 @@ public final class OldSaveWorld {
 		@SuppressWarnings("unchecked")
 		final Map<String, ArgbImage> known = (Map<String, ArgbImage>) TestObjects.get(textures, "textures");
 		known.put("own4", footprint(4));
+		known.put("ring8", ring());
 		known.put("yard12", yard(12, 2));
 		BehaviorsAhead.handToNextWorld();
 		return new CSimulation(config, 25, 1, gameData(), table(misc), objects(units), objects(items),
@@ -310,6 +311,16 @@ public final class OldSaveWorld {
 				renderer, textures, new PathingGrid(wpm, new float[] { 0, 0 }),
 				terrain(ground), new Rectangle(0, 0, cells * 32, cells * 32), new Random(7), proxy(
 						CommandErrorListener.class));
+	}
+
+	/** Eight cells by eight of which only the outermost are blocked. */
+	private static ArgbImage ring() {
+		final int[] cells = new int[64];
+		for (int i = 0; i < 64; i++) {
+			final boolean edge = ((i % 8) == 0) || ((i % 8) == 7) || (i < 8) || (i >= 56);
+			cells[i] = edge ? 0xFFFF00FF : 0xFF000000;
+		}
+		return new ArgbImage(8, 8, cells);
 	}
 
 	/** Ground that nothing walks or builds on, in cells. */

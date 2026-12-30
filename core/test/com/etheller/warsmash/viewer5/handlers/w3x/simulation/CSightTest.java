@@ -250,6 +250,30 @@ class CSightTest {
 		assertFalse(seen[AT + 1][AT + 4]);
 	}
 
+	/** Measured on 1.29 with a Goblin Merchant: of its own cells a viewer sees those up to the middle. */
+	@Test
+	void aStructureIsSeenUpToItsMiddleFromEverySideAndHidesWhatIsBehind() throws IOException {
+		final int[] pixels = new int[144];
+		Arrays.fill(pixels, 0xFFFF0000);
+		final RemovablePathingMapInstance shop = this.grid.createRemovablePathingOverlayTexture(middle(AT), middle(AT),
+				0, new ArgbImage(12, 12, pixels));
+		shop.setStructure(true);
+		shop.setOccluderHeight(200);
+		shop.add();
+		final int[][] sides = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+		for (final int[] side : sides) {
+			final int reach = (side[0] != 0) && (side[1] != 0) ? 3 : 4;
+			final boolean[][] seen = seenFrom(AT + (side[0] * reach), AT + (side[1] * reach), 8, false);
+			for (int x = -1; x <= 1; x++) {
+				for (int y = -1; y <= 1; y++) {
+					assertEquals(((x * side[0]) + (y * side[1])) >= 0, seen[AT + y][AT + x],
+							"cell " + x + ", " + y + " from " + Arrays.toString(side));
+				}
+			}
+		}
+		shop.remove();
+	}
+
 	@Test
 	void aTreeOnTheBorderOfTwoCellsStandsInTheWayInTheOneOfItsMiddle() throws IOException {
 		final CDestructableType type = TestObjects.allocate(CDestructableType.class);
@@ -415,7 +439,8 @@ class CSightTest {
 		final CPlayerFogOfWar other = new CPlayerFogOfWar(this.grid);
 		look(other, middle(AT - 5), middle(AT), 9, false, false);
 		assertTrue(seen(other)[AT][AT - 1]);
-		assertFalse(seen(other)[AT][AT]);
+		assertTrue(seen(other)[AT][AT], "all of the structure (measured)");
+		assertFalse(seen(other)[AT][AT + 2]);
 	}
 
 	@Test

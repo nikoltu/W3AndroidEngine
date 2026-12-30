@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -194,6 +195,71 @@ class CritterFleeOrderTest {
 		assertEquals(OrderIds.move, critter.getCurrentOrderId());
 		assertTrue(critter.getX() > (X + 50), "at " + critter.getX());
 		assertEquals(1, critter.pointOrders.size());
+	}
+
+	/** Seen in the original game (1.29.2): not the race makes it run far but Wander. */
+	@Test
+	void aCreepWithWanderRunsLikeACritterAlsoWhenItCanAttack() {
+		for (final boolean attacks : new boolean[] { false, true }) {
+			final OrderedUnit boar = unit(OWNER, CUnitRace.CREEPS, X, Y);
+			if (attacks) {
+				add(boar, new CAbilityAttack(this.nextHandleId++));
+			}
+			add(boar, new CAbilityWander(this.nextHandleId++, War3ID.fromString("Awan")));
+			hit(boar);
+			assertEquals(Collections.singletonList(pointOrder(851986, X + 500, Y)), boar.pointOrders);
+		}
+	}
+
+	/** Seen in the original game (1.29.2): an antelope hit in its own fight stays where its run ended. */
+	@Test
+	void aCritterDoesNotGoBackToItsSpotAfterItsRun() {
+		final OrderedUnit antelope = critter();
+		add(antelope, new CAbilityAttack(this.nextHandleId++));
+		antelope.setGuardPosition(X, Y);
+		antelope.aggro.guardEngaged = true;
+		hit(antelope);
+		update(antelope, 80);
+		assertTrue(antelope.getX() > (X + 400), "at " + antelope.getX());
+		assertFalse(antelope.aggro.guardEngaged);
+	}
+
+	/** Seen in the original game (1.29.2) with a Sheep whose Wander was taken from its type. */
+	@Test
+	void aCritterByRaceWithoutWanderRunsLikeOthers() {
+		final OrderedUnit sheep = unit(OWNER, CUnitRace.CRITTERS, X, Y);
+		add(sheep, new CAbilityAttack(this.nextHandleId++));
+		hit(sheep);
+		assertEquals(Collections.singletonList(pointOrder(851983, X + 300, Y)), sheep.pointOrders);
+	}
+
+	/** Measured on 1.29 with a Footman: given Wander and relieved of it, it stands and fights. */
+	@Test
+	void oneRelievedOfItsWanderRunsLikeOthers() {
+		final OrderedUnit boar = unit(OWNER, CUnitRace.CREEPS, X, Y);
+		final CAbilityWander wander = new CAbilityWander(this.nextHandleId++, War3ID.fromString("Awan"));
+		add(boar, wander);
+		boar.getAbilities().remove(wander);
+		hit(boar);
+		assertEquals(Collections.singletonList(pointOrder(851983, X + 300, Y)), boar.pointOrders);
+	}
+
+	/** Seen in the original game (1.29.2): a flyer goes on at once, a walker waits first. */
+	@Test
+	void aFlyerWandersFarAndWithoutAPause() {
+		final OrderedUnit bird = unit(OWNER, CUnitRace.CREEPS, X, Y);
+		TestObjects.set(bird.getUnitType(), "movementType", PathingGrid.MovementType.FLY);
+		final CAbilityWander wander = new CAbilityWander(this.nextHandleId++, War3ID.fromString("Awan"));
+		add(bird, wander);
+		final OrderedUnit sheep = critter();
+		final CAbilityWander walk = sheep.getFirstAbilityOfType(CAbilityWander.class);
+		wander.onTick(this.game, bird);
+		assertEquals(1, bird.pointOrders.size());
+		assertEquals(OrderIds.move, bird.getCurrentOrderId());
+		wander.onTick(this.game, bird);
+		assertEquals(1, bird.pointOrders.size(), "it is under way");
+		walk.onTick(this.game, sheep);
+		assertEquals(0, sheep.pointOrders.size(), "a walker waits first");
 	}
 
 	@Test

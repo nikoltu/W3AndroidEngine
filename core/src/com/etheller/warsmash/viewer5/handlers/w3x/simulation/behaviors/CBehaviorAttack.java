@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors;
 
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
@@ -73,6 +74,9 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private CUnitAttackSettings settings;
 	private boolean throughFog;
 	private boolean autoAcquired;
+	/** Measured on 1.29: the order to attack once, from a script, is over after one swing. */
+	@SavedDefault("false")
+	private boolean once;
 
 	private float orderX;
 	private float orderY;
@@ -94,6 +98,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.attackListener = attackListener;
 		this.throughFog = false;
 		this.autoAcquired = false;
+		this.once = false;
 		this.targetSeen = false;
 		this.lastSighting = null;
 
@@ -143,11 +148,22 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		return (this.unit.getCurrentBehavior() == this) && (this.thisOrderCooldownEndTime != 0);
 	}
 
+	/** The attack just begun ends with its first swing. */
+	public void strikeOnce() {
+		this.once = true;
+	}
+
+	private CBehavior afterBackswing(final CSimulation simulation) {
+		return this.once ? this.attackListener.onFinish(simulation, this.unit)
+				: this.attackListener.onFirstUpdateAfterBackswing(this);
+	}
+
 	/** The swing goes on as the unit's own order now: nothing is left of what it was started for. */
 	public void continueSwing() {
 		this.attackListener = CBehaviorAttackListener.DO_NOTHING;
 		setDisableMove(false);
 		this.throughFog = false;
+		this.once = false;
 	}
 
 	/**
@@ -424,7 +440,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 			return;
 		}
 		this.backSwingTime = 0;
-		final CBehavior next = checkTargetStillValid(simulation) ? this.attackListener.onFirstUpdateAfterBackswing(this)
+		final CBehavior next = checkTargetStillValid(simulation) ? afterBackswing(simulation)
 				: afterLostTarget(simulation);
 		if (next != this) {
 			this.unit.beginBehavior(simulation, next);
@@ -642,7 +658,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		}
 		if ((this.backSwingTime != 0) && (this.damagePointLaunchTime == 0) && backswingOver(simulation)) {
 			this.backSwingTime = 0;
-			return this.attackListener.onFirstUpdateAfterBackswing(this);
+			return afterBackswing(simulation);
 		}
 		return this;
 	}

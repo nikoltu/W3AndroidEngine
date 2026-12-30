@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.etheller.warsmash.parsers.jass.triggers.UnitGroup;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
@@ -245,6 +246,7 @@ final class CUnitTypes {
 				self.abilities.add(persisted);
 			}
 		}
+		changeGround(self, game, previousUnitType);
 		game.getWorldCollision().addUnit(self);
 		for (final CAbility ability : persistedAbilities) {
 			ability.onSetUnitType(game, self);
@@ -298,6 +300,44 @@ final class CUnitTypes {
 				self.endChannelOf(game, removed);
 			}
 		}
+	}
+
+	/**
+	 * Measured on 1.29: a building that becomes another type (by Chaos) blocks the ground of the new type from then on; a
+	 * trap that turned into a net of blocked ground keeps in who stands in its open middle, and others out.
+	 */
+	private static void changeGround(final CUnit self, final CSimulation game, final CUnitType previousType) {
+		final ArgbImage ground = self.unitType.getBuildingPathingPixelMap();
+		// A form that is no building keeps what it had: not measured, and it gets no ground of its own.
+		if ((self.placement.pathingInstance == null) || !self.isBuilding()
+				|| sameCells(previousType.getBuildingPathingPixelMap(), ground)) {
+			return;
+		}
+		// The building stays where it is, whatever grid the new ground would be laid on.
+		final float x = self.getX();
+		final float y = self.getY();
+		self.killPathingInstance();
+		self.regeneratePathingInstance(game, ground);
+		self.setX(x);
+		self.setY(y);
+	}
+
+	private static boolean sameCells(final ArgbImage first, final ArgbImage second) {
+		if (first == second) {
+			return true;
+		}
+		if ((first == null) || (second == null) || (first.getWidth() != second.getWidth())
+				|| (first.getHeight() != second.getHeight())) {
+			return false;
+		}
+		for (int y = 0; y < first.getHeight(); y++) {
+			for (int x = 0; x < first.getWidth(); x++) {
+				if (first.getRGB(x, y) != second.getRGB(x, y)) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/** The food a building holds for the hero it is bringing back is that of the hero's type. */

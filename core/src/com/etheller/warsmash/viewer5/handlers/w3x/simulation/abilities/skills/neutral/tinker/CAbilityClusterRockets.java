@@ -26,7 +26,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 
 public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
-	private static final float MISSILE_ARRIVAL_DELAY = 1.0f;
+	/** Measured on 1.29: the first hit comes 0.78 to 0.8 s after the cast from 600 as from 750 away. */
+	private static final float MISSILE_ARRIVAL_DELAY = 0.8f;
 	private static final float PER_ROCKET_DELAY = 0.01f;
 	private final Rectangle recycleRect = new Rectangle();
 	private float buildingReduction;
@@ -81,7 +82,8 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 
 		final int expectedMissileCount = (int) StrictMath.ceil((this.effectDuration) / PER_ROCKET_DELAY);
 		this.missileLaunchingEndTick = gameTurnTick + durationTicks;
-		if (expectedMissileCount > this.missileCount) {
+		// Without a duration (maps that only want the salvo) all the rockets still go up, spread over the area.
+		if ((expectedMissileCount > this.missileCount) || (durationTicks <= 0)) {
 			final int shortenedDurationTicks = this.missileCount
 					* CTimer.ceilSteps(PER_ROCKET_DELAY);
 			this.missileLaunchingEndTick = gameTurnTick + shortenedDurationTicks;
@@ -122,7 +124,7 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 					+ CTimer.ceilSteps(PER_ROCKET_DELAY);
 			this.currentMissile++;
 		}
-		if (gameTurnTick >= this.nextWaveTick) {
+		if ((gameTurnTick >= this.nextWaveTick) && (this.currentWave < waveCount())) {
 			this.currentWave++;
 			final List<CUnit> damageTargets = new ArrayList<>();
 			simulation.getWorldCollision()
@@ -142,33 +144,38 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 			if (this.currentWave == 1) {
 				// stun
 				for (final CUnit damageTarget : damageTargets) {
-					damageTarget.raiseSpellEffectHitEvents(simulation, unit, 1);
 					damageTarget.add(simulation, new CBuffRockets(simulation.getHandleIdAllocator().createId(),
 							this.buffId, getDurationForTarget(damageTarget), this.effectDurationEndTick));
 				}
 			}
-			else {
-				float damagePerTarget = this.damage;
-				if ((damagePerTarget * damageTargets.size()) > this.maximumDamagePerWave) {
-					damagePerTarget = this.maximumDamagePerWave / damageTargets.size();
+			float damagePerTarget = this.damage;
+			if ((damagePerTarget * damageTargets.size()) > this.maximumDamagePerWave) {
+				damagePerTarget = this.maximumDamagePerWave / damageTargets.size();
+			}
+			final float damagePerTargetBuilding = damagePerTarget * (this.buildingReduction);
+			for (final CUnit damageTarget : damageTargets) {
+				float thisTargetDamage;
+				if (damageTarget.isBuilding()) {
+					thisTargetDamage = damagePerTargetBuilding;
 				}
-				final float damagePerTargetBuilding = damagePerTarget * (this.buildingReduction);
-				for (final CUnit damageTarget : damageTargets) {
-					float thisTargetDamage;
-					if (damageTarget.isBuilding()) {
-						thisTargetDamage = damagePerTargetBuilding;
-					}
-					else {
-						thisTargetDamage = damagePerTarget;
-					}
-					damageTarget.damage(simulation, unit, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
-							CWeaponSoundTypeJass.WHOKNOWS.name(), thisTargetDamage);
+				else {
+					thisTargetDamage = damagePerTarget;
 				}
+				damageTarget.damage(simulation, unit, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.FIRE,
+						CWeaponSoundTypeJass.WHOKNOWS.name(), thisTargetDamage);
 			}
 			this.nextWaveTick = gameTurnTick
 					+ CTimer.ceilSteps(this.damageInterval);
 		}
 		return gameTurnTick < this.effectDurationEndTick;
+	}
+
+	/**
+	 * Measured on 1.29: the first wave does damage too, and there are as many waves as the interval goes whole into the
+	 * duration, at least one: four in 1 s as in the 1.01 s of the game's own data, six in 1.5 s.
+	 */
+	private int waveCount() {
+		return this.damageInterval > 0 ? Math.max(1, (int) ((this.effectDuration / this.damageInterval) + 0.001f)) : 1;
 	}
 
 	private static final class CBuffRockets extends CBuffStun {

@@ -63,9 +63,8 @@ public class CAbilityAttack extends AbstractCAbility {
 				return;
 			}
 		}
-		// Only the locusts' own ability gives the order to attack once.
-		if ((orderId == OrderIds.smart) || (orderId == OrderIds.attack)
-				|| (autoOrder && (orderId == OrderIds.attackonce))) {
+		// Measured on 1.29: a script may give the order to attack once too, not only the locusts' own ability.
+		if ((orderId == OrderIds.smart) || (orderId == OrderIds.attack) || (orderId == OrderIds.attackonce)) {
 			if (game.isScriptOrder() && (unit.getMoveBehavior() == null) && (target instanceof CDestructable)
 					&& ((CDestructable) target).isInvulnerable() && !((CDestructable) target).isDead()) {
 				receiver.targetCheckFailed(CommandStringErrorKeys.THAT_TARGET_IS_INVULNERABLE);
@@ -276,12 +275,18 @@ public class CAbilityAttack extends AbstractCAbility {
 			if (target.canBeTargetedBy(game, caster, attack.getTargetsAllowed())) {
 				if (caster.getAttackBehavior().continuesSwing(attack, target)) {
 					caster.getAttackBehavior().continueSwing();
+					if ((orderId == OrderIds.attackonce) && !autoOrder) {
+						caster.getAttackBehavior().strikeOnce();
+					}
 					behavior = caster.getAttackBehavior();
 					break;
 				}
 				behavior = caster.getAttackBehavior().reset(game,
 						orderId == OrderIds.attackonce ? orderId : OrderIds.attack, attack, target, false,
 						CBehaviorAttackListener.DO_NOTHING);
+				if ((orderId == OrderIds.attackonce) && !autoOrder) {
+					caster.getAttackBehavior().strikeOnce();
+				}
 				behavior = caster.getAttackBehavior().delayFirstSwing(game, behavior);
 				break;
 			}

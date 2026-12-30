@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -18,11 +19,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener.CPlayerStateNotifier;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
@@ -75,6 +78,8 @@ class NeutralBuildingBuyerTest {
 			}
 			TestObjects.set(player, "alliances", alliances);
 			TestObjects.set(player, "disabledAbilities", new HashSet<>());
+			TestObjects.set(player, "stateNotifier", new CPlayerStateNotifier());
+			TestObjects.set(player, "eventTypeToEvents", new EnumMap<>(JassGameEventsWar3.class));
 			players.add(player);
 		}
 		TestObjects.set(this.game, "players", players);
@@ -121,6 +126,17 @@ class NeutralBuildingBuyerTest {
 	private boolean buyerControlsShop() {
 		return (Boolean) TestObjects.call(new CPlayerUnitOrderExecutor(this.game, BUYER), "sharedControl",
 				new Class<?>[] { CUnit.class }, this.shop);
+	}
+
+	/** A friend's shop shows how long it has left, a friend's other unit does not. */
+	@Test
+	void theTimeLeftIsShownOnTheShopOfAFriend() {
+		assertTrue(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, SHOP_OWNER));
+		assertFalse(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, BUYER), "of a stranger");
+		this.game.getPlayer(BUYER).setAlliance(SHOP_OWNER, CAllianceType.PASSIVE, true);
+		this.game.getPlayer(SHOP_OWNER).setAlliance(BUYER, CAllianceType.PASSIVE, true);
+		assertTrue(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, BUYER));
+		assertFalse(CAbilityNeutralBuilding.showsTimedLife(this.game, this.buyer, SHOP_OWNER));
 	}
 
 	/** The buyer is no buyer from the change on, is one again once it is undone, and is let go of at the next poll. */

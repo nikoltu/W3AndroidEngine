@@ -569,7 +569,8 @@ final class CUnitDamage {
 			CUnitUpdate.wakeByHit(self, simulation);
 			if (isAnswered(flags, attackType, damage + bonusDamage) && (self.isIdleForAttack() || CUnitAggro.isReturningFromLostTarget(self)
 					|| CUnitAggro.isAttackMoving(self)
-					|| CUnitAggro.isStunnedAwake(self) || (self.isFleeing() && self.isCritter()))) {
+					|| CUnitAggro.isStunnedAwake(self)
+					|| (self.isCritter() && (self.isFleeing() || CUnitAggro.isInFightOfItsOwn(self))))) {
 				self.queueAttackBack(simulation, source, true, false);
 				// Measured: the shards of a Blizzard and the flames of a Flame Strike are answered by an attack on
 				// the caster, but a unit that cannot answer does not run from the hit.

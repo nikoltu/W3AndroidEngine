@@ -387,6 +387,12 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		return getFreeBackpackPlace(hero) >= 0;
 	}
 
+	/** Whether a unit that could go for this item is refused only because its inventory is full. */
+	public boolean lacksRoomFor(final CSimulation game, final CUnit hero, final CItem item) {
+		return this.canGetItems && !isDisabled() && !item.isDead() && !item.isHidden()
+				&& !hasRoomFor(game, hero, item);
+	}
+
 	/** Whether the unit already holds a stack of the item's type that the item's charges still fit into. */
 	public boolean canStackWith(final CSimulation game, final CItem item) {
 		final int stackMax = game.getGameplayConstants().isItemStackingEnabled() ? item.getStackMax() : 0;

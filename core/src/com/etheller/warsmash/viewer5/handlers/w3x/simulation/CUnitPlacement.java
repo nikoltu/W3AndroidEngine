@@ -43,6 +43,7 @@ final class CUnitPlacement {
 		self.setX(unitX);
 		self.setY(unitY);
 		if ((self.unitType.getOccluderHeight() > 0) && !takeSharedOcclusion(self, game, buildingPathingPixelMap)) {
+			self.placement.pathingInstance.setStructure(true);
 			self.placement.pathingInstance.setOccluderHeight(self.unitType.getOccluderHeight());
 		}
 	}

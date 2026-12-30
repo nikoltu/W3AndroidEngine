@@ -43,6 +43,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAb
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.combat.CAbilityColdArrows;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericNoIconAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconPassiveAbility;
@@ -548,6 +549,9 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 		if (buffUI != null) {
 			addBuffIcon(ability, buffUI.getOnIconUI());
 		}
+		else if (ability.isTimedLifeBar() && CBuffTimedLife.isNamelessTimedLife(ability.getAlias())) {
+			addBuffIcon(ability, null);
+		}
 		return null;
 	}
 
@@ -943,10 +947,10 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 	private void addBuffIcon(final CBuff buff, final IconUI iconUI) {
 		if (!this.multiSelect) {
 			if (buff.isTimedLifeBar()) {
-				if (this.unit.getPlayerIndex() == this.localPlayerIndex) {
+				if (CAbilityNeutralBuilding.showsTimedLife(this.game, this.unit, this.localPlayerIndex)) {
 					final float remaining = buff.getDurationRemaining(this.game, this.unit);
 					if (this.card != null) {
-						this.timedLifeLabel = iconUI.getToolTip();
+						this.timedLifeLabel = iconUI == null ? CBuffTimedLife.NAMELESS_LABEL : iconUI.getToolTip();
 						this.timedLifeRemaining = remaining;
 						this.timedLifeMax = buff.getDurationMax();
 						if (this.buffTarget != null) {

@@ -370,6 +370,15 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 		return (neutralBuildingData == null) || (neutralBuildingData.getPatron(playerIndex) != null);
 	}
 
+	/**
+	 * Whether the player sees how long the unit has left to live: on their own units and on a shop of a friend or of
+	 * the neutral player, not on other units of a friend or an enemy, summoned or not.
+	 */
+	public static boolean showsTimedLife(final CSimulation game, final CUnit unit, final int playerIndex) {
+		return (unit.getPlayerIndex() == playerIndex)
+				|| ((unit.getNeutralBuildingData() != null) && unit.isUnitAlly(game.getPlayer(playerIndex)));
+	}
+
 	private void selectUnit(final CSimulation game, final CUnit enumUnit, final int playerIndex) {
 		ensurePlayerSlots(game);
 		this.selectedPlayerUnit[playerIndex] = enumUnit;

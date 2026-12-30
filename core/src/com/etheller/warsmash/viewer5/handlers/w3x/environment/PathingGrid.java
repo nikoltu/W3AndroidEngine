@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -1021,6 +1022,17 @@ public class PathingGrid implements SavedAddedFields {
 		}
 	}
 
+	/** The structures that block sight. */
+	public List<RemovablePathingMapInstance> collectSightBlockingStructures() {
+		final List<RemovablePathingMapInstance> structures = new ArrayList<>();
+		for (final RemovablePathingMapInstance instance : this.dynamicPathingInstances) {
+			if (instance.structure && instance.isSightBlocker()) {
+				structures.add(instance);
+			}
+		}
+		return structures;
+	}
+
 	public boolean isBlockVision(final float x, final float y) {
 		return isCellBlockVision(getCellX(x), getCellY(y));
 	}
@@ -1119,6 +1131,8 @@ public class PathingGrid implements SavedAddedFields {
 		private int occluderLevels;
 		/** It raises only the cell its centre is in, not every one its footprint reaches into. */
 		private boolean occludesAtCentre;
+		/** It is a structure, which does not hide its own cells from who sees one of them. */
+		private boolean structure;
 		private boolean added = false;
 		/** It blocks sight as ever, but neither ways nor building. */
 		private boolean open;
@@ -1141,6 +1155,9 @@ public class PathingGrid implements SavedAddedFields {
 			}
 			if (fieldNames.contains("occludesAtCentre")) {
 				this.occludesAtCentre = this.blocksVision;
+			}
+			if (fieldNames.contains("structure")) {
+				this.structure = this.blocksVision && !this.occludesAtCentre;
 			}
 		}
 
@@ -1293,6 +1310,18 @@ public class PathingGrid implements SavedAddedFields {
 		/** Measured: a tree between two cells of the fog of war stands in the way in one of them only. */
 		public void setOccludesAtCentre(final boolean occludesAtCentre) {
 			this.occludesAtCentre = occludesAtCentre;
+		}
+
+		public void setStructure(final boolean structure) {
+			this.structure = structure;
+		}
+
+		/** Whether it blocks sight on a cell of the fog of war. */
+		public boolean occludesCell(final int fogX, final int fogY) {
+			final int minX = fogX * CPlayerFogOfWar.PATHING_RATIO;
+			final int minY = fogY * CPlayerFogOfWar.PATHING_RATIO;
+			return isSightBlocker() && standsOn(minX, minY, (minX + CPlayerFogOfWar.PATHING_RATIO) - 1,
+					(minY + CPlayerFogOfWar.PATHING_RATIO) - 1);
 		}
 
 		/** Measured: the cells it stands on reach its height above their ground, to the nearest cliff level. */

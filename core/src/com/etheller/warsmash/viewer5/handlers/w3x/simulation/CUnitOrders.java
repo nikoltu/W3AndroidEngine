@@ -18,7 +18,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CRangedBe
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetPoint;
@@ -547,6 +549,31 @@ final class CUnitOrders {
 		if (self.orders.lastStartedOrder != order) {
 			self.orders.lastStartedOrder = order;
 			self.setDefaultBehavior(self.stopBehavior);
+		}
+		return true;
+	}
+
+	/**
+	 * A player sends the unit to an item it has no room for. Seen on 1.29.2: scripts hear of the order all the same
+	 * (Jungle Trolls joins the item to one of its kind in the full inventory), but the unit does not go: it does what
+	 * the script tells it, or stays at what it was doing.
+	 */
+	static boolean refusesItemWithoutRoom(final CUnit self, final CSimulation game, final COrderTargetWidget order) {
+		if ((order.getOrderId() != OrderIds.smart) && (order.getOrderId() != OrderIds.getitem)) {
+			return false;
+		}
+		final CAbility ability = game.getAbility(order.getAbilityHandleId());
+		final CWidget target = order.getTarget(game);
+		if (self.isDead() || !(ability instanceof CAbilityInventory) || !(target instanceof CItem)
+				|| !self.getAbilities().contains(ability)
+				|| !((CAbilityInventory) ability).lacksRoomFor(game, self, (CItem) target)) {
+			return false;
+		}
+		final COrder before = self.orders.lastStartedOrder;
+		self.fireOrderEvents(game, order);
+		if (self.orders.lastStartedOrder == before) {
+			game.getCommandErrorListener().showInterfaceError(order.getPlayerIndex(),
+					CommandStringErrorKeys.INVENTORY_IS_FULL);
 		}
 		return true;
 	}

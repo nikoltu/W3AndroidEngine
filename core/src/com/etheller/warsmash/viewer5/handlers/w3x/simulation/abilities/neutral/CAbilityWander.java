@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral;
 
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -18,11 +19,13 @@ public class CAbilityWander extends AbstractCAbilityPassiveNoOrders implements C
 	private static final War3ID CODE = War3ID.fromString("Awan");
 	/**
 	 * Measured on 1.29 (Sheep): a standing critter waits 5 to 10 s, then walks to a point up to 250 away on each axis;
-	 * the wait starts over whenever it stands again, after a walk, a run or an order.
+	 * the wait starts over whenever it stands again, after a walk, a run or an order. One that flies (113 flights of
+	 * vultures of Jungle Trolls) does not wait: it goes on at once, to a point up to about 1000 away along each axis.
 	 */
 	private static final float MIN_WAIT = 5.0f;
 	private static final float MAX_EXTRA_WAIT = 5.0f;
 	private static final float MAX_OFFSET = 250;
+	private static final float FLIGHT_RANGE = 1000;
 	private int standingSinceTick = -1;
 	private int wanderTick = -1;
 
@@ -49,6 +52,12 @@ public class CAbilityWander extends AbstractCAbilityPassiveNoOrders implements C
 		if (!(unit.getCurrentBehavior() instanceof CBehaviorStop) && (unit.getCurrentBehavior() != null)) {
 			this.standingSinceTick = -1;
 			this.wanderTick = -1;
+			return;
+		}
+		if (unit.getMovementType() == MovementType.FLY) {
+			final float x = unit.getX() + (((game.getSeededRandom().nextFloat() * 2) - 1) * FLIGHT_RANGE);
+			final float y = unit.getY() + (((game.getSeededRandom().nextFloat() * 2) - 1) * FLIGHT_RANGE);
+			unit.order(game, OrderIds.move, new AbilityPointTarget(x, y));
 			return;
 		}
 		final int tick = game.getGameTurnTick();

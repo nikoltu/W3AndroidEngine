@@ -1254,7 +1254,9 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 
 	@Override
 	public void checkRequirementsMet(CSimulation game, CUnit unit, AbilityActivationReceiver receiver) {
-		List<CUnitTypeRequirement> reqs = this.levelData.get(this.getLevel() - 1).getRequirements();
+		// an item casts without the research
+		List<CUnitTypeRequirement> reqs = (this.item != null) && (this.autocastType == AutocastType.NONE) ? null
+				: this.levelData.get(this.getLevel() - 1).getRequirements();
 		CPlayer player = game.getPlayer(unit.getPlayerIndex());
 		if (reqs != null) {
 			for (final CUnitTypeRequirement requirement : reqs) {
@@ -1267,7 +1269,9 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 
 	@Override
 	public boolean isRequirementsMet(CSimulation game, CUnit unit) {
-		List<CUnitTypeRequirement> reqs = this.levelData.get(this.getLevel() - 1).getRequirements();
+		// an item casts without the research
+		List<CUnitTypeRequirement> reqs = (this.item != null) && (this.autocastType == AutocastType.NONE) ? null
+				: this.levelData.get(this.getLevel() - 1).getRequirements();
 		CPlayer player = game.getPlayer(unit.getPlayerIndex());
 		boolean requirementsMet = true;
 		if (reqs != null) {

@@ -4561,6 +4561,11 @@ public class CUnit extends CWidget implements GoneFromGame {
 		}
 	}
 
+	/** Whether a player's order to pick up an item is refused for want of room; the scripts have heard of it then. */
+	public boolean refusesItemWithoutRoom(final CSimulation game, final COrderTargetWidget order) {
+		return CUnitOrders.refusesItemWithoutRoom(this, game, order);
+	}
+
 	public void fireOrderEvents(final CSimulation game, final COrderNoTarget order) {
 		CUnitEvents.fireOrderEvents(this, game, order);
 	}

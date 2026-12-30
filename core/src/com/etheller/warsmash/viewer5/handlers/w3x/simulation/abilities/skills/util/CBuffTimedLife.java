@@ -6,6 +6,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 
 public class CBuffTimedLife extends CBuffTimed {
+	/** Seen on 1.29: what the time bar says for the code most maps give UnitApplyTimedLife, which no data file has. */
+	public static final String NAMELESS_LABEL = "Timed Life";
+	private static final War3ID NAMELESS = War3ID.fromString("BTLF");
 
 	private final boolean explode;
 
@@ -38,6 +41,10 @@ public class CBuffTimedLife extends CBuffTimed {
 			player.setUnitFoodMade(unit, 0);
 			game.getPlayer(unit.getPlayerIndex()).setUnitFoodUsed(unit, 0);
 		}
+	}
+
+	public static boolean isNamelessTimedLife(final War3ID alias) {
+		return NAMELESS.equals(alias);
 	}
 
 	public void markReplaced() {

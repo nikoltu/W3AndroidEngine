@@ -910,6 +910,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid$RemovablePath
 	positionY float
 	rotationInput int
 	stamp int
+	structure boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CAbilityCooldown
 	ability com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility
 	expireTime int
@@ -7986,6 +7987,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack
 	holdUntil double
 	lastSighting com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget
 	lastWithinFacingWindow boolean
+	once boolean
 	orderX float
 	orderY float
 	settings com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitAttackSettings
