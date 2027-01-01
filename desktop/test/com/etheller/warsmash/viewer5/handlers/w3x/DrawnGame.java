@@ -5,8 +5,10 @@ import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -69,6 +71,7 @@ final class DrawnGame {
 
 	private static HeadlessLauncher backend;
 	static LiveGraphics driver;
+	private static final List<DrawnGame> OPEN = new ArrayList<>();
 
 	final War3MapViewer viewer;
 	final GlobalScope scope;
@@ -131,6 +134,7 @@ final class DrawnGame {
 				return Gdx.graphics.getHeight();
 			}
 		}, config, GameTurnManager.LOCAL);
+		OPEN.add(this);
 		made.accept(this);
 		// the same game each time, so that what is counted does not hang on a roll
 		this.viewer.setGameSeed(1229);
@@ -259,8 +263,17 @@ final class DrawnGame {
 
 	/** Leaves the map as its screen does. */
 	void dispose() {
+		OPEN.remove(this);
 		this.viewer.dispose();
 		this.resources.dispose();
+	}
+
+	/** For a test that counts everything there is: the games that the tests before it, in whatever order, left open. */
+	static void disposeLeft() throws ReflectiveOperationException, IOException {
+		installBackend();
+		for (final DrawnGame game : new ArrayList<>(OPEN)) {
+			game.dispose();
+		}
 	}
 
 	int global(final String name) {

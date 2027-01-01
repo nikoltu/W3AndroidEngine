@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Random;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,6 +39,11 @@ class OddTimesTest {
 
 	private interface Between {
 		void step(DrawnGame game, int tick) throws Exception;
+	}
+
+	@BeforeEach
+	void nothingLeftOfOtherTests() throws Exception {
+		DrawnGame.disposeLeft();
 	}
 
 	@AfterEach

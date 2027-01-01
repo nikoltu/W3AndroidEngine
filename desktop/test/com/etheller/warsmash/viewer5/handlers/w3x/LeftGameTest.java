@@ -49,6 +49,7 @@ class LeftGameTest {
 
 	@AfterEach
 	void end() {
+		this.game.dispose();
 		CSaveStorage.finishBackgroundWrites();
 		CSaveStorage.leftGame().delete();
 	}
@@ -107,6 +108,7 @@ class LeftGameTest {
 		assertTrue(left().length > 0);
 		assertFalse(CSaveStorage.savedGameNames().contains(CSaveStorage.LEFT_GAME), "it is none of the player's saves");
 
+		this.game.dispose();
 		this.game = new DrawnGame(script(), CSaveStorage.savedGame(CSaveStorage.LEFT_GAME));
 		assertEquals(before, SimulationChecksum.compute(this.game.viewer.simulation));
 		assertEquals(seed, this.game.viewer.getGameSeed(), "its result is that of the same game");

@@ -45,6 +45,7 @@ class ClosedAtTheEndTest {
 		}
 		final WarsmashGdxMapScreen screen = TestObjects.allocate(WarsmashGdxMapScreen.class);
 		TestObjects.set(screen, "viewer", viewer);
+		TestObjects.set(screen, "heldPicture", new HeldPicture());
 		TestObjects.set(screen, "menuScreen", TestObjects.allocate(Menu.class));
 		TestObjects.set(screen, "meleeUI", Proxy.newProxyInstance(ClosedAtTheEndTest.class.getClassLoader(),
 				new Class<?>[] { WarsmashUI.class }, (proxy, method, arguments) -> {

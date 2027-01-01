@@ -22,6 +22,7 @@ import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.parsers.jass.triggers.CUnitPool;
 import com.etheller.warsmash.parsers.jass.triggers.EnumSetHandle;
 import com.etheller.warsmash.parsers.jass.triggers.LocationJass;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
@@ -1220,7 +1221,7 @@ final class UnitNatives extends CommonNatives {
 					final float newAngle = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					if (whichUnit != null) {
 						// Scripts give and read the angle in radians, the data and the type's own have degrees.
-						whichUnit.setPropWindow((float) StrictMath.toDegrees(newAngle));
+						whichUnit.setPropWindow((float) Angles.toDegrees(newAngle));
 					}
 					return null;
 				});
@@ -1255,7 +1256,7 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (unit != null) {
-						return RealJassValue.of((float) StrictMath.toRadians(unit.getPropWindow()));
+						return RealJassValue.of((float) Angles.toRadians(unit.getPropWindow()));
 					}
 					return RealJassValue.ZERO;
 				});

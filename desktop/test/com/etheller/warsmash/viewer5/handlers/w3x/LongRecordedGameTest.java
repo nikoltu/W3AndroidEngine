@@ -159,8 +159,9 @@ class LongRecordedGameTest {
 		}
 		System.out.println("Growing: " + growing);
 		assertEquals(looks[0].files, looks[2].files);
-		assertEquals(looks[0].handles, looks[2].handles);
-		assertEquals(looks[0].threads, looks[2].threads);
+		// fewer is right too: an idle thread of a test before this one may end meanwhile
+		assertTrue(looks[2].handles <= looks[0].handles, looks[0].handles + " files open -> " + looks[2].handles);
+		assertTrue(looks[2].threads <= looks[0].threads, looks[0].threads + " threads -> " + looks[2].threads);
 		assertEquals(looks[0].outsideKb, looks[2].outsideKb, 64);
 		assertTrue(looks[2].saveKb < (looks[0].saveKb * 1.25f), looks[0].saveKb + " KB of a save -> " + looks[2].saveKb);
 		assertTrue(looks[2].held.get("CPlayerCommandLog.entries") < 5000,

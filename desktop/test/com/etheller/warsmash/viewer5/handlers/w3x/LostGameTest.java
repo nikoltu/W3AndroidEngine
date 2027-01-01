@@ -44,7 +44,7 @@ class LostGameTest {
 
 	@BeforeEach
 	void context() throws Exception {
-		DrawnGame.installBackend();
+		DrawnGame.disposeLeft();
 		this.driver = Gdx.gl30;
 		this.context = new RecordedContext(this.driver);
 		this.context.use();
