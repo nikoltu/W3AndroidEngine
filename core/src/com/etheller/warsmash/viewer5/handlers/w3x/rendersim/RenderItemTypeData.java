@@ -34,15 +34,30 @@ public class RenderItemTypeData extends RenderWidgetTypeData<RenderItemType> {
 	protected RenderItemType createTypeData(War3ID key, GameObject row) {
 		final boolean deferBefore = this.mapViewer.setDeferModelLoadsInGame(true);
 		try {
-			return createTypeDataNow(row);
+			return createTypeDataNow(row, row.getFieldAsString(ITEM_FILE, 0));
 		}
 		finally {
 			this.mapViewer.setDeferModelLoadsInGame(deferBefore);
 		}
 	}
 
-	private RenderItemType createTypeDataNow(final GameObject row) {
-		String path = AssetPathFallback.withoutModelExtension(row.getFieldAsString(ITEM_FILE, 0));
+	/** The type with another model, which a script gave one item; null when there is no such type. */
+	public RenderItemType withModel(final War3ID key, final String file) {
+		final GameObject row = this.objectData.get(key);
+		if (row == null) {
+			return null;
+		}
+		final boolean deferBefore = this.mapViewer.setDeferModelLoadsInGame(true);
+		try {
+			return createTypeDataNow(row, file);
+		}
+		finally {
+			this.mapViewer.setDeferModelLoadsInGame(deferBefore);
+		}
+	}
+
+	private RenderItemType createTypeDataNow(final GameObject row, final String file) {
+		String path = AssetPathFallback.withoutModelExtension(file);
 		MdxModel model = this.mapViewer.loadModelMdx(path);
 		if (model == null) {
 			// The item still exists and can be picked up, it is just not seen.

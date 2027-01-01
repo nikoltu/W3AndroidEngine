@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.WorldScene;
 
 /** An event on a global sequence happens at its key, and not once more where the sequence starts over. */
 class EventOfGlobalSequenceTest {
@@ -30,6 +31,7 @@ class EventOfGlobalSequenceTest {
 		TestObjects.set(object, "keyFrames", new long[] { 300 });
 		final MdxComplexInstance instance = TestObjects.allocate(MdxComplexInstance.class);
 		instance.allowParticleSpawn = true;
+		instance.scene = TestObjects.allocate(WorldScene.class);
 		final Counted emitter = new Counted(instance, object);
 		for (int i = 0; i < 500; i++) {
 			instance.counter = i * 10;

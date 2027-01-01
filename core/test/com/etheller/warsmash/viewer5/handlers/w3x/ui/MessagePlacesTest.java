@@ -39,7 +39,7 @@ class MessagePlacesTest {
 		TestObjects.set(this.root, "namedByContext", new HashMap<>());
 		TestObjects.set(this.root, "nameStamps", new HashMap<>());
 		TestObjects.set(this.root, "glyphLayout", new GlyphLayout());
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "rootFrame", this.root);
 		TestObjects.set(ui, "uiViewport", viewport);
 		this.messages = new MeleeUIMessages(ui);

@@ -22,6 +22,7 @@ import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.VirtualCursor;
+import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -42,6 +43,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.Geoset;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.ModelTop;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -110,6 +112,9 @@ final class MeleeUITooltips {
 	private final Vector2 lockCenter = new Vector2();
 	private boolean lockMarked;
 	private final java.util.Map<UIFrame, String[]> frameTooltips = new java.util.HashMap<>();
+	private final java.util.Map<UIFrame, String> menuTips = new java.util.HashMap<>();
+	/** The control of the game menu whose tip is on the screen, or null. */
+	private UIFrame menuTipShown;
 
 	private static final int RESOURCE_GOLD = 0;
 	private static final int RESOURCE_LUMBER = 1;
@@ -153,6 +158,8 @@ final class MeleeUITooltips {
 	private static final float SIMPLE_TIP_RIGHT_OF_POINTER = 0.021f;
 	private static final float SIMPLE_TIP_OVER_FRAME = 0.001f;
 	private static final float SIMPLE_TEXT_WRAP_WIDTH = 0.200f;
+	/** A description too high for the screen gets wider by halves of its width, up to this many, before it gets smaller. */
+	private static final int WIDEST_HALVES = 4;
 
 	final MeleeUI ui;
 	/** Where the pointer was when the tool tip came up, for the box without the enhanced tool tips. */
@@ -232,15 +239,21 @@ final class MeleeUITooltips {
 	}
 
 	/**
-	 * Draws the bars of the units in view: every unit when {@code all}, otherwise only the heroes, whose health, mana and
-	 * level are always shown. What the mouse is over or a drag selection previews is drawn by its own code.
+	 * Draws the bars of the units in view: every unit when {@code all}, otherwise the damaged ones where the option asks
+	 * for them, and the heroes, whose health, mana and level are always shown. The switches for the player's side and
+	 * the enemy leave out units but no such hero. What the mouse is over or a drag selection previews is drawn by its own code.
 	 */
 	void showStatusBars(final boolean all) {
 		final UnitFrameView view = this.ui.unitView;
 		final Camera camera = this.ui.war3MapViewer.worldScene.camera;
 		final int screenHeight = Gdx.graphics.getHeight();
 		final boolean newHeroBars = newHeroBars();
-		final boolean mineCounter = GameOptions.get().isGoldmineCounter();
+		final GameOptions options = GameOptions.get();
+		final boolean mineCounter = options.isGoldmineCounter();
+		final boolean damaged = !all && (options.getHealthBarMode() == GameOptions.HEALTH_BARS_DAMAGED);
+		final boolean allies = options.isAllyHealthBars();
+		final boolean enemies = options.isEnemyHealthBars();
+		final boolean everySide = allies && enemies;
 		final RenderUnit arenaLocked = this.ui.arenaLockedUnit();
 		// Every unit of the map passes here each frame, most of them off the screen, so the cheap tests come first and
 		// the one that reads the fog (selectable by the local player) last.
@@ -257,7 +270,8 @@ final class MeleeUITooltips {
 				continue;
 			}
 			final boolean hero = newHeroBars && view.isHeroForBar();
-			if ((!all && !hero && (unit != arenaLocked))
+			if ((!hero && (unit != arenaLocked) && ((!all && (!damaged || (view.lifeRatio() >= 1)))
+					|| (!everySide && !(isOnLocalSide(view) ? allies : enemies))))
 					|| ((unit == this.ui.mouseOverUnit) && (this.ui.mouseOverBarsShown || !hero))
 					|| this.ui.dragSelectPreviewUnits.contains(unit)) {
 				continue;
@@ -270,6 +284,11 @@ final class MeleeUITooltips {
 			}
 			positionUnitBars(unit);
 		}
+	}
+
+	/** Own and allied units; neutral ones, which are allied to every player in some maps, are not. */
+	private boolean isOnLocalSide(final UnitFrameView view) {
+		return view.isAllyOfLocal() && !this.ui.war3MapViewer.simulation.isNeutralPlayer(view.ownerIndex());
 	}
 
 	/** The top of the box, for a mine drawn at a height whose selection circle reaches this far down. */
@@ -722,6 +741,7 @@ final class MeleeUITooltips {
 		private final Rectangle scissor = new Rectangle();
 		private final Rectangle besideLeft = new Rectangle();
 		private final Rectangle besideRight = new Rectangle();
+		private final Rectangle under = new Rectangle();
 		private final IntBuffer sceneScissor = BufferUtils.newIntBuffer(16);
 		private final List<Rectangle> windows = new ArrayList<>();
 
@@ -752,6 +772,9 @@ final class MeleeUITooltips {
 				renderOutsideWindows(this.besideLeft, viewport, batch, baseFont, glyphLayout);
 				renderOutsideWindows(this.besideRight, viewport, batch, baseFont, glyphLayout);
 			}
+			if (clipped && MeleeUITooltips.this.ui.underConsole(this.under)) {
+				renderOutsideWindows(this.under, viewport, batch, baseFont, glyphLayout);
+			}
 			Gdx.gl.glScissor(this.sceneScissor.get(0), this.sceneScissor.get(1), this.sceneScissor.get(2),
 					this.sceneScissor.get(3));
 		}
@@ -776,10 +799,23 @@ final class MeleeUITooltips {
 					viewport.getScreenWidth(), viewport.getScreenHeight(), batch.getTransformMatrix(), area,
 					this.scissor);
 			if (ScissorStack.pushScissors(this.scissor)) {
-				super.internalRender(batch, baseFont, glyphLayout);
+				final List<UIFrame> bars = getChildFrames();
+				for (int i = 0; i < bars.size(); i++) {
+					final UIFrame bar = bars.get(i);
+					if (!(bar instanceof SimpleStatusBarFrame)
+							|| reaches(((SimpleStatusBarFrame) bar).getRenderBounds(), area)) {
+						bar.render(batch, baseFont, glyphLayout);
+					}
+				}
 				batch.flush();
 				ScissorStack.popScissors();
 			}
+		}
+
+		/** With a margin for the area's edges, which the scissor rounds to pixels. */
+		private boolean reaches(final Rectangle bar, final Rectangle area) {
+			return ((bar.x + bar.width + BAR_HEIGHT) > area.x) && ((bar.x - BAR_HEIGHT) < (area.x + area.width))
+					&& ((bar.y + bar.height + BAR_HEIGHT) > area.y) && ((bar.y - BAR_HEIGHT) < (area.y + area.height));
 		}
 	}
 
@@ -811,13 +847,34 @@ final class MeleeUITooltips {
 		}
 		final float lifeRatioRemaining = this.ui.unitView.lifeRatio();
 		placeBarsOf(unit);
-		if ((unit instanceof RenderUnit) && GameOptions.get().isTeamColoredHealthBars()) {
+		final int colors = unit instanceof RenderUnit ? GameOptions.get().getHealthBarColors()
+				: LauncherOptions.HEALTH_BAR_COLORS_BY_LIFE;
+		final int sideOf = colors == LauncherOptions.HEALTH_BAR_COLORS_BY_SIDE ? shownSide() : -1;
+		if (sideOf >= 0) {
+			final UnitFrameView view = this.ui.unitView;
+			final boolean friend = view.isOnSideOf(sideOf)
+					&& !this.ui.war3MapViewer.simulation.isNeutralPlayer(view.ownerIndex());
+			positionStatusBar(simpleStatusBarFrame, unit, alpha, lifeRatioRemaining, friend ? 0 : 0.86f,
+					friend ? 0.82f : 0.08f, friend ? 0 : 0.08f, 0);
+			return;
+		}
+		if (colors != LauncherOptions.HEALTH_BAR_COLORS_BY_LIFE) {
 			final float[] team = this.teamBarColors.get(((RenderUnit) unit).getShownTeamColor());
 			positionStatusBar(simpleStatusBarFrame, unit, alpha, lifeRatioRemaining, team[0], team[1], team[2], 0);
 			return;
 		}
 		positionStatusBar(simpleStatusBarFrame, unit, alpha, lifeRatioRemaining,
 				Math.min(1.0f, 2.0f - (lifeRatioRemaining * 2)), Math.min(1.0f, lifeRatioRemaining * 2), 0, 0);
+	}
+
+	/** The player whose view is shown, -1 where that is everyone's: one who watches has no side of their own. */
+	private int shownSide() {
+		final int vision = this.ui.war3MapViewer.getReplayVisionPlayer();
+		if (vision >= 0) {
+			return vision;
+		}
+		return (vision == War3MapViewer.REPLAY_VISION_ALL_PLAYERS) || this.ui.war3MapViewer.isObserverView()
+				|| this.ui.onlyWatches() ? -1 : this.ui.war3MapViewer.getLocalPlayerIndex();
 	}
 
 	/** Under the health bar, which is placed just before for the same unit. */
@@ -968,6 +1025,24 @@ final class MeleeUITooltips {
 		}
 	}
 
+	/** The text a mouse resting on a control of the game menu shows over it. */
+	void setMenuTip(final UIFrame frame, final String text) {
+		this.menuTips.put(frame, text);
+	}
+
+	/** Whether the tip last shown is one of the game menu's. */
+	boolean isMenuTipShown() {
+		return this.menuTipShown != null;
+	}
+
+	/** The tip of a menu control goes with the control when a key closes its page under a resting mouse. */
+	void hideTipOfGoneControl() {
+		if ((this.menuTipShown != null) && !this.menuTipShown.isVisibleOnScreen()) {
+			this.menuTipShown = null;
+			this.ui.tooltipFrame.setVisible(false);
+		}
+	}
+
 	void setPointer(final float x) {
 		this.pointerX = x;
 	}
@@ -991,6 +1066,11 @@ final class MeleeUITooltips {
 	}
 
 	void loadFrameTooltip(final UIFrame frame) {
+		final String menuTip = this.menuTips.get(frame);
+		if (menuTip != null) {
+			showMenuTip(menuTip, frame);
+			return;
+		}
 		final String[] keys = this.frameTooltips.get(frame);
 		if (keys == null) {
 			this.ui.tooltipFrame.setVisible(false);
@@ -1107,6 +1187,7 @@ final class MeleeUITooltips {
 	 */
 	private void showTooltip(final String toolTip, final String info, final String uberTip, final int goldCost,
 			final int lumberCost, final int foodCost, final int manaCost, final UIFrame frame) {
+		this.menuTipShown = null;
 		final boolean enhanced = GameOptions.get().isEnhancedTooltips();
 		// A finger carrying an item passes over buttons on its way; their tips would only cover the drop point.
 		final boolean fingerCarriesItem = VirtualCursor.isFingerInput() && (this.ui.draggingItem != null);
@@ -1119,6 +1200,7 @@ final class MeleeUITooltips {
 		final float wrapWidth = GameUI.convertX(this.ui.uiViewport, enhanced ? TEXT_WRAP_WIDTH : SIMPLE_TEXT_WRAP_WIDTH);
 		this.tooltipInfoText.setWidth(wrapWidth);
 		this.tooltipUberTipText.setWidth(wrapWidth);
+		this.tooltipUberTipText.setSmallerFont(this.tooltipUberTipText.getOwnFont());
 		this.ui.rootFrame.setText(this.tooltipUberTipText, shownUberTip);
 		int resourceIndex = 0;
 		if (goldCost != 0) {
@@ -1176,11 +1258,16 @@ final class MeleeUITooltips {
 			this.tooltipText.setWidth(widestName);
 			this.tooltipText.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 		}
-		this.ui.tooltipFrame.setHeight(this.tooltipText.getPredictedViewportHeight()
+		final float aboveUberTip = this.tooltipText.getPredictedViewportHeight()
 				+ (hasInfo ? this.tooltipInfoText.getPredictedViewportHeight() : 0)
-				+ (hasUberTip ? this.tooltipUberTipText.getPredictedViewportHeight() : 0)
-				+ GameUI.convertY(this.ui.uiViewport, TEXT_TOP + gapsHeight + TEXT_BOTTOM));
+				+ GameUI.convertY(this.ui.uiViewport, TEXT_TOP + gapsHeight + TEXT_BOTTOM);
+		final boolean widened = hasUberTip && fitUberTip(shownUberTip, wrapWidth, widestName, screenTop() - aboveUberTip);
+		this.ui.tooltipFrame.setHeight(
+				aboveUberTip + (hasUberTip ? this.tooltipUberTipText.getPredictedViewportHeight() : 0));
 		float width = this.tooltipText.getPredictedViewportWidth() + insets;
+		if (widened) {
+			width = Math.max(width, this.tooltipUberTipText.getAssignedWidth() + insets);
+		}
 		if (enhanced) {
 			width = Math.max(width, GameUI.convertX(this.ui.uiViewport, TOOLTIP_WIDTH));
 		}
@@ -1204,18 +1291,76 @@ final class MeleeUITooltips {
 				width = Math.max(width, (lastCost.x + lastCost.width) - this.tooltipText.getRenderBounds().x + insets);
 				box.setWidth(width);
 			}
-			final Rectangle console = this.ui.rootFrame.getRenderBounds();
-			final Rectangle over = ((AbstractRenderableFrame) frame).getRenderBounds();
-			final float left = Math.min(this.pointerX + GameUI.convertX(this.ui.uiViewport, SIMPLE_TIP_RIGHT_OF_POINTER),
-					(console.x + console.width) - width);
-			box.clearFramePointAssignments();
-			final float bottom = (over.y + over.height + GameUI.convertY(this.ui.uiViewport, SIMPLE_TIP_OVER_FRAME))
-					- console.y;
-			box.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT, left - console.x,
-					bottomFor(box.getAssignedHeight(), bottom)));
-			box.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+			placeOver((AbstractRenderableFrame) frame, box, width);
 		}
 		this.ui.tooltipFrame.setVisible(true);
+	}
+
+	/** Gives a description higher than the room more width, and then smaller letters; says whether it did. */
+	private boolean fitUberTip(final String text, final float usualWidth, final float widest, final float room) {
+		if (this.tooltipUberTipText.getPredictedViewportHeight() <= room) {
+			return false;
+		}
+		for (int halves = 3; halves <= WIDEST_HALVES; halves++) {
+			this.tooltipUberTipText.setWidth(Math.max(usualWidth, Math.min((usualWidth * halves) / 2, widest)));
+			this.ui.rootFrame.setText(this.tooltipUberTipText, text);
+			if (this.tooltipUberTipText.getPredictedViewportHeight() <= room) {
+				return true;
+			}
+		}
+		FrameTextFit.lines(this.ui.rootFrame, this.tooltipUberTipText, text, this.tooltipUberTipText.getAssignedWidth(),
+				room);
+		return true;
+	}
+
+	private void placeOver(final AbstractRenderableFrame frame, final AbstractRenderableFrame box, final float width) {
+		final Rectangle console = this.ui.rootFrame.getRenderBounds();
+		final Rectangle over = frame.getRenderBounds();
+		final float left = Math.min(this.pointerX + GameUI.convertX(this.ui.uiViewport, SIMPLE_TIP_RIGHT_OF_POINTER),
+				(console.x + console.width) - width);
+		box.clearFramePointAssignments();
+		final float bottom = (over.y + over.height + GameUI.convertY(this.ui.uiViewport, SIMPLE_TIP_OVER_FRAME))
+				- console.y;
+		box.addAnchor(new AnchorDefinition(FramePoint.BOTTOMLEFT, left - console.x,
+				bottomFor(box.getAssignedHeight(), bottom)));
+		box.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+	}
+
+	private void showMenuTip(final String text, final UIFrame frame) {
+		for (final UIFrame resourceFrame : this.tooltipResourceFrames) {
+			resourceFrame.setVisible(false);
+		}
+		this.tooltipInfoText.setVisible(false);
+		this.tooltipUberTipText.setVisible(false);
+		this.tooltipText.setWidth(0);
+		this.ui.rootFrame.setText(this.tooltipText, text);
+		final float widest = GameUI.convertX(this.ui.uiViewport, SIMPLE_TEXT_WRAP_WIDTH);
+		if (this.tooltipText.getPredictedViewportWidth() > widest) {
+			this.tooltipText.setWidth(widest);
+			this.tooltipText.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+		}
+		final float width = this.tooltipText.getPredictedViewportWidth()
+				+ (2 * GameUI.convertX(this.ui.uiViewport, TOOLTIP_INSET));
+		final AbstractRenderableFrame box = (AbstractRenderableFrame) this.ui.tooltipFrame;
+		box.setHeight(this.tooltipText.getPredictedViewportHeight()
+				+ GameUI.convertY(this.ui.uiViewport, TEXT_TOP + TEXT_BOTTOM));
+		box.setWidth(width);
+		placeOver((AbstractRenderableFrame) frame, box, width);
+		box.setVisible(true);
+		this.menuTipShown = frame;
+	}
+
+	/** Moves the hover tip, which hangs from this point over a unit's middle, in from the left or right edge. */
+	void keepBesideEdges(final SetPoint point) {
+		final float screenWidth = this.ui.uiViewport.getWorldWidth();
+		final float screenLeft = (this.ui.uiViewport.getMinWorldWidth() - screenWidth) / 2;
+		final Rectangle tip = ((AbstractRenderableFrame) this.ui.hovertipFrame).getRenderBounds();
+		final float usual = tip.x - point.getX();
+		final float shift = Math.max(screenLeft, Math.min(usual, (screenLeft + screenWidth) - tip.width)) - usual;
+		if (shift != point.getX()) {
+			point.moveTo(shift, point.getY());
+			this.ui.hovertipFrame.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+		}
 	}
 
 	/** From the left edge of the screen to the right end of the console, where the box ends. */
@@ -1227,10 +1372,13 @@ final class MeleeUITooltips {
 
 	/** The box stands at its usual height, and one too high for the room above it goes lower. */
 	private float bottomFor(final float height, final float usual) {
+		return Math.max(0, Math.min(usual, screenTop() - height));
+	}
+
+	private float screenTop() {
 		final float world = this.ui.uiViewport.getWorldHeight();
 		// A screen narrower than the design shows some more over and under it.
-		final float top = (Math.min(this.ui.uiViewport.getMinWorldHeight(), world) + world) / 2;
-		return Math.max(0, Math.min(usual, top - height));
+		return (Math.min(this.ui.uiViewport.getMinWorldHeight(), world) + world) / 2;
 	}
 
 	/** The requirement lines the command card puts before a description; they stay without the enhanced tool tips. */

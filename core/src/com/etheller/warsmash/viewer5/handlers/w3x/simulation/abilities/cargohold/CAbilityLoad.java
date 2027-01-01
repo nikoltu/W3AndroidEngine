@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.Set;
 
 import com.etheller.warsmash.util.ArgbImage;
@@ -48,6 +49,7 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -100,7 +102,12 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 	@Override
 	protected void innerCheckCanTarget(final CSimulation game, final CUnit unit, final int orderId,
 			final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
-		if ((target instanceof CUnit) && (unit.getCargoData() != null)) {
+		if ((orderId == OrderIds.load) && game.isScriptTargetOrder() && (target instanceof CUnit)
+				&& ((CUnit) target).isPausedByScript()) {
+			// Measured on 1.29: a script's load order is refused for a paused unit.
+			receiver.targetCheckFailed(CommandStringErrorKeys.UNABLE_TO_LOAD_TARGET);
+		}
+		else if ((target instanceof CUnit) && (unit.getCargoData() != null)) {
 			if (target.canBeTargetedBy(game, unit, unit.getCargoData().getTargetsAllowed(), receiver)) {
 				if (target != unit) {
 					if (((CUnit) target).getPlayerIndex() == unit.getPlayerIndex()) {
@@ -191,8 +198,12 @@ public class CAbilityLoad extends AbstractGenericSingleIconActiveAbility impleme
 	 */
 	public static boolean loadUnit(final CSimulation game, final CUnit transport, final CUnit passenger,
 			final boolean byPassenger) {
+		if (passenger.isLoaded()) {
+			// Shown again by a script of the loading event, it looks to the transport as if it still had to be taken up.
+			return passenger.getLoadedIn() == transport;
+		}
 		final CAbilityCargoHold cargoData = transport.getCargoData();
-		if (cargoData.isDisabled() || !cargoData.hasCapacity(passenger.getUnitType().getCargoSize())) {
+		if (cargoData.isDisabled() || !cargoData.hasCapacity(passenger.getCargoSize())) {
 			game.getCommandErrorListener().showInterfaceError(transport.getPlayerIndex(),
 					(cargoData instanceof CAbilityCargoHoldEntangledMine) && !cargoData.isDisabled()
 							? CommandStringErrorKeys.THAT_GOLD_MINE_CANT_SUPPORT_ANY_MORE_WISPS

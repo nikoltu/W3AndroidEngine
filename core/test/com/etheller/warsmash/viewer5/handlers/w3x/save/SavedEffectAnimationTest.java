@@ -40,6 +40,7 @@ class SavedEffectAnimationTest {
 	private static final class LoadingViewer extends War3MapViewer {
 		private RenderSpellEffect shown;
 		private String[] names;
+		private boolean withoutPoint;
 
 		private LoadingViewer() {
 			super(null, null, null, null);
@@ -49,6 +50,9 @@ class SavedEffectAnimationTest {
 		public RenderSpellEffect addSpecialEffect(final String modelName, final float x, final float y,
 				final float yaw) {
 			this.shown = effect(x, y, 0, yaw, this.names);
+			if (this.withoutPoint) {
+				TestObjects.set(this.shown, "modelInstance", null);
+			}
 			return this.shown;
 		}
 	}
@@ -282,5 +286,17 @@ class SavedEffectAnimationTest {
 		assertEquals(2.5f, loaded.getModelInstance().localScale.z);
 		loaded.resetScriptMatrix();
 		assertEquals(1f, loaded(loaded).getScriptScale());
+	}
+
+	@Test
+	void anEffectThatFindsNoPointAfterALoadIsKeptForTheScript() {
+		final SavedEffect saved = SavedEffect.of(effect());
+		TestObjects.set(saved, "liveObject", null);
+		final LoadingViewer viewer = TestObjects.allocate(LoadingViewer.class);
+		viewer.names = NAMES;
+		viewer.withoutPoint = true;
+		saved.show(viewer);
+		assertNull(saved.getLiveEffect().getModelInstance());
+		saved.setKillWhenDone(true);
 	}
 }

@@ -1,243 +1,235 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
-import static com.etheller.warsmash.viewer5.handlers.w3x.ui.HudPartsTest.none;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.math.Vector2;
 import com.etheller.warsmash.input.touch.TouchLayout;
-import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
-import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.PickupWorld;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 
-/** How large everything is that a finger can press in a game, and whether it is pressed where it is drawn. */
+/** Which of several things under a finger an order, a spell or a touch takes, and what it takes beside them. */
 class FingerTargetsTest {
-	/** The size below which the platform calls a target small for a finger, in dp. */
-	private static final float SMALL = 40;
-	/** How far the touched area may reach further on one side of the drawn one than on the other, in dp. */
-	private static final float ASIDE = 1;
+	private static final int REACH = 20;
+	private static final TouchLayout[] SCHEMES = { TouchLayout.CLASSIC, TouchLayout.DOUBLE_TAP };
 
 	@TempDir
 	Path saves;
 
-	/** Something drawn, in pixels of the window with y down. */
-	private static final class Target {
-		final String name;
-		final Rectangle drawn;
-		final boolean round;
-		/** Shown but switched off, as there is nothing to choose. */
-		boolean off;
-		/** How far the touched area reaches beyond the drawn one to the left, the right, the top and the bottom. */
-		final float[] beyond = new float[4];
-
-		Target(final String name, final Rectangle drawn, final boolean round) {
-			this.name = name;
-			this.drawn = drawn;
-			this.round = round;
-		}
-
-		/** The row of the table: the buttons of a kind share one. */
-		String kind() {
-			return this.name.replaceAll(" ?[0-9]+$", "");
-		}
+	private PlayedCard open(final TouchLayout layout, final PickupWorld world) throws IOException {
+		final PlayedCard card = new PlayedCard(this.saves, layout, world);
+		card.stage.viewer.things.clear();
+		TestObjects.set(card.stage.viewer.worldScene.camera, "rect",
+				new Rectangle(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight()));
+		TestObjects.set(card.stage.viewer.worldScene, "covered", new Rectangle());
+		return card;
 	}
 
-	private static final class Row {
-		float width = Float.MAX_VALUE;
-		float height = Float.MAX_VALUE;
-		String smallest;
-		float gap = Float.MAX_VALUE;
-		String neighbour;
-		final float[] least = { Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE };
-		final float[] most = { -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE };
+	private static RenderUnit hero(final PlayedCard card) {
+		final RenderUnit hero = card.seen("Xh02", 0, 500, 700);
+		PlayedTouchTest.ready(card, hero);
+		card.ui.input.selectUnits(new ArrayList<>(List.of(hero)));
+		card.steps(1);
+		return hero;
 	}
 
-	private final Map<String, Row> phone = new TreeMap<>();
-	private final Map<String, Row> tablet = new TreeMap<>();
-	private final Set<String> faults = new TreeSet<>();
+	private static void tap(final PlayedCard card, final float[] at) {
+		card.stage.fingers.down(0, at);
+		card.stage.fingers.pass(30);
+		card.stage.fingers.up(0, at);
+	}
 
-	private interface Window {
-		List<GameWindows.Control> open(GameWindows windows) throws IOException;
+	/** The order to what is there: held in the classic scheme, tapped twice in the other. */
+	private static void order(final PlayedCard card, final TouchLayout layout, final float[] at) {
+		if (layout == TouchLayout.CLASSIC) {
+			card.stage.fingers.down(0, at);
+			card.stage.fingers.pass(600);
+			card.stage.fingers.up(0, at);
+		}
+		else {
+			tap(card, at);
+			card.stage.fingers.pass(60);
+			tap(card, at);
+		}
+		card.stage.fingers.pass(700);
+		card.steps(1);
+	}
+
+	private static Object target(final PlayedCard card, final RenderUnit unit) {
+		final CUnit ordered = unit.getSimulationUnit();
+		return ordered.getCurrentOrder() == null ? null : ordered.getCurrentOrder().getTarget(card.world.game());
+	}
+
+	/** The nearer the camera, the further the units are apart in the picture; what is nearest to the finger is in front. */
+	@Test
+	void anEnemyHeroIsTakenOutOfAnyCrowdOfOthers() throws IOException {
+		int fromBehind = 0;
+		for (final TouchLayout layout : SCHEMES) {
+			for (int seed = 0; seed < 60; seed++) {
+				final Random random = new Random(seed);
+				try (PlayedCard card = open(layout, PlayedCard.world())) {
+					final RenderUnit own = hero(card);
+					final float zoom = 0.4f + (random.nextInt(4) * 0.4f);
+					final List<RenderUnit> enemies = new ArrayList<>();
+					for (final String type : new String[] { "xf04", "xb03", "xs02", "Xh02" }) {
+						enemies.add(card.seen(type, 1, 900 + (zoom * (random.nextInt(50) - 25)),
+								700 + (zoom * (random.nextInt(50) - 25))));
+					}
+					enemies.get(2).getSimulationUnit().kill(card.world.game());
+					card.steps(1);
+					RenderUnit expected = null;
+					float nearest = Float.MAX_VALUE;
+					final Map<RenderWidget, Vector2> things = card.stage.viewer.things;
+					for (final RenderUnit enemy : enemies) {
+						final float away = things.get(enemy).dst(900, 700);
+						if ((away <= REACH) && (away < nearest) && !enemy.getSimulationUnit().isDead()) {
+							nearest = away;
+							expected = enemy;
+						}
+					}
+					if ((things.get(enemies.get(3)).dst(900, 700) <= REACH) && (expected != enemies.get(3))) {
+						fromBehind++;
+						expected = enemies.get(3);
+					}
+					order(card, layout, card.pixel(900, 700));
+					final Object taken = target(card, own);
+					if (expected != null) {
+						assertSame(expected.getSimulationUnit(), taken, layout + " " + seed);
+					}
+					else {
+						assertTrue(!(taken instanceof CUnit), layout + " " + seed);
+					}
+				}
+			}
+		}
+		assertTrue(fromBehind > 10, "only " + fromBehind);
 	}
 
 	@Test
-	void everythingIsPressedWhereItIsDrawn() throws IOException {
-		final Map<String, Window> windows = new TreeMap<>();
-		windows.put("chat window", GameWindows::chatWindow);
-		windows.put("alliance window", GameWindows::allianceWindow);
-		windows.put("quest log", GameWindows::questLog);
-		windows.put("menu", all -> {
-			all.menu();
-			return all.openMenu();
-		});
-		for (final String page : new String[] { "GameplayButton", "VideoButton", "SoundButton" }) {
-			windows.put("options " + page.replace("Button", ""), all -> {
-				all.menu();
-				all.openMenu();
-				all.press("OptionsButton");
-				return all.press(page);
-			});
-		}
-		windows.put("score screen", GameWindows::scoreScreen);
-		windows.put("dialog", all -> {
-			final List<GameWindows.Control> buttons = new ArrayList<>();
-			for (final CScriptDialogButton button : all.scriptDialog().getButtons()) {
-				buttons.add(new GameWindows.Control("choice", all.place(button.getButtonFrame())));
+	void aSpellOfAFingerMeansTheHeroAndOneOfTheMouseWhatIsInFront() throws IOException {
+		for (final boolean finger : new boolean[] { true, false }) {
+			try (PlayedCard card = open(TouchLayout.DOUBLE_TAP, PlayedCard.world())) {
+				final RenderUnit own = hero(card);
+				final RenderUnit front = card.seen("xf04", 1, 900, 700);
+				final RenderUnit enemy = card.seen("Xh02", 1, 910, 700);
+				card.steps(1);
+				card.press(card.button(OrderIds.thunderbolt));
+				if (finger) {
+					tap(card, card.pixel(900, 700));
+				}
+				else {
+					card.stage.fingers.mouse(card.pixel(900, 700), 0);
+					card.stage.fingers.mouse(card.pixel(900, 700), 1);
+					card.stage.fingers.mouse(card.pixel(900, 700), 0);
+				}
+				card.steps(1);
+				assertSame((finger ? enemy : front).getSimulationUnit(), target(card, own), "finger " + finger);
 			}
-			return buttons;
-		});
-		for (final HudStage.Data data : HudStage.Data.values()) {
-			for (final int[] screen : HudPartsTest.SCREENS) {
-				for (final int size : new int[] { 80, 100, 120, 150 }) {
-					final String at = " at " + screen[0] + "x" + screen[1] + ", " + size + " %, " + data;
-					for (final boolean arena : new boolean[] { false, true }) {
-						try (GameFingers fingers = fingers(screen, size, data, arena)) {
-							fingers.useGroups();
-							if (arena) {
-								OneAnswerTest.heroOnTheConsole(fingers);
-							}
-							measure(fingers, parts(fingers), at);
-						}
+		}
+	}
+
+	@Test
+	void anOwnUnitInFrontOfAnEnemyHeroStaysTheOneTouched() throws IOException {
+		try (PlayedCard card = open(TouchLayout.CLASSIC, PlayedCard.world())) {
+			final RenderUnit own = hero(card);
+			final RenderUnit front = card.seen("xf04", 0, 900, 700);
+			card.seen("Xh02", 1, 910, 700);
+			card.steps(1);
+			order(card, TouchLayout.CLASSIC, card.pixel(900, 700));
+			assertSame(front.getSimulationUnit(), target(card, own));
+		}
+	}
+
+	@Test
+	void aSpellForUnitsTakesTheOneBesideTheFingerAndAnAttackTheGround() throws IOException {
+		for (final int command : new int[] { OrderIds.thunderbolt, OrderIds.attack }) {
+			for (final boolean finger : new boolean[] { true, false }) {
+				try (PlayedCard card = open(TouchLayout.DOUBLE_TAP, PlayedCard.world())) {
+					final RenderUnit own = hero(card);
+					final RenderUnit enemy = card.seen("xf04", 1, 900, 700);
+					card.steps(1);
+					card.press(card.button(command));
+					final float[] beside = card.pixel(900 + REACH + 10, 700);
+					if (finger) {
+						tap(card, beside);
 					}
-				}
-				for (final Map.Entry<String, Window> window : windows.entrySet()) {
-					try (GameFingers fingers = fingers(screen, 100, data, false)) {
-						final List<Target> targets = new ArrayList<>();
-						for (final GameWindows.Control control : window.getValue().open(fingers.windows)) {
-							final Target target = new Target(window.getKey() + ": " + control.name, fingers.pixels(control.at),
-									false);
-							final UIFrame frame = fingers.windows.hud.stage.root.getFrameByName(control.name, 0);
-							target.off = (frame != null) && !(boolean) TestObjects.get(frame, "enabled");
-							targets.add(target);
-						}
-						measure(fingers, targets, " at " + screen[0] + "x" + screen[1] + ", " + data);
+					else {
+						card.stage.fingers.mouse(beside, 0);
+						card.stage.fingers.mouse(beside, 1);
+						card.stage.fingers.mouse(beside, 0);
 					}
+					card.steps(1);
+					final boolean taken = finger && (command == OrderIds.thunderbolt);
+					assertEquals(taken, target(card, own) == enemy.getSimulationUnit(), command + " finger " + finger);
+					assertEquals(taken || (command == OrderIds.attack), card.ui.activeCommand == null);
 				}
 			}
 		}
-		System.out.println(table("phone", this.phone) + table("tablet", this.tablet));
-		none(this.faults);
 	}
 
-	private GameFingers fingers(final int[] screen, final int size, final HudStage.Data data, final boolean arena)
-			throws IOException {
-		final HudStage hud = new HudStage(screen[0], screen[1], size, data, arena, 3, WindowFrames.all(0.4f));
-		return new GameFingers(new GameWindows(hud, 24, this.saves),
-				arena ? TouchLayout.HERO_ARENA : TouchLayout.SMART);
-	}
-
-	private static List<Target> parts(final GameFingers fingers) {
-		final List<Target> all = new ArrayList<>();
-		for (final HudStage.Part part : fingers.windows.hud.parts()) {
-			// the first two are shown in some games only, and not in the one of the stage; the picture takes no press
-			if (part.touchable && !part.name.equals("arena deny") && !part.name.equals("arena attribute")
-					&& !part.name.equals("portrait")) {
-				all.add(new Target(part.name, fingers.pixels(part.at), part.round));
-			}
-		}
-		return all;
-	}
-
-	private void measure(final GameFingers fingers, final List<Target> targets, final String at) {
-		final Map<String, Row> rows = Gdx.graphics.getWidth() / (float) Gdx.graphics.getHeight() < 1.7f ? this.tablet
-				: this.phone;
-		final float dp = Gdx.graphics.getDensity();
-		for (final Target target : targets) {
-			final Row row = rows.computeIfAbsent(target.kind(), kind -> new Row());
-			final float width = target.drawn.width / dp;
-			final float height = target.drawn.height / dp;
-			if (Math.min(width, height) < Math.min(row.width, row.height)) {
-				row.smallest = at;
-			}
-			row.width = Math.min(row.width, width);
-			row.height = Math.min(row.height, height);
-			for (final Target other : targets) {
-				final float gap = gap(target, other) / dp;
-				if ((other != target) && (gap < row.gap)) {
-					row.gap = gap;
-					row.neighbour = other.name + at;
+	@Test
+	void aTownPortalBesideTheHallOnTheMinimapTakesTheHall() throws IOException {
+		for (final int away : new int[] { 60, 700 }) {
+			for (final boolean finger : new boolean[] { true, false }) {
+				final PickupWorld world = new PickupWorld(
+						String.join("\n", "", "[Xh09]", "FIGHTER", "acquire=0", "STR=22", "AGI=13", "INT=17", "Primary=STR",
+								"manaN=100", "mana0=100", "Propernames=First", "nameCount=1", "abilList=AInv", "[xb09]",
+								"isbldg=1", "HP=900", "defType=fort", "collision=72", "sight=900", "nsight=900",
+								"targType=structure", "type=mechanical,townhall", "pathTex=own4", "race=human"),
+						String.join("\n", "[xi09]", "HP=75", "Level=1", "abilList=AItp", "class=Charged", "usable=1", "uses=1",
+								"droppable=1", ""),
+						String.join("\n", "", "[AItp]", "code=AItp", "levels=1", "DataA1=3", "DataB1=0", "Area1=20",
+								"Rng1=99999", "Cast1=0.6"));
+				try (PlayedCard card = open(TouchLayout.DOUBLE_TAP, world)) {
+					final RenderUnit own = card.seen("Xh09", 0, 500, 700);
+					PlayedTouchTest.give(card, own, "xi09");
+					final RenderUnit hall = card.seen("xb09", 0, 200, 200);
+					card.ui.input.selectUnits(new ArrayList<>(List.of(own)));
+					card.steps(1);
+					card.press(card.ui.inventoryIcons[0][0]);
+					assertTrue(card.ui.activeCommand != null);
+					final float[] at = minimap(card, 200 + away, 200);
+					if (finger) {
+						tap(card, at);
+					}
+					else {
+						card.stage.fingers.mouse(at, 0);
+						card.stage.fingers.mouse(at, 1);
+						card.stage.fingers.mouse(at, 0);
+					}
+					card.steps(1);
+					assertEquals(finger && (away == 60), target(card, own) == hall.getSimulationUnit(),
+							"finger " + finger + " " + away);
 				}
 			}
-			touched(fingers, target, dp, at);
-			for (int side = 0; side < 4; side++) {
-				row.least[side] = Math.min(row.least[side], target.beyond[side]);
-				row.most[side] = Math.max(row.most[side], target.beyond[side]);
-			}
 		}
 	}
 
-	/** Goes from the middle to each side for as long as the same thing answers. */
-	private void touched(final GameFingers fingers, final Target target, final float dp, final String at) {
-		final float x = target.drawn.x + (target.drawn.width / 2);
-		final float y = target.drawn.y + (target.drawn.height / 2);
-		final Object self = fingers.under(x, y);
-		if ((self == null) && target.off) {
-			return;
-		}
-		if (self == null) {
-			this.faults.add(target.name + " takes no press in its middle" + at);
-			return;
-		}
-		final boolean[] cut = new boolean[4];
-		for (int side = 0; side < 4; side++) {
-			final float drawn = (side < 2 ? target.drawn.width : target.drawn.height) / 2;
-			float reach = 0;
-			Object there = self;
-			while (self.equals(there) && (reach < (drawn + (30 * dp)))) {
-				reach++;
-				there = fingers.under(x + (side == 0 ? -reach : side == 1 ? reach : 0),
-						y + (side == 2 ? -reach : side == 3 ? reach : 0));
-			}
-			cut[side] = (there != null) && !self.equals(there);
-			target.beyond[side] = (reach - 0.5f - drawn) / dp;
-			// the buttons at the ends of a scroll bar and its thumb are parts of it
-			if ((target.beyond[side] < -ASIDE) && !(there instanceof UIFrame && target.name.endsWith("ScrollBar"))) {
-				this.faults.add(target.name + " is not pressed on " + -target.beyond[side] + " dp of its "
-						+ new String[] { "left", "right", "top", "bottom" }[side] + at + (cut[side] ? ", " + there : ""));
-			}
-		}
-		for (int side = 0; side < 4; side += 2) {
-			// where a neighbour begins the touched area ends early
-			if (!cut[side] && !cut[side + 1] && (Math.abs(target.beyond[side] - target.beyond[side + 1]) > ASIDE)) {
-				this.faults.add(target.name + " is pressed beside itself: " + target.beyond[side] + " and "
-						+ target.beyond[side + 1] + " dp" + at);
-			}
-		}
-	}
-
-	private static float gap(final Target a, final Target b) {
-		final float apartX = Math.abs((a.drawn.x + (a.drawn.width / 2)) - b.drawn.x - (b.drawn.width / 2));
-		final float apartY = Math.abs((a.drawn.y + (a.drawn.height / 2)) - b.drawn.y - (b.drawn.height / 2));
-		final float reach = ((a.round ? a.drawn.height : 0) + (b.round ? b.drawn.height : 0)) / 2;
-		final float x = apartX - (((a.round ? 0 : a.drawn.width) + (b.round ? 0 : b.drawn.width)) / 2);
-		final float y = apartY - (((a.round ? 0 : a.drawn.height) + (b.round ? 0 : b.drawn.height)) / 2);
-		return ((x > 0) && (y > 0) ? (float) Math.hypot(x, y) : Math.max(x, y)) - reach;
-	}
-
-	private static String table(final String device, final Map<String, Row> rows) {
-		final StringBuilder all = new StringBuilder(device + ": width x height in dp at the least, gap, touched beyond the"
-				+ " drawn on the left, right, top, bottom\n");
-		for (final Map.Entry<String, Row> entry : rows.entrySet()) {
-			final Row row = entry.getValue();
-			all.append(String.format("%-46s %5.1f x %5.1f %s%s; beyond", entry.getKey(), row.width, row.height,
-					Math.min(row.width, row.height) < SMALL ? "SMALL" + row.smallest : "",
-					row.neighbour == null ? "" : String.format(" gap %5.1f to %s", row.gap, row.neighbour)));
-			for (int side = 0; side < 4; side++) {
-				all.append(String.format(" %.1f..%.1f", row.least[side], row.most[side]));
-			}
-			all.append('\n');
-		}
-		return all.toString();
+	/** Where the minimap shows the world point. */
+	private static float[] minimap(final PlayedCard card, final float x, final float y) {
+		final Rectangle area = card.ui.meleeUIMinimap.pressedArea();
+		final Vector2 low = card.ui.meleeUIMinimap.getWorldPointFromScreen(area.x, area.y);
+		final Vector2 high = card.ui.meleeUIMinimap.getWorldPointFromScreen(area.x + area.width, area.y + area.height);
+		final Vector2 at = card.ui.uiViewport.project(new Vector2(
+				area.x + (((x - low.x) / (high.x - low.x)) * area.width),
+				area.y + (((y - low.y) / (high.y - low.y)) * area.height)));
+		return new float[] { at.x, Gdx.graphics.getHeight() - at.y };
 	}
 }

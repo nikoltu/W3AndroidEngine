@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.typ
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
@@ -84,6 +85,21 @@ public class CAbilityTypeAbilityBuilder extends CAbilityType<CAbilityTypeAbility
 				copies.get(i).setBuffs(ids);
 			}
 		}
+	}
+
+	/**
+	 * A loaded ability has its own copy of the definition it was saved with; when it may be cast is asked by the
+	 * definition of this game.
+	 */
+	public void renewCastConditions(final AbilityBuilderAbility ability) {
+		final AbilityBuilderConfiguration copy = ability.getConfig();
+		if ((copy == null) || (copy == this.parser) || !Objects.equals(copy.getId(), this.parser.getId())) {
+			return;
+		}
+		copy.setExtraTargetConditions(this.parser.getExtraTargetConditions());
+		copy.setExtraAutoTargetConditions(this.parser.getExtraAutoTargetConditions());
+		copy.setExtraAutoNoTargetConditions(this.parser.getExtraAutoNoTargetConditions());
+		copy.setExtraCastConditions(this.parser.getExtraCastConditions());
 	}
 
 	private static War3ID original(final Object copy, final War3ID id, final Map<War3ID, War3ID> originals) {

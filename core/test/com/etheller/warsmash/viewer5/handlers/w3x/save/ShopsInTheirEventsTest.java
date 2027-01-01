@@ -54,7 +54,7 @@ class ShopsInTheirEventsTest {
 			final String shop = String.join("\n", "isbldg=1", "defType=fort", "collision=72", "sight=900", "nsight=600",
 					"targType=structure", "type=mechanical", "pathTex=own4", "race=human", "death=2", "HP=1500", "");
 			return String.join("\n", "[x001]", goods, "[Xh01]", hero, "[Xh02]", hero, "[x0s1]", shop,
-					"abilList=Aneu,Aawa", "Sellitems=xi01", "Sellunits=x001,Xh02", "[x0s2]", shop, "abilList=Aneu");
+					"abilList=Aneu,Aawa,Asid,Asud", "Sellitems=xi01", "Sellunits=x001,Xh02", "[x0s2]", shop, "abilList=Aneu");
 		}
 
 		@Override
@@ -481,12 +481,7 @@ class ShopsInTheirEventsTest {
 
 	@Test
 	void whatAScriptDoesForAllShopsHoldsForOneMadeJustBefore() throws IOException {
-		final ContinuedGame game = new ContinuedGame(new Shelves() {
-			@Override
-			String units() {
-				return super.units().replace("abilList=Aneu,Aawa", "abilList=Aneu,Aawa,Asid,Asud");
-			}
-		});
+		final ContinuedGame game = new ContinuedGame(new Shelves());
 		game.playTo(5);
 		final CUnit shop = game.place("x0s1", PASSIVE, 1800, 1200);
 		game.call("AddItemToAllStock", War3ID.fromString("xi02").getValue(), 2, 2);

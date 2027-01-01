@@ -128,6 +128,22 @@ public class KeptPreferencesTest {
 		assertEquals(one.get(), new KeptPreferences(file()).get());
 	}
 
+	/** The menu starts a game right after it has noted the map: a full or write-protected disk must not end it. */
+	@Test
+	void whatTheDiskDoesNotTakeGoesAlongWithTheNextWrite() throws IOException {
+		final File folder = file().getParentFile();
+		Files.write(folder.toPath(), new byte[] { 1 });
+		final Preferences preferences = new KeptPreferences(file());
+		preferences.putString("map", "a");
+		preferences.flush();
+		assertEquals("a", preferences.getString("map"));
+		Files.delete(folder.toPath());
+		preferences.putString("skin", "b");
+		preferences.flush();
+		assertEquals(preferences.get(), new KeptPreferences(file()).get());
+		assertEquals(2, preferences.get().size());
+	}
+
 	@Test
 	void programsThatWriteAtOnceLoseNothing() throws Exception {
 		final List<Process> programs = new ArrayList<>();

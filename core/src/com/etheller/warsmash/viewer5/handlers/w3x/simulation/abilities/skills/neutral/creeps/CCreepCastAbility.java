@@ -1242,7 +1242,7 @@ public interface CCreepCastAbility {
 	 * Faerie Fire and Raise Dead (with corpses near) at the third; Carrion Swarm and Crushing Wave at the fourth.
 	 * Frost Armor also goes on an ally an enemy is sent against before the fight, like Heal. Polymorph, Hex, Roar,
 	 * Abolish Magic and Rejuvenation on allies were never seen cast. Creeps that guard answer hits with Banish, Chain
-	 * Lightning, Purge, Sleep and Wind Walk, see CCreepCasting, and never cast Cyclone. Heroes of
+	 * Lightning, Purge, Sleep and Wind Walk, see CCreepCasting. Heroes of
 	 * such a player also cast Mirror Image,
 	 * Bladestorm, Divine Shield, Feral Spirit, Summon Phoenix and Spirit of Vengeance once they fight, Blizzard and
 	 * Inferno at once (Bladestorm from the second thought on, Mirror Image goes first even when learned later), Storm

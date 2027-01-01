@@ -32,6 +32,14 @@ final class HeroStick {
 			return false;
 		}
 
+		/**
+		 * Whether a spell or an item was ordered after the last move of the stick. If not, what the hero is still busy
+		 * with is about to be cut by that move, which only a stop ends.
+		 */
+		default boolean spellSinceMove() {
+			return true;
+		}
+
 		/** The stick let go while the hero was busy: it got no stop, so the other order goes on. */
 		default void letGoWhileBusy() {
 		}
@@ -88,7 +96,7 @@ final class HeroStick {
 	void release() {
 		if (this.moving) {
 			this.moving = false;
-			if (!this.orders.busy()) {
+			if (!this.orders.busy() || !this.orders.spellSinceMove()) {
 				this.orders.stop();
 			}
 			else {

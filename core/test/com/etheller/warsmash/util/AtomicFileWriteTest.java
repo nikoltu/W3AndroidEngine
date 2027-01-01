@@ -202,6 +202,19 @@ class AtomicFileWriteTest {
 	}
 
 	@Test
+	void whatWasLeftBeforeTheClockWasSetBackIsSwept() throws Exception {
+		final File swept = aged("a.w3g." + UUID.randomUUID() + ".part", -25);
+		final File beingWritten = aged("a.w3g." + UUID.randomUUID() + ".part", -23);
+		AtomicFileWrite.sweep(new File(this.folder, "a.w3g"), ".part");
+		assertFalse(swept.exists());
+		assertTrue(beingWritten.exists());
+		final File other = aged("b.w3g." + UUID.randomUUID() + ".tmp", -25);
+		AtomicFileWrite.sweepFolder(this.folder);
+		assertFalse(other.exists());
+		assertTrue(beingWritten.exists());
+	}
+
+	@Test
 	void theFilesOfAFolderAreSweptTogether() throws Exception {
 		final File a = aged("a.w3g." + UUID.randomUUID() + ".part", 25);
 		final File b = aged("b.w3g." + UUID.randomUUID() + ".part", 25);

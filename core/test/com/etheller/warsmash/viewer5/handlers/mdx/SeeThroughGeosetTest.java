@@ -31,6 +31,24 @@ public class SeeThroughGeosetTest {
 		assertFalse(SetupGroups.needsDepthOrder(true, two, true));
 	}
 
+	private static Batch layer(final MdlxLayer.FilterMode mode) {
+		final Layer layer = TestObjects.allocate(Layer.class);
+		TestObjects.set(layer, "filterMode", mode.ordinal());
+		final Batch batch = of(null);
+		TestObjects.set(batch, "layer", layer);
+		return batch;
+	}
+
+	@Test
+	public void onlyASeeThroughLayerOnAnOpaqueOneIsACoat() {
+		final Batch opaque = layer(MdlxLayer.FilterMode.NONE);
+		final Batch blended = layer(MdlxLayer.FilterMode.BLEND);
+		assertTrue(SetupGroups.isCoat(opaque, blended));
+		assertTrue(SetupGroups.isCoat(layer(MdlxLayer.FilterMode.TRANSPARENT), blended));
+		assertFalse(SetupGroups.isCoat(opaque, opaque));
+		assertFalse(SetupGroups.isCoat(blended, blended));
+	}
+
 	@Test
 	public void aModulatingLayerKeepsItsColourAndTheAlphaOfTheGeoset() {
 		final float[] color = { 0.2f, 0.3f, 0.4f, 0.5f };

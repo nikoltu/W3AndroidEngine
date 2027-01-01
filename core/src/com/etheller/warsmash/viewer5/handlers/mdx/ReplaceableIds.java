@@ -10,6 +10,8 @@ import com.etheller.warsmash.viewer5.ModelViewer;
 
 public class ReplaceableIds {
 	private static final int BASE_TEAM_COLORS = 12;
+	/** No data has as many; a data source that answers to every name ends the count here. */
+	private static final int MOST_TEAM_COLORS = 100;
 	private static final Map<Long, String> REPLACEABLE_ID_TO_STR = new HashMap<>();
 	// Weak, so a data source that is dropped (a game restarted with other data) takes its counts with it.
 	private static final Map<DataSource, Map<Integer, long[]>> TEAM_TEXTURE_COUNTS = new WeakHashMap<>();
@@ -66,7 +68,8 @@ public class ReplaceableIds {
 			long[] count = counts.get(kind);
 			if ((count == null) || (count[0] != dataSource.revision())) {
 				long available = BASE_TEAM_COLORS;
-				while (ModelViewer.lookupSource(dataSource, prefix + getIdString(available) + ".blp") != null) {
+				while ((available < MOST_TEAM_COLORS)
+						&& (ModelViewer.lookupSource(dataSource, prefix + getIdString(available) + ".blp") != null)) {
 					available++;
 				}
 				count = new long[] { dataSource.revision(), available };

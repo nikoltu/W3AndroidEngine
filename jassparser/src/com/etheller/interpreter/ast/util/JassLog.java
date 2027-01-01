@@ -13,6 +13,8 @@ import com.etheller.warsmash.util.Log;
 public class JassLog {
 	/** The script logs kept in the folder; the older ones are deleted when a new one is started. */
 	public static final int KEEP = 5;
+	private static final Comparator<File> OLDEST_FIRST = Comparator
+			.comparing((final File file) -> file.getName().length()).thenComparing(File::getName);
 	private static final String SUFFIX = ".jass.log";
 	public static PrintStream jassLogWriter;
 	private static volatile File folder = new File("Logs");
@@ -37,22 +39,32 @@ public class JassLog {
 				}
 			}
 		}
-		logs.sort(Comparator.comparing((final File file) -> file.getName().length())
-				.thenComparing(File::getName).reversed());
+		logs.sort(OLDEST_FIRST.reversed());
 		return logs;
+	}
+
+	/**
+	 * Leaves room for the new log among the {@link #KEEP} newest. Those later than it are from before the clock was set
+	 * back and go first, or no log made since would stay beside them.
+	 */
+	static void clear(final File logFolder, final File log) {
+		final List<File> kept = logs(logFolder);
+		kept.sort(Comparator.comparing((final File file) -> OLDEST_FIRST.compare(file, log) > 0)
+				.thenComparing(OLDEST_FIRST.reversed()));
+		for (int i = KEEP - 1; i < kept.size(); i++) {
+			kept.get(i).delete();
+		}
 	}
 
 	public static PrintStream getWriter() {
 		if (jassLogWriter == null) {
 			final File logFolder = folder;
 			logFolder.mkdirs();
-			final List<File> kept = logs(logFolder);
-			for (int i = KEEP - 1; i < kept.size(); i++) {
-				kept.get(i).delete();
-			}
+			final File log = new File(logFolder, System.currentTimeMillis() + SUFFIX);
+			clear(logFolder, log);
 			try {
 				jassLogWriter = new PrintStream(
-						new FileOutputStream(new File(logFolder, System.currentTimeMillis() + SUFFIX)));
+						new FileOutputStream(log));
 			}
 			catch (final FileNotFoundException e) {
 				Log.error(e);

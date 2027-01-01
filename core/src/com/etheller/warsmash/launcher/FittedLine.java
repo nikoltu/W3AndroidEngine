@@ -6,7 +6,7 @@ package com.etheller.warsmash.launcher;
  */
 public final class FittedLine {
 	/** As small as the Android launcher lets its buttons' labels get. */
-	private static final float LEAST = 0.6f;
+	public static final float LEAST = 0.6f;
 	/** A line that would get smaller than this goes on two lines where they have room. */
 	private static final float LEAST_BEFORE_WRAP = 0.8f;
 	private static final float WRAPPED = 0.72f;
@@ -125,7 +125,7 @@ public final class FittedLine {
 			final float h, final float size) {
 		final FittedLine line = line(measure, text, w, size);
 		if (line.size < (size * LEAST_BEFORE_WRAP)) {
-			for (float small = size * WRAPPED; small >= (size * LEAST); small *= 0.9f) {
+			for (float small = size * WRAPPED; small >= (size * LEAST); small *= 0.96f) {
 				if (measure.height(text, w, small) <= h) {
 					return new FittedLine(small, true);
 				}

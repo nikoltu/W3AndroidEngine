@@ -11,6 +11,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Disposable;
 import com.etheller.warsmash.util.DataSourceFileHandle;
 import com.etheller.warsmash.util.SessionResources;
+import com.etheller.warsmash.viewer5.SoundLoops;
 import com.etheller.warsmash.viewer5.gl.Extensions;
 
 /**
@@ -20,14 +21,34 @@ import com.etheller.warsmash.viewer5.gl.Extensions;
  */
 public final class SharedSounds {
 	private final Map<String, File> files = new HashMap<>();
+	private long decodedBytes;
 
 	private SharedSounds() {
 	}
 
+	private static SharedSounds ofScreen() {
+		return SessionResources.part(SharedSounds.class, SharedSounds::new);
+	}
+
 	/** The file for the labels and models of the screen that is up. The tables spell the same path in several ways. */
 	public static File file(final FileHandle handle) {
-		return SessionResources.part(SharedSounds.class, SharedSounds::new).files.computeIfAbsent(keyOf(handle),
-				key -> SessionResources.track(new File()));
+		final SharedSounds all = ofScreen();
+		return all.files.computeIfAbsent(keyOf(handle), key -> SessionResources.track(new File(all)));
+	}
+
+	/** Ends every voice of the screen that is up, and has none begin that waits for its file: a movie comes in its place. */
+	public static void endAll() {
+		for (final File file : ofScreen().files.values()) {
+			file.ended = true;
+			if (file.sound != null) {
+				SoundLoops.stopAll(file.sound);
+			}
+		}
+	}
+
+	/** What the samples of the files decoded for the screen that is up hold in memory. */
+	static long decodedBytes() {
+		return ofScreen().decodedBytes;
 	}
 
 	/** The same for every spelling of a file's path. */
@@ -37,7 +58,9 @@ public final class SharedSounds {
 
 	/** Those that hold it are the labels, the sound events and the scripts. */
 	public static final class File implements Disposable {
+		private final SharedSounds all;
 		private Sound sound;
+		private long bytes;
 		/** The name the file was read ahead under, which the one that makes the sound may spell in another way. */
 		private FileHandle readAhead;
 		private int holders;
@@ -45,7 +68,8 @@ public final class SharedSounds {
 		/** Those waiting for the sound, null while none is being made off this thread. */
 		private List<Runnable> waiting;
 
-		private File() {
+		private File(final SharedSounds all) {
+			this.all = all;
 		}
 
 		public boolean isMade() {
@@ -88,6 +112,8 @@ public final class SharedSounds {
 			if (made != null) {
 				this.readAhead = null;
 				this.sound = made;
+				this.bytes = Extensions.audio.decodedBytes(made);
+				this.all.decodedBytes += this.bytes;
 			}
 		}
 
@@ -109,6 +135,7 @@ public final class SharedSounds {
 			if (this.sound != null) {
 				this.sound.dispose();
 				this.sound = null;
+				this.all.decodedBytes -= this.bytes;
 			}
 		}
 

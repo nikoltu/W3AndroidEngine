@@ -18,8 +18,7 @@ public final class SelectionRoles {
 	}
 
 	public static int of(final CSimulation game, final CUnit unit, final int localPlayer) {
-		if (unit.isHidden() || ((unit.getPlayerIndex() != localPlayer) && !game.getPlayer(unit.getPlayerIndex())
-				.hasAlliance(localPlayer, CAllianceType.SHARED_CONTROL))) {
+		if (unit.isHidden() || !isControlled(game, unit, localPlayer)) {
 			return 0;
 		}
 		boolean moves = false;
@@ -37,9 +36,14 @@ public final class SelectionRoles {
 				: attacks ? TapOrders.ARMY : 0);
 	}
 
-	/** Whether the unit is the player's own and has an ability to gather from trees. */
-	static boolean harvests(final CUnit unit, final int localPlayer) {
-		if (unit.getPlayerIndex() != localPlayer) {
+	private static boolean isControlled(final CSimulation game, final CUnit unit, final int localPlayer) {
+		return (unit.getPlayerIndex() == localPlayer)
+				|| game.getPlayer(unit.getPlayerIndex()).hasAlliance(localPlayer, CAllianceType.SHARED_CONTROL);
+	}
+
+	/** Whether the player gives the unit its orders and it has an ability to gather from trees. */
+	static boolean harvests(final CSimulation game, final CUnit unit, final int localPlayer) {
+		if (!isControlled(game, unit, localPlayer)) {
 			return false;
 		}
 		for (final CAbility ability : unit.getAbilities()) {

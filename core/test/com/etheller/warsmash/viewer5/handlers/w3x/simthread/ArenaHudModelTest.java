@@ -21,6 +21,8 @@ class ArenaHudModelTest {
 		model.hero = true;
 		model.life = 120;
 		model.maxLife = 450;
+		model.courier = 12;
+		model.courierType = FOOTMAN;
 		model.skillCount = 2;
 		model.skill[0] = WATER;
 		model.skill[1] = BLINK;
@@ -49,6 +51,8 @@ class ArenaHudModelTest {
 		assertTrue(copy.written);
 		assertEquals(7, copy.unit);
 		assertEquals(120, copy.life);
+		assertEquals(12, copy.courier);
+		assertEquals(FOOTMAN, copy.courierType);
 		assertEquals(WATER, copy.skill[0]);
 		assertEquals(99, copy.skillAbility[0]);
 		assertTrue(copy.skillLearnable[1]);

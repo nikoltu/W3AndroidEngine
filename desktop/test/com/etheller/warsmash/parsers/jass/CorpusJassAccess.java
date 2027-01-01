@@ -16,6 +16,7 @@ public final class CorpusJassAccess {
 
 	public static String refusal(final List<JassDefinitionBlock> engineBlocks,
 			final List<JassDefinitionBlock> mapBlocks, final Set<String> sharedWithAI) {
-		return MapScriptNatives.refusal(engineBlocks, mapBlocks, sharedWithAI);
+		final Exception refusal = MapScriptNatives.refusal(engineBlocks, mapBlocks, sharedWithAI);
+		return refusal == null ? null : refusal.getMessage();
 	}
 }

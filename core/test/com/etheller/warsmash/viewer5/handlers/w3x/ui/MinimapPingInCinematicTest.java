@@ -23,7 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 class MinimapPingInCinematicTest {
 	private static final long END = 10000;
 
-	private final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+	private final MeleeUI ui = MadeInterface.ui();
 	private final MeleeUIMinimapPanel panel = new MeleeUIMinimapPanel(this.ui);
 	private final Scene pings = scene();
 

@@ -14,12 +14,15 @@ import java.lang.reflect.Field;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 
 class SavedAnonymousNamesTest {
 	private static final String SIMULATION = "com.etheller.warsmash.viewer5.handlers.w3x.simulation.";
 	private static final String BLIZZARD = SIMULATION + "abilities.skills.human.archmage.CAbilityBlizzard";
+	private static final String ENTANGLE = SIMULATION + "abilities.nightelf.root.CAbilityEntangleGoldMine";
 
 	@Test
 	void anonymousClassesOfOlderSavesLoadAsTheirNamedClasses() {
@@ -57,6 +60,31 @@ class SavedAnonymousNamesTest {
 		final AbilityTarget point = (AbilityTarget) target.get(loaded);
 		assertEquals(120, point.getX());
 		assertEquals(-64, point.getY());
+	}
+
+	@Test
+	void theEndOfAnEntangledMineInAnOlderSaveStillLetsGoOfIt() throws Exception {
+		final Class<?> mineDeath = Class.forName(ENTANGLE + "$MineDeath");
+		final Constructor<?> make = mineDeath.getDeclaredConstructors()[0];
+		make.setAccessible(true);
+		final CAbilityEntangleGoldMine entangle = new CAbilityEntangleGoldMine(7, War3ID.fromString("Aent"));
+		final ByteArrayOutputStream bodyBytes = new ByteArrayOutputStream();
+		final SavedObjectGraph.Writer writer;
+		try (DataOutputStream bodies = new DataOutputStream(bodyBytes)) {
+			writer = new SavedObjectGraph.Writer(new PlainRules(), bodies);
+			writer.writeRoot(make.newInstance(entangle, null));
+		}
+		final byte[] table = renamed(writer.finishTable(), "$MineDeath#entangle#", "$1#this$0#",
+				"$MineDeath#simulation#", "$1#val$simulation#", "$MineDeath", "$1");
+		SavedObjectGraph.checkClassesMatch(table);
+		final Object loaded;
+		try (DataInputStream bodies = new DataInputStream(new ByteArrayInputStream(bodyBytes.toByteArray()))) {
+			loaded = new SavedObjectGraph.Reader(new PlainRules(), table, bodies).readRoot();
+		}
+		assertEquals(mineDeath, loaded.getClass());
+		final Field held = mineDeath.getDeclaredField("entangle");
+		held.setAccessible(true);
+		assertEquals(7, ((CAbilityEntangleGoldMine) held.get(loaded)).getHandleId());
 	}
 
 	@Test

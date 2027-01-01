@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.IntIntMap;
 import com.etheller.warsmash.lan.LanGameStart;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayStates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.CurrentNetGameMapLookup;
 
@@ -21,8 +22,14 @@ public class BeginGameInformation {
 	public FileHandle replayFile;
 	/** The step the replay plays on to without drawing before it is shown, or 0. */
 	public int replayStartTick;
+	/** Where the replay can go back to. */
+	public ReplayStates replayStates;
+	/** The one of them this game goes on from, or null for the replay's beginning. */
+	public ReplayStates.State replayState;
 	/** The replay is played although this engine would refuse it. */
 	public boolean replayForced;
+	/** What the game is started again with when the graphics context goes while it loads; null when it is asked for anew. */
+	GameToStartAgain again;
 	/** The LAN game this one is, or null. */
 	public LanGameStart lan;
 }

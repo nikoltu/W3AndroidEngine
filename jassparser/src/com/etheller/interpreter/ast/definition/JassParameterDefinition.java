@@ -31,7 +31,7 @@ public class JassParameterDefinition {
 
 	public static List<JassParameter> resolve(final List<JassParameterDefinition> parameterDefinitions,
 			final Scope globalScope) {
-		final List<JassParameter> parameters = new ArrayList<>();
+		final List<JassParameter> parameters = new ArrayList<>(parameterDefinitions.size());
 		for (final JassParameterDefinition parameterDefinition : parameterDefinitions) {
 			parameters.add(parameterDefinition.resolve(globalScope));
 		}

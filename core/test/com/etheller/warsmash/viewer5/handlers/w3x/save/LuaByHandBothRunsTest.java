@@ -176,6 +176,32 @@ class LuaByHandBothRunsTest {
 		story("hooks", "local old = GetUnitX local count = 0 GetUnitX = function(u) count = count + 1 return old(u) end",
 				"local oldPairs = pairs local remove = RemoveUnit RemoveUnit = function(u) say('removes') remove(u) end",
 				"every(8, function() say(GetUnitX(unit), count) local u = CreateUnit(Player(0), FourCC('x001'), 900, 900, 0) RemoveUnit(u) say(GetUnitTypeId(u)) end)");
+		story("jumps", "for i = 1, 6 do if i % 3 == 0 then goto continue end TriggerSleepAction(0) say(i) ::continue:: end",
+				"local n, kept = 0, {} ::top:: do local mine = n kept[#kept + 1] = function() mine = mine + 1 return mine end end",
+				"n = n + 1 TriggerSleepAction(0.05) if n < 4 then goto top end",
+				"every(3, function() for i = 1, #kept do say(kept[i]()) end end)");
+		story("manyLocals", names("local ", 190) + " = " + names("", 190).replace("v", ""),
+				"local function inner() TriggerSleepAction(0.1) return " + names("", 190).replaceAll(", v\\d+$", "").replace(",", " +") + " end",
+				"say(pcall(load, 'x = ')) say(load('local ' .. string.rep('a, ', 200) .. 'a = 1'))",
+				"v3 = v3 + 1 say(pcall(inner)) TriggerSleepAction(0.2) v3 = v3 + 1 say(v3, v189) say(select('#', table.unpack({}, 1, 200)))",
+				"say(pcall(table.unpack, {}, 1, 1e7))");
+		story("madeAtTheStart", "say(madeInTheBody, madeInMain, rawget(_G, 'madeInConfig'), _G.madeInMain == _ENV.madeInMain)",
+				"local seen = {} setmetatable(_G, {__newindex = function(t, k, v) seen[#seen + 1] = k rawset(t, k, v) end})",
+				"every(3, function(i) _G['late' .. i] = i madeInMain = madeInMain + 1 say(late1, #seen, madeInMain) end)",
+				"after(0.3, function() setmetatable(_G, nil) say('off') end)");
+		story("numbersAndTexts", "say(FourCC('hfoo'), FourCC('\\0\\0\\0\\1'), FourCC('\\255\\255\\255\\255'), pcall(FourCC))",
+				"local s = string.pack('<i4>i2s1zd', -5, 258, 'ab', 'c', 0.5) say(#s, string.packsize('<i4>i2d'))",
+				"after(0.1, function() say(string.unpack('<i4>i2s1zd', s)) say(pcall(string.unpack, 'i4', 'abc')) end)",
+				"say(print('printed', nil, unit == nil), pcall(function() return io.open('x') end))",
+				"say(7 // 0.0, -7 // 2, 7 % -3, 5.5 // 1, 3 | 4, pcall(function() return 1.5 | 1 end))");
+	}
+
+	private static String names(final String before, final int count) {
+		final StringBuilder text = new StringBuilder(before);
+		for (int i = 1; i <= count; i++) {
+			text.append(i == 1 ? "v" : ", v").append(i);
+		}
+		return text.toString();
 	}
 
 	private static String script(final Iterable<String> names) {
@@ -184,12 +210,12 @@ class LuaByHandBothRunsTest {
 				"local function sayer(name) return function(...) local o = {name .. ':'} for i = 1, select('#', ...) do o[#o + 1] = shown((select(i, ...))) end Say(table.concat(o, ' ')) end end",
 				"function after(s, f) local t = CreateTimer() TimerStart(t, s, false, function() DestroyTimer(t) f() end) end",
 				"function every(n, f) local t, i = CreateTimer(), 0 TimerStart(t, 0.05, true, function() i = i + 1 if i > n then DestroyTimer(t) else f(i) end end) end",
-				"function one() local g = CreateGroup() GroupAddUnit(g, unit) return g end", "stories = {}", ""));
+				"function one() local g = CreateGroup() GroupAddUnit(g, unit) return g end", "stories = {}", "madeInTheBody = 1", "function config() madeInConfig = 1 end", ""));
 		for (final String name : names) {
 			text.append("stories[#stories + 1] = function() local say = sayer('").append(name).append("')\n")
 					.append(STORIES.get(name)).append("\nend\n");
 		}
-		return text.append(String.join("\n", "function main()", "unit = CreateUnit(Player(0), FourCC('x001'), 600, 600, 0)",
+		return text.append(String.join("\n", "function main()", "madeInMain = 2", "unit = CreateUnit(Player(0), FourCC('x001'), 600, 600, 0)",
 				"for i = 1, #stories do local t = CreateTrigger() TriggerAddAction(t, stories[i]) TriggerRegisterTimerEvent(t, 0.01, false) end",
 				"end", "")).toString();
 	}
@@ -280,5 +306,47 @@ class LuaByHandBothRunsTest {
 			assertEquals("", firstDifferences(first, play(script, save)), "saved after " + save);
 		}
 		assertEquals("", firstDifferences(first, play(script, 2, false)), "goes on after it was saved");
+	}
+
+	@Test
+	void saysWhatLuaSays() throws IOException {
+		final List<String> said = play(script(java.util.Arrays.asList("jumps", "manyLocals", "madeAtTheStart",
+				"numbersAndTexts")), 5);
+		said.removeIf(line -> !line.matches("\\d+: (jumps|manyLocals|madeAtTheStart|numbersAndTexts): .*"));
+		said.replaceAll(line -> line.replaceFirst("^\\d+: ", ""));
+		java.util.Collections.sort(said);
+		assertEquals(String.join("\n", "jumps: 1",
+				"jumps: 1",
+				"jumps: 2",
+				"jumps: 2",
+				"jumps: 2",
+				"jumps: 3",
+				"jumps: 3",
+				"jumps: 3",
+				"jumps: 4",
+				"jumps: 4",
+				"jumps: 4",
+				"jumps: 4",
+				"jumps: 5",
+				"jumps: 5",
+				"jumps: 5",
+				"jumps: 6",
+				"madeAtTheStart: 1 1 3",
+				"madeAtTheStart: 1 2 4",
+				"madeAtTheStart: 1 2 nil true",
+				"madeAtTheStart: 1 3 5",
+				"madeAtTheStart: off",
+				"manyLocals: 200",
+				"manyLocals: 5 189",
+				"manyLocals: false too many results to unpack",
+				"manyLocals: nil [string \"local a, a, a, a, a, a, a, a, a, a, a, a, a, ...\"]:1: too many local variables (limit is 200) in main function near '='",
+				"manyLocals: true 17956",
+				"manyLocals: true nil [string \"x = \"]:1: unexpected symbol near <eof>",
+				"numbersAndTexts: -5 258 ab c 0.5 20",
+				"numbersAndTexts: 1.701412e+38 -4 -2 5.0 7 false war3map.lua:33: number has no integer representation",
+				"numbersAndTexts: 1751543663 1 -1 false luahelper.lua:40: bad argument #1 to 'byte' (string expected, got nil)",
+				"numbersAndTexts: 19 14",
+				"numbersAndTexts: false bad argument #2 to 'string.unpack' (data string too short)",
+				"numbersAndTexts: nil false war3map.lua:32: attempt to index a nil value (global 'io')"), String.join("\n", said));
 	}
 }

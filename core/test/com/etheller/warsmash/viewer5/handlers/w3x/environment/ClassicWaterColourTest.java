@@ -18,6 +18,6 @@ class ClassicWaterColourTest {
 	@Test
 	void theLightIsLimitedOnTheWatersColour() {
 		assertTrue(TerrainShaders.Water.vert().contains("u_objectFog > 0.5 ? max(lightFactor, 0.0)"));
-		assertTrue(TerrainShaders.Water.frag.contains("min(vertexColor.rgb * shadeColor, 1.0)"));
+		assertTrue(TerrainShaders.Water.frag.contains("min(vertexColor.rgb * lit, 1.0)"));
 	}
 }

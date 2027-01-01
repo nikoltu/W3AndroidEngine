@@ -38,6 +38,8 @@ public class MdlxTexture implements MdlxBlock {
 
 	public int replaceableId = 0;
 	public String path = "";
+	/** The flags that say how it is wrapped; a file with others set beside them still has its texture. */
+	private static final int WRAP_FLAGS = 0x3;
 	public WrapMode wrapMode = WrapMode.REPEAT_BOTH;
 	public boolean reforged = false;
 
@@ -45,7 +47,7 @@ public class MdlxTexture implements MdlxBlock {
 	public void readMdx(final BinaryReader reader, final int version) {
 		this.replaceableId = reader.readInt32();
 		this.path = reader.read(260);
-		this.wrapMode = WrapMode.fromId(reader.readInt32());
+		this.wrapMode = WrapMode.fromId(reader.readInt32() & WRAP_FLAGS);
 	}
 
 	@Override

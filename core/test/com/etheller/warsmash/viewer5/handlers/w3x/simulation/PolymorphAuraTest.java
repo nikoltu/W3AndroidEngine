@@ -352,7 +352,7 @@ class PolymorphAuraTest {
 	void anAuraLooksForItsUnitsEachHalfSecond() {
 		setUp("");
 		moveNeighbour(1700f);
-		steps(12);
+		steps(10);
 		assertEquals(List.of(this.carrier), this.templateAura.held);
 		for (int look = 0; look < 30; look++) {
 			steps(1);

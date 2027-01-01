@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -34,13 +36,24 @@ public final class EveryAbilityWorld {
 	public final List<CWidget> targets = new ArrayList<>();
 
 	public EveryAbilityWorld() throws IOException {
+		this(Map.of());
+	}
+
+	/** The kinds of abilities the engine knows. */
+	public static TreeSet<String> codes() throws IOException {
 		final TreeSet<String> codes = new TreeSet<>();
 		final Map<?, ?> known = (Map<?, ?>) TestObjects.get(new StepBenchWorld().game.getAbilityData(),
 				"codeToAbilityTypeDefinition");
 		for (final Object code : known.keySet()) {
 			codes.add(code.toString());
 		}
-		this.world = new StepBenchWorld(SHADE, rows(codes));
+		return codes;
+	}
+
+	/** With these columns in the row of every ability. */
+	public EveryAbilityWorld(final Map<String, String> columns) throws IOException {
+		final TreeSet<String> codes = codes();
+		this.world = new StepBenchWorld(SHADE, rows(codes) + changes(codes, columns));
 		this.game = this.world.game;
 		for (int i = 0; i < 4; i++) {
 			this.game.getPlayer(i).setGold(100000);
@@ -66,6 +79,7 @@ public final class EveryAbilityWorld {
 			this.casters.add(caster);
 			this.abilities.add(ability);
 		}
+		assertTrue(this.abilities.size() >= 440, "abilities: " + this.abilities.size());
 		this.targets.add(this.world.unit(StepBenchWorld.ARCHER, 0, 700, 700));
 		this.targets.add(this.world.unit(StepBenchWorld.RUNNER, 1, 800, 700));
 		this.targets.add(this.world.unit(StepBenchWorld.HERO, 1, 900, 700));
@@ -90,6 +104,17 @@ public final class EveryAbilityWorld {
 		orders.add(StepBenchWorld.HALL.getValue());
 		orders.add(StepBenchWorld.SOLDIER.getValue());
 		return orders;
+	}
+
+	private static String changes(final Collection<String> codes, final Map<String, String> columns) {
+		final StringBuilder rows = new StringBuilder();
+		if (!columns.isEmpty()) {
+			for (final String code : codes) {
+				rows.append('[').append(code).append("]\n");
+				columns.forEach((column, value) -> rows.append(column).append('=').append(value).append('\n'));
+			}
+		}
+		return rows.toString();
 	}
 
 	private static String rows(final Collection<String> codes) {

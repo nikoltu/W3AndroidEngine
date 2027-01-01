@@ -102,6 +102,9 @@ final class WindowFrames {
 	}
 
 	private void templates() {
+		add("Frame \"LISTBOX\" \"ListBoxWar3\" { ListBoxBorder 0.01, ListBoxScrollBar \"ListBoxWar3Bar\",");
+		scrollBar("ListBoxWar3Bar", 0.1f);
+		close();
 		add("Frame \"BACKDROP\" \"EscMenuBackdrop\" { }");
 		add("Frame \"GLUETEXTBUTTON\" \"EscMenuButtonTemplate\" { Width 0.24, Height %s, }", BUTTON_HEIGHT);
 		add("Frame \"TEXT\" \"EscMenuButtonTextTemplate\" { %s }", FONT);

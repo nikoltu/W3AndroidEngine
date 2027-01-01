@@ -21,6 +21,7 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedByRelease;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedObjectGraph;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWayGates;
@@ -101,15 +102,15 @@ class CPathfindingSaveTest {
 		return new PathingGrid(wpm, new float[] { 0, 0 });
 	}
 
-	private static Holder load(final Holder saved, final PathingGrid grid, final CWorldCollision collision)
-			throws IOException {
+	private static Holder load(final Holder saved, final PathingGrid grid, final CWorldCollision collision,
+			final boolean byRelease) throws IOException {
 		final ByteArrayOutputStream bodyBytes = new ByteArrayOutputStream();
 		final SavedObjectGraph.Writer writer;
 		try (DataOutputStream bodies = new DataOutputStream(bodyBytes)) {
 			writer = new SavedObjectGraph.Writer(new Rules(), bodies);
 			writer.writeRoot(saved);
 		}
-		final byte[] table = writer.finishTable();
+		final byte[] table = byRelease ? SavedByRelease.table(writer.finishTable()) : writer.finishTable();
 		SavedObjectGraph.checkClassesMatch(table);
 		final Holder loaded;
 		try (DataInputStream bodies = new DataInputStream(new ByteArrayInputStream(bodyBytes.toByteArray()))) {
@@ -123,16 +124,29 @@ class CPathfindingSaveTest {
 
 	@Test
 	void searchSavedBetweenTicksGoesOn() throws IOException {
-		saveAndGoOn(true, 4);
+		saveAndGoOn(true, 4, 80, false);
 	}
 
 	/** The chain of clusters a search keeps to is made again from the search and the pathing, after loading. */
 	@Test
 	void searchWithTheChainOfClustersSavedBetweenTicksGoesOn() throws IOException {
-		saveAndGoOn(false, 24);
+		saveAndGoOn(false, 24, 80, false);
 	}
 
-	private void saveAndGoOn(final boolean corridorsOff, final int searches) throws IOException {
+	/** Where the search came nearest is not known then: it must not be taken for one that comes no nearer any more. */
+	@Test
+	void searchSavedByTheReleaseGoesOn() throws IOException {
+		saveAndGoOn(true, 4, 80, true);
+		saveAndGoOn(false, 24, 80, true);
+		this.goalX = (60 * CELL) + 16;
+		saveAndGoOn(true, 4, 1000, true);
+		saveAndGoOn(false, 24, 1000, true);
+	}
+
+	private float goalX = SIZE * CELL * 0.95f;
+
+	private void saveAndGoOn(final boolean corridorsOff, final int searches, final float goalY, final boolean byRelease)
+			throws IOException {
 		final PathingGrid grid = grid();
 		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, SIZE * CELL, SIZE * CELL), 64f);
 		final CSimulation simulation = TestObjects.allocate(CSimulation.class);
@@ -145,7 +159,7 @@ class CPathfindingSaveTest {
 		for (int i = 0; i < searches; i++) {
 			final Result result = new Result();
 			live.results.add(result);
-			live.processor.findNaiveSlowPath(null, null, 40 + ((i % 4) * 20), 40 + ((i / 4) * 8), new CPathPoint(SIZE * CELL * 0.95f, 80),
+			live.processor.findNaiveSlowPath(null, null, 40 + ((i % 4) * 20), 40 + ((i / 4) * 8), new CPathPoint(this.goalX, goalY),
 					MovementType.FOOT, (i % 2) == 0 ? 8f : 16f, true, new RecordingMove(result));
 		}
 		TestObjects.set(simulation, "gameTurnTick", 0);
@@ -153,7 +167,13 @@ class CPathfindingSaveTest {
 		assertTrue(live.processor.getMoveQueue().get(0).isJobStarted(), "no search under way to save");
 		assertNull(live.results.get(corridorsOff ? 0 : searches - 1).waypoints, "search finished before the save");
 
-		final Holder loaded = load(live, grid, collision);
+		final Holder loaded = load(live, grid, collision, byRelease);
+		if (byRelease) {
+			final Object running = loaded.processor.getMoveQueue().get(0);
+			assertEquals(Float.MAX_VALUE, TestObjects.get(running, "leastLeft"));
+			assertEquals(Float.MAX_VALUE, TestObjects.get(running, "chainDistance"));
+			assertEquals(Integer.MAX_VALUE, TestObjects.get(running, "bestFoundAt"));
+		}
 		for (int tick = 1; tick < 3000; tick++) {
 			TestObjects.set(simulation, "gameTurnTick", tick);
 			live.processor.update(simulation);

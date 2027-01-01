@@ -2,11 +2,9 @@ package com.etheller.warsmash.fdfparser;
 
 import java.io.UncheckedIOException;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-import org.antlr.v4.runtime.tree.TerminalNode;
 
 import com.etheller.warsmash.fdfparser.FDFParser.AnonymousCompDefinitionContext;
 import com.etheller.warsmash.fdfparser.FDFParser.AnonymousCompSubTypeDefinitionContext;
@@ -20,11 +18,15 @@ import com.etheller.warsmash.fdfparser.FDFParser.FrameSubTypeDefinitionWithChild
 import com.etheller.warsmash.fdfparser.FDFParser.Frame_elementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.IncludeStatementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.StringListStatementContext;
+import com.etheller.warsmash.fdfparser.FDFParser.String_list_entryContext;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameClass;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
 
 public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
+	/** Many times what any interface has; each file that includes another reads it a few calls deeper. */
+	private static final int MAX_OPEN_FILES = 100;
+
 	private final FrameTemplateEnvironment templates;
 	private final FDFParserBuilder fdfParserBuilder;
 	/** The file being read and the ones that include it. */
@@ -48,6 +50,11 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 			System.err.println("FDF: " + path + " includes itself; it is read once");
 			return false;
 		}
+		if (this.open.size() > MAX_OPEN_FILES) {
+			System.err.println("FDF: " + path + " is not read, too many files include one another");
+			this.open.remove(key);
+			return false;
+		}
 		try {
 			visit(this.fdfParserBuilder.buildProgram(path));
 			return true;
@@ -64,13 +71,10 @@ public class FrameDefinitionVisitor extends FDFBaseVisitor<FrameDefinition> {
 
 	@Override
 	public FrameDefinition visitStringListStatement(final StringListStatementContext ctx) {
-		final List<TerminalNode> ids = ctx.ID();
-		final List<TerminalNode> strings = ctx.STRING_LITERAL();
-		for (int i = 0; i < ids.size(); i++) {
-			final String id = ids.get(i).getText();
-			String value = strings.get(i).getText();
-			value = unquote(value);
-			this.templates.addDecoratedString(id, value);
+		for (final String_list_entryContext entry : ctx.string_list_entry()) {
+			if (!FrameDefinitionFieldVisitor.hasHole(entry)) {
+				this.templates.addDecoratedString(entry.ID().getText(), unquote(entry.STRING_LITERAL().getText()));
+			}
 		}
 		return null;
 	}

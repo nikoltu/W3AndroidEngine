@@ -1,13 +1,16 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 
 /**
@@ -15,10 +18,13 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
  * also out of range, and is over after one swing.
  */
 class AttackOnceTest {
-	private static final class Fighters extends ContinuedGame.Story {
+	private static class Fighters extends ContinuedGame.Story {
 		@Override
 		String script() {
-			return "native IssueTargetOrderById takes unit u, integer o, widget w returns boolean\n"
+			return "type destructable extends widget\n"
+					+ "native IssueTargetOrderById takes unit u, integer o, widget w returns boolean\n"
+					+ "native IssuePointOrderById takes unit u, integer o, real x, real y returns boolean\n"
+					+ "native IssueInstantTargetOrderById takes unit u, integer o, widget w, widget i returns boolean\n"
 					+ "function main takes nothing returns nothing\nendfunction\nfunction config takes nothing returns nothing\nendfunction\n";
 		}
 
@@ -26,7 +32,16 @@ class AttackOnceTest {
 		String units() {
 			// The first does not take up a fight by itself, the second cannot strike back.
 			return "[x001]\n" + OldSaveWorld.FIGHTER + "\nacquire=0\n[x005]\n" + OldSaveWorld.FIGHTER
-					+ "\nregenHP=0\nweapsOn=0\ncanFlee=0\n";
+					+ "\nregenHP=0\nweapsOn=0\ncanFlee=0\n[x0f1]\n"
+					+ OldSaveWorld.FIGHTER.replace("movetp=foot", "movetp=fly").replace("targType=ground", "targType=air")
+					+ "\nregenHP=0\nweapsOn=0\ncanFlee=0\nmoveHeight=200\n";
+		}
+	}
+
+	private static final class FightersAndTrees extends Fighters {
+		@Override
+		String destructables() {
+			return OldSaveWorld.TREES;
 		}
 	}
 
@@ -83,6 +98,53 @@ class AttackOnceTest {
 	void theNewerOrderDecidesInASwingUnderWay() throws IOException {
 		assertEquals("over", reorderedInSwing(OrderIds.attack, OrderIds.attackonce));
 		assertEquals("goes on", reorderedInSwing(OrderIds.attackonce, OrderIds.attack));
+	}
+
+	@Test
+	void itIsTakenAtAPoint() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new Fighters());
+		game.playTo(2);
+		final CUnit helper = game.place("x001", 0, 1000, 1000);
+		final CUnit unarmed = game.place("x005", 0, 1000, 1500);
+		assertTrue(ItemsInTheirEventsTest.flag(game.call("IssuePointOrderById", helper, OrderIds.attackonce, 1400f, 1000f)));
+		assertFalse(ItemsInTheirEventsTest.flag(game.call("IssuePointOrderById", unarmed, OrderIds.attackonce, 1400f, 1500f)));
+		game.playTo(150);
+		assertEquals(1400, helper.getX(), 20);
+		assertEquals(0, helper.getCurrentOrderId());
+		game.close();
+	}
+
+	@Test
+	void itIsTakenAsAnInstantTargetOrder() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new Fighters());
+		game.playTo(2);
+		final CUnit helper = game.place("x001", 0, 1000, 1000);
+		final CUnit target = game.place("x005", 1, 1060, 1000);
+		assertFalse(ItemsInTheirEventsTest
+				.flag(game.call("IssueInstantTargetOrderById", helper, OrderIds.attack, target, target)));
+		assertEquals(0, helper.getCurrentOrderId());
+		assertTrue(ItemsInTheirEventsTest
+				.flag(game.call("IssueInstantTargetOrderById", helper, OrderIds.attackonce, target, target)));
+		assertEquals(OrderIds.attackonce, helper.getCurrentOrderId());
+		game.close();
+	}
+
+	@Test
+	void whatNoWeaponHitsIsNotDamaged() throws IOException {
+		for (final boolean flying : new boolean[] { true, false }) {
+			final ContinuedGame game = new ContinuedGame(new FightersAndTrees());
+			game.playTo(2);
+			final CUnit helper = game.place("x001", 0, 1000, 1000);
+			final CWidget target = flying ? game.place("x0f1", 1, 1400, 1000)
+					: game.game.createDestructable(War3ID.fromString("xt01"), 1400, 1000, 0, 1, 0);
+			final float life = target.getLife();
+			assertTrue(ItemsInTheirEventsTest.flag(game.call("IssueTargetOrderById", helper, OrderIds.attackonce, target)));
+			game.playTo(200);
+			assertEquals(life, target.getLife());
+			assertTrue(helper.getX() > 1200, "at " + helper.getX());
+			assertEquals(0, helper.getCurrentOrderId());
+			game.close();
+		}
 	}
 
 	@Test

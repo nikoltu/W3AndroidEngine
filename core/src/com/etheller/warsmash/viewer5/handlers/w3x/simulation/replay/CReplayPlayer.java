@@ -1,11 +1,13 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.ToIntFunction;
 
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCheck;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCodec;
@@ -18,10 +20,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnit
  * compared with the recorded one wherever there is one. The first step where they differ is the desync step.
  */
 public final class CReplayPlayer {
+	private static final int MOST_NARROWINGS = 5;
+	private static final int MOST_TOLD = 12;
+	private static final int LONGEST_TOLD = 300;
+
 	private final CReplay replay;
 	private final CSimulation game;
 	private final ChecksumSteps checksum;
 	private final CPlayerUnitOrderListener[] executors;
+	private final List<CPlayerUnitOrderExecutor> players = new ArrayList<>();
 	private final CPlayerCommandCheck check;
 	private int nextCommand;
 	private int nextChecksum;
@@ -35,6 +42,11 @@ public final class CReplayPlayer {
 	private int checksumsCompared;
 	private int desyncTick = -1;
 	private int desyncs;
+	/** The last step whose checksum was the recorded one. */
+	private int lastSameTick;
+	/** What may have gone another way first, until the next checksums leave little of it; null when it is told. */
+	private SimulationChecksum.Suspects suspects;
+	private int narrowings;
 
 	/** A player that makes the game's checksum all at once, as the replays of format 7 and before have it. */
 	public CReplayPlayer(final CReplay replay, final CSimulation game, final ToIntFunction<CSimulation> checksum) {
@@ -56,6 +68,77 @@ public final class CReplayPlayer {
 
 	public void setChatListener(final ChatListener chatListener) {
 		this.chatListener = chatListener;
+	}
+
+	/** How far a playback has read the replay, for a game that goes on from a save made there. */
+	public static final class Position {
+		private final int command;
+		private final int checksum;
+		private final int cacheRead;
+		private final int localValue;
+		private final int localInt;
+		private final int localText;
+		private final int localFile;
+		private final boolean localValuesRanOut;
+		private final int checksumsCompared;
+		private final int desyncTick;
+		private final int desyncs;
+		private final int lastSameTick;
+
+		private Position(final CReplayPlayer player) {
+			this.command = player.nextCommand;
+			this.checksum = player.nextChecksum;
+			this.cacheRead = player.nextCacheRead;
+			this.localValue = player.nextLocalValue;
+			this.localInt = player.nextLocalInt;
+			this.localText = player.nextLocalText;
+			this.localFile = player.nextLocalFile;
+			this.localValuesRanOut = player.localValuesRanOut;
+			this.checksumsCompared = player.checksumsCompared;
+			this.desyncTick = player.desyncTick;
+			this.desyncs = player.desyncs;
+			this.lastSameTick = player.lastSameTick;
+		}
+	}
+
+	/** Between two steps, when {@link #isWhole}. */
+	public Position position() {
+		return new Position(this);
+	}
+
+	/**
+	 * Goes on from there; before the first step. Loading a save starts the scripts, which read some values anew: only
+	 * now is the reading put where it was.
+	 */
+	public void goOnFrom(final Position position) {
+		this.nextCommand = position.command;
+		this.nextChecksum = position.checksum;
+		this.nextCacheRead = position.cacheRead;
+		this.nextLocalValue = position.localValue;
+		this.nextLocalInt = position.localInt;
+		this.nextLocalText = position.localText;
+		this.nextLocalFile = position.localFile;
+		this.localValuesRanOut = position.localValuesRanOut;
+		this.checksumsCompared = position.checksumsCompared;
+		this.desyncTick = position.desyncTick;
+		this.desyncs = position.desyncs;
+		this.lastSameTick = position.lastSameTick;
+	}
+
+	/**
+	 * Whether a saved game and a {@link Position} hold everything at this step: no checksum is under way, and no
+	 * player's data has come in part.
+	 */
+	public boolean isWhole() {
+		if (this.checksum.isUnderWay()) {
+			return false;
+		}
+		for (final CPlayerUnitOrderExecutor player : this.players) {
+			if (player.isDataIncomplete()) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** Whether the game may make its next step. */
@@ -105,8 +188,15 @@ public final class CReplayPlayer {
 			this.nextChecksum++;
 		}
 		if (finished && (this.nextChecksum < checksums.size()) && (checksums.get(this.nextChecksum).getTick() == tick)) {
-			final int recorded = checksums.get(this.nextChecksum++).getValue();
-			compare(tick, recorded, this.checksum.value());
+			final CReplay.Checksum recorded = checksums.get(this.nextChecksum++);
+			final boolean first = this.desyncTick < 0;
+			compare(tick, recorded.getValue(), this.checksum.value());
+			if (this.desyncTick < 0) {
+				this.lastSameTick = tick;
+			}
+			else if (first || (this.suspects != null)) {
+				tellDifference(tick, recorded.marks(), this.checksum.marks(), first);
+			}
 		}
 	}
 
@@ -119,6 +209,54 @@ public final class CReplayPlayer {
 				Log.warn("Replay desync at step " + tick + ": recorded " + Integer.toHexString(recorded) + ", played "
 						+ Integer.toHexString(now));
 			}
+		}
+	}
+
+	/** In the log, which is in the file a problem report makes, beside the replay. */
+	private void tellDifference(final int tick, final byte[] recorded, final byte[] played, final boolean first) {
+		if ((recorded == null) || (played == null) || (recorded.length != played.length)) {
+			return;
+		}
+		final int turn = tick / this.replay.getHeader().getChecksumInterval();
+		if (first) {
+			this.suspects = new SimulationChecksum.Suspects(this.game, recorded, played, turn);
+			final StringBuilder text = new StringBuilder("Replay desync: the same at step ").append(this.lastSameTick)
+					.append(", another game at step ").append(tick).append(", different: ")
+					.append(String.join(", ", SimulationChecksum.differentParts(recorded, played)));
+			addCommands(text);
+			addObjects(text);
+			Log.warn(text.toString());
+		}
+		else if (this.suspects.narrow(recorded, played, turn)) {
+			final StringBuilder text = new StringBuilder("Replay desync: by the checksum of step ").append(tick);
+			addObjects(text);
+			Log.warn(text.toString());
+		}
+		if ((this.suspects.objects().size() <= 1) || (++this.narrowings > MOST_NARROWINGS)) {
+			this.suspects = null;
+		}
+	}
+
+	private void addCommands(final StringBuilder text) {
+		int told = 0;
+		for (int i = this.nextCommand - 1; (i >= 0) && (told <= MOST_TOLD); i--) {
+			final CReplay.Command command = this.replay.getCommands().get(i);
+			if (command.getTick() < (this.lastSameTick - this.replay.getHeader().getChecksumInterval())) {
+				break;
+			}
+			told++;
+			text.append("\n  before it, at step ").append(command.getTick()).append(", player ")
+					.append(command.getPlayerIndex() + 1).append(": command ")
+					.append(command.bytes().length == 0 ? -1 : command.bytes()[0]);
+		}
+	}
+
+	private void addObjects(final StringBuilder text) {
+		final List<String> objects = this.suspects.objects();
+		text.append("\n  objects that may be the first: ").append(objects.size());
+		for (int i = 0; (i < objects.size()) && (i < MOST_TOLD); i++) {
+			final String object = objects.get(i);
+			text.append("\n  ").append(object, 0, Math.min(object.length(), LONGEST_TOLD));
 		}
 	}
 
@@ -194,7 +332,9 @@ public final class CReplayPlayer {
 			return null;
 		}
 		if (this.executors[playerIndex] == null) {
-			this.executors[playerIndex] = new CReplayCommands(new CPlayerUnitOrderExecutor(this.game, playerIndex),
+			final CPlayerUnitOrderExecutor player = new CPlayerUnitOrderExecutor(this.game, playerIndex);
+			this.players.add(player);
+			this.executors[playerIndex] = new CReplayCommands(player,
 					(recipient, recipientPlayerIndex, message) -> {
 						if (this.chatListener != null) {
 							this.chatListener.chat(playerIndex, recipient, recipientPlayerIndex, message);

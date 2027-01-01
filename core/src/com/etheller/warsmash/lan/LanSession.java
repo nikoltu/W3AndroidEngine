@@ -21,6 +21,7 @@ import net.warsmash.lan.transport.LanDiscovery;
 import net.warsmash.lan.transport.LanFaultInjector;
 import net.warsmash.lan.transport.LanLoop;
 import net.warsmash.lan.transport.LanNetwork;
+import net.warsmash.lan.transport.LanTime;
 
 /**
  * The network side of one LAN game on this machine: the client that is this machine's player, and, when it hosts,
@@ -35,6 +36,7 @@ public final class LanSession {
 	private volatile LanClient client;
 	private LanFaultInjector faults;
 	private final LanNetwork network;
+	private volatile LanStateDumps stateDumps;
 	private LanLoop searchLoop;
 	private LanDiscovery searching;
 	private LanDiscovery announcing;
@@ -58,6 +60,16 @@ public final class LanSession {
 	public LanSession(final LanTimings timings, final LanNetwork network) {
 		this.timings = timings;
 		this.network = network;
+	}
+
+	/** Keeps what the game is made of when the players' games differ, in this folder. */
+	public void setStateFolder(final java.io.File folder) {
+		this.stateDumps = new LanStateDumps(folder);
+	}
+
+	/** Null when no folder was given. */
+	public LanStateDumps stateDumps() {
+		return this.stateDumps;
 	}
 
 	public LanNetwork network() {
@@ -124,6 +136,7 @@ public final class LanSession {
 	public int openHost(final LanHost.Config config) throws IOException {
 		holdSession();
 		this.hostLoop = new LanLoop("lan-host", this.timings);
+		this.hostLoop.setNetwork(this.network);
 		this.hostLoop.start();
 		if (this.faults != null) {
 			this.hostLoop.setFaultInjector(this.faults);
@@ -148,6 +161,7 @@ public final class LanSession {
 		stopSearch();
 		holdSession();
 		this.searchLoop = new LanLoop("lan-search", this.timings);
+		this.searchLoop.setNetwork(this.network);
 		this.searchLoop.start();
 		this.searching = new LanDiscovery(this.searchLoop, this.network);
 		this.searching.setListener(listener);
@@ -227,6 +241,7 @@ public final class LanSession {
 	public LanClient connect(final LanClient.Config config, final InetSocketAddress address) throws IOException {
 		holdSession();
 		this.clientLoop = new LanLoop("lan-client", this.timings);
+		this.clientLoop.setNetwork(this.network);
 		this.clientLoop.start();
 		if ((this.faults != null) && (this.hostLoop == null)) {
 			this.clientLoop.setFaultInjector(this.faults);
@@ -335,7 +350,7 @@ public final class LanSession {
 	}
 
 	/**
-	 * The player of this machine is done with the game. A host whose game still has other players hands it over: its
+	 * The player of this machine is done with the game. A host whose game others still play or watch hands it over: its
 	 * leaving goes into a turn, its connections close, and the next participant takes the game on (see
 	 * {@link LanHost#retire}); the session closes itself afterwards. So it does for a player who left while the link was
 	 * broken, for as long as the link is looked for: the others need not wait for someone who will not come back.
@@ -345,12 +360,12 @@ public final class LanSession {
 		final Runnable closer = new Runnable() {
 			@Override
 			public void run() {
-				new Thread("lan-retired") {
+				LanTime.current().start(new Thread("lan-retired") {
 					@Override
 					public void run() {
 						close();
 					}
-				}.start();
+				});
 			}
 		};
 		final LanHost h = host();
@@ -368,7 +383,7 @@ public final class LanSession {
 	/** Waits until {@link #close} has been called (a retiring host closes later), at most this long. */
 	public void awaitClosed(final long ms) {
 		try {
-			this.closedLatch.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS);
+			LanTime.current().await(this.closedLatch, ms);
 		}
 		catch (final InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -474,7 +489,7 @@ public final class LanSession {
 		@Override
 		public void onReject(final LanMessages.Reject reject) {
 			// A refused rejoin means the seat is gone (left, or the game ended): the key is of no use any more.
-			if (reject.reason == LanProtocol.REJECT_BAD_HELLO) {
+			if ((reject.reason == LanProtocol.REJECT_BAD_HELLO) || (reject.reason == LanProtocol.REJECT_LEFT)) {
 				dropKey();
 			}
 			for (final LanClient.Listener l : LanSession.this.listeners) {
@@ -543,8 +558,13 @@ public final class LanSession {
 		@Override
 		public void onDesync(final LanMessages.Desync desync) {
 			final LanClient c = LanSession.this.client;
-			Log.error(LanDesyncReport.text(desync, c == null ? null : c.setup(),
-					c == null ? LanProtocol.NO_PARTICIPANT : c.participantId()));
+			final LanGameSetup setup = c == null ? null : c.setup();
+			final int self = c == null ? LanProtocol.NO_PARTICIPANT : c.participantId();
+			Log.error(LanDesyncReport.text(desync, setup, self));
+			final LanStateDumps dumps = LanSession.this.stateDumps;
+			if (dumps != null) {
+				dumps.onDesync(desync, setup, self);
+			}
 			for (final LanClient.Listener l : LanSession.this.listeners) {
 				l.onDesync(desync);
 			}
@@ -589,7 +609,7 @@ public final class LanSession {
 
 		@Override
 		public void onDisconnected(final String reason) {
-			if (LanClient.LEFT_REASON.equals(reason)) {
+			if (LanClient.LEFT_REASON.equals(reason) || LanClient.COUNTED_AS_LEFT_REASON.equals(reason)) {
 				dropKey();
 			}
 			for (final LanClient.Listener l : LanSession.this.listeners) {
@@ -599,8 +619,27 @@ public final class LanSession {
 
 		@Override
 		public void onResync(final int kind, final int tick) {
+			Log.warn(kind == LanProtocol.RESYNC_GIVE_UP
+					? "LAN: this game cannot be kept in step with the others', it is broken off at step " + tick
+					: "LAN: this game starts over from its first turn, step " + tick);
 			for (final LanClient.Listener l : LanSession.this.listeners) {
 				l.onResync(kind, tick);
+			}
+		}
+
+		@Override
+		public void onOtherGivenUp(final int participant) {
+			Log.warn("LAN: participant " + participant + " was dropped, its game cannot be kept in step");
+			for (final LanClient.Listener l : LanSession.this.listeners) {
+				l.onOtherGivenUp(participant);
+			}
+		}
+
+		@Override
+		public void onNoResult() {
+			Log.info("LAN: the last opponents left in the same moment, nobody has won");
+			for (final LanClient.Listener l : LanSession.this.listeners) {
+				l.onNoResult();
 			}
 		}
 

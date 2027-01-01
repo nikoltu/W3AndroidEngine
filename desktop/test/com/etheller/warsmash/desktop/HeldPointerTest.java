@@ -4,8 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.awt.Insets;
 import java.awt.Rectangle;
-import java.awt.geom.AffineTransform;
+import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
@@ -99,13 +100,27 @@ class HeldPointerTest {
 	@Test
 	void aScaledDisplayIsReachedToItsLastPixel() {
 		// 3440 x 1440 at 125 %, as AWT tells of it.
-		this.window.workArea = WindowsPointerWindow.pixels(new Rectangle(0, 0, 2752, 1114),
-				AffineTransform.getScaleInstance(1.25, 1.25));
+		this.window.workArea = DesktopScreens.workArea(new Rectangle(0, 0, 2752, 1152),
+				new Insets(0, 0, 38, 0), 1.25, 1.25);
 		this.window.x = 3000;
 		this.window.y = 1200;
 		this.pointer.hold(true);
 		assertArrayEquals(new int[] { 0, 35, 3440, 1393 }, this.window.confined);
 		assertNull(this.window.standing);
+	}
+
+	@Test
+	void aWindowOnTheSecondScreenKeepsThePointerThere() {
+		final int[] main = { 0, 0, 1920, 1040 };
+		final int[] left = { -2560, -200, 0, 1240 };
+		this.window.workArea = DesktopScreens.areaUnder(new int[] { -2000, 0, -720, 720 }, Arrays.asList(main, left));
+		assertArrayEquals(left, this.window.workArea);
+		// one that stands on both is used on both
+		this.window.workArea = DesktopScreens.areaUnder(this.window.client, Arrays.asList(main, left));
+		assertArrayEquals(main, this.window.workArea);
+		assertArrayEquals(new int[] { -2560, -200, 1920, 1240 },
+				DesktopScreens.areaUnder(new int[] { -500, 100, 780, 820 }, Arrays.asList(main, left)));
+		assertNull(DesktopScreens.areaUnder(new int[] { 1920, 0, 3000, 700 }, Arrays.asList(main, left)));
 	}
 
 	@Test

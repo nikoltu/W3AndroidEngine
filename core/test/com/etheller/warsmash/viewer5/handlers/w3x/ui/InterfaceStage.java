@@ -33,6 +33,8 @@ import com.etheller.warsmash.parsers.fdf.DynamicFontGeneratorHolder;
 import com.etheller.warsmash.parsers.fdf.FontGeneratorHolder;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
+import com.etheller.warsmash.testing.LetterWidths;
+import com.etheller.warsmash.testing.OwnCopy;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.viewer5.PathSolver;
@@ -107,9 +109,12 @@ public final class InterfaceStage implements AutoCloseable {
 			"  Frame \"GLUETEXTBUTTON\" \"QuestAcceptButton\" { Width 0.1, Height 0.03,", //
 			"    SetPoint BOTTOM, \"QuestDialog\", BOTTOM, 0, 0.01, }", //
 			"}", //
-			"Frame \"SCROLLBAR\" \"QuestMainListScrollBar\" { Width 0.012, Height 0.1, }", //
-			"Frame \"SCROLLBAR\" \"QuestOptionalListScrollBar\" { Width 0.012, Height 0.1, }", //
-			"Frame \"SCROLLBAR\" \"QuestItemListScrollBar\" { Width 0.012, Height 0.052, }", //
+			"Frame \"SCROLLBAR\" \"QuestMainListScrollBar\" { Width 0.012, SliderLayoutVertical,", //
+			"  SetPoint TOPRIGHT, \"QuestMainContainer\", TOPRIGHT, 0.005, 0, }", //
+			"Frame \"SCROLLBAR\" \"QuestOptionalListScrollBar\" { Width 0.012, SliderLayoutVertical,", //
+			"  SetPoint TOPRIGHT, \"QuestOptionalContainer\", TOPRIGHT, 0.005, 0, }", //
+			"Frame \"SCROLLBAR\" \"QuestItemListScrollBar\" { Width 0.012, SliderLayoutVertical,", //
+			"  SetPoint TOPRIGHT, \"QuestItemListContainer\", TOPRIGHT, 0.005, 0, }", //
 			"Frame \"FRAME\" \"QuestItemListItem\" { Height 0.013,", //
 			"  Frame \"TEXT\" \"QuestItemListItemTitle\" { FrameFont \"MasterFont\", 0.011, \"\",", //
 			"    FontDisabledColor 0.5 0.5 0.5 1.0, } }", //
@@ -124,7 +129,7 @@ public final class InterfaceStage implements AutoCloseable {
 			"Frame \"HIGHLIGHT\" \"QuestButtonMouseOverHighlightTemplate\" { }", //
 			"");
 
-	public final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+	public final MeleeUI ui = MadeInterface.ui();
 	public final GameUI root = TestObjects.allocate(GameUI.class);
 	public final CSimulation simulation = TestObjects.allocate(CSimulation.class);
 	public final War3MapViewer viewer = TestObjects.allocate(Viewer.class);
@@ -138,6 +143,8 @@ public final class InterfaceStage implements AutoCloseable {
 	final MeleeUIMultiboard multiboard = new MeleeUIMultiboard(this.ui);
 	final List<CTimerDialog> timerDialogs = new ArrayList<>();
 	final List<CScriptDialog> scriptDialogs = new ArrayList<>();
+	/** The frame files as they were read, by what was beside the stage's own; each stage has a copy to itself. */
+	private static final Map<String, FrameTemplateEnvironment> TEMPLATES = new ConcurrentHashMap<>();
 	private final Graphics graphicsBefore = Gdx.graphics;
 	private final GL20 glBefore = Gdx.gl;
 
@@ -155,13 +162,7 @@ public final class InterfaceStage implements AutoCloseable {
 		Gdx.gl = nothing(GL20.class);
 		this.viewport.setRequestedScale(interfaceSize);
 		this.viewport.update(screenWidth, screenHeight, false);
-		final FrameTemplateEnvironment templates = new FrameTemplateEnvironment();
-		try {
-			GameUI.readTOCFile(files(moreFrames), templates, "stage.toc");
-		}
-		catch (final IOException exc) {
-			throw new IllegalStateException(exc);
-		}
+		final FrameTemplateEnvironment templates = OwnCopy.of(TEMPLATES.computeIfAbsent(moreFrames, InterfaceStage::read));
 		final Letters letters = new Letters();
 		final HashMap<String, Texture> textures = new HashMap<>();
 		final Texture icon = TestObjects.allocate(Texture.class);
@@ -169,6 +170,7 @@ public final class InterfaceStage implements AutoCloseable {
 		textures.put(ICON, icon);
 		TestObjects.set(this.root, "renderBounds", new Rectangle());
 		TestObjects.set(this.root, "childFrames", new ArrayList<>());
+		TestObjects.set(this.root, "buttonsInMaking", new java.util.HashSet<>());
 		TestObjects.set(this.root, "visible", true);
 		TestObjects.set(this.root, "glyphLayout", new GlyphLayout());
 		TestObjects.set(this.root, "viewport", this.viewport);
@@ -194,25 +196,26 @@ public final class InterfaceStage implements AutoCloseable {
 		TestObjects.set(this.simulation, "handleIdAllocator", new HandleIdAllocator());
 		TestObjects.set(this.simulation, "questLog", new CQuestLog());
 		TestObjects.set(this.viewer, "gameUI", this.root);
+		TestObjects.set(this.viewer, "damageNumbers", new com.etheller.warsmash.viewer5.handlers.w3x.DamageNumbers());
+		TestObjects.set(this.viewer, "units", new ArrayList<>());
 		((Viewer) this.viewer).done = new ArrayList<>();
 		((Viewer) this.viewer).things = new LinkedHashMap<>();
 		((Viewer) this.viewer).chosen = new ArrayList<>();
 		((Viewer) this.viewer).lit = new ArrayList<>();
+		((Viewer) this.viewer).marked = new ArrayList<>();
+		((Viewer) this.viewer).flashed = new ArrayList<>();
 		this.viewer.simulation = this.simulation;
 		TestObjects.set(this.ui, "heatRelief", new HeatRelief(null));
 		TestObjects.set(this.ui, "rootFrame", this.root);
 		TestObjects.set(this.ui, "uiViewport", this.viewport);
+		TestObjects.set(this.viewer, "skippedMoments", new com.etheller.warsmash.viewer5.handlers.w3x.SkippedMoments());
 		TestObjects.set(this.ui, "war3MapViewer", this.viewer);
-		TestObjects.set(this.ui, "cinematics", new MeleeUICinematics(this.ui));
 		TestObjects.set(this.ui, "messages", this.messages);
 		TestObjects.set(this.ui, "multiboard", this.multiboard);
-		TestObjects.set(this.ui, "groups", new MeleeUIControlGroups(this.ui));
-		TestObjects.set(this.ui, "heroPanels", new HeroPanels(this.ui));
-		TestObjects.set(this.ui, "teamResources", new MeleeUITeamResources(this.ui));
 		TestObjects.set(this.ui, "timerDialogs", this.timerDialogs);
-		TestObjects.set(this.ui, "timerDialogSlots", new HashMap<>());
 		TestObjects.set(this.ui, "scriptDialogs", this.scriptDialogs);
 		final MeleeUIMenus menus = TestObjects.allocate(MeleeUIMenus.class);
+		TestObjects.set(menus, "upkeepNotice", new UpkeepNotice(this.ui));
 		TestObjects.set(menus, "ui", this.ui);
 		TestObjects.set(this.ui, "menus", menus);
 		TestObjects.set(this.ui, "questButtonFlashTime", -1f);
@@ -232,6 +235,13 @@ public final class InterfaceStage implements AutoCloseable {
 		final Element skin = new Element("skin", null);
 		skin.setField("UndiscoveredQuestIcon", ICON);
 		return skin;
+	}
+
+	/** The frames made from now on have letters as wide as {@link LetterWidths} tells, in place of letters all alike. */
+	void useLettersOfManyWidths() {
+		final Letters letters = (Letters) TestObjects.get(this.root, "fontGenerator");
+		letters.ofManyWidths = true;
+		letters.bySize.clear();
 	}
 
 	public boolean isQuestButtonFlashing() {
@@ -267,13 +277,24 @@ public final class InterfaceStage implements AutoCloseable {
 		((FontGeneratorHolder) TestObjects.get(this.root, "fontGenerator")).dispose();
 	}
 
-	static <T> T nothing(final Class<T> type) {
+	public static <T> T nothing(final Class<T> type) {
 		return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type },
 				(proxy, method, arguments) -> {
 					final Class<?> result = method.getReturnType();
 					return result == int.class ? (Object) 0
 							: result == float.class ? (Object) 0f : result == boolean.class ? (Object) false : null;
 				}));
+	}
+
+	private static FrameTemplateEnvironment read(final String moreFrames) {
+		final FrameTemplateEnvironment templates = new FrameTemplateEnvironment();
+		try {
+			GameUI.readTOCFile(files(moreFrames), templates, "stage.toc");
+		}
+		catch (final IOException exc) {
+			throw new IllegalStateException(exc);
+		}
+		return templates;
 	}
 
 	private static DataSource files(final String moreFrames) {
@@ -302,6 +323,10 @@ public final class InterfaceStage implements AutoCloseable {
 		List<RenderWidget> chosen;
 		/** What has the circle of the pointer over it. */
 		List<RenderWidget> lit;
+		/** The marks put on the ground for orders: their colour and place. */
+		List<String> marked;
+		/** What had its ring flashed for an order. */
+		List<RenderWidget> flashed;
 
 		private Viewer() {
 			super(null, null, null, null);
@@ -317,8 +342,17 @@ public final class InterfaceStage implements AutoCloseable {
 			return nothing(SceneLightManager.class);
 		}
 
+		/** The shadows, lights and shaders of the picture; there is none here. */
+		@Override
+		public void graphicsOptionsChanged() {
+		}
+
+		/** The Replay Vision last asked for: the player and whether with the fog. */
+		String visionAsked;
+
 		@Override
 		public void setReplayVision(final int playerIndex, final boolean fogShown) {
+			this.visionAsked = playerIndex + " " + fogShown;
 		}
 
 		@Override
@@ -404,6 +438,7 @@ public final class InterfaceStage implements AutoCloseable {
 
 		@Override
 		public void showConfirmation(final Vector3 position, final float red, final float green, final float blue) {
+			this.marked.add((red > 0 ? "red " : "green ") + Math.round(position.x) + " " + Math.round(position.y));
 		}
 
 		@Override
@@ -413,6 +448,7 @@ public final class InterfaceStage implements AutoCloseable {
 
 		@Override
 		public void showTargetFeedback(final RenderWidget widget) {
+			this.flashed.add(widget);
 		}
 
 		@Override
@@ -431,6 +467,7 @@ public final class InterfaceStage implements AutoCloseable {
 		/** Weak, as the engine lists every font maker until it is disposed, and not every stage is closed. */
 		private final Map<BitmapFont, Integer> fonts = Collections.synchronizedMap(new WeakHashMap<>());
 		private final Map<Integer, BitmapFont> bySize = new HashMap<>();
+		private boolean ofManyWidths;
 
 		Letters() {
 			super("letters", null);
@@ -459,8 +496,8 @@ public final class InterfaceStage implements AutoCloseable {
 				private BitmapFont.Glyph make(final char ch) {
 					final BitmapFont.Glyph glyph = new BitmapFont.Glyph();
 					glyph.id = ch;
-					glyph.xadvance = size / 2;
-					glyph.width = ch == ' ' ? 0 : size / 2;
+					glyph.xadvance = Letters.this.ofManyWidths ? Math.round(LetterWidths.of(ch) * size) : size / 2;
+					glyph.width = ch == ' ' ? 0 : glyph.xadvance;
 					glyph.height = size;
 					return glyph;
 				}

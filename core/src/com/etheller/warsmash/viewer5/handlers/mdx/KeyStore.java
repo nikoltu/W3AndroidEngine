@@ -3,8 +3,8 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.HashMap;
 
+import com.badlogic.gdx.utils.LongMap;
 import com.etheller.warsmash.util.OffHeapBlock;
 
 /**
@@ -23,7 +23,7 @@ final class KeyStore {
 	private final ArrayList<OffHeapBlock> blocks = new ArrayList<>(1);
 	private int used;
 	// The arrays copied back onto the heap for the timelines that are played, by offset (see heapInts).
-	private HashMap<Long, Object> heapCopies;
+	private LongMap<Object> heapCopies;
 
 	/** The offset of a copy of the array. */
 	synchronized int put(final int[] array) {
@@ -60,7 +60,7 @@ final class KeyStore {
 	 * call each on Android; only the keys of the models that are played come back, the others stay out of the heap.
 	 */
 	synchronized int[] heapInts(final int offset, final int count) {
-		final Long key = copyKey(offset, count);
+		final long key = copyKey(offset, count);
 		final Object copied = heapCopies().get(key);
 		if (copied instanceof int[]) {
 			return (int[]) copied;
@@ -73,9 +73,27 @@ final class KeyStore {
 		return array;
 	}
 
+	/** The count ints at the offset, which the store does not keep. */
+	synchronized int[] getInts(final int offset, final int count) {
+		final int[] array = new int[count];
+		for (int i = 0; i < count; i++) {
+			array[i] = this.buffer.getInt(offset + (i << 2));
+		}
+		return array;
+	}
+
+	/** The count floats at the offset, which the store does not keep. */
+	synchronized float[] getFloats(final int offset, final int count) {
+		final float[] array = new float[count];
+		for (int i = 0; i < count; i++) {
+			array[i] = this.buffer.getFloat(offset + (i << 2));
+		}
+		return array;
+	}
+
 	/** A heap copy of count floats at the offset, as {@link #heapInts}. */
 	synchronized float[] heapFloats(final int offset, final int count) {
-		final Long key = copyKey(offset, count);
+		final long key = copyKey(offset, count);
 		final Object copied = heapCopies().get(key);
 		if (copied instanceof float[]) {
 			return (float[]) copied;
@@ -89,13 +107,13 @@ final class KeyStore {
 	}
 
 	// Runs of sequences that share a first key can differ in length.
-	private static Long copyKey(final int offset, final int count) {
+	private static long copyKey(final int offset, final int count) {
 		return (((long) offset) << 32) | count;
 	}
 
-	private HashMap<Long, Object> heapCopies() {
+	private LongMap<Object> heapCopies() {
 		if (this.heapCopies == null) {
-			this.heapCopies = new HashMap<>();
+			this.heapCopies = new LongMap<>(16);
 		}
 		return this.heapCopies;
 	}

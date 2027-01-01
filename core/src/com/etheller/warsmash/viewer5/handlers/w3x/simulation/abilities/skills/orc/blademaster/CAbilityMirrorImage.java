@@ -125,17 +125,24 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 
 	/**
 	 * Measured on 1.29: an order given to the caster in the endcast event is taken and is his current order there, but a
-	 * moment later he has none and never carries it out.
+	 * moment later he has none and never carries it out. The cooldown that has just begun does not show in the
+	 * event yet.
 	 */
 	@Override
 	public void tellCastOverAtEffect(final CSimulation simulation, final CUnit caster) {
 		final COrder castOrder = caster.getCurrentOrder();
+		final War3ID cooldownKey = getCooldownKey();
+		final float cooldown = getCooldownRemaining(simulation, caster);
+		caster.beginCooldown(simulation, cooldownKey, 0);
 		this.tellingEnd = true;
 		try {
 			super.tellCastOverAtEffect(simulation, caster);
 		}
 		finally {
 			this.tellingEnd = false;
+		}
+		if (!caster.isRemovedFromGame()) {
+			caster.beginCooldown(simulation, cooldownKey, cooldown);
 		}
 		if (caster.getCurrentOrder() != castOrder) {
 			caster.forgetCurrentOrder();
@@ -191,10 +198,11 @@ public class CAbilityMirrorImage extends CAbilityNoTargetSpellBase {
 			}
 		}
 		// Measured on 1.29: the caster's own reappearance raises a summon event too, with no summoned unit, after
-		// the images' events.
+		// the images' events, and then he tells of a stop order.
 		if (this.casterEventPending && !pending) {
 			this.casterEventPending = false;
 			simulation.unitSummoned(caster, null);
+			caster.fireStopOrderEvents(simulation);
 		}
 		return pending;
 	}

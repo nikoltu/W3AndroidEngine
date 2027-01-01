@@ -445,15 +445,10 @@ final class ItemNatives extends CommonNatives {
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final CodeJassValue actionFunc = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
+					final EnumAction action = new EnumAction(filter, actionFunc, globalScope, triggerScope);
 					this.simulation.getWorldCollision().enumItemsByCells(rect, (unit) -> {
-						if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
-								|| filter.evaluate(globalScope,
-										CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
-							// Without an action only the filter runs, which is what many maps use the call for.
-							if (actionFunc != null) {
-								globalScope.runThreadUntilCompletion(globalScope.createThread(actionFunc,
-										CommonTriggerExecutionScope.enumScope(triggerScope, unit)));
-							}
+						if (rectCellsContain(rect, unit.getX(), unit.getY())) {
+							action.run(unit);
 						}
 						return false;
 					});
@@ -465,7 +460,7 @@ final class ItemNatives extends CommonNatives {
 					if (whichItem == null) {
 						return IntegerJassValue.of(0);
 					}
-					return IntegerJassValue.of(whichItem.getItemType().getLevel());
+					return IntegerJassValue.of(whichItem.getLevel());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetItemType",
 				(arguments, globalScope, triggerScope) -> {
@@ -871,6 +866,7 @@ final class ItemNatives extends CommonNatives {
 		if (skinType != null) {
 			item.setSkinId(skin);
 			item.setSkinLook(skinType);
+			item.clearModelOverride();
 			RenderSide.of(viewer).post(RenderSide.WORLD, () -> viewer.setItemSkin(item, skin));
 		}
 	}
@@ -925,7 +921,7 @@ final class ItemNatives extends CommonNatives {
 					final int currentStock = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					final int stockMax = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 					final CSimulation game = this.simulation;
-					if (whichUnit != null) {
+					if (isStockedByScripts(whichUnit, SELL_ITEMS_ABILITY_ID)) {
 						game.getItemStock(whichUnit, true).addToStock(game, new War3ID(itemId), currentStock,
 								stockMax);
 					}
@@ -938,7 +934,7 @@ final class ItemNatives extends CommonNatives {
 					final int currentStock = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
 					final int stockMax = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
 					final CSimulation game = this.simulation;
-					if (whichUnit != null) {
+					if (isStockedByScripts(whichUnit, SELL_UNITS_ABILITY_ID)) {
 						game.getUnitStock(whichUnit, true).addToStock(game, new War3ID(unitId), currentStock,
 								stockMax);
 					}
@@ -1016,5 +1012,11 @@ final class ItemNatives extends CommonNatives {
 					}
 					return null;
 				});
+	}
+
+	/** Measured on 1.29: a shop without the ability, such as the Goblin Merchant, sells nothing a script adds to it. */
+	private static boolean isStockedByScripts(final CUnit shop, final War3ID sellAbilityId) {
+		return (shop != null) && (shop.getUnitType().getAbilityList().contains(sellAbilityId)
+				|| (shop.getAbilityLevel(sellAbilityId) > 0));
 	}
 }

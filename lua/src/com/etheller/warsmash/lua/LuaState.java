@@ -38,6 +38,9 @@ public final class LuaState implements AutoCloseable {
 	private static final int STATUS_FINISHED = 0;
 	private static final int STATUS_YIELDED = 1;
 	private static final int STATUS_NO_ROOM = 100;
+	private static final int STATUS_NO_FUNCTION = 101;
+	/** Beside the status of a run: its coroutine can run another function. */
+	private static final long REUSABLE = 1L << 40;
 	/** How many arguments cross with the call of a Java function; what is behind them is read from the stack. */
 	private static final int PASSED = 16;
 	/** The type of an integer among the passed ones, which have four bits. */
@@ -51,6 +54,15 @@ public final class LuaState implements AutoCloseable {
 	private long current; // the Lua thread the Java code is working on: the main thread, or a coroutine during a callback
 	/** The arguments of a Java function by value, or its one result; memory the native side has too. */
 	private final ByteBuffer values;
+	/** What {@link #answerNext} said. */
+	private int answerFunction1 = -1;
+	private int answerFunction2 = -1;
+	private long answer1;
+	private long answer2;
+	private long answersForgotten;
+	/** Coroutines that ended and were released, for the next functions: a script starts thousands a second. */
+	private final LuaCoroutine[] kept = new LuaCoroutine[MAX_KEPT_COROUTINES];
+	private int keptCount;
 	private int argumentCount;
 	private long argumentTypes;
 	private int firstResult;
@@ -238,6 +250,7 @@ public final class LuaState implements AutoCloseable {
 	}
 
 	public static final int MULTIPLE_RESULTS = -1;
+	private static final int MAX_KEPT_COROUTINES = 32;
 
 	/**
 	 * Limits the Lua instructions one {@link #call} or {@link #resume} from Java may run (nested ones share the
@@ -248,7 +261,13 @@ public final class LuaState implements AutoCloseable {
 	 */
 	public void setOperationLimit(final long instructions) {
 		handle();
-		nSetOperationLimit(this.state, instructions);
+		nSetOperationLimit(this.state, instructions, false);
+	}
+
+	/** The same, but each {@link #resume} has the whole limit for itself, also one inside another. */
+	public void setOperationLimitOfEachResume(final long instructions) {
+		handle();
+		nSetOperationLimit(this.state, instructions, true);
 	}
 
 	// --- coroutines
@@ -260,7 +279,22 @@ public final class LuaState implements AutoCloseable {
 
 	/** A new coroutine of the function at the index of the kept table (see {@link #reference}). */
 	public LuaCoroutine newCoroutineOf(final int tableReference, final long index) {
-		return newCoroutine(nNewCoroutineOf(this.state, handle(), tableReference, index));
+		final long thread = handle();
+		final LuaCoroutine coroutine;
+		if (this.keptCount > 0) {
+			final LuaCoroutine last = this.kept[this.keptCount - 1];
+			if (!nReuseCoroutine(this.state, thread, last.thread, tableReference, index)) {
+				throw new LuaException("cannot start a coroutine (not enough memory, or no function there)");
+			}
+			this.keptCount--;
+			this.kept[this.keptCount] = null;
+			coroutine = new LuaCoroutine(last.thread, last.ref);
+		}
+		else {
+			coroutine = newCoroutine(nNewCoroutineOf(this.state, thread, tableReference, index));
+		}
+		coroutine.ours = true;
+		return coroutine;
 	}
 
 	private LuaCoroutine newCoroutine(final boolean made) {
@@ -289,6 +323,88 @@ public final class LuaState implements AutoCloseable {
 	 */
 	public int resumeForFirstResult(final LuaCoroutine coroutine) {
 		return resume(coroutine, 0, true);
+	}
+
+	/** A coroutine for {@link #runForFirstResult}, or null when none that ended is kept. */
+	public LuaCoroutine keptCoroutine() {
+		if (this.keptCount == 0) {
+			return null;
+		}
+		final LuaCoroutine last = this.kept[--this.keptCount];
+		this.kept[this.keptCount] = null;
+		final LuaCoroutine coroutine = new LuaCoroutine(last.thread, last.ref);
+		coroutine.ours = true;
+		return coroutine;
+	}
+
+	/**
+	 * Runs the function at the index of the kept table in a coroutine of {@link #keptCoroutine}: as
+	 * {@link #newCoroutineOf} and {@link #resumeForFirstResult}, with one call of the native side.
+	 */
+	public int runForFirstResult(final LuaCoroutine coroutine, final int tableReference, final long index) {
+		final long thread = handle();
+		final int function1 = this.answerFunction1;
+		final int function2 = this.answerFunction2;
+		this.answerFunction1 = -1;
+		this.answerFunction2 = -1;
+		if (this.depth == 0) {
+			this.pending = null;
+		}
+		this.depth++;
+		final long result;
+		try {
+			result = nRun(this.state, thread, coroutine.thread, tableReference, index, this.depth == 1, function1,
+					this.answer1, function2, this.answer2);
+		}
+		finally {
+			this.depth--;
+		}
+		if ((result & 0xFF) == STATUS_NO_FUNCTION) {
+			coroutine.finished = true;
+			throw new LuaException("cannot start a coroutine (not enough memory, or no function there)");
+		}
+		coroutine.reusable = (result & REUSABLE) != 0;
+		return ended(coroutine, thread, result, true);
+	}
+
+	/** The id of the function of a {@link LuaFunction}, for {@link #answerNext}; -1 if it has none. */
+	public int functionId(final LuaFunction function) {
+		return this.functionIds.getOrDefault(function, -1);
+	}
+
+	/** What {@link #setPlain} can be told a function does, as the native side has them too. */
+	public static final int PLAIN_INTEGER_TO_TEXT = 1;
+	public static final int PLAIN_INTEGER_TO_REAL = 2;
+	public static final int PLAIN_REAL_TO_INTEGER = 3;
+	public static final int PLAIN_TEXT_LENGTH = 4;
+	public static final int PLAIN_TEXT_PART = 5;
+
+	/**
+	 * Says that the function does no more than this calculation, by the rules of JASS. For the usual arguments (whole
+	 * numbers and ASCII texts within their bounds) Lua then has the result without a call of Java, which takes several
+	 * times as long as the calculation; for all others the function is called.
+	 */
+	public void setPlain(final LuaFunction function, final int calculation) {
+		if (!nSetPlain(this.state, functionId(function), calculation)) {
+			throw outOfMemory();
+		}
+	}
+
+	/**
+	 * While the function the next {@link #runForFirstResult} starts runs itself (not a coroutine it makes or a function
+	 * run in between), calls of the two Java functions with these ids, -1 for none, give it these light userdata, and
+	 * the Java functions are not called; {@link #forgetAnswers} ends that.
+	 */
+	public void answerNext(final int function1, final long id1, final int function2, final long id2) {
+		this.answerFunction1 = function1;
+		this.answer1 = id1;
+		this.answerFunction2 = function2;
+		this.answer2 = id2;
+	}
+
+	/** The running functions ask the Java functions again. */
+	public void forgetAnswers() {
+		this.values.putLong(PASSED << 3, ++this.answersForgotten);
 	}
 
 	/** The type of the first result of the coroutine that finished last. */
@@ -327,6 +443,11 @@ public final class LuaState implements AutoCloseable {
 		finally {
 			this.depth--;
 		}
+		return ended(coroutine, thread, result, takeFirst);
+	}
+
+	/** What the native side told of a resume, as {@link #resume} gives it. */
+	private int ended(final LuaCoroutine coroutine, final long thread, final long result, final boolean takeFirst) {
 		final int status = (int) (result & 0xFF);
 		if (status == STATUS_FINISHED) {
 			coroutine.finished = true;
@@ -354,7 +475,11 @@ public final class LuaState implements AutoCloseable {
 		if (!coroutine.released) {
 			coroutine.released = true;
 			if (this.state != 0) {
-				nReleaseCoroutine(handle(), coroutine.ref);
+				final boolean keep = coroutine.ours && coroutine.finished && (this.keptCount < MAX_KEPT_COROUTINES);
+				if ((keep && coroutine.reusable)
+						|| nReleaseCoroutine(handle(), coroutine.thread, coroutine.ref, keep)) {
+					this.kept[this.keptCount++] = coroutine;
+				}
 			}
 		}
 	}
@@ -754,6 +879,14 @@ public final class LuaState implements AutoCloseable {
 
 	// --- read
 
+	/**
+	 * Whether a function that is running has a local with a handle that is still to be counted, as scripts transpiled
+	 * from JASS have them: a flag __c_... that is false, or a table __l with such flags.
+	 */
+	public boolean hasUncountedLocals() {
+		return nHasUncountedLocals(handle());
+	}
+
 	public int type(final int index) {
 		return nType(handle(), index);
 	}
@@ -885,7 +1018,9 @@ public final class LuaState implements AutoCloseable {
 
 	private static native byte[] nCall(long state, long thread, int arguments, int results, boolean resetBudget);
 
-	private static native void nSetOperationLimit(long state, long limit);
+	private static native boolean nSetPlain(long state, int id, int plain);
+
+	private static native void nSetOperationLimit(long state, long limit, boolean own);
 
 	private static native boolean nIsNumber(long thread, int index);
 
@@ -904,10 +1039,15 @@ public final class LuaState implements AutoCloseable {
 	private static native byte[] nCallReference(long state, long thread, int reference, long argument,
 			boolean resetBudget);
 
-	private static native void nReleaseCoroutine(long thread, int ref);
+	private static native boolean nReleaseCoroutine(long thread, long coroutine, int ref, boolean keep);
+
+	private static native boolean nReuseCoroutine(long state, long thread, long coroutine, int table, long index);
 
 	private static native long nResume(long state, long from, long coroutine, int arguments, boolean resetBudget,
 			boolean takeFirst);
+
+	private static native long nRun(long state, long from, long coroutine, int table, long index, boolean resetBudget,
+			int function1, long answer1, int function2, long answer2);
 
 	private static native byte[] nCoroutineError(long from, long coroutine);
 
@@ -958,6 +1098,8 @@ public final class LuaState implements AutoCloseable {
 	private static native boolean nPushBytes(long thread, byte[] value);
 
 	private static native boolean nPushFunction(long thread, int id);
+
+	private static native boolean nHasUncountedLocals(long thread);
 
 	private static native int nType(long thread, int index);
 

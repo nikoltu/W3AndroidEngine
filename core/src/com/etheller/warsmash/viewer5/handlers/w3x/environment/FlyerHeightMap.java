@@ -7,19 +7,40 @@ package com.etheller.warsmash.viewer5.handlers.w3x.environment;
  * on a smooth path instead of following every dip of the ground.
  */
 public final class FlyerHeightMap {
+	/** The highest surface of each pathing cell, as it was when the map was made. */
+	interface Cells {
+		/** Fills the first width x height values, row by row, with the cells from the column and row on. */
+		void read(int column, int row, int width, int height, float[] out);
+	}
+
 	private final float[] heights;
+	/** The cell the heights begin with, and how many of them a row has: not all, in a part of a map. */
+	private final int firstColumn;
+	private final int firstRow;
+	private final int stride;
 	private final int width;
 	private final int height;
 	private final float cellSize;
 	private final float originX;
 	private final float originY;
-	/** The map before its last halving, or null for the finest. */
+	/** The map before its last halving, or null for the finest and for one that has {@link #parts}. */
 	private final FlyerHeightMap finer;
+	/** What parts of the finer maps are made from, or null. */
+	private Parts parts;
 
 	private FlyerHeightMap(final float[] heights, final int width, final int height, final float cellSize,
 			final float originX, final float originY, final FlyerHeightMap finer) {
+		this(heights, 0, 0, width, width, height, cellSize, originX, originY, finer);
+	}
+
+	private FlyerHeightMap(final float[] heights, final int firstColumn, final int firstRow, final int stride,
+			final int width, final int height, final float cellSize, final float originX, final float originY,
+			final FlyerHeightMap finer) {
 		this.finer = finer;
 		this.heights = heights;
+		this.firstColumn = firstColumn;
+		this.firstRow = firstRow;
+		this.stride = stride;
 		this.width = width;
 		this.height = height;
 		this.cellSize = cellSize;
@@ -62,7 +83,76 @@ public final class FlyerHeightMap {
 		return map;
 	}
 
-	/** The map halved that many times, or this one when it was not halved as often. */
+	/**
+	 * As the other, but the finer maps, many times as large as the last one, are not kept: only a destructable a script
+	 * makes for fliers asks for them, and the part it asks for is made then.
+	 */
+	static FlyerHeightMap build(final Cells cells, final int width, final int height, final float cellSize,
+			final float originX, final float originY, final int radius, final int smoothings) {
+		final float[] all = new float[width * height];
+		cells.read(0, 0, width, height, all);
+		final FlyerHeightMap last = build(all, width, height, cellSize, originX, originY, radius, smoothings);
+		int made = 0;
+		for (FlyerHeightMap map = last.finer; map != null; map = map.finer) {
+			made++;
+		}
+		final FlyerHeightMap map = new FlyerHeightMap(last.heights, last.width, last.height, last.cellSize, originX,
+				originY, null);
+		map.parts = new Parts(cells, width, height, cellSize, Math.max(0, radius), made);
+		return map;
+	}
+
+	private static final class Parts {
+		private final Cells cells;
+		private final int width;
+		private final int height;
+		private final float cellSize;
+		private final int radius;
+		private final int smoothings;
+
+		private Parts(final Cells cells, final int width, final int height, final float cellSize, final int radius,
+				final int smoothings) {
+			this.cells = cells;
+			this.width = width;
+			this.height = height;
+			this.cellSize = cellSize;
+			this.radius = radius;
+			this.smoothings = smoothings;
+		}
+
+		/** The part of the map halved that many times that the height at the place is read from. */
+		private FlyerHeightMap make(final float x, final float y, final float originX, final float originY,
+				final int level) {
+			final int levelWidth = this.width >> level;
+			final int levelHeight = this.height >> level;
+			final float levelCellSize = this.cellSize * (1 << level);
+			// whole cells of the level, and round them all that a cell takes the highest of
+			final int margin = (((this.radius + (1 << level)) - 1) >> level) << level;
+			final int fromX = Math.max(0, (cellBefore(x, originX, levelCellSize, levelWidth) << level) - margin);
+			final int fromY = Math.max(0, (cellBefore(y, originY, levelCellSize, levelHeight) << level) - margin);
+			final int toX = Math.min(this.width, fromX + (2 * margin) + (2 << level));
+			final int toY = Math.min(this.height, fromY + (2 * margin) + (2 << level));
+			final float[] part = new float[(toX - fromX) * (toY - fromY)];
+			this.cells.read(fromX, fromY, toX - fromX, toY - fromY, part);
+			final FlyerHeightMap halved = build(part, toX - fromX, toY - fromY, this.cellSize, originX, originY,
+					this.radius, level);
+			return new FlyerHeightMap(halved.heights, fromX >> level, fromY >> level, halved.width, levelWidth,
+					levelHeight, levelCellSize, originX, originY, null);
+		}
+	}
+
+	/** The height on the map halved that many times, or on this one when it was not halved as often. */
+	public float getHeight(final float x, final float y, final int smoothings) {
+		if (this.parts == null) {
+			return getLevel(smoothings).getHeight(x, y);
+		}
+		if (smoothings >= this.parts.smoothings) {
+			return getHeight(x, y);
+		}
+		return this.parts.make(x, y, this.originX, this.originY, smoothings).getHeight(x, y);
+	}
+
+	/** The map halved that many times, or this one when it was not halved as often; for one that keeps them all. */
 	public FlyerHeightMap getLevel(final int smoothings) {
 		int above = -smoothings;
 		for (FlyerHeightMap map = this.finer; map != null; map = map.finer) {
@@ -175,17 +265,23 @@ public final class FlyerHeightMap {
 	public float getHeight(final float x, final float y) {
 		final float u = clamp(((x - this.originX) / this.cellSize) - 0.5f, this.width - 1);
 		final float v = clamp(((y - this.originY) / this.cellSize) - 0.5f, this.height - 1);
-		final int i = Math.min((int) u, Math.max(0, this.width - 2));
-		final int j = Math.min((int) v, Math.max(0, this.height - 2));
+		final int i = cellBefore(x, this.originX, this.cellSize, this.width);
+		final int j = cellBefore(y, this.originY, this.cellSize, this.height);
 		final int i1 = Math.min(i + 1, this.width - 1);
 		final int j1 = Math.min(j + 1, this.height - 1);
 		final float fu = u - i;
 		final float fv = v - j;
-		final float bottom = this.heights[(j * this.width) + i]
-				+ ((this.heights[(j * this.width) + i1] - this.heights[(j * this.width) + i]) * fu);
-		final float top = this.heights[(j1 * this.width) + i]
-				+ ((this.heights[(j1 * this.width) + i1] - this.heights[(j1 * this.width) + i]) * fu);
+		final int row = ((j - this.firstRow) * this.stride) - this.firstColumn;
+		final int row1 = ((j1 - this.firstRow) * this.stride) - this.firstColumn;
+		final float bottom = this.heights[row + i] + ((this.heights[row + i1] - this.heights[row + i]) * fu);
+		final float top = this.heights[row1 + i] + ((this.heights[row1 + i1] - this.heights[row1 + i]) * fu);
 		return bottom + ((top - bottom) * fv);
+	}
+
+	/** The column or row of the cell whose centre is the last before the place, but for the last one of the map. */
+	private static int cellBefore(final float place, final float origin, final float cellSize, final int cells) {
+		final float cell = clamp(((place - origin) / cellSize) - 0.5f, cells - 1);
+		return Math.min((int) cell, Math.max(0, cells - 2));
 	}
 
 	private static float clamp(final float value, final int max) {

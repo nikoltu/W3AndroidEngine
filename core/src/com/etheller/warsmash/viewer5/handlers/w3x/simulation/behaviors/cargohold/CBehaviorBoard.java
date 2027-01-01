@@ -164,7 +164,7 @@ public class CBehaviorBoard implements CRangedBehavior {
 		// A Load that was switched off and on again has not gone for anyone yet.
 		if (!this.shipFetching || (fetched == null) || ((game.getGameTurnTick() % SHIP_CHOICE_TICKS) != 0) || (fetched == this.unit)
 				|| !this.transport.getOrderQueue().isEmpty()
-				|| !this.transport.getCargoData().hasCapacity(this.unit.getUnitType().getCargoSize())) {
+				|| !this.transport.getCargoData().hasCapacity(this.unit.getCargoSize())) {
 			return false;
 		}
 		if (order == null) {

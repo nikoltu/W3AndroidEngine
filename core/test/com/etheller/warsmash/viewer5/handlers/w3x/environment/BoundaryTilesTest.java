@@ -24,10 +24,13 @@ import com.badlogic.gdx.graphics.GL30;
 import com.etheller.warsmash.lua.LuaState;
 import com.etheller.warsmash.parsers.w3x.w3e.Corner;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.PathSolver;
+import com.etheller.warsmash.viewer5.Resource;
 import com.etheller.warsmash.viewer5.Shaders;
 import com.etheller.warsmash.viewer5.handlers.blp.BlpTexture;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxShaders;
 import com.etheller.warsmash.viewer5.handlers.w3x.W3xShaders;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
 /** The dark tiles at the map's edge: which texels they are, what goes to the GPU for them, and how they are shaded. */
 class BoundaryTilesTest {
@@ -125,7 +128,6 @@ class BoundaryTilesTest {
 		TestObjects.set(terrain, "initShadowsFinished", true);
 		TestObjects.set(terrain, "centerOffset", new float[2]);
 		TestObjects.set(terrain, "shadowTextures", new HashMap<>());
-		TestObjects.set(terrain, "shadowData", new byte[TEXELS * TEXELS]);
 		final byte[] mapShadows = new byte[TEXELS * TEXELS];
 		for (int i = 0; i < mapShadows.length; i++) {
 			mapShadows[i] = (byte) (i % 96);
@@ -142,7 +144,12 @@ class BoundaryTilesTest {
 	}
 
 	private static void upload(final Terrain terrain) {
-		TestObjects.call(terrain, "reloadShadowDataToGPU", new Class<?>[0]);
+		TestObjects.call(terrain, "uploadShadowData", new Class<?>[] { int.class, int.class, int.class }, TEXELS, 0,
+				TEXELS);
+	}
+
+	private static void update(final Terrain terrain) {
+		TestObjects.call(terrain, "updateShadows", new Class<?>[0]);
 	}
 
 	private byte[] channel(final int index) {
@@ -165,10 +172,11 @@ class BoundaryTilesTest {
 		assertArrayEquals((byte[]) TestObjects.get(terrain, "mapShadowData"), shadows);
 
 		terrain.setWorldFogBoundary(true);
-		assertFalse((boolean) TestObjects.get(terrain, "shadowsChanged"));
+		update(terrain);
+		assertEquals(TEXELS, this.uploadedRows);
 		terrain.setWorldFogBoundary(false);
-		assertTrue((boolean) TestObjects.get(terrain, "shadowsChanged"));
-		upload(terrain);
+		update(terrain);
+		assertEquals(2 * TEXELS, this.uploadedRows);
 		assertMarked(channel(1), 0, 0, 0, 0);
 		assertArrayEquals(shadows, channel(0));
 
@@ -220,8 +228,11 @@ class BoundaryTilesTest {
 		terrain.addShadow("Shadow", 10 * 32, 12 * 32, true);
 		assertEquals(10, this.uploadedRows);
 		assertMarked(channel(1), 7, 13, 11, 17);
-		assertArrayEquals((byte[]) TestObjects.get(terrain, "shadowData"), channel(0));
-		assertEquals(128, channel(0)[(19 * TEXELS) + 9] & 0xFF);
+		final byte[] expected = new byte[TEXELS * TEXELS];
+		for (int y = 10; y < 20; y++) {
+			Arrays.fill(expected, (y * TEXELS) + 9, (y * TEXELS) + 13, (byte) 128);
+		}
+		assertArrayEquals(expected, channel(0));
 
 		// partly and wholly past the map's edges
 		this.uploadedRows = 0;
@@ -230,7 +241,123 @@ class BoundaryTilesTest {
 		terrain.addShadow("Shadow", 10 * 32, -40 * 32, true);
 		terrain.addShadow("Shadow", 10 * 32, 60 * 32, true);
 		assertEquals(6, this.uploadedRows);
-		assertArrayEquals((byte[]) TestObjects.get(terrain, "shadowData"), channel(0));
+		for (int y = 18; y < TEXELS; y++) {
+			Arrays.fill(expected, (y * TEXELS) + 9, (y * TEXELS) + 13, (byte) 128);
+		}
+		assertArrayEquals(expected, channel(0));
+
+		// past the sides, over shadows of the map itself, and all of it sent at once
+		terrain.addShadow("Shadow", -2 * 32, 3 * 32, true);
+		terrain.addShadow("Shadow", 24 * 32, 5 * 32, true);
+		for (int y = 0; y < 13; y++) {
+			if ((y >= 1) && (y < 11)) {
+				expected[(y * TEXELS) + 0] = (byte) 128;
+			}
+			if (y >= 3) {
+				expected[(y * TEXELS) + 23] = (byte) 128;
+			}
+		}
+		assertArrayEquals(expected, channel(0));
+		final byte[] mapShadows = new byte[TEXELS * TEXELS];
+		Arrays.fill(mapShadows, (byte) 40);
+		TestObjects.set(terrain, "mapShadowData", mapShadows);
+		upload(terrain);
+		for (int i = 0; i < expected.length; i++) {
+			assertEquals(expected[i] == 0 ? 40 : expected[i], channel(0)[i]);
+		}
+	}
+
+	@Test
+	void aShadowThatGoesOrMovesSendsOnlyTheRowsItLayOn() {
+		final Corner[][] corners = corners();
+		flag(corners[2][3], "BOUNDARY");
+		final Terrain terrain = terrain(corners);
+		final BlpTexture texture = TestObjects.allocate(BlpTexture.class);
+		TestObjects.set(texture, "width", 4);
+		TestObjects.set(texture, "height", 3);
+		final boolean[] mask = new boolean[12];
+		Arrays.fill(mask, true);
+		TestObjects.set(terrain, "shadowMasks", new IdentityHashMap<>(Collections.singletonMap(texture, mask)));
+		TestObjects.set(terrain, "shadowTextures", new HashMap<>(Collections.singletonMap("Shadow", texture)));
+		TestObjects.set(terrain, "shadows",
+				new HashMap<>(Collections.singletonMap("Shadow", new ArrayList<>())));
+		upload(terrain);
+		final byte[] empty = this.gpu.clone();
+
+		final BuildingShadow staying = terrain.addShadow("Shadow", 10 * 32, 12 * 32, true);
+		final BuildingShadow going = terrain.addShadow("Shadow", 12 * 32, 11 * 32, true);
+		this.uploadedRows = 0;
+		going.remove();
+		update(terrain);
+		assertEquals(3, this.uploadedRows);
+		assertSentAsWhole(terrain);
+		update(terrain);
+		assertEquals(3 + TEXELS, this.uploadedRows, "nothing has changed since");
+
+		this.uploadedRows = 0;
+		staying.move(10 * 32, 16 * 32);
+		update(terrain);
+		assertEquals(7, this.uploadedRows);
+		assertSentAsWhole(terrain);
+		staying.move(10 * 32, 90 * 32);
+		update(terrain);
+		staying.remove();
+		update(terrain);
+		assertArrayEquals(empty, this.gpu);
+	}
+
+	@Test
+	void aShadowWhoseImageComesLaterIsLaidOnceItIsThere() {
+		final Terrain terrain = terrain(corners());
+		TestObjects.set(terrain, "shadows", new HashMap<>());
+		TestObjects.set(terrain, "shadowMasks", new IdentityHashMap<>());
+		final BlpTexture texture = TestObjects.allocate(BlpTexture.class);
+		TestObjects.set(texture, "pending", true);
+		final Late viewer = TestObjects.allocate(Late.class);
+		viewer.texture = texture;
+		TestObjects.set(terrain, "viewer", viewer);
+		upload(terrain);
+		final byte[] empty = this.gpu.clone();
+		final BuildingShadow going = terrain.addShadow("Shadow", 6 * 32, 5 * 32, true);
+		terrain.addShadow("Shadow", 10 * 32, 12 * 32, true);
+		going.remove();
+		update(terrain);
+		assertArrayEquals(empty, this.gpu);
+
+		TestObjects.set(texture, "width", 4);
+		TestObjects.set(texture, "height", 3);
+		final ByteBuffer pixels = ByteBuffer.allocate(48);
+		Arrays.fill(pixels.array(), (byte) 255);
+		TestObjects.set(texture, "data", pixels);
+		TestObjects.set(texture, "pending", false);
+		this.uploadedRows = 0;
+		update(terrain);
+		assertEquals(3, this.uploadedRows);
+		assertFalse(Arrays.equals(empty, this.gpu));
+		assertSentAsWhole(terrain);
+		this.uploadedRows = 0;
+		update(terrain);
+		assertEquals(0, this.uploadedRows);
+	}
+
+	private static final class Late extends War3MapViewer {
+		private BlpTexture texture;
+
+		private Late() {
+			super(null, null, null, null);
+		}
+
+		@Override
+		public Resource load(final String src, final PathSolver pathSolver, final Object solverParams) {
+			assertEquals("ReplaceableTextures\\Shadows\\Shadow.blp", src);
+			return this.texture;
+		}
+	}
+
+	private void assertSentAsWhole(final Terrain terrain) {
+		final byte[] sent = this.gpu.clone();
+		upload(terrain);
+		assertArrayEquals(this.gpu, sent);
 	}
 
 	private static final Pattern FUNCTION = Pattern.compile("float groundShade\\(vec2 shadow, float fog\\) \\{(.*?)\\}",

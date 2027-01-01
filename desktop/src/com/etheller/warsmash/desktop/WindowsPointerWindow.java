@@ -1,11 +1,9 @@
 package com.etheller.warsmash.desktop;
 
-import java.awt.GraphicsEnvironment;
-import java.awt.Rectangle;
-import java.awt.geom.AffineTransform;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.IntBuffer;
+import java.util.Arrays;
 
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.Display;
@@ -13,6 +11,7 @@ import org.lwjgl.opengl.Display;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Cursor;
 import com.badlogic.gdx.graphics.Pixmap;
+import com.etheller.warsmash.desktop.launcher.LauncherWindow;
 import com.etheller.warsmash.input.touch.VirtualCursor;
 
 /** The LWJGL window on Windows, whose own pointer clipping is not public. */
@@ -86,26 +85,17 @@ public final class WindowsPointerWindow implements HeldPointer.Window {
 
 	@Override
 	public int[] workArea() {
-		if (Display.isFullscreen()) {
+		if (Display.isFullscreen() || LauncherWindow.isBorderless()) {
 			return this.client;
 		}
 		// Asked once per window place: the taskbar does not move in the middle of a game.
-		final int place = (31 * ((31 * Display.getX()) + Display.getY())) + Display.getHeight();
+		final int place = Arrays.hashCode(this.client);
 		if ((this.workArea == null) || (place != this.workAreaFor)) {
 			this.workAreaFor = place;
-			final GraphicsEnvironment screens = GraphicsEnvironment.getLocalGraphicsEnvironment();
-			this.workArea = pixels(screens.getMaximumWindowBounds(),
-					screens.getDefaultScreenDevice().getDefaultConfiguration().getDefaultTransform());
+			final int[] area = DesktopScreens.areaUnder(this.client, DesktopScreens.workAreas());
+			this.workArea = area == null ? this.client.clone() : area;
 		}
 		return this.workArea;
-	}
-
-	/** AWT measures a scaled display in its own units; the window's place and the clipping are in pixels. */
-	static int[] pixels(final Rectangle bounds, final AffineTransform scale) {
-		return new int[] { (int) Math.round(bounds.x * scale.getScaleX()),
-				(int) Math.round(bounds.y * scale.getScaleY()),
-				(int) Math.round((bounds.x + bounds.width) * scale.getScaleX()),
-				(int) Math.round((bounds.y + bounds.height) * scale.getScaleY()) };
 	}
 
 	@Override

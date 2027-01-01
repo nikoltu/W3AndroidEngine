@@ -30,7 +30,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.format.Formatter;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
@@ -47,6 +46,7 @@ import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.lan.LanSessions;
 import com.etheller.warsmash.launcher.GameImportRunner;
 import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.LauncherStrings;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.ProjectInfo;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -86,8 +86,9 @@ final class UpdatePrompt {
 	private static volatile State state = State.CHECKING;
 	private static volatile long bytes;
 	private static volatile String problem;
-	private static volatile boolean cancelled;
-	private static volatile boolean downloading;
+	/** Counts the downloads and their ends by Cancel: only the current one may say how it went. */
+	private static volatile int run;
+	private static volatile Thread downloader;
 	private static File apk;
 
 	private final Activity activity;
@@ -239,7 +240,8 @@ final class UpdatePrompt {
 		final float screenW = Math.max(metrics.widthPixels, metrics.heightPixels);
 		final float screenH = Math.min(metrics.widthPixels, metrics.heightPixels);
 		this.tablet = (screenW / screenH) < 1.9f;
-		this.scale = Math.min(screenW / (this.tablet ? 2960 : 1600), screenH / (this.tablet ? 1848 : 720));
+		this.scale = SystemBars.windowScale(this.activity, this.tablet ? 2960 : 1600, this.tablet ? 1848 : 720, screenW,
+				screenH);
 		this.art = loadArt();
 		final SkinArt.Palette palette = this.art != null ? this.art.palette() : SkinArt.Palette.of(false);
 		this.gold = palette.gold;
@@ -489,7 +491,7 @@ final class UpdatePrompt {
 		this.shown = now;
 		this.shownBytes = bytes;
 		final UpdateCheck.Release latest = release;
-		final String size = latest != null ? Formatter.formatShortFileSize(this.activity, latest.apkSize) : "";
+		final String size = latest != null ? LauncherStrings.size(latest.apkSize) : "";
 		this.progressBar.setVisibility(View.GONE);
 		this.link.setVisibility(now == State.OFFER ? View.VISIBLE : View.GONE);
 		this.title.setTextColor(this.gold);
@@ -515,10 +517,10 @@ final class UpdatePrompt {
 		case DOWNLOADING:
 			this.title.setText(this.activity.getString(R.string.update_downloading, latest.tag));
 			this.detail.setText(this.activity.getString(R.string.update_progress,
-					Formatter.formatShortFileSize(this.activity, bytes), size));
+					LauncherStrings.size(bytes), size));
 			this.progressBar.setVisibility(View.VISIBLE);
 			this.progressBar.setProgress(latest.apkSize > 0 ? (int) ((bytes * 1000) / latest.apkSize) : 0);
-			setButton(this.first, R.string.update_cancel, false, () -> cancelled = true);
+			setButton(this.first, R.string.update_cancel, false, this::cancelDownload);
 			setButton(this.second, 0, false, null);
 			setButton(this.third, 0, false, null);
 			break;
@@ -626,43 +628,70 @@ final class UpdatePrompt {
 		}
 	}
 
-	private void download() {
-		if (downloading) {
-			return;
+	/** The offer is back at once; the download itself ends when the network lets go of it. */
+	private void cancelDownload() {
+		synchronized (LOCK) {
+			if (state == State.DOWNLOADING) {
+				run++;
+				state = State.OFFER;
+			}
 		}
+		render();
+	}
+
+	private void download() {
 		final UpdateCheck.Release latest = release;
-		cancelled = false;
-		bytes = 0;
-		downloading = true;
-		state = State.DOWNLOADING;
+		final int mine;
+		synchronized (LOCK) {
+			if (state == State.DOWNLOADING) {
+				return;
+			}
+			mine = ++run;
+			bytes = 0;
+			state = State.DOWNLOADING;
+		}
+		final Thread before = downloader;
 		final File target = new File(updateFolder(this.activity), latest.apkName);
 		final Context context = this.activity.getApplicationContext();
 		final Thread thread = new Thread(() -> {
-			final String failure = UpdateCheck.download(latest, target, new UpdateCheck.Progress() {
+			if (before != null) {
+				// A cancelled one may still hold the file.
+				try {
+					before.join();
+				}
+				catch (final InterruptedException e) {
+					return;
+				}
+			}
+			final String failure = mine != run ? "" : UpdateCheck.download(latest, target, new UpdateCheck.Progress() {
 				@Override
 				public void update(final long done, final long total) {
-					bytes = done;
+					if (mine == run) {
+						bytes = done;
+					}
 				}
 
 				@Override
 				public boolean cancelled() {
-					return cancelled;
+					return mine != run;
 				}
 			});
-			downloading = false;
-			if (failure == null) {
-				apk = target;
-				state = verify(context, target);
-			}
-			else if (failure.isEmpty()) {
-				state = State.OFFER;
-			}
-			else {
-				problem = failure;
-				state = State.FAILED;
+			final State next = failure != null ? State.FAILED : verify(context, target);
+			synchronized (LOCK) {
+				if (mine != run) {
+					return;
+				}
+				if (failure == null) {
+					apk = target;
+				}
+				else {
+					problem = failure;
+				}
+				state = next;
 			}
 		}, "UpdateDownload");
 		thread.setDaemon(true);
+		downloader = thread;
 		thread.start();
 	}
 
@@ -719,7 +748,8 @@ final class UpdatePrompt {
 
 	/** Whether an update is being fetched. */
 	static boolean isDownloading() {
-		return downloading;
+		final Thread thread = downloader;
+		return (thread != null) && thread.isAlive();
 	}
 
 	/** Whether nothing runs that the end of the launcher would cut off. */
@@ -782,7 +812,8 @@ final class UpdatePrompt {
 			}
 			catch (final IOException | RuntimeException e) {
 				Log.w(TAG, "Unable to install the update", e);
-				problem = null;
+				problem = context.getCacheDir().getUsableSpace() < file.length()
+						? LauncherText.get("import_fail_space") : null;
 				state = State.REJECTED;
 			}
 		}, "UpdateInstall");
@@ -799,7 +830,14 @@ final class UpdatePrompt {
 			}
 			else if (confirm != null) {
 				confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-				this.activity.startActivity(confirm);
+				try {
+					this.activity.startActivity(confirm);
+				}
+				catch (final RuntimeException e) {
+					Log.w(TAG, "Unable to open the install screen", e);
+					problem = null;
+					state = State.REJECTED;
+				}
 			}
 		}
 		else if (status == PackageInstaller.STATUS_SUCCESS) {

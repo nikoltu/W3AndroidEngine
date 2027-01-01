@@ -230,6 +230,11 @@ public class UnitGroup extends ArrayList<CUnit> implements CAllocatedHandle, Gon
 
 	@Override
 	public boolean remove(final Object o) {
+		// Scripts take the first unit out until none is left, which needs no counts of all the others.
+		if (!countsValid() && (super.size() > 0) && (super.get(0) == o)) {
+			removeAt(0);
+			return true;
+		}
 		if (!counts().containsKey(o)) {
 			return false;
 		}

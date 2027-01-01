@@ -52,11 +52,16 @@ public final class LineBreaks {
 			return 0;
 		}
 		for (int i = start + 2; i < (start + 10); i++) {
-			if ("0123456789abcdefABCDEF".indexOf(text.charAt(i)) < 0) {
+			if (!isHexDigit(text.charAt(i))) {
 				return 0;
 			}
 		}
 		return 10;
+	}
+
+	/** Of the plain letters only: a sign, or a digit of another alphabet, makes no color code. */
+	public static boolean isHexDigit(final char c) {
+		return "0123456789abcdefABCDEF".indexOf(c) >= 0;
 	}
 
 	/**

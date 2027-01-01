@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -65,7 +66,7 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		this.spirits.clear();
-		final float facingRad = (float) StrictMath.toRadians(caster.getFacing());
+		final float facingRad = (float) Angles.toRadians(caster.getFacing());
 		final int count = this.spiritTypes.size();
 		final CUnit[] made = new CUnit[count];
 		for (int n = 0; n < count; n++) {
@@ -152,5 +153,5 @@ public class CAbilityStormEarthAndFire extends CAbilityNoTargetSpellBase {
 	}
 
 	private static final double END_TIME_SLACK = 1e-6;
-	private static final double SPIRIT_ANGLE_OFFSET = StrictMath.toRadians(90);
+	private static final double SPIRIT_ANGLE_OFFSET = Angles.toRadians(90);
 }

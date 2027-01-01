@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.lang.reflect.Proxy;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -14,7 +13,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -124,7 +122,7 @@ class ArenaLostSelectionTest {
 		TestObjects.set(this.source.writer(), "panelWriter", TestObjects.allocate(PlayerPanelWriter.class));
 		this.source.present(this.uiFrame);
 
-		this.ui = TestObjects.allocate(ArenaUI.class);
+		this.ui = MadeInterface.ui(ArenaUI.class);
 		this.ui.arena = true;
 		this.ui.settings = ArenaSettings.DEFAULTS;
 		TestObjects.set(this.ui, "war3MapViewer", this.viewer);
@@ -138,11 +136,6 @@ class ArenaLostSelectionTest {
 					}
 					return null;
 				}));
-		TestObjects.set(this.ui, "subMenuOrderIdStack", new ArrayList<>());
-		TestObjects.set(this.ui, "controlGroups", new ArrayList<>());
-		TestObjects.set(this.ui, "timerDialogs", new ArrayList<>());
-		TestObjects.set(this.ui, "simulationCalls", new ConcurrentLinkedQueue<>());
-		TestObjects.set(this.ui, "shownStepCalls", new ArrayDeque<>());
 		TestObjects.set(this.ui, "arenaLostSelection", new ArenaLostSelection<>());
 		TestObjects.set(this.ui, "rootFrame", TestObjects.allocate(GameUI.class));
 		TestObjects.set(this.ui, "inventoryIcons", new CommandCardIcon[0][]);
@@ -157,15 +150,11 @@ class ArenaLostSelectionTest {
 		}
 		TestObjects.set(this.ui, "commandCard", card);
 		TestObjects.set(this.ui, "unitView", new UnitFrameView(this.viewer));
-		TestObjects.set(this.ui, "groups", new MeleeUIControlGroups(this.ui));
-		TestObjects.set(this.ui, "commands", new MeleeUICommands(this.ui));
-		TestObjects.set(this.ui, "cinematics", new MeleeUICinematics(this.ui));
-		TestObjects.set(this.ui, "infoPanel", new MeleeUIInfoPanel(this.ui));
 		new ClearedPanelTest().fill(this.ui, MeleeUI.class);
 		new ClearedPanelTest().fill(this.ui.infoPanel);
 		this.input = new MeleeUIInput(this.ui);
 		TestObjects.set(this.ui, "input", this.input);
-		TestObjects.set(this.ui, "portrait", TestObjects.allocate(MeleeUIInfoPanel.Portrait.class));
+		TestObjects.set(this.ui, "portrait", MadeInterface.portrait());
 		TestObjects.set(this.ui, "rallyPointInstance", TestObjects.allocate(NoFlag.class));
 		this.ui.selectedUnits = new ArrayList<>();
 		this.ui.userControlEnabled = true;

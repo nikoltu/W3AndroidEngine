@@ -1,11 +1,11 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.Collection;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel.SplatMover;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -153,6 +153,9 @@ final class ArenaCastGuide {
 		this.area = spell instanceof GenericSingleIconActiveAbility
 				? ((GenericSingleIconActiveAbility) spell).getUIAreaOfEffect()
 				: Float.NaN;
+		if (!MeleeUICommands.isCircleSeen(this.area) && !isLine(spell.getCode())) {
+			this.area = Float.NaN;
+		}
 		this.lineWidth = 0;
 		if (isLine(spell.getCode())) {
 			final float width = spell instanceof AbilityBuilderAbility ? ((AbilityBuilderAbility) spell).getArea() : this.area;
@@ -218,7 +221,7 @@ final class ArenaCastGuide {
 		}
 		else {
 			final int tick = this.ui.war3MapViewer.getPresentedTick();
-			final long now = TimeUtils.millis();
+			final long now = SteadyClock.millis();
 			if (this.gate.isDue(tick, now) && this.ui.war3MapViewer.tryWhileSimulationHeld(this.find)) {
 				this.gate.passed(tick, now);
 			}
@@ -419,8 +422,9 @@ final class ArenaCastGuide {
 		return this.target;
 	}
 
-	boolean hasArea() {
-		return this.area > 0;
+	/** Whether the circle of its area stands on the ground: not where a skill that takes only units has none. */
+	boolean showsArea() {
+		return this.areaMark != null;
 	}
 
 	/** How wide the skill's path is, 0 for a skill that has none. */

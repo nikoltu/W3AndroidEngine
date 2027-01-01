@@ -55,7 +55,7 @@ public class TypeCastToIntegerJassValueVisitor implements JassValueVisitor<JassV
 			return IntegerJassValue.ZERO;
 		}
 		final CHandle javaHandle = (CHandle) javaValue;
-		return IntegerJassValue.of(javaHandle.getHandleId());
+		return IntegerJassValue.of(javaHandle.getScriptHandleId());
 	}
 
 	@Override
@@ -70,7 +70,7 @@ public class TypeCastToIntegerJassValueVisitor implements JassValueVisitor<JassV
 		if (javaHandle == null) {
 			return IntegerJassValue.ZERO;
 		}
-		return IntegerJassValue.of(javaHandle.getHandleId());
+		return IntegerJassValue.of(javaHandle.getScriptHandleId());
 	}
 
 	@Override

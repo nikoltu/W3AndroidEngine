@@ -245,7 +245,7 @@ class FolderCheckCacheTest {
 	void aDamagedCacheFileIsIgnored() throws IOException {
 		walk();
 		Files.write(this.cacheFile.toPath(),
-				"warsmash-folder-check 3\nfolder\tx\ndir\tnot-a-number\ty\n".getBytes(StandardCharsets.UTF_8));
+				"warsmash-folder-check 4\nfolder\tx\ndir\tnot-a-number\ty\n".getBytes(StandardCharsets.UTF_8));
 		restart();
 		assertNull(DataFolderCheck.current(this.data));
 		assertEquals(4, walk().fileCount);

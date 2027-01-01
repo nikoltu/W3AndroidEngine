@@ -17,14 +17,10 @@ public interface GroundFog {
 	 */
 	float[] bindGroundFog(int fogOfWarMapUnit);
 
-	/** The fog darkens a model there as much as the ground. */
-	int DARKENED = 1;
 	/** The fog gives a model there the colours of objects. */
-	int COLOURED = 2;
+	int COLOURED = 1;
 	/** The same on one of the dark tiles at the edge of the ground. */
-	int COLOURED_ON_BOUNDARY = 3;
-	/** {@link #DARKENED} on one of the dark tiles at the edge of the ground, which are dark in sight as well. */
-	int DARKENED_ON_BOUNDARY = 4;
+	int COLOURED_ON_BOUNDARY = 2;
 
 	/** Which of these it is for a model at a world position. */
 	int groundFogMode(float x, float y);

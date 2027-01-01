@@ -270,7 +270,7 @@ class PreparedShadowMeshTest {
 
 	private MdxModel model(final byte[] file, final boolean prepared, final boolean helperIsQuick) {
 		this.viewer.shadowMeshes = prepared;
-		final MdxModel model = new MdxModel(null, this.viewer, ".mdx", PathSolver.DEFAULT, "a.mdx");
+		final MdxModel model = new MdxModel(new MdxHandler(), this.viewer, ".mdx", PathSolver.DEFAULT, "a.mdx");
 		assertTrue(model.prepareLater(new ByteArrayInputStream(file), this.helper));
 		this.helper.tasks.poll().run();
 		if (helperIsQuick) {

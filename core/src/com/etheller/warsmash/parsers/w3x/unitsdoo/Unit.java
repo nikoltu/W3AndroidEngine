@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.w3x.unitsdoo;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import com.etheller.warsmash.parsers.w3x.MapFileInput;
@@ -67,7 +68,7 @@ public class Unit {
 	 * @since 8
 	 */
 	private int droppedItemTable = 0;
-	private final List<DroppedItemSet> droppedItemSets = new ArrayList<>();
+	private List<DroppedItemSet> droppedItemSets = Collections.emptyList();
 	private int goldAmount;
 	private float targetAcquisition;
 	private int heroLevel;
@@ -83,14 +84,14 @@ public class Unit {
 	 * @since 8
 	 */
 	private int heroIntelligence;
-	private final List<InventoryItem> itemsInInventory = new ArrayList<>();
-	private final List<ModifiedAbility> modifiedAbilities = new ArrayList<>();
+	private List<InventoryItem> itemsInInventory = Collections.emptyList();
+	private List<ModifiedAbility> modifiedAbilities = Collections.emptyList();
 	private int randomFlag;
 	private final short[] level = new short[3];
 	private short itemClass;
 	private long unitGroup;
 	private long positionInGroup;
-	private final List<RandomUnit> randomUnitTables = new ArrayList<>();
+	private List<RandomUnit> randomUnitTables = Collections.emptyList();
 	private int customTeamColor;
 	private int waygate;
 	private int creationNumber;
@@ -98,7 +99,7 @@ public class Unit {
 	// item table and hero attributes.
 	private int v12AfterSkin = -1;
 	private final int[] v12AfterCreationNumber = new int[2];
-	private final List<short[]> v12Entries = new ArrayList<>();
+	private List<short[]> v12Entries = Collections.emptyList();
 
 	public void load(final MapFileInput stream, final Layout layout) throws IOException {
 		this.id = stream.readId();
@@ -132,6 +133,9 @@ public class Unit {
 
 			set.load(stream);
 
+			if (i == 0) {
+				this.droppedItemSets = new ArrayList<>();
+			}
 			this.droppedItemSets.add(set);
 		}
 
@@ -150,6 +154,9 @@ public class Unit {
 
 			item.load(stream);
 
+			if (i == 0) {
+				this.itemsInInventory = new ArrayList<>();
+			}
 			this.itemsInInventory.add(item);
 		}
 
@@ -158,6 +165,9 @@ public class Unit {
 
 			modifiedAbility.load(stream);
 
+			if (i == 0) {
+				this.modifiedAbilities = new ArrayList<>();
+			}
 			this.modifiedAbilities.add(modifiedAbility);
 		}
 
@@ -177,6 +187,9 @@ public class Unit {
 
 				randomUnit.load(stream);
 
+				if (i == 0) {
+					this.randomUnitTables = new ArrayList<>();
+				}
 				this.randomUnitTables.add(randomUnit);
 			}
 		}
@@ -190,6 +203,9 @@ public class Unit {
 			for (int i = 0, l = stream.readInt(); i < l; i++) {
 				final short[] entry = new short[36];
 				stream.readUInt8s(entry);
+				if (i == 0) {
+					this.v12Entries = new ArrayList<>();
+				}
 				this.v12Entries.add(entry);
 			}
 		}
@@ -325,9 +341,11 @@ public class Unit {
 	 * bytes; a wrong one comes out implausible.
 	 */
 	boolean isPlausible() {
-		final String code = this.id.asStringValue();
-		for (int i = 0; i < code.length(); i++) {
-			if ((code.charAt(i) < 0x20) || (code.charAt(i) > 0x7E)) {
+		final int code = this.id.getValue();
+		for (int shift = 0; shift < 32; shift += 8) {
+			final int letter = (code >>> shift) & 0xFF;
+			// an id of three letters ends with a zero byte
+			if (((letter < 0x20) || (letter > 0x7E)) && ((letter != 0) || (shift != 0))) {
 				return false;
 			}
 		}

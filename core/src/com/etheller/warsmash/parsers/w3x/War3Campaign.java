@@ -7,12 +7,14 @@ import java.io.InputStream;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.UnaryOperator;
 
 import com.etheller.warsmash.datasources.BorrowedDataSource;
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.MpqDataSource;
+import com.etheller.warsmash.launcher.MapFileException;
 import com.etheller.warsmash.parsers.w3x.w3f.War3CampaignW3f;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.units.custom.WTSFile;
@@ -44,12 +46,12 @@ public final class War3Campaign implements Closeable {
 	private final long modified;
 	private final long length;
 
-	private War3Campaign(final File file, final MpqDataSource archive) throws IOException {
+	private War3Campaign(final File file, final MpqDataSource archive, final DataSource contents) throws IOException {
 		this.file = file;
 		this.modified = file.lastModified();
 		this.length = file.length();
 		this.archive = archive;
-		this.contents = War3Map.localized(archive, GameLanguage.inGame());
+		this.contents = contents;
 		final byte[] infoBytes;
 		try (InputStream in = this.contents.getResourceAsStream(INFO_FILE)) {
 			if (in == null) {
@@ -67,11 +69,29 @@ public final class War3Campaign implements Closeable {
 
 	/** Opens a campaign file; the archive is read from the file as it is needed, none of it kept in the heap. */
 	public static War3Campaign open(final File file) throws IOException {
-		final FileReadChannel channel = new FileReadChannel(file);
+		return open(file, UnaryOperator.identity());
+	}
+
+	/**
+	 * A campaign told of by a source that has its information without the file; it has no archive and is not played.
+	 */
+	public static War3Campaign listed(final File file, final DataSource contents) throws IOException {
+		return new War3Campaign(file, null, contents);
+	}
+
+	/** @param around what the campaign's files are asked through, given the files themselves */
+	public static War3Campaign open(final File file, final UnaryOperator<DataSource> around) throws IOException {
+		final FileReadChannel channel;
+		try {
+			channel = new FileReadChannel(file);
+		}
+		catch (final IOException e) {
+			throw MapFileException.of(file.getPath(), e);
+		}
 		MpqDataSource archive = null;
 		try {
 			archive = new MpqDataSource(new MPQArchive(channel), channel);
-			return new War3Campaign(file, archive);
+			return new War3Campaign(file, archive, around.apply(War3Map.localized(archive, GameLanguage.inGame())));
 		}
 		catch (final IOException | MPQException | RuntimeException e) {
 			if (archive != null) {
@@ -79,6 +99,10 @@ public final class War3Campaign implements Closeable {
 			}
 			else {
 				channel.close();
+			}
+			// what an opened archive lacks names the campaign itself
+			if ((e instanceof MPQException) || ((archive == null) && (e instanceof IOException))) {
+				throw MapFileException.of(file.getPath(), e);
 			}
 			throw e instanceof IOException ? (IOException) e : new IOException(e);
 		}
@@ -112,6 +136,11 @@ public final class War3Campaign implements Closeable {
 	/** The campaign's files, its maps among them. */
 	public DataSource getContents() {
 		return this.contents;
+	}
+
+	/** The campaign's file as it is. */
+	public MpqDataSource getArchive() {
+		return this.archive;
 	}
 
 	/** The files of the game with the campaign's over them, as a mission of the campaign sees them. */
@@ -154,7 +183,9 @@ public final class War3Campaign implements Closeable {
 
 	@Override
 	public void close() throws IOException {
-		this.archive.close();
+		if (this.archive != null) {
+			this.archive.close();
+		}
 	}
 
 	/**

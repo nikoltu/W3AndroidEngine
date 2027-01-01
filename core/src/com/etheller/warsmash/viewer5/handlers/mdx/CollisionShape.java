@@ -35,10 +35,11 @@ public class CollisionShape extends GenericObject {
 			this.intersectable = new IntersectableBox(vertices[0], vertices[1]);
 			break;
 		case CYLINDER:
-			this.intersectable = null; // TODO
+			this.intersectable = new IntersectableCylinder(vertices[0], vertices[1], object.getBoundsRadius());
 			break;
 		case PLANE:
-			this.intersectable = null; // TODO
+			// the piece of it between its two corners: a box without a height
+			this.intersectable = new IntersectableBox(vertices[0], vertices[1]);
 			break;
 		case SPHERE:
 			this.intersectable = new IntersectableSphere(vertices[0], object.getBoundsRadius());
@@ -83,6 +84,69 @@ public class CollisionShape extends GenericObject {
 		}
 	}
 
+	/** The round body between two points, closed at both. */
+	private static final class IntersectableCylinder implements Intersectable {
+		private final Vector3 base;
+		private final Vector3 axis;
+		private final float length;
+		private final float radius;
+
+		IntersectableCylinder(final float[] from, final float[] to, final float radius) {
+			this.base = new Vector3(from);
+			this.axis = new Vector3(to).sub(this.base);
+			this.length = this.axis.len();
+			this.axis.nor();
+			this.radius = radius;
+		}
+
+		@Override
+		public boolean checkIntersect(final Ray ray, final MdxNode mdxNode, final Vector3 intersection) {
+			toModelSpace(ray, mdxNode);
+			final Vector3 origin = intersectRayHeap.origin.sub(this.base);
+			final Vector3 direction = intersectRayHeap.direction;
+			final float along = origin.dot(this.axis);
+			final float climb = direction.dot(this.axis);
+			// the way through the ends, and through the round side
+			float enter = 0;
+			float leave = Float.MAX_VALUE;
+			if (climb != 0) {
+				final float bottom = -along / climb;
+				final float top = (this.length - along) / climb;
+				enter = Math.max(enter, Math.min(bottom, top));
+				leave = Math.max(bottom, top);
+			}
+			else if ((along < 0) || (along > this.length)) {
+				return false;
+			}
+			final float a = direction.len2() - (climb * climb);
+			final float b = origin.dot(direction) - (along * climb);
+			final float c = origin.len2() - (along * along) - (this.radius * this.radius);
+			if (a > 1e-6f) {
+				final float root = (b * b) - (a * c);
+				if (root < 0) {
+					return false;
+				}
+				final float half = (float) Math.sqrt(root);
+				enter = Math.max(enter, (-b - half) / a);
+				leave = Math.min(leave, (-b + half) / a);
+			}
+			else if (c > 0) {
+				return false;
+			}
+			if (!(enter <= leave)) {
+				return false;
+			}
+			intersection.set(direction).scl(enter).add(origin).add(this.base);
+			intersection.prj(mdxNode.getWorldMatrix(worldMatrixHeap));
+			return true;
+		}
+	}
+
+	static float largestScale(final Matrix4 matrix) {
+		return (float) Math.sqrt(Math.max(matrix.getScaleXSquared(),
+				Math.max(matrix.getScaleYSquared(), matrix.getScaleZSquared())));
+	}
+
 	private static final class IntersectableSphere implements Intersectable {
 		private final Vector3 center;
 		private final float radius;
@@ -96,7 +160,9 @@ public class CollisionShape extends GenericObject {
 		public boolean checkIntersect(final Ray ray, final MdxNode mdxNode, final Vector3 intersection) {
 			intersectHeap.set(this.center);
 			intersectHeap.prj(mdxNode.getWorldMatrix(worldMatrixHeap));
-			if (Intersector.intersectRaySphere(ray, intersectHeap, this.radius, intersection)) {
+			// the radius is in model units: a scaled model has a sphere scaled with it
+			if (Intersector.intersectRaySphere(ray, intersectHeap, this.radius * largestScale(worldMatrixHeap),
+					intersection)) {
 				return true;
 			}
 			return false;

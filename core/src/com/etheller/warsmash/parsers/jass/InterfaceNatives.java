@@ -19,6 +19,7 @@ import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.Bounds;
 import com.etheller.warsmash.viewer5.handlers.w3x.DrawnHeight;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptExit;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -26,6 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerColor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -78,7 +80,7 @@ final class InterfaceNatives extends CommonNatives {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final String textValue = war3MapViewer.getGameUI()
 							.getDisplayedTrigStr(nullable(arguments, 1, StringJassValueVisitor.getInstance()));
-					final float height = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
+					final float height = CommonNatives.realArg(arguments, 2);
 					if (textTag != null) {
 						textTag.setText(textValue);
 						textTag.setFontHeight(height);
@@ -88,10 +90,9 @@ final class InterfaceNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetTextTagPos",
 				(arguments, globalScope, triggerScope) -> {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final float x = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final float y = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final float heightOffset = arguments.get(3).visit(RealJassValueVisitor.getInstance())
-							.floatValue();
+					final float x = CommonNatives.realArg(arguments, 1);
+					final float y = CommonNatives.realArg(arguments, 2);
+					final float heightOffset = CommonNatives.realArg(arguments, 3);
 					if (textTag != null) {
 						textTag.setPosition(x, y,
 								this.simulation.getTerrainData().getMeshGroundZ(x, y) + heightOffset);
@@ -102,8 +103,7 @@ final class InterfaceNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final CUnit whichUnit = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
-					final float heightOffset = arguments.get(2).visit(RealJassValueVisitor.getInstance())
-							.floatValue();
+					final float heightOffset = CommonNatives.realArg(arguments, 2);
 					if ((textTag != null) && (whichUnit != null)) {
 						final float x = whichUnit.getX();
 						final float y = whichUnit.getY();
@@ -126,10 +126,10 @@ final class InterfaceNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetTextTagColor",
 				(arguments, globalScope, triggerScope) -> {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final int red = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					final int green = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
-					final int blue = arguments.get(3).visit(IntegerJassValueVisitor.getInstance());
-					final int alpha = arguments.get(4).visit(IntegerJassValueVisitor.getInstance());
+					final int red = CommonNatives.intArg(arguments, 1);
+					final int green = CommonNatives.intArg(arguments, 2);
+					final int blue = CommonNatives.intArg(arguments, 3);
+					final int alpha = CommonNatives.intArg(arguments, 4);
 					if (textTag != null) {
 						textTag.setColor(red, green, blue, alpha);
 					}
@@ -138,8 +138,8 @@ final class InterfaceNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetTextTagVelocity",
 				(arguments, globalScope, triggerScope) -> {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final float xVelocity = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
-					final float yVelocity = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
+					final float xVelocity = CommonNatives.realArg(arguments, 1);
+					final float yVelocity = CommonNatives.realArg(arguments, 2);
 					if (textTag != null) {
 						textTag.setVelocity(xVelocity, yVelocity);
 					}
@@ -175,7 +175,7 @@ final class InterfaceNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetTextTagAge",
 				(arguments, globalScope, triggerScope) -> {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final float age = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+					final float age = CommonNatives.realArg(arguments, 1);
 					if (textTag != null) {
 						textTag.setLifetime(age);
 					}
@@ -184,7 +184,7 @@ final class InterfaceNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetTextTagLifespan",
 				(arguments, globalScope, triggerScope) -> {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final float lifespan = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+					final float lifespan = CommonNatives.realArg(arguments, 1);
 					if (textTag != null) {
 						textTag.setLifetimeDuration(lifespan);
 					}
@@ -193,7 +193,7 @@ final class InterfaceNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetTextTagFadepoint",
 				(arguments, globalScope, triggerScope) -> {
 					final TextTag textTag = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					final float fadepoint = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
+					final float fadepoint = CommonNatives.realArg(arguments, 1);
 					if (textTag != null) {
 						textTag.setFadeStart(fadepoint);
 					}
@@ -211,7 +211,7 @@ final class InterfaceNatives extends CommonNatives {
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("ConvertTextTagConfigType",
 				(arguments, globalScope, triggerScope) -> {
-					final int i = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
+					final int i = CommonNatives.intArg(arguments, 0);
 					return enumValue(texttagconfigtypeType, TextTagConfigType.VALUES, i);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("CreateTextTagFromConfig",
@@ -237,7 +237,7 @@ final class InterfaceNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit sourceUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					TextTagConfigType configType = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
-					final int intValue = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
+					final int intValue = CommonNatives.intArg(arguments, 2);
 
 					if (sourceUnit != null) {
 						if (configType == null) {
@@ -306,7 +306,8 @@ final class InterfaceNatives extends CommonNatives {
 					}
 					war3MapViewer.noteScriptEndGame();
 					final boolean showScoreScreen = arguments.get(0).visit(BooleanJassValueVisitor.getInstance());
-					war3MapViewer.runAfterFullScreenCinematic(() -> meleeUI.endGame(showScoreScreen));
+					war3MapViewer.runAfterPendingSave(() -> war3MapViewer
+							.runAfterFullScreenCinematic(new ScriptExit(war3MapViewer, meleeUI, null, showScoreScreen)));
 					return null;
 				});
 		createRenderNative("RestartGame",
@@ -315,12 +316,7 @@ final class InterfaceNatives extends CommonNatives {
 						return null;
 					}
 					final boolean showScoreScreen = arguments.get(0).visit(BooleanJassValueVisitor.getInstance());
-					war3MapViewer.runAfterPendingSave(() -> {
-						if (!war3MapViewer.isReplayPlayback()) {
-							war3MapViewer.setRestartAsNextLevel();
-						}
-						meleeUI.endGame(showScoreScreen);
-					});
+					war3MapViewer.runAfterPendingSave(() -> restart(war3MapViewer, meleeUI, showScoreScreen));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PreloadEnd", new JassFunction() {
@@ -354,6 +350,17 @@ final class InterfaceNatives extends CommonNatives {
 	 */
 	static boolean leavesForOtherPlayer(final War3MapViewer viewer, final TriggerExecutionScope triggerScope) {
 		return CommonTriggerExecutionScope.of(triggerScope).isDialogClickOfOtherPlayer(viewer.getLocalPlayerIndex());
+	}
+
+	static void restart(final War3MapViewer viewer, final WarsmashUI ui, final boolean showScoreScreen) {
+		// The rest of the step in which the game ended does not change where its score screen leads.
+		if (viewer.isGameEnded()) {
+			return;
+		}
+		if (!viewer.isReplayPlayback()) {
+			viewer.setRestartAsNextLevel();
+		}
+		ui.endGame(showScoreScreen);
 	}
 
 	/** A null message is shown as an empty line (1.29), not a failed native. */

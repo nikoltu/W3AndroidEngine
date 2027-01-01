@@ -43,6 +43,7 @@ import java.util.zip.ZipException;
  *   LOCAL_INT  varint, the sign in its lowest bit: a whole number or a flag only this player's program has (a key)
  *   LOCAL_TEXT varint length + 1, UTF-8: a text only this player's program has (typed into an edit box)
  *   LOCAL_FILE varint length + 1 (0: no file), the bytes of a file of the player's a script read
+ *   MARKS      format 14 on, varint length, by what of the game the checksum that follows differs from a playback's
  *   END        the step the game ended at; format 12 on, int CRC-32 as with CHECKSUM
  * </pre>
  *
@@ -53,19 +54,20 @@ import java.util.zip.ZipException;
 public final class CReplay {
 	public static final int MAGIC = ('W' << 24) | ('S' << 16) | ('R' << 8) | 'P';
 	/** A replay of another format version is refused rather than played wrong. */
-	public static final int FORMAT_VERSION = 12;
+	public static final int FORMAT_VERSION = 14;
 	/**
 	 * The rules a recorded game is played back by. It goes up by one with every change that makes the simulation play
 	 * the same commands differently; a replay of another one, or of a format before 9 that does not tell it, desyncs
 	 * and is never played.
 	 */
-	public static final int SIMULATION_VERSION = 8;
+	public static final int SIMULATION_VERSION = 10;
 	/**
 	 * Format 4 has no keyboard and mouse mask in its header, formats before 6 no authorship line, formats before 7 no campaign game mark (the map's folder tells), and the checksums of formats before 8 are made
 	 * all at once at their step, not spread over the steps before it; formats before 9 do not tell their simulation
 	 * version, formats before 10 the game's start time (their scripts' dates started from the same one every time), formats
 	 * before 11 the final checksum, formats before 12 only the camera of what is the recording player's own, and nothing
-	 * that tells a changed file.
+	 * that tells a changed file, formats before 13 the map flags and the placement chosen in the game setup,
+	 * formats before 14 the marks of the checksums.
 	 * The rest is the same, so they are still read.
 	 */
 	static final int OLDEST_FORMAT_VERSION = 4;
@@ -85,6 +87,7 @@ public final class CReplay {
 	static final int LOCAL_INT = 6;
 	static final int LOCAL_TEXT = 7;
 	static final int LOCAL_FILE = 8;
+	static final int MARKS = 9;
 
 	private final CReplayHeader header;
 	private final List<Command> commands;
@@ -279,6 +282,7 @@ public final class CReplay {
 		private final List<CacheRead> localFiles = new ArrayList<>();
 		private final int[] whole = new int[7];
 		private Checksum finalChecksum;
+		private byte[] marks;
 		private int endTick = -1;
 		private int tick;
 		private int lastCommandTick = -1;
@@ -308,17 +312,17 @@ public final class CReplay {
 					reading = (type >= 0) && readRecord(type, in);
 				}
 				// The end of the stream has a checksum of its own.
-				if ((this.endTick >= 0) && (input.read() >= 0)) {
+				if (!this.checked && (this.endTick >= 0) && (input.read() >= 0)) {
 					throw new CReplayException(DAMAGED);
 				}
 			}
 			catch (final EOFException e) {
 				// Cut off: what came before still plays.
 			}
-			catch (final ZipException e) {
-				// A power loss can leave zeros at the end: what the last checksum vouches for still plays.
-				if (!this.checked || (this.endTick >= 0) || (this.wholeChecksumTick == 0)) {
-					throw new CReplayException(DAMAGED);
+			catch (final ZipException | CReplayException e) {
+				// A changed byte, or zeros a power loss left at the end: what the last checksum vouches for still plays.
+				if (!this.checked || (this.wholeChecksumTick == 0)) {
+					throw e instanceof CReplayException ? (CReplayException) e : new CReplayException(DAMAGED);
 				}
 			}
 			if (this.endTick < 0) {
@@ -334,7 +338,7 @@ public final class CReplay {
 
 		/** @return whether more records can follow */
 		private boolean readRecord(final int type, final DataInputStream in) throws IOException {
-			if ((type < END) || (type > (this.checked ? LOCAL_FILE : FINAL))) {
+			if ((type < END) || (type > (this.checked ? MARKS : FINAL))) {
 				throw new CReplayException("unknown record " + type);
 			}
 			final int step = readVarInt(in);
@@ -354,7 +358,8 @@ public final class CReplay {
 				break;
 			}
 			case CHECKSUM: {
-				final Checksum checksum = new Checksum(this.tick, in.readInt());
+				final Checksum checksum = new Checksum(this.tick, in.readInt(), this.marks);
+				this.marks = null;
 				if (this.records) {
 					this.checksums.add(checksum);
 				}
@@ -401,6 +406,11 @@ public final class CReplay {
 				if (this.records) {
 					this.localFiles.add(new CacheRead(this.tick, file));
 				}
+				break;
+			}
+			case MARKS: {
+				final byte[] marks = readRecordBytes(in, readVarInt(in));
+				this.marks = this.records ? marks : null;
 				break;
 			}
 			case FINAL:
@@ -575,9 +585,21 @@ public final class CReplay {
 		private final int tick;
 		private final int value;
 
+		private final byte[] marks;
+
 		public Checksum(final int tick, final int value) {
+			this(tick, value, null);
+		}
+
+		private Checksum(final int tick, final int value, final byte[] marks) {
 			this.tick = tick;
 			this.value = value;
+			this.marks = marks;
+		}
+
+		/** See {@link com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps#marks}; null before format 14. */
+		byte[] marks() {
+			return this.marks;
 		}
 
 		public int getTick() {

@@ -135,7 +135,10 @@ class CPathfindingHeapIndependenceTest {
 					out.append('\n');
 					out.append("reach ").append(graph.canReach(grid, MovementType.FOOT, c, order[0], order[1],
 							order[2], order[3], 64f)).append(' ').append(graph.canReach(grid, MovementType.FOOT, c,
-									order[0], order[1], far * 0.95f, far * 0.5f, 64f))
+									order[0], order[1], far * 0.95f, far * 0.5f, 64f)).append(' ').append(graph.canStandWithin(grid,
+									MovementType.FOOT, c, order[0], order[1], order[2], order[3], 40)).append(' ')
+							.append(graph.canStandWithin(grid, MovementType.FOOT, c, order[0], order[1], far * 0.95f,
+									far * 0.5f, 40))
 							.append('\n');
 				}
 			}

@@ -15,20 +15,25 @@ final class CliffPictures {
 	 * of a larger layer leaves the rest of it, where the ledges are, black.
 	 */
 	static ByteBuffer stretched(final ByteBuffer pixels, final int width, final int height, final int size) {
-		if ((width == size) && (height == size)) {
+		return stretched(pixels, width, height, size, size);
+	}
+
+	static ByteBuffer stretched(final ByteBuffer pixels, final int width, final int height, final int toWidth,
+			final int toHeight) {
+		if ((width == toWidth) && (height == toHeight)) {
 			return pixels;
 		}
 		final IntBuffer from = pixels.duplicate().order(pixels.order()).asIntBuffer();
-		final ByteBuffer stretched = ByteBuffer.allocateDirect(size * size * 4).order(pixels.order());
+		final ByteBuffer stretched = ByteBuffer.allocateDirect(toWidth * toHeight * 4).order(pixels.order());
 		final IntBuffer to = stretched.asIntBuffer();
 		final int[] source = new int[width];
-		int[] above = new int[size];
-		int[] below = new int[size];
-		final int[] row = new int[size];
+		int[] above = new int[toWidth];
+		int[] below = new int[toWidth];
+		final int[] row = new int[toWidth];
 		int aboveRow = -1;
 		int belowRow = -1;
-		for (int y = 0; y < size; y++) {
-			final int at = placeIn(height, y, size);
+		for (int y = 0; y < toHeight; y++) {
+			final int at = placeIn(height, y, toHeight);
 			final int top = at >> 8;
 			final int bottom = Math.min(top + 1, height - 1);
 			if (top != aboveRow) {
@@ -47,7 +52,7 @@ final class CliffPictures {
 				widenRow(from, bottom, source, below);
 				belowRow = bottom;
 			}
-			for (int x = 0; x < size; x++) {
+			for (int x = 0; x < toWidth; x++) {
 				row[x] = mix(above[x], below[x], at & 0xFF);
 			}
 			to.put(row);

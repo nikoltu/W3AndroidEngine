@@ -11,7 +11,8 @@ import java.lang.annotation.Target;
  * empty one). A field whose constructor gives it anything else needs this, or its class implements
  * {@link SavedAddedFields}.
  *
- * The text is read as the field's type: a number, true or false, a character, a string, or an enum constant's name.
+ * The text is read as the field's type: a number, true or false, a character, a string, or an enum constant's name;
+ * "null" is null for any object.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.FIELD)

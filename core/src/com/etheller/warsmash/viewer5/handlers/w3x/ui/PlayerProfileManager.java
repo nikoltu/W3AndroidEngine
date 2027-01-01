@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Preferences;
 import com.etheller.warsmash.launcher.StorageRoot;
@@ -33,9 +34,22 @@ public class PlayerProfileManager {
 			saveProfile(preferences, profiles.size(), worldEditDefaultProfile);
 			profiles.add(worldEditDefaultProfile);
 			preferences.putInteger(PROFILE_COUNT, profiles.size());
-			preferences.flush();
+			write(preferences);
 		}
 		return new PlayerProfileManager(preferences, profiles, currentProfile);
+	}
+
+	/**
+	 * Has the menu's settings written. The desktop's file can be another program's for seconds, and the menu would stand
+	 * still for it; Android's own settings write themselves beside the thread that changes them, and only it may.
+	 */
+	static void write(final Preferences preferences) {
+		if (Gdx.app.getType() == Application.ApplicationType.Desktop) {
+			CSaveStorage.writeSmallInBackground(preferences::flush);
+		}
+		else {
+			preferences.flush();
+		}
 	}
 
 	public PlayerProfileManager(final Preferences preferences, final List<PlayerProfile> profiles,
@@ -55,7 +69,7 @@ public class PlayerProfileManager {
 		saveProfile(this.preferences, this.profiles.size(), playerProfile);
 		this.profiles.add(playerProfile);
 		this.preferences.putInteger(PROFILE_COUNT, this.profiles.size());
-		this.preferences.flush();
+		write(this.preferences);
 		return playerProfile;
 	}
 
@@ -63,7 +77,7 @@ public class PlayerProfileManager {
 		this.currentProfile = currentProfile;
 		CSaveStorage.setProfile(currentProfile);
 		this.preferences.putString(CURRENT_PROFILE, this.currentProfile);
-		this.preferences.flush();
+		write(this.preferences);
 	}
 
 	public String getCurrentProfile() {
@@ -78,7 +92,7 @@ public class PlayerProfileManager {
 			final PlayerProfile playerProfile = this.profiles.get(i);
 			saveProfile(this.preferences, i, playerProfile);
 		}
-		this.preferences.flush();
+		write(this.preferences);
 	}
 
 	private static void saveProfile(final Preferences preferences, final int i, final PlayerProfile playerProfile) {

@@ -3,6 +3,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.badlogic.gdx.Application.ApplicationType;
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.etheller.warsmash.viewer5.FogSettings;
@@ -10,6 +12,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderFogGhost;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavePreparation;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFogGhost;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
@@ -60,16 +64,25 @@ final class MapViewerSaves {
 			action.run();
 		}
 		else {
-			viewer.afterPendingSave = action;
+			runAfterStep(viewer, action);
 		}
+	}
+
+	static void runAfterStep(final War3MapViewer viewer, final Runnable action) {
+		viewer.afterPendingSave = viewer.afterPendingSave == null ? action
+				: ExitHold.then(viewer.afterPendingSave, action);
 	}
 
 	static void runPendingSaveRequests(final War3MapViewer viewer) {
 		for (FileHandle file = viewer.pendingSaves.poll(); file != null; file = viewer.pendingSaves.poll()) {
 			// The recorded game made this save; a playback goes on as if it had, without writing over the player's.
-			final boolean saved = viewer.isReplayPlayback() || SavedGame.save(viewer, file);
-			if (viewer.saveGameListener != null) {
-				viewer.saveGameListener.saveFinished(file, saved);
+			if (viewer.isReplayPlayback()) {
+				if (!((ReplayPlayback) viewer.getReplaySession()).saveState(file) && (viewer.saveGameListener != null)) {
+					viewer.saveGameListener.saveFinished(file, CSaveStorage.Written.DONE);
+				}
+			}
+			else {
+				save(viewer, file);
 			}
 		}
 		if (viewer.afterPendingSave != null) {
@@ -81,9 +94,50 @@ final class MapViewerSaves {
 		if ((viewer.pendingLoad != null) && (viewer.loadGameListener != null)) {
 			final FileHandle file = viewer.pendingLoad;
 			viewer.pendingLoad = null;
+			if (viewer.gameEnded && viewer.pendingLoadByScript) {
+				return;
+			}
 			// The script may load what it saved in the same step, and the file is not there before it is written.
 			CSaveStorage.finishBackgroundWrites();
 			viewer.loadGameListener.loadRequested(file, viewer.pendingLoadByScript, viewer.pendingLoadScoreScreen);
+		}
+	}
+
+	/** After a step that no other waits behind, on the thread that made it. */
+	static void prepareFirstSave(final War3MapViewer viewer) {
+		if (viewer.savePrepared) {
+			return;
+		}
+		if (viewer.savePreparation == null) {
+			viewer.savePreparation = new SavePreparation(viewer,
+					(Gdx.app != null) && (Gdx.app.getType() == ApplicationType.Android));
+		}
+		if (viewer.savePreparation.afterStep()) {
+			viewer.savePrepared = true;
+		}
+	}
+
+	private static void save(final War3MapViewer viewer, final FileHandle file) {
+		SavedGame.save(viewer, file, written -> viewer.finishedSaves.add(new FinishedSave(file, written)));
+	}
+
+	/** A save whose file is written, or could not be. */
+	static final class FinishedSave {
+		private final FileHandle file;
+		private final CSaveStorage.Written written;
+
+		FinishedSave(final FileHandle file, final CSaveStorage.Written written) {
+			this.file = file;
+			this.written = written;
+		}
+	}
+
+	/** Every frame, also of a paused game: a save is only one once it is on the disk, which is known later. */
+	static void tellFinishedSaves(final War3MapViewer viewer) {
+		for (FinishedSave save = viewer.finishedSaves.poll(); save != null; save = viewer.finishedSaves.poll()) {
+			if (viewer.saveGameListener != null) {
+				viewer.saveGameListener.saveFinished(save.file, save.written);
+			}
 		}
 	}
 
@@ -117,6 +171,7 @@ final class MapViewerSaves {
 		state.portraitLight = viewer.portraitLight;
 		state.minimapIcons = new ArrayList<>(viewer.getScriptMinimapIcons());
 		viewer.scriptUiState.capture(state);
+		viewer.exitAfterCinematic.capture(state);
 		captureSound(viewer.soundMixer, state);
 		state.looks = captureLooks(viewer.doodads, viewer.widgets.destructables);
 		state.unitLooks = captureUnitLooks(viewer.units);
@@ -243,6 +298,9 @@ final class MapViewerSaves {
 		restoreSound(viewer.soundMixer, state);
 		if (state.looks != null) {
 			restoreLooks(viewer, state.looks);
+		}
+		for (final RenderUnit unit : viewer.units) {
+			unit.aimTurretAgain();
 		}
 		if (state.unitLooks != null) {
 			restoreUnitLooks(viewer, state.unitLooks);

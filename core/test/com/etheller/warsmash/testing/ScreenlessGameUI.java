@@ -3,6 +3,7 @@ package com.etheller.warsmash.testing;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.Collection;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -32,8 +34,10 @@ import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.Resource;
+import com.etheller.warsmash.viewer5.SceneLightManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
 /** An interface without a graphics card, fonts or data files: it makes and lays out frames from the FDF texts it is given. */
@@ -49,6 +53,8 @@ public final class ScreenlessGameUI {
 		final DataSource data = new Files(files, this.models);
 		final ModelLessViewer models = TestObjects.allocate(ModelLessViewer.class);
 		TestObjects.set(models, "dataSource", data);
+		TestObjects.set(models, "canvas", Proxy.newProxyInstance(CanvasProvider.class.getClassLoader(),
+				new Class<?>[] { CanvasProvider.class }, (proxy, method, arguments) -> 1f));
 		final Map<String, Object> fields = new HashMap<>();
 		fields.put("dataSource", data);
 		fields.put("modelViewer", models);
@@ -63,6 +69,7 @@ public final class ScreenlessGameUI {
 		fields.put("filledPoints", EnumSet.noneOf(FramePoint.class));
 		fields.put("nameStamps", new ConcurrentHashMap<>());
 		fields.put("nameToFrame", new HashMap<>());
+		fields.put("buttonsInMaking", new HashSet<>());
 		fields.put("namedByContext", new HashMap<>());
 		for (final String list : new String[] { "childFrames", "loadedTocs", "loadedTocSources", "focusableFrames",
 				"portraitFrames", "spriteFrames" }) {
@@ -126,6 +133,11 @@ public final class ScreenlessGameUI {
 	private static final class ModelLessViewer extends War3MapViewer {
 		private ModelLessViewer() {
 			super(null, null, null, null);
+		}
+
+		@Override
+		public SceneLightManager createPortraitLightManager() {
+			return null;
 		}
 
 		@Override

@@ -112,13 +112,8 @@ final class AndroidSessionLog {
 		if (current == null) {
 			return;
 		}
-		try {
-			current.line(text);
-			current.flush();
-		}
-		catch (final IOException e) {
-			Log.w(TAG, "Unable to write the session log", e);
-		}
+		current.line(text);
+		current.flush();
 	}
 
 	static void flush() {
@@ -129,12 +124,7 @@ final class AndroidSessionLog {
 		if (current == null) {
 			return;
 		}
-		try {
-			current.flush();
-		}
-		catch (final IOException e) {
-			Log.w(TAG, "Unable to write the session log", e);
-		}
+		current.flush();
 	}
 
 	/**

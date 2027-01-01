@@ -56,6 +56,20 @@ class LanMapIndexTest {
 	}
 
 	@Test
+	void aReceivedMapIsFoundHoweverOftenTheHostChangedItsMap() throws IOException {
+		final File maps = dir("Maps");
+		for (int i = 0; i < 10; i++) {
+			MapTestFiles.writeMap(new File(maps, i + ".w3x"), 70000 + (i * 1000), i);
+		}
+		final File got = MapTestFiles.writeMap(new File(dir("Download"), "Got.w3x"), 69000, 5);
+		final LanMapIndex index = new LanMapIndex(null, dir("Download"));
+		for (int i = 0; i < 2500; i++) {
+			index.addRoot(new File(maps, "1.w3x").getParentFile());
+		}
+		assertEquals(got, index.find(MapHash.describe(got, MapHash.compute(got))));
+	}
+
+	@Test
 	void hashesAreCachedByPathSizeAndModificationTime() throws IOException {
 		final File maps = dir("Maps");
 		final File f = MapTestFiles.writeMap(new File(maps, "A.w3x"), 70000, 3);
@@ -149,6 +163,21 @@ class LanMapIndexTest {
 		Files.write(cache.toPath(), "garbage\n\t\t\t\t\nx\t1\t2\tnothex\t4\n".getBytes("UTF-8"));
 		final LanMapIndex index = new LanMapIndex(cache, dir("Download")).addRoot(maps);
 		assertEquals(f, index.find(MapHash.describe(f, MapHash.compute(f))));
+	}
+
+	/** The checksum of the last line would be a shorter number, and the map no longer the one of the others. */
+	@Test
+	void aCacheFileCutInItsLastNumberIsMadeAgain() throws IOException {
+		final File maps = dir("Maps");
+		final File f = MapTestFiles.writeMap(new File(maps, "A.w3x"), 70000, 3);
+		final File cache = this.tmp.resolve("hashes.txt").toFile();
+		final LanData.MapInfo wanted = MapHash.describe(f, MapHash.compute(f));
+		assertEquals(f, new LanMapIndex(cache, dir("Download")).addRoot(maps).find(wanted));
+		final byte[] whole = Files.readAllBytes(cache.toPath());
+		for (int cut = 1; cut < 6; cut++) {
+			Files.write(cache.toPath(), java.util.Arrays.copyOf(whole, whole.length - cut));
+			assertEquals(f, new LanMapIndex(cache, dir("Download")).addRoot(maps).find(wanted), "cut by " + cut);
+		}
 	}
 
 	@Test

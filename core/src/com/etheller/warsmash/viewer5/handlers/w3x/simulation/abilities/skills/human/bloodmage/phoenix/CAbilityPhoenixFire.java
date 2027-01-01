@@ -172,6 +172,10 @@ public class CAbilityPhoenixFire extends AbstractGenericNoIconAbility {
 	// The fire is a single-target missile; the unit's splash would add damage events on its neighbours.
 	private CUnitAttack missileFor(final CUnitAttack attack) {
 		if (!(attack instanceof CUnitAttackMissile)) {
+			if (!attack.hasSettings()) {
+				// The unit's first swing makes them.
+				attack.initialSettings();
+			}
 			return attack;
 		}
 		if (this.plainSource != attack) {

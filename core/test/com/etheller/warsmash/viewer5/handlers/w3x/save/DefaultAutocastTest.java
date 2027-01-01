@@ -90,7 +90,7 @@ class DefaultAutocastTest {
 		final List<Integer> steps = new ArrayList<>();
 		final int[] step = { 0 };
 		game.listener = what -> {
-			if (what.startsWith("event " + SpellStage.CHANNEL + " unit " + healer.getHandleId() + " ")) {
+			if (what.startsWith("event " + SpellStage.CHANNEL + " unit " + healer.getScriptHandleId() + " ")) {
 				steps.add(step[0]);
 			}
 		};

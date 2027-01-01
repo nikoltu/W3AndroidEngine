@@ -511,9 +511,10 @@ class AbilityLeftoversTest {
 		this.unit.addUnitType(this.game, CUnitTypeJass.FLYING);
 		this.unit.setFlyHeight(500);
 		TestObjects.set(this.unit.getUnitType(), "defaultFlyingHeight", 200f);
+		this.unit.getUnitType().setMoveFloor(90);
 		this.unit.add(this.game, new CBuffEnsnare(20, BUFF, 10, true, 300, 1));
 		run(this.unit, 2);
-		assertEquals(300, this.unit.getFlyHeight());
+		assertEquals(90, this.unit.getFlyHeight());
 	}
 
 	@Test

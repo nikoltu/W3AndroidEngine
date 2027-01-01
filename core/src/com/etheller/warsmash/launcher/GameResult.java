@@ -21,12 +21,14 @@ public final class GameResult {
 	public static final String KIND_CUSTOM = "custom";
 	public static final String KIND_CAMPAIGN = "campaign";
 	public static final String KIND_LAN = "lan";
+	/** The result of a LAN game that ended without a decision, and not by the player's leaving: neither won nor lost. */
+	public static final String BROKEN_OFF = "broken";
 	/** The engine did not tell the campaign (a game that did not get as far, a result of an older format). */
 	public static final int CAMPAIGN_UNKNOWN = -2;
 	private static final int MAX_REASON = 160;
 
 	/**
-	 * victory, defeat, tie, quit (left the game to the menu), exit (closed the program), error (not started) or crash
+	 * victory, defeat, tie, quit (left the game to the menu), exit (closed the program), broken (see {@link #BROKEN_OFF}), error (not started) or crash
 	 * (an exception ended the program).
 	 */
 	public String result;
@@ -45,6 +47,8 @@ public final class GameResult {
 	public String map;
 	public String profile;
 	public String loadFailure;
+	/** Why a game that was played ended without the player's doing, in the launcher's language; null for others. */
+	public String notice;
 	/** Why a game that did not start could not be loaded, as {@link #describeFailure} words it; null when not told. */
 	public String reason;
 	/** Which known cause kept the map from starting; {@link MapIssue#NONE} when none, or when not told. */
@@ -202,10 +206,16 @@ public final class GameResult {
 		return "error".equals(this.result) || (this.loadFailure != null) || (this.issue == MapIssue.NO_SINGLE_PLAYER);
 	}
 
-	/** The line a failed start is shown with: the map, and under it the reason when the engine gave one. */
+	/**
+	 * The line a failed start is shown with: the map, and under it the reason when the engine gave one; a reason that
+	 * names the map stands alone.
+	 */
 	public String failureText() {
 		final String shown = this.map == null ? "" : this.map;
-		return (this.reason == null) || this.reason.isEmpty() ? shown : shown + "\n" + this.reason;
+		if ((this.reason == null) || this.reason.isEmpty()) {
+			return shown;
+		}
+		return this.reason.contains(mapFile()) && !mapFile().isEmpty() ? this.reason : shown + "\n" + this.reason;
 	}
 
 	/**
@@ -225,9 +235,13 @@ public final class GameResult {
 		return LaunchRequest.SOURCE_LAN.equals(this.source) || KIND_LAN.equals(this.kind);
 	}
 
-	private boolean namesTheMap(final String reason) {
+	private String mapFile() {
 		final String path = this.map == null ? "" : this.map.replace('\\', '/');
-		final String file = path.substring(path.lastIndexOf('/') + 1);
+		return path.substring(path.lastIndexOf('/') + 1);
+	}
+
+	private boolean namesTheMap(final String reason) {
+		final String file = mapFile();
 		return reason.toLowerCase(Locale.ROOT).contains("no such map file")
 				|| (!file.isEmpty() && reason.contains(file));
 	}
@@ -239,6 +253,15 @@ public final class GameResult {
 				|| lower.contains("file not found") || lower.contains("couldn't load file")
 				|| lower.contains("permission denied") || lower.contains("enoent") || lower.contains("eacces")
 				|| lower.contains("gone from its data source");
+	}
+
+	/** Whether the memory ran out, also where a reader or a helper thread wrapped that in an exception of its own. */
+	public static boolean isOutOfMemory(final Throwable failure) {
+		Throwable cause = failure;
+		while ((cause.getCause() != null) && (cause.getCause() != cause)) {
+			cause = cause.getCause();
+		}
+		return cause instanceof OutOfMemoryError;
 	}
 
 	/** The deepest cause of an exception in one short line, such as "NoSuchFileException: Data/data/data.003". */
@@ -254,8 +277,10 @@ public final class GameResult {
 		}
 		final String message = cause.getMessage();
 		// A map start refused for a known cause says it in a sentence of its own.
-		final String text = cause instanceof MapScriptException ? ((MapScriptException) cause).shown(words)
-				: (cause instanceof MapIssueException) && (message != null) ? message
+		final String text = cause instanceof OutOfMemoryError ? words.get("map_out_of_memory")
+				: cause instanceof MapScriptException ? ((MapScriptException) cause).shown(words)
+				: cause instanceof MapFileException ? ((MapFileException) cause).shown(words)
+				: cause instanceof MapIssueException ? ((MapIssueException) cause).shown(words)
 				: cause.getClass().getSimpleName() + ((message == null) || message.isEmpty() ? "" : ": " + message);
 		return text.length() > MAX_REASON ? text.substring(0, MAX_REASON - 3) + "..." : text;
 	}
@@ -296,6 +321,9 @@ public final class GameResult {
 		json.addChild("profile", text(this.profile));
 		if (this.loadFailure != null) {
 			json.addChild("loadFailure", new JsonValue(this.loadFailure));
+		}
+		if (this.notice != null) {
+			json.addChild("notice", new JsonValue(this.notice));
 		}
 		if ((this.reason != null) && !this.reason.isEmpty()) {
 			json.addChild("reason", new JsonValue(this.reason));
@@ -405,6 +433,7 @@ public final class GameResult {
 		result.straightOn = json.getBoolean("straightOn", false);
 		result.map = json.getString("map", "");
 		result.profile = json.getString("profile", "");
+		result.notice = json.has("notice") ? json.getString("notice", null) : null;
 		result.loadFailure = json.has("loadFailure") ? json.getString("loadFailure", null) : null;
 		result.reason = json.has("reason") ? json.getString("reason", null) : null;
 		result.issue = issueNamed(json.getString("issue", null));

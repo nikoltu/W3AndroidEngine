@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
@@ -12,6 +13,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.LongWay;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing;
 
 /**
  * A point order given to several units at once. Measured on 1.29: the units do not all head for the clicked point;
@@ -38,11 +41,12 @@ public final class CGroupMove {
 	private static final int FORMATION_CELLS = 40;
 	/** A slot further than this from the point, as a unit walks, is not taken. */
 	private static final int SLOT_CELLS = 20;
-	private static final int SLOT_SEARCH_CELLS = 30;
-	/** Slots further apart than this along the way are in different rows. */
-	private static final float SAME_ROW = 16f;
+	static final int SLOT_SEARCH_CELLS = 30;
 
 	private final List<CUnit> members;
+	/** How many units have left the group. */
+	@SavedDefault("0")
+	private int leftCount;
 	/** Ordered with the formation button on: the slowest unit sets the pace whatever happens to the others. */
 	private boolean keepsPace;
 	/** The way from the middle of the units to the middle of their slots, of length 1; 0 in a save from before this was kept. */
@@ -50,10 +54,34 @@ public final class CGroupMove {
 	private float directionX;
 	@SavedDefault("0")
 	private float directionY;
+	/** The point of the order, where that is known. */
+	@SavedDefault("false")
+	private boolean hasPoint;
+	@SavedDefault("0")
+	private float pointX;
+	@SavedDefault("0")
+	private float pointY;
+
+	/** With the two-stage search, the ways of those that stand together; null before the first of them asks. */
+	@SavedDefault("null")
+	private List<CGroupMarch> marches;
 
 	private CGroupMove(final List<CUnit> members, final boolean keepsPace) {
 		this.members = members;
 		this.keepsPace = keepsPace;
+	}
+
+	/** Whether the units go beside a building or a wall they are sent into. */
+	boolean avoidsWalls() {
+		return avoidsWalls(this.members.size() + this.leftCount, this.keepsPace);
+	}
+
+	/**
+	 * A player's units do. The few of a small group of a script or a computer player do not, as they come nearer to the
+	 * places the original gives them; a large army is ordered in full groups and would wait at home for its ways.
+	 */
+	private static boolean avoidsWalls(final int units, final boolean byPlayer) {
+		return byPlayer || (units >= MAX_SCRIPT_GROUP_ORDER_UNITS);
 	}
 
 	public static boolean usesFormation(final int orderId) {
@@ -70,7 +98,7 @@ public final class CGroupMove {
 	 * computer player) keeps to its slowest unit only while nothing holds up any of its units: with one of them blocked
 	 * or in a fight the others walk at their own speed.
 	 */
-	public float limitSpeed(final CUnit unit, final float speed) {
+	public float limitSpeed(final CSimulation simulation, final CUnit unit, final float speed) {
 		float limited = speed;
 		for (final CUnit member : this.members) {
 			// aboard a transport or taken out of the game a unit keeps the order it had, but is not on the way any more
@@ -80,11 +108,11 @@ public final class CGroupMove {
 			}
 			final CBehaviorMove move = member.getMoveBehavior();
 			if ((move.getGroup() == this) && (member.getCurrentBehavior() == move)) {
-				if (!this.keepsPace && move.isHeldUp()) {
+				if (!this.keepsPace && (move.isHeldUp() || move.isAtPlaceOfGroup())) {
 					return speed;
 				}
 				final float memberSpeed = member.getSpeed();
-				if ((member != unit) && (memberSpeed > 0)) {
+				if ((member != unit) && (memberSpeed > 0) && !move.standsForGroup(simulation)) {
 					limited = Math.min(limited, memberSpeed);
 				}
 			}
@@ -95,35 +123,93 @@ public final class CGroupMove {
 		return limited;
 	}
 
-	/**
-	 * Whether a unit of a row further to the front stands before this one, where it would walk into it, and has yet to
-	 * set out. One that something holds up is not waited for.
-	 */
-	boolean hasOneBefore(final CUnit unit, final CBehaviorMove move) {
-		final float slot = move.getSlotAlong(this.directionX, this.directionY) + SAME_ROW;
-		for (final CUnit member : this.members) {
-			if ((member == unit) || member.isDead() || member.isLoaded() || member.isRemovedFromGame()
-					|| !CBehaviorMove.isUnderWay(member)) {
-				continue;
-			}
-			final CBehaviorMove other = (CBehaviorMove) member.getCurrentBehavior();
-			if ((other.getGroup() != this) || !other.isYetToSetOut() || other.isHeldUp()
-					|| (other.getSlotAlong(this.directionX, this.directionY) <= slot)) {
-				continue;
-			}
-			final float x = member.getX() - unit.getX();
-			final float y = member.getY() - unit.getY();
-			if ((((x * this.directionX) + (y * this.directionY)) > 0)
-					&& (Math.abs((x * this.directionY) - (y * this.directionX)) < (unit.getUnitType().getCollisionSize()
-							+ member.getUnitType().getCollisionSize()))) {
-				return true;
+	/** The march the unit is on, or null for one that goes by itself. */
+	CGroupMarch marchOf(final CSimulation simulation, final CUnit unit) {
+		if (this.marches == null) {
+			startMarches(simulation);
+		}
+		for (final CGroupMarch march : this.marches) {
+			if (march.getPlace(unit) != null) {
+				return march;
 			}
 		}
-		return false;
+		return null;
+	}
+
+	private void startMarches(final CSimulation simulation) {
+		this.marches = new ArrayList<>();
+		final List<CUnit> walkers = new ArrayList<>();
+		final List<CPathPoint> goals = new ArrayList<>();
+		for (final CUnit unit : this.members) {
+			final CPathPoint goal = (unit.getMoveBehavior() == null) || !TwoStagePathing.handles(unit.getMovementType())
+					? null : pointGoal(unit);
+			if ((goal != null) && !unit.isDead()) {
+				walkers.add(unit);
+				goals.add(goal);
+			}
+		}
+		final boolean[] placed = new boolean[walkers.size()];
+		for (int i = 0; i < placed.length; i++) {
+			if (placed[i]) {
+				continue;
+			}
+			final List<CUnit> together = new ArrayList<>();
+			float x = 0;
+			float y = 0;
+			float middleX = 0;
+			float middleY = 0;
+			float collisionSize = 0;
+			for (final int index : formationOf(simulation, walkers, i, placed)) {
+				final CUnit unit = walkers.get(index);
+				together.add(unit);
+				x += goals.get(index).x;
+				y += goals.get(index).y;
+				middleX += unit.getX();
+				middleY += unit.getY();
+				collisionSize = Math.max(collisionSize, unit.getUnitType().getCollisionSize());
+			}
+			final int count = together.size();
+			if (count < 2) {
+				continue;
+			}
+			middleX /= count;
+			middleY /= count;
+			CUnit nearest = together.get(0);
+			for (final CUnit unit : together) {
+				if (unit.distance(middleX, middleY) < nearest.distance(middleX, middleY)) {
+					nearest = unit;
+				}
+			}
+			final LongWay way = simulation.getTwoStagePathing().findGroupWay(simulation, nearest, collisionSize,
+					this.hasPoint ? this.pointX : x / count, this.hasPoint ? this.pointY : y / count);
+			if (way != null) {
+				this.marches.add(new CGroupMarch(simulation, this, together, way, middleX, middleY));
+			}
+		}
+	}
+
+	/**
+	 * The unit has another order now or has left the game: unless one of its orders still goes with the group, that lets
+	 * go of it. The others keep the group for as long as they stand about where it brought them.
+	 */
+	void letGo(final CUnit unit) {
+		final CBehaviorAttackMove attackMove = unit.getAttackMoveBehavior();
+		if (((attackMove != null) && (attackMove.getGroup() == this))
+				|| ((unit.getMoveBehavior() != null) && (unit.getMoveBehavior().getGroup() == this))) {
+			return;
+		}
+		if (this.members.remove(unit)) {
+			this.leftCount++;
+		}
+		if (this.marches != null) {
+			for (final CGroupMarch march : this.marches) {
+				march.letGo(unit);
+			}
+		}
 	}
 
 	/** Whether the unit left the group's way for a target it met on the attack-move. */
-	private boolean isFighting(final CUnit member) {
+	boolean isFighting(final CUnit member) {
 		final CBehaviorAttackMove attackMove = member.getAttackMoveBehavior();
 		return (attackMove != null) && (attackMove.getGroup() == this)
 				&& ((member.getCurrentBehavior() instanceof CBehaviorAttack)
@@ -136,6 +222,10 @@ public final class CGroupMove {
 	 * already doing something else keep their own speed.
 	 */
 	public static void linkMoving(final List<CUnit> units, final boolean keepsPace) {
+		link(units, keepsPace);
+	}
+
+	private static CGroupMove link(final List<CUnit> units, final boolean keepsPace) {
 		final List<CUnit> moving = new ArrayList<>();
 		for (final CUnit unit : units) {
 			if (((unit.getMoveBehavior() != null) && (unit.getCurrentBehavior() == unit.getMoveBehavior()))
@@ -144,7 +234,7 @@ public final class CGroupMove {
 			}
 		}
 		if (moving.size() < 2) {
-			return;
+			return null;
 		}
 		final CGroupMove group = new CGroupMove(moving, keepsPace);
 		float pointX = 0;
@@ -180,6 +270,7 @@ public final class CGroupMove {
 			move.setGroup(group);
 			move.setLane(laneX, laneY);
 		}
+		return group;
 	}
 
 	private static CPathPoint pointGoal(final CUnit unit) {
@@ -190,9 +281,14 @@ public final class CGroupMove {
 		return unit.getMoveBehavior().getPointGoal();
 	}
 
-	/** Slot of each unit as x, y pairs in the order of the list. */
+	/** Slot of each unit a player orders as x, y pairs in the order of the list. */
 	public static float[] slots(final CSimulation simulation, final List<CUnit> units, final float targetX,
 			final float targetY) {
+		return slots(simulation, units, targetX, targetY, true);
+	}
+
+	static float[] slots(final CSimulation simulation, final List<CUnit> units, final float targetX,
+			final float targetY, final boolean byPlayer) {
 		final float[] result = new float[units.size() * 2];
 		final boolean[] placed = new boolean[units.size()];
 		for (int i = 0; i < placed.length; i++) {
@@ -204,7 +300,7 @@ public final class CGroupMove {
 			for (final int member : formation) {
 				members.add(units.get(member));
 			}
-			final float[] slots = formationSlots(simulation, members, targetX, targetY);
+			final float[] slots = formationSlots(simulation, members, targetX, targetY, 0, 0, byPlayer);
 			for (int k = 0; k < formation.size(); k++) {
 				result[formation.get(k) * 2] = slots[k * 2];
 				result[(formation.get(k) * 2) + 1] = slots[(k * 2) + 1];
@@ -253,8 +349,9 @@ public final class CGroupMove {
 		return (movementType != null) && (movementType != MovementType.FLY) && (movementType != MovementType.DISABLED);
 	}
 
-	private static float[] formationSlots(final CSimulation simulation, final List<CUnit> units, final float targetX,
-			final float targetY) {
+	/** The way the formation looks is that from the middle of the units to the point, unless one is given. */
+	static float[] formationSlots(final CSimulation simulation, final List<CUnit> units, final float targetX,
+			final float targetY, final float directionX, final float directionY, final boolean byPlayer) {
 		final int n = units.size();
 		final float[] result = new float[n * 2];
 		if (n == 1) {
@@ -273,8 +370,12 @@ public final class CGroupMove {
 		float dirX = targetX - centerX;
 		float dirY = targetY - centerY;
 		final float length = (float) StrictMath.hypot(dirX, dirY);
-		if (length < 1) {
-			final double facing = StrictMath.toRadians(units.get(0).getFacing());
+		if ((directionX != 0) || (directionY != 0)) {
+			dirX = directionX;
+			dirY = directionY;
+		}
+		else if (length < 1) {
+			final double facing = Angles.toRadians(units.get(0).getFacing());
 			dirX = (float) StrictMath.cos(facing);
 			dirY = (float) StrictMath.sin(facing);
 		}
@@ -303,7 +404,7 @@ public final class CGroupMove {
 			}
 			return Float.compare(along[b], along[a]);
 		});
-		final boolean far = length >= CBehaviorMove.SHARED_ROUTE_MIN_DISTANCE;
+		final boolean far = (directionX == 0) && (directionY == 0) && (length >= CBehaviorMove.SHARED_ROUTE_MIN_DISTANCE);
 		final int lanes = n <= 3 ? n : (int) Math.ceil(Math.sqrt(n));
 		float halfWidth = 0;
 		for (int from = 0; from < n; from = rankEnd(order, rank, from)) {
@@ -344,7 +445,7 @@ public final class CGroupMove {
 			result[i * 2] = targetX + (dirX * ahead) + (leftX * sideOffset[i]);
 			result[(i * 2) + 1] = targetY + (dirY * ahead) + (leftY * sideOffset[i]);
 		}
-		keepWithinWalk(simulation, units, targetX, targetY, result);
+		keepWithinWalk(simulation, units, targetX, targetY, result, byPlayer);
 		return result;
 	}
 
@@ -380,12 +481,13 @@ public final class CGroupMove {
 
 	/**
 	 * A slot in a wall or behind one: a unit that cannot walk there from the point takes the nearest place it can walk
-	 * to, and one that would have to go a long way round takes the point itself. A group larger than any the
+	 * to, and one that would have to go a long way round takes the point itself. With the point in a wall too, a slot in it
+	 * goes to the nearest open place. A group larger than any the
 	 * original orders at once would crowd there: its slots may lie further off where nothing is in the way, and each of its
 	 * units that cannot have its slot takes the nearest place nobody else has been given.
 	 */
 	private static void keepWithinWalk(final CSimulation simulation, final List<CUnit> units, final float targetX,
-			final float targetY, final float[] slots) {
+			final float targetY, final float[] slots, final boolean byPlayer) {
 		final PathingGrid grid = simulation.getPathingGrid();
 		// one for each kind of walker, since all of them ask from the same point
 		final List<WalkDistances> fromPoint = new ArrayList<>();
@@ -395,7 +497,18 @@ public final class CGroupMove {
 			final float collisionSize = units.get(i).getUnitType().getCollisionSize();
 			final float x = slots[i * 2];
 			final float y = slots[(i * 2) + 1];
-			if (!walksOnGround(movementType) || !grid.isPathable(targetX, targetY, movementType, collisionSize)) {
+			if (!walksOnGround(movementType)) {
+				continue;
+			}
+			if (!grid.isPathable(targetX, targetY, movementType, collisionSize)) {
+				// The point itself is in a building or a wall: nobody walks from there, but a slot in it would send its
+				// unit to search the whole map for a way.
+				if (avoidsWalls(units.size(), byPlayer) && !grid.isPathable(x, y, movementType, collisionSize)) {
+					final float[] open = WalkDistances.nearestOpen(grid, movementType, collisionSize, x, y,
+							SLOT_SEARCH_CELLS);
+					slots[i * 2] = open[0];
+					slots[(i * 2) + 1] = open[1];
+				}
 				continue;
 			}
 			final boolean lineFree = WalkDistances.isLineFree(grid, movementType, collisionSize, targetX, targetY, x, y);
@@ -475,7 +588,7 @@ public final class CGroupMove {
 				}
 			}
 		}
-		final float[] slots = slots(simulation, walkers, x, y);
+		final float[] slots = slots(simulation, walkers, x, y, false);
 		boolean accepted = false;
 		for (final CUnit unit : units) {
 			final int index = walkers.indexOf(unit);
@@ -486,7 +599,16 @@ public final class CGroupMove {
 				accepted |= action.order(unit, x, y);
 			}
 		}
-		linkMoving(walkers, false);
+		final CGroupMove group = link(walkers, false);
+		if (group != null) {
+			group.hasPoint = true;
+			if ((orderId == OrderIds.AImove) && TwoStagePathing.isEnabled()) {
+				// Measured: the wave of a computer player walks to the places its units were given, each on its own way
+				group.marches = new ArrayList<>();
+			}
+			group.pointX = x;
+			group.pointY = y;
+		}
 		return units.isEmpty() || accepted;
 	}
 }

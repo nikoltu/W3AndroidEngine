@@ -2,6 +2,7 @@ package com.etheller.warsmash.desktop.launcher;
 
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.utils.Align;
@@ -26,7 +27,7 @@ final class ProfileUi {
 	static final int RIGHT = Align.right;
 	static final int CENTRE = Align.center;
 	static final int GREEN = 0xFF5CD65C;
-	static final int ERROR = 0xFFFF6A5A;
+	static final int ERROR = SkinArt.Palette.ERROR;
 	private static final String[] TIER_KEYS = { "RANK_COMBATANT", "RANK_CHALLENGER", "RANK_RIVAL", "RANK_DUELIST",
 		"RANK_ELITE", "RANK_GLADIATOR", "RANK_CHAMPION" };
 	/** The Reforged portraits of the account's level icon: tier 1 to 5 of the Random line (p085 to p088, p110). */
@@ -75,6 +76,29 @@ final class ProfileUi {
 			this.g.tip(tip);
 		}
 		return state;
+	}
+
+	/** {@link #hit} with a tip that is only written while it is shown. */
+	int hitWithTip(final Object id, final float x, final float y, final float w, final float h,
+			final Supplier<String> tip) {
+		final int state = hit(id, x, y, w, h, null);
+		if ((state & Gui.HOVER) != 0) {
+			final String text = tip.get();
+			if (text != null) {
+				this.g.tip(text);
+			}
+		}
+		return state;
+	}
+
+	/** Whether a row of the body is seen in its list; see {@link Gui#inView}. */
+	boolean inView(final float y, final float h) {
+		return this.g.inView(this.oy + y, h);
+	}
+
+	/** A row of the body that is not drawn, which the keyboard can reach all the same. */
+	void outOfView(final Object id, final float x, final float y, final float w, final float h) {
+		this.g.outOfView(id, this.ox + x, this.oy + y, w, h);
 	}
 
 	void origin(final float x, final float y) {

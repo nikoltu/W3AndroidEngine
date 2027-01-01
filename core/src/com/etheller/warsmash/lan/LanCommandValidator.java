@@ -27,6 +27,9 @@ public final class LanCommandValidator implements LanHost.CommandValidator {
 	/** The signals a player may still give on its allies' minimaps, each a picture and a sound there, by seat. */
 	private final Map<Integer, Allowance> signals = new HashMap<Integer, Allowance>();
 
+	/** The pauses and their ends, by seat; the game counts those that took effect, every machine notes all of them. */
+	private final Map<Integer, Allowance> pauses = new HashMap<Integer, Allowance>();
+
 	static Allowance chatAllowance() {
 		return new Allowance(10, 2);
 	}
@@ -43,6 +46,8 @@ public final class LanCommandValidator implements LanHost.CommandValidator {
 			return this.chat.computeIfAbsent(slot, seat -> chatAllowance()).take();
 		case CPlayerCommandCodec.MINIMAP_SIGNAL:
 			return this.signals.computeIfAbsent(slot, seat -> new Allowance(20, 5)).take();
+		case CPlayerCommandCodec.SET_GAME_PAUSED:
+			return this.pauses.computeIfAbsent(slot, seat -> new Allowance(10, 2)).take();
 		default:
 			return true;
 		}

@@ -8,6 +8,7 @@ import java.util.regex.Pattern;
 
 import com.etheller.interpreter.ast.definition.JassDefinitionBlock;
 import com.etheller.interpreter.ast.definition.JassNativeDefinitionBlock;
+import com.etheller.interpreter.ast.util.ScriptCompileException;
 
 /**
  * Which natives a map's script may declare itself. The original game refuses the whole script when it declares a
@@ -35,9 +36,9 @@ final class MapScriptNatives {
 	 * @param engineBlocks what common.j and blizzard.j defined before the map script
 	 * @param mapBlocks what the map script defines
 	 * @param sharedWithAI the natives common.ai declares
-	 * @return why the map script is refused, or null
+	 * @return why the map script is refused, with the place, or null
 	 */
-	static String refusal(final List<JassDefinitionBlock> engineBlocks, final List<JassDefinitionBlock> mapBlocks,
+	static ScriptCompileException refusal(final List<JassDefinitionBlock> engineBlocks, final List<JassDefinitionBlock> mapBlocks,
 			final Set<String> sharedWithAI) {
 		final Set<String> known = new HashSet<>();
 		for (final JassDefinitionBlock block : engineBlocks) {
@@ -51,10 +52,10 @@ final class MapScriptNatives {
 			}
 			final String name = ((JassNativeDefinitionBlock) block).getName();
 			if (known.contains(name)) {
-				return "Native " + name + " is declared twice";
+				return ((JassNativeDefinitionBlock) block).refused("Native " + name + " is declared twice");
 			}
 			if (!sharedWithAI.contains(name) && !PlatformNatives.provides(name)) {
-				return "Native " + name + " does not exist";
+				return ((JassNativeDefinitionBlock) block).refused("Native " + name + " does not exist");
 			}
 		}
 		return null;

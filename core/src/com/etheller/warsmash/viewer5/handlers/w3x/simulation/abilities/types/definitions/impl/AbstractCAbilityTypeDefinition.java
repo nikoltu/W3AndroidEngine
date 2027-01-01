@@ -7,6 +7,7 @@ import java.util.List;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityTypeLevelData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.CAbilityTypeDefinition;
@@ -48,6 +49,12 @@ public abstract class AbstractCAbilityTypeDefinition<TYPE_LEVEL_DATA extends CAb
 
 	public static final War3ID getEffectId(final GameObject abilityEditorData, final int level) {
 		return getBuffId(EFFECT, abilityEditorData, level, 0);
+	}
+
+	/** The effect of an ability from a game saved before abilities kept it (null then, NONE is an ability without). */
+	public static final War3ID getEffectId(final CSimulation game, final War3ID alias, final int level) {
+		final GameObject abilityEditorData = game.getAbilityData().getEditorData(alias.asStringValue());
+		return abilityEditorData == null ? War3ID.NONE : getEffectId(abilityEditorData, level);
 	}
 
 	public static final String getLightningName(final GameObject abilityEditorData, final int level) {

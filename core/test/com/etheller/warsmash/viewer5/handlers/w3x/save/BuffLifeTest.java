@@ -67,7 +67,8 @@ class BuffLifeTest extends LifeWorld {
 	}
 
 	private List<String> ids() throws Exception {
-		newWorld(new ArrayList<>());
+		// a world has only the described spells its rows name
+		newWorld(new ArrayList<>(BehaviorSpells.KINDS.keySet()));
 		final Map<?, ?> codes = (Map<?, ?>) TestObjects.get(this.world.game.getAbilityData(),
 				"codeToAbilityTypeDefinition");
 		final Set<String> ids = new TreeSet<>();
@@ -78,6 +79,7 @@ class BuffLifeTest extends LifeWorld {
 				ids.add(text);
 			}
 		}
+		assertTrue(ids.size() >= 425, "abilities: " + ids.size());
 		return new ArrayList<>(ids);
 	}
 

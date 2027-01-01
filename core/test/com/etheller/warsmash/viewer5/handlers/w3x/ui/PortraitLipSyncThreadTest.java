@@ -25,7 +25,7 @@ class PortraitLipSyncThreadTest {
 		TestObjects.call(lipSync, "lookUp", new Class<?>[] { line }, spoken);
 		final ExecutorService lookups = (ExecutorService) TestObjects.get(lipSync, "lookups");
 		assertFalse(lookups.isShutdown());
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "lipSync", lipSync);
 		ui.endLipSync();
 		assertTrue(lookups.awaitTermination(5, TimeUnit.SECONDS));

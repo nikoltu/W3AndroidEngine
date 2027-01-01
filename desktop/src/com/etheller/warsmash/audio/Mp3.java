@@ -41,12 +41,12 @@ public class Mp3 {
 
 		public Music(final OpenALAudio audio, final FileHandle file) {
 			super(audio, file);
+			this.bufferOverhead = 4096;
 			if (audio.noDevice) {
 				return;
 			}
 			this.bitstream = new Bitstream(file.read());
 			this.decoder = new MP3Decoder();
-			this.bufferOverhead = 4096;
 			try {
 				final Header header = this.bitstream.readFrame();
 				if (header == null) {

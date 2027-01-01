@@ -50,6 +50,19 @@ class SetupWindowsTest {
 	}
 
 	@Test
+	void backPressesTheButtonThatLeadsBackAndNoOther() {
+		assertNull(SetupWindows.absent(TEXTS, false).backAct());
+		assertEquals(Act.CANCEL, SetupWindows.absent(TEXTS, true).backAct());
+		assertEquals(Act.CANCEL, SetupWindows.noFiles(TEXTS, "x").backAct());
+		assertNull(SetupWindows.found(found("casc"), "Games", TEXTS).backAct());
+		final GameImport flow = planned(GB, 2 * GB, 2);
+		flow.start();
+		flow.fail(new GameImport.Failed(GameImport.Failure.IO, ""));
+		final SetupWindows.ImportState state = new SetupWindows.ImportState();
+		assertEquals(Act.CLOSE, SetupWindows.importing(flow, state, TEXTS).backAct());
+	}
+
+	@Test
 	void aFoundGameKeepsAnotherFolderAndTakesTheFoundArt() {
 		final SetupWindow casc = SetupWindows.found(found("casc"), "Games", TEXTS);
 		assertTrue(casc.has(Act.ANOTHER_FOLDER));

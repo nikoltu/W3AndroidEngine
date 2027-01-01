@@ -41,7 +41,12 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 	// Plain arrays: a get or put per cell on a direct buffer is slow on Android, and vision checks touch every cell
 	// in sight of every unit each second. Made when the first cell differs from the others: of the 28 players of a
 	// big map many never see anything, and their fog stays masked.
+	// Of a player nobody looks through it has no cells: the bits below have them, and a save or a look brings it back.
 	private byte[] fogOfWar;
+	/** After as many fog updates without a look at them the array of the cells goes. */
+	private static final int UPDATES_KEPT = 16;
+	@SavedTransient
+	private int updatesSinceLook;
 	/** The state of every cell while there is no array of them. */
 	private byte allCells = -1;
 	/**
@@ -60,7 +65,7 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 	/** Not masked. */
 	@SavedTransient
 	private long[] explored;
-	/** The two as the array has them. */
+	/** The two as the array has them, null while it has no cells. */
 	@SavedTransient
 	private long[] writtenVisible;
 	@SavedTransient
@@ -92,11 +97,34 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 	}
 
 	private byte[] cells() {
+		this.updatesSinceLook = 0;
 		if (this.fogOfWar == null) {
 			this.fogOfWar = new byte[this.cellCount];
 			Arrays.fill(this.fogOfWar, this.allCells);
 		}
+		else if ((this.fogOfWar.length == 0) && (this.cellCount > 0)) {
+			final byte[] cells = new byte[this.cellCount];
+			for (int i = 0; i < cells.length; i++) {
+				cells[i] = stateOf(i & 63, this.visible[i >>> 6], this.explored[i >>> 6]);
+			}
+			this.fogOfWar = cells;
+			this.bitsOf = cells;
+			this.writtenVisible = this.visible.clone();
+			this.writtenExplored = this.explored.clone();
+			this.firstChanged = Integer.MAX_VALUE;
+			this.lastChanged = -1;
+			this.cellsVersion++;
+		}
 		return this.fogOfWar;
+	}
+
+	/** Leaves the cells to the bits alone. */
+	private void dropCells() {
+		this.fogOfWar = new byte[0];
+		this.bitsOf = this.fogOfWar;
+		this.fogOfWarBuffer = null;
+		this.writtenVisible = null;
+		this.writtenExplored = null;
 	}
 
 	private byte cell(final int index) {
@@ -132,8 +160,6 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 		if (this.visible == null) {
 			this.visible = new long[getWordCount()];
 			this.explored = new long[getWordCount()];
-			this.writtenVisible = new long[getWordCount()];
-			this.writtenExplored = new long[getWordCount()];
 		}
 		Arrays.fill(this.visible, this.allCells == 0 ? -1L : 0L);
 		Arrays.fill(this.explored, this.allCells >= 0 ? -1L : 0L);
@@ -154,8 +180,8 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 		this.explored[this.explored.length - 1] &= getLastWordMask();
 		this.bitsOf = cells;
 		this.bitsOfAllCells = this.allCells;
-		System.arraycopy(this.visible, 0, this.writtenVisible, 0, this.visible.length);
-		System.arraycopy(this.explored, 0, this.writtenExplored, 0, this.explored.length);
+		this.writtenVisible = cells == null ? null : this.visible.clone();
+		this.writtenExplored = cells == null ? null : this.explored.clone();
 		this.firstChanged = Integer.MAX_VALUE;
 		this.lastChanged = -1;
 	}
@@ -178,7 +204,7 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 			}
 		}
 		if ((this.fogOfWar == null) && ((visible != this.visible[word]) || (explored != this.explored[word]))) {
-			this.bitsOf = cells();
+			dropCells();
 		}
 		this.visible[word] = visible;
 		this.explored[word] = explored;
@@ -188,7 +214,7 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 
 	/** Brings the arrays up to date with the bits. */
 	private void writeChanges() {
-		if ((this.fogOfWar != null) && (this.bitsOf == this.fogOfWar)) {
+		if ((this.fogOfWar != null) && (this.fogOfWar.length != 0) && (this.bitsOf == this.fogOfWar)) {
 			long anyChanged = 0;
 			for (int word = this.firstChanged; word <= this.lastChanged; word++) {
 				final long visible = this.visible[word];
@@ -226,6 +252,9 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 	@Override
 	public void beforeSave() {
 		writeChanges();
+		if (this.fogOfWar != null) {
+			cells();
+		}
 	}
 
 	private void openDetection() {
@@ -284,7 +313,7 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 			this.allCells = 0;
 		}
 		else {
-			Arrays.fill(this.fogOfWar, (byte) 0);
+			Arrays.fill(cells(), (byte) 0);
 			this.bitsOf = null;
 			this.cellsVersion++;
 		}
@@ -301,8 +330,9 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 		this.cellsVersion++;
 		for (final CPlayerFogOfWar source : sources) {
 			source.writeChanges();
+			final byte[] cells = source.fogOfWar == null ? null : source.cells();
 			for (int i = 0, n = Math.min(source.cellCount, shown.length); i < n; i++) {
-				final byte cell = source.fogOfWar == null ? source.allCells : source.fogOfWar[i];
+				final byte cell = cells == null ? source.allCells : cells[i];
 				if ((cell & 0xFF) < (shown[i] & 0xFF)) {
 					shown[i] = cell;
 				}
@@ -349,6 +379,19 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 			return fogMaskSettings.getFogStateFromSettings(cell(index));
 		}
 		return 0;
+	}
+
+	/** Whether the player sees the cell now, with the fog on; what is off the map counts as seen. */
+	public boolean isClear(final int indexX, final int indexY) {
+		final int index = (indexY * this.width) + indexX;
+		if ((index < 0) || (index >= this.cellCount)) {
+			return true;
+		}
+		final byte[] cells = this.fogOfWar;
+		if (cells == null) {
+			return this.allCells == 0;
+		}
+		return this.bitsOf == cells ? ((this.visible[index >>> 6] >>> index) & 1) != 0 : cells[index] == 0;
 	}
 
 	private byte getDetectionState(final int indexX, final int indexY) {
@@ -619,6 +662,9 @@ public class CPlayerFogOfWar implements SavedAddedFields, SavedPending {
 		}
 		else {
 			openBits();
+			if ((this.fogOfWar.length != 0) && (++this.updatesSinceLook > UPDATES_KEPT)) {
+				dropCells();
+			}
 			Arrays.fill(this.visible, 0L);
 			this.firstChanged = 0;
 			this.lastChanged = this.visible.length - 1;

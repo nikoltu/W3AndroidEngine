@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.etheller.warsmash.util.KeptFile;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 
@@ -56,6 +57,7 @@ public final class ProfileData {
 	/** What the pages ask for in every frame; the games do not change once they are read. */
 	private final Map<Integer, List<ProfileGame>> listed = new HashMap<>();
 	private final Map<String, int[]> counted = new HashMap<>();
+	private final Map<String, MissionRow> missionRows = new HashMap<>();
 
 	ProfileData(final String name, final long created, final List<ProfileGame> games,
 			final ProfileProgress progress) {
@@ -135,6 +137,34 @@ public final class ProfileData {
 		return inputs;
 	}
 
+	/** What the data were read from: the files as they were before, the campaigns and the icon chosen. */
+	private String readFrom;
+	private GameCatalog.Campaigns readWith;
+
+	private static String stamp(final Profiles profiles, final String name) {
+		final File folder = profiles.folder(name);
+		final StringBuilder stamp = new StringBuilder(ZoneId.systemDefault().getId()).append('|')
+				.append(profiles.created(name)).append('|').append(profiles.icon(name));
+		for (final String file : new String[] { MatchLog.FILE, ProfileProgress.FILE }) {
+			for (final String kept : new String[] { file, file + KeptFile.COPY }) {
+				stamp.append('|').append(GameCatalog.stampOf(new File(folder, kept)));
+			}
+		}
+		return stamp.append('|').append(GameCatalog.stampOf(new File(folder, MatchLog.STATS_FILE))).toString();
+	}
+
+	/**
+	 * As {@link #load}, without reading the files again when they are as they were for the data given.
+	 *
+	 * @param last what was shown last, or null
+	 */
+	public static ProfileData refreshed(final ProfileData last, final Profiles profiles, final String name,
+			final GameCatalog.Campaigns campaigns, final AchievementDefs achievements) {
+		return (last != null) && last.name.equals(name) && (last.readWith == campaigns)
+				&& (last.achievements == achievements) && stamp(profiles, name).equals(last.readFrom) ? last
+						: load(profiles, name, campaigns, achievements);
+	}
+
 	/**
 	 * Reads the log and the progress of a profile; the file work is done here, so not on the interface thread.
 	 *
@@ -142,6 +172,7 @@ public final class ProfileData {
 	 */
 	public static ProfileData load(final Profiles profiles, final String name, final GameCatalog.Campaigns campaigns,
 			final AchievementDefs achievements) {
+		final String readFrom = stamp(profiles, name);
 		final List<ProfileGame> games = profiles.games(name, campaigns == null ? null : campaigns.catalog);
 		final ProfileProgress.Inputs inputs = inputs(campaigns, achievements);
 		final ProfileProgress progress = ProfileProgress.load(new File(profiles.folder(name), ProfileProgress.FILE), games, inputs,
@@ -163,6 +194,8 @@ public final class ProfileData {
 		}
 		final ProfileData data = new ProfileData(name, created, games, progress);
 		data.achievements = achievements;
+		data.readFrom = readFrom;
+		data.readWith = campaigns;
 		data.inputs = inputs;
 		data.icon = profiles.icon(name);
 		data.count();
@@ -263,6 +296,11 @@ public final class ProfileData {
 		if (state == null) {
 			return null;
 		}
+		final CampaignMastery.Mission won = state;
+		return this.missionRows.computeIfAbsent(key, mapKey -> missionRow(mapKey, won));
+	}
+
+	private MissionRow missionRow(final String key, final CampaignMastery.Mission state) {
 		// The last victory is played again over a fresh state to tell how much it gave and whether it raised a result.
 		final CampaignMastery.Mission replay = new CampaignMastery.Mission();
 		boolean raised = false;

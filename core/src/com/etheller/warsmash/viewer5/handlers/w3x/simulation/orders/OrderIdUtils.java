@@ -19,14 +19,22 @@ public class OrderIdUtils {
 			Arrays.asList(OrderIds.stunned, OrderIds.skillmenu, OrderIds.smartvariant));
 
 	static {
-		for (final Field field : OrderIds.class.getDeclaredFields()) {
+		nameOrders(OrderIds.class.getDeclaredFields(), orderIdToString, stringToOrderId);
+	}
+
+	/**
+	 * Some ids have two names ("build" and "buildmenu"). Java on a PC lists the fields as they stand in the source, on
+	 * Android by name, so the name of an id is the first in the alphabet, whatever the order of the fields.
+	 */
+	static void nameOrders(final Field[] fields, final Map<Integer, String> names, final Map<String, Integer> ids) {
+		for (final Field field : fields) {
 			final String name = field.getName();
 			try {
 				final Object value = field.get(null);
 				if ((value instanceof Integer) && !NO_STRING.contains(value)) {
 					final Integer orderId = (Integer) value;
-					orderIdToString.put(orderId, name);
-					stringToOrderId.put(name, orderId);
+					names.merge(orderId, name, (a, b) -> a.compareTo(b) <= 0 ? a : b);
+					ids.put(name, orderId);
 				}
 			}
 			catch (final IllegalArgumentException e) {

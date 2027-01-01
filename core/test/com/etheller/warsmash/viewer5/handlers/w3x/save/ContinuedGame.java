@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.zip.CRC32;
@@ -34,10 +35,14 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
+import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.parsers.jass.ai.AICaptain;
+import com.etheller.warsmash.parsers.jass.ai.AIController;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.interpreter.ast.util.CompiledScripts;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.CodeJassValue;
@@ -52,6 +57,7 @@ import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
+import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.parsers.jass.Jass2;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
@@ -61,6 +67,7 @@ import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.parsers.lua.LuaMapScript;
 import com.etheller.warsmash.testing.ScreenlessGameUI;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.parsers.w3x.doo.Doodad;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.WorldScene;
@@ -75,12 +82,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUbersplat;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEventPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEventSink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDoodadTable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -151,6 +162,11 @@ final class ContinuedGame {
 			return null;
 		}
 
+		/** Whether its saves lack what the classes got since v0.7.405, so that loading has to find it. */
+		boolean isSavedByRelease() {
+			return false;
+		}
+
 		/** Whether its spells are those the engine describes in its assets; reading them takes longer than all else. */
 		boolean needsDescribedSpells() {
 			return false;
@@ -163,6 +179,11 @@ final class ContinuedGame {
 
 		/** The script of the computer player, or null for none. */
 		String computerScript() {
+			return null;
+		}
+
+		/** The files scripts of computer players are read from, by their path, or null for none. */
+		Map<String, String> files() {
 			return null;
 		}
 
@@ -184,6 +205,11 @@ final class ContinuedGame {
 		/** Whether the game is saved as before the saved games had a list of the frame registrations. */
 		boolean savesNoFrameRegistrations() {
 			return false;
+		}
+
+		/** Where the first game of the script leaves it compiled for the games after it, or null for each to compile it. */
+		AtomicReference<CompiledScripts> compiled() {
+			return null;
 		}
 
 		/** The map's script when it was written in Lua, or null; {@link #script()} then only declares what it calls. */
@@ -210,6 +236,10 @@ final class ContinuedGame {
 		}
 
 		/** A player's click on the button of a dialog, which stands on the render side. */
+		void clicked(final ContinuedGame game, final int player, final int dialog, final int button) {
+			clicked(game, player);
+		}
+
 		void clicked(final ContinuedGame game, final int player) {
 		}
 
@@ -254,11 +284,71 @@ final class ContinuedGame {
 		private SavedScriptPositions.Table positions;
 		private final List<Integer> scopeSizes = new ArrayList<>();
 		private List<War3MapViewer.CreatedDestructable> destructables;
+		private final List<SavedGame.AiEntry> loadedScripts = new ArrayList<>();
+
+		void write(final DataOutputStream out) throws IOException {
+			for (final byte[] part : new byte[][] { this.table, this.frames, this.bodies }) {
+				out.writeInt(part == null ? -1 : part.length);
+				if (part != null) {
+					out.write(part);
+				}
+			}
+			this.positions.write(out);
+			out.writeInt(this.scopeSizes.size());
+			for (final int size : this.scopeSizes) {
+				out.writeInt(size);
+			}
+			out.writeInt(this.destructables.size());
+			for (final War3MapViewer.CreatedDestructable destructable : this.destructables) {
+				destructable.write(out);
+			}
+			out.writeInt(this.loadedScripts.size());
+			for (final SavedGame.AiEntry entry : this.loadedScripts) {
+				out.writeInt(entry.playerIndex);
+				out.writeUTF(entry.scriptFile);
+				out.writeUTF(entry.mainFunction);
+			}
+		}
+
+		static Saved read(final DataInputStream in) throws IOException {
+			final Saved saved = new Saved();
+			saved.table = part(in);
+			saved.frames = part(in);
+			saved.bodies = part(in);
+			saved.positions = SavedScriptPositions.Table.read(in, true);
+			for (int left = in.readInt(); left > 0; left--) {
+				saved.scopeSizes.add(in.readInt());
+			}
+			saved.destructables = new ArrayList<>();
+			for (int left = in.readInt(); left > 0; left--) {
+				saved.destructables.add(War3MapViewer.CreatedDestructable.read(in));
+			}
+			for (int left = in.readInt(); left > 0; left--) {
+				saved.loadedScripts.add(new SavedGame.AiEntry(in.readInt(), in.readUTF(), in.readUTF()));
+			}
+			return saved;
+		}
+
+		private static byte[] part(final DataInputStream in) throws IOException {
+			final int length = in.readInt();
+			if (length < 0) {
+				return null;
+			}
+			final byte[] part = new byte[length];
+			in.readFully(part);
+			return part;
+		}
 	}
 
 	/** Has no models to show. */
 	private static final class ScreenlessViewer extends SavingViewer {
 		private Story story;
+		private int observerViews;
+
+		@Override
+		public void startObserverView() {
+			this.observerViews++;
+		}
 
 		@Override
 		public RenderSpellEffect addSpecialEffect(final String modelName, final float x, final float y, final float yaw) {
@@ -336,6 +426,11 @@ final class ContinuedGame {
 		TestObjects.set(this.viewer, "textureMappers", new HashMap<>());
 		TestObjects.set(this.viewer, "terrain", TestObjects.allocate(FlatTerrain.class));
 		TestObjects.set(this.viewer, "destructableToRenderPeer", new java.util.HashMap<>());
+		TestObjects.set(this.viewer, "itemToRenderPeer", new java.util.HashMap<>());
+		TestObjects.set(this.viewer, "unitToRenderPeer", new java.util.HashMap<>());
+		TestObjects.set(this.viewer, "abilityDataUI", buttons());
+		this.viewer.doodadTable = CDoodadTable.build(java.util.Collections.singletonList(doodad()),
+				type -> new float[2], null);
 		TestObjects.set(this.viewer, "lightnings", new ArrayList<>());
 		TestObjects.set(this.viewer, "lightningTypeToModel", Collections.singletonMap("CLPB", model));
 	}
@@ -350,6 +445,7 @@ final class ContinuedGame {
 	private final Story story;
 	final War3MapViewer viewer = TestObjects.allocate(ScreenlessViewer.class);
 	private final List<JassAIEnvironment> ai = new ArrayList<>();
+	private Object natives;
 	private final List<CTimerDialog> timerDialogs = new ArrayList<>();
 	private final List<CScriptDialog> scriptDialogs = new ArrayList<>();
 	private final Map<CDestructable, War3MapViewer.CreatedDestructable> createdDestructables = new LinkedHashMap<>();
@@ -422,7 +518,8 @@ final class ContinuedGame {
 		this.game.setPlayerCommandHost(new CPlayerCommandHost() {
 			@Override
 			public void clickDialogButton(final int playerIndex, final int dialogHandleId, final int buttonHandleId) {
-				ContinuedGame.this.viewer.onRenderThread(() -> story.clicked(ContinuedGame.this, playerIndex));
+				ContinuedGame.this.viewer.onRenderThread(
+						() -> story.clicked(ContinuedGame.this, playerIndex, dialogHandleId, buttonHandleId));
 			}
 
 			@Override
@@ -436,7 +533,7 @@ final class ContinuedGame {
 		story.placed(this);
 		this.createdDestructables.clear();
 		for (final CDestructable destructable : this.game.getDestructables()) {
-			this.placedDestructables.put(destructable.getHandleId(), destructable);
+			this.placedDestructables.put(destructable.getScriptHandleId(), destructable);
 		}
 	}
 
@@ -445,10 +542,10 @@ final class ContinuedGame {
 		final SimulationRenderController silent = OldSaveWorld.renderer();
 		final InvocationHandler handler = (proxy, method, args) -> {
 			story.shown(method.getName(), args);
-			if (method.getName().equals("createDestructable")) {
+			if (method.getName().equals("createDestructable") || method.getName().equals("createDestructableZ")) {
 				final CDestructable made = createDestructable(game[0], (War3ID) args[0], (Float) args[1],
 						(Float) args[2]);
-				created.put(made, created(made.getHandleId(), (War3ID) args[0], (Float) args[1], (Float) args[2]));
+				created.put(made, created(made.getScriptHandleId(), (War3ID) args[0], (Float) args[1], (Float) args[2]));
 				return made;
 			}
 			if (method.getName().equals("removeDestructable")) {
@@ -514,6 +611,8 @@ final class ContinuedGame {
 						((CScriptDialog) args[0]).setVisible(false);
 						this.scriptDialogs.remove(args[0]);
 						return null;
+					case "hasSimulationCalls":
+						return false;
 					default:
 						return null;
 					}
@@ -529,6 +628,21 @@ final class ContinuedGame {
 			}
 		}
 		this.shown.add(text.toString());
+	}
+
+	/** The title of a timer dialog of a loaded game, which has no letters to be drawn with. */
+	private static final class Title extends StringFrame {
+		private Title() {
+			super("TimerDialogTitle", null, null, null, null, null, null, null, null);
+		}
+
+		@Override
+		public void setText(final String text, final GameUI gameUI, final Viewport viewport) {
+		}
+
+		@Override
+		public void setColor(final Color color) {
+		}
 	}
 
 	private static UIFrame timerDialogFrame() {
@@ -550,8 +664,12 @@ final class ContinuedGame {
 		if (this.story.hasScreen() && (this.frames == null)) {
 			drawLater();
 		}
-		final Object natives = environment.newInstance(program, null,
+		if (this.story.files() != null) {
+			TestObjects.set(this.viewer, "loadedScripts", new ArrayList<>());
+		}
+		final Object natives = environment.newInstance(program, mapFiles(),
 				this.screen == null ? null : this.screen.viewport, scene, this.viewer, ui, null);
+		this.natives = natives;
 		final Method register = natives.getClass().getDeclaredMethod("registerNatives", int.class);
 		register.setAccessible(true);
 		final LocalUiLink link = ((LocalUiLink.Holder) this.viewer).localUiLink();
@@ -563,7 +681,7 @@ final class ContinuedGame {
 								new Class<?>[] { WarsmashUI.class }, (proxy, method, arguments) -> null));
 			}
 			register.invoke(natives, part);
-			if ((ui == null) && (link != null)) {
+			if (((ui == null) || (this.frames != null)) && (link != null)) {
 				TestObjects.set(link, "ui", null);
 			}
 		}
@@ -618,8 +736,23 @@ final class ContinuedGame {
 			startLua(natives, program, script);
 		}
 		else {
-			new SmashJassParser(new StringReader(script)).scanAndParse("war3map.j", program);
+			final AtomicReference<CompiledScripts> compiled = this.story.compiled();
+			if ((compiled != null) && (compiled.get() != null)) {
+				program.useCompiledScripts(compiled.get());
+			}
+			else {
+				new SmashJassParser(new StringReader(script)).scanAndParse("war3map.j", program);
+				if (compiled != null) {
+					program.keepCompiledScripts(
+							Collections.singletonList(CompiledScripts.outline(program.everythingElse)));
+				}
+			}
+			this.game.getHandleIdAllocator().setEarlyIds(true);
 			program.initialize();
+			this.game.getHandleIdAllocator().setEarlyIds(false);
+			if ((compiled != null) && (compiled.get() == null)) {
+				compiled.set(program.takeCompiledScripts());
+			}
 		}
 		this.game.setGlobalScope(program.getGlobalScope());
 		if (this.story.computerScript() != null) {
@@ -640,6 +773,9 @@ final class ContinuedGame {
 			}
 			else if (argument instanceof Boolean) {
 				values.add(BooleanJassValue.of((Boolean) argument));
+			}
+			else if (argument instanceof JassValue) {
+				values.add((JassValue) argument);
 			}
 			else {
 				values.add(new HandleJassValue((HandleJassType) scope.parseType(
@@ -702,6 +838,7 @@ final class ContinuedGame {
 			}
 		}, this.game::getGameTurnTick));
 		thread.setAccessible(true);
+		TestObjects.set(simThread, "player", new RenderEventPlayer(null, null, null, null));
 		thread.set(this.viewer, simThread);
 		TestObjects.set(this.viewer, "dataSource", Proxy.newProxyInstance(ContinuedGame.class.getClassLoader(),
 				new Class<?>[] { DataSource.class },
@@ -754,6 +891,28 @@ final class ContinuedGame {
 		this.ai.add(environment);
 	}
 
+	private static Doodad doodad() {
+		final Doodad doodad = new Doodad();
+		doodad.setId(War3ID.fromString("LTlt"));
+		doodad.setVariation(3);
+		System.arraycopy(new float[] { 300, 400, 50 }, 0, doodad.getLocation(), 0, 3);
+		System.arraycopy(new float[] { 1.5f, 2, 2.5f }, 0, doodad.getScale(), 0, 3);
+		doodad.setAngle(2);
+		doodad.setFlags((short) 2);
+		return doodad;
+	}
+
+	/** The pictures of the buttons a script makes, without those of the abilities. */
+	private static AbilityDataUI buttons() {
+		final AbilityDataUI buttons = TestObjects.allocate(AbilityDataUI.class);
+		for (final String table : new String[] { "rawcodeToUI", "unbuiltAbilityAliases", "sharedAbilityUI", "sharedBuffUI",
+				"rawcodeToBuffUI", "lowerCaseRawcodeToBuffUI", "rawcodeToUnitUI", "rawcodeToItemUI", "rawcodeToUpgradeUI",
+				"buttonToRenderPeer" }) {
+			TestObjects.set(buttons, table, new java.util.concurrent.ConcurrentHashMap<>());
+		}
+		return buttons;
+	}
+
 	private void say(final String what) {
 		this.said.add(this.game.getGameTurnTick() + ": " + what);
 		if (this.listener != null) {
@@ -789,15 +948,20 @@ final class ContinuedGame {
 	void playTo(final int step) {
 		start();
 		while (this.game.getGameTurnTick() < step) {
-			tellStory();
-			for (final Runnable order : this.orders) {
-				order.run();
-			}
+			tellStoryAndOrder();
 			this.game.update();
 			this.stepped.run();
 			if (this.delayed != null) {
 				this.delayed.publishDelayedActions();
 			}
+		}
+	}
+
+	/** What comes before the next step, for one whose steps the frames make. */
+	void tellStoryAndOrder() {
+		tellStory();
+		for (final Runnable order : this.orders) {
+			order.run();
 		}
 	}
 
@@ -817,6 +981,40 @@ final class ContinuedGame {
 		return this.viewer;
 	}
 
+	/** The files of the map, as the natives of its script find them. */
+	private DataSource mapFiles() {
+		final Map<String, String> files = this.story.files();
+		if (files == null) {
+			return null;
+		}
+		return (DataSource) Proxy.newProxyInstance(ContinuedGame.class.getClassLoader(), new Class<?>[] { DataSource.class },
+				(proxy, method, args) -> {
+					switch (method.getName()) {
+					case "has":
+						return files.containsKey(args[0]);
+					case "getResourceAsStream":
+					case "requireStream":
+						return new ByteArrayInputStream(files.get(args[0]).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+					case "graphicsIndependent":
+						return proxy;
+					default:
+						throw new UnsupportedOperationException(method.getName());
+					}
+				});
+	}
+
+	/** Those the map's script started, in the order of their players, which is the order a save has them in. */
+	private void findComputerPlayers() {
+		if (this.story.files() != null) {
+			this.ai.clear();
+			for (int i = 0; i < OldSaveWorld.PLAYERS; i++) {
+				if (this.game.getPlayer(i).getAiScript() != null) {
+					this.ai.add(this.game.getPlayer(i).getAiScript());
+				}
+			}
+		}
+	}
+
 	private List<GlobalScope> scopes() {
 		final List<GlobalScope> scopes = new ArrayList<>();
 		scopes.add(this.game.getGlobalScope());
@@ -832,11 +1030,15 @@ final class ContinuedGame {
 
 	/** Takes the game apart as {@link SavedGame#save} does. */
 	Saved save() throws IOException {
+		findComputerPlayers();
 		final Object root = OldSaveWorld.allocate("Root");
 		TestObjects.set(root, "simulation", this.game);
 		TestObjects.set(root, "aiEnvironments", this.ai);
 		final List<Object> scopes = new ArrayList<>();
 		final Saved saved = new Saved();
+		if (this.story.files() != null) {
+			saved.loadedScripts.addAll(this.viewer.getLoadedScripts());
+		}
 		for (final GlobalScope scope : scopes()) {
 			scopes.add(SavedGame.ScopeThreads.of(scope));
 			saved.scopeSizes.add(scope.getInstructions().size());
@@ -886,9 +1088,29 @@ final class ContinuedGame {
 		return load(this.story, save());
 	}
 
+	/** How often the whole map was opened to the one at the screen. */
+	int observerViews() {
+		return ((ScreenlessViewer) this.viewer).observerViews;
+	}
+
 	/** A field of the computer player. */
 	Object computerKeeps(final String field) {
 		return TestObjects.get(this.ai.get(0).getController(), field);
+	}
+
+	/** The computer player looks for ways from a place this far beside the home of its captain. */
+	void computerAsksTheWayFrom(final float beside) {
+		final AIController computer = this.ai.get(0).getController();
+		final AICaptain captain = (AICaptain) TestObjects.get(computer, "attackCaptain");
+		try {
+			final Method of = Class.forName("com.etheller.warsmash.parsers.jass.ai.AIWalking").getDeclaredMethod("of",
+					AIController.class, float.class, float.class);
+			of.setAccessible(true);
+			of.invoke(null, computer, captain.getHomeX() + beside, captain.getHomeY() + beside);
+		}
+		catch (final ReflectiveOperationException exc) {
+			throw new IllegalStateException(exc);
+		}
 	}
 
 	int savedBytes() throws IOException {
@@ -904,6 +1126,14 @@ final class ContinuedGame {
 	}
 
 	private void read(final Saved saved) throws IOException {
+		for (final SavedGame.AiEntry entry : saved.loadedScripts) {
+			((SavedGame.AiScriptStarter) TestObjects.get(this.natives, "aiScriptStarter")).start(entry);
+		}
+		findComputerPlayers();
+		final Map<JassAIEnvironment, Integer> computerPlayers = new java.util.IdentityHashMap<>();
+		for (int i = 0; i < OldSaveWorld.PLAYERS; i++) {
+			computerPlayers.put(this.game.getPlayer(i).getAiScript(), i);
+		}
 		final List<SavedScriptPositions.Program> programs = new ArrayList<>();
 		for (final GlobalScope scope : scopes()) {
 			programs.add(new SavedScriptPositions.Program(scope));
@@ -921,7 +1151,8 @@ final class ContinuedGame {
 		for (final Map.Entry<Integer, CDestructable> destructable : this.placedDestructables.entrySet()) {
 			rules.nameDestructable(destructable.getValue(), destructable.getKey());
 		}
-		final SavedObjectGraph.Reader reader = new SavedObjectGraph.Reader(rules, saved.table,
+		final SavedObjectGraph.Reader reader = new SavedObjectGraph.Reader(rules,
+				this.story.isSavedByRelease() ? SavedByRelease.table(saved.table) : saved.table,
 				new DataInputStream(new ByteArrayInputStream(saved.bodies)), FORMAT);
 		final Object root = reader.readRoot();
 		for (final JassAIEnvironment environment : this.ai) {
@@ -945,7 +1176,7 @@ final class ContinuedGame {
 					(LuaEnvironment.Snapshot) TestObjects.get(root, "luaState"), reader.objectsOf(LuaContinuation.class));
 		}
 		for (final JassAIEnvironment environment : this.ai) {
-			this.game.getPlayer(1).setAiScript(environment);
+			this.game.getPlayer(computerPlayers.get(environment)).setAiScript(environment);
 		}
 		for (final CUnit unit : this.game.getUnitsIncludingNew()) {
 			unit.setUnitAnimationListener(OldSaveWorld.ANIMATIONS);
@@ -960,7 +1191,8 @@ final class ContinuedGame {
 		final SavedInterfaceState shown = (SavedInterfaceState) TestObjects.get(root, "interfaceState");
 		if (shown != null) {
 			for (final CTimerDialog dialog : shown.timerDialogs) {
-				dialog.attachFrames(null, timerDialogFrame(), null, null);
+				dialog.attachFrames(TestObjects.allocate(GameUI.class), timerDialogFrame(), null,
+						TestObjects.allocate(Title.class));
 			}
 			this.timerDialogs.addAll(shown.timerDialogs);
 			this.scriptDialogs.addAll(shown.scriptDialogs);
@@ -986,6 +1218,25 @@ final class ContinuedGame {
 			checksum = (checksum * 31) + row.hashCode();
 		}
 		return checksum;
+	}
+
+	/** A byte of the sum of each of {@link SimulationChecksum#partNames}. */
+	byte[] partSums() {
+		try {
+			final Constructor<SimulationChecksum> constructor = SimulationChecksum.class.getDeclaredConstructor();
+			constructor.setAccessible(true);
+			final SimulationChecksum checksum = constructor.newInstance();
+			TestObjects.call(checksum, "hash", new Class<?>[] { CSimulation.class }, this.game);
+			final int[] sums = (int[]) TestObjects.get(checksum, "crcs");
+			final byte[] parts = new byte[sums.length];
+			for (int i = 0; i < sums.length; i++) {
+				parts[i] = (byte) sums[i];
+			}
+			return parts;
+		}
+		catch (final ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	/** What each player sees and detects. */
@@ -1076,6 +1327,13 @@ final class ContinuedGame {
 		return this.game.createUnit(War3ID.fromString(type), player, x, y, 270);
 	}
 
+	/** The unit, item or destructable of the game that has the number a script told. */
+	CWidget told(final int number) {
+		final Object handle = this.game.handleOfId(number, "widget");
+		return (handle instanceof CWidget) && (this.game.getWidget(((CWidget) handle).getHandleId()) == handle)
+				? (CWidget) handle : null;
+	}
+
 	static int ability(final CUnit unit, final String name) {
 		for (final CAbility ability : unit.getAbilities()) {
 			if (ability.getClass().getSimpleName().equals(name)) {
@@ -1123,6 +1381,16 @@ final class ContinuedGame {
 	 */
 	static String differences(final Story story, final int first, final int last, final int apart, final int end)
 			throws IOException {
+		final int[] steps = new int[((last - first) / apart) + 1];
+		for (int i = 0; i < steps.length; i++) {
+			steps[i] = first + (i * apart);
+		}
+		return differencesSavedAt(story, end, steps);
+	}
+
+	/** The same for saves made after each of the steps, given in their order. */
+	static String differencesSavedAt(final Story story, final int end, final int... steps) throws IOException {
+		final int first = steps[0];
 		final ContinuedGame whole = new ContinuedGame(story);
 		whole.playTo(first);
 		final int[] checksums = new int[end + 1];
@@ -1132,7 +1400,7 @@ final class ContinuedGame {
 			whole.playTo(step);
 			checksums[step] = whole.checksum();
 			saidBefore[step] = whole.said.size();
-			if ((step <= last) && (((step - first) % apart) == 0)) {
+			if (Arrays.binarySearch(steps, step) >= 0) {
 				saves[step] = whole.save();
 			}
 		}
@@ -1146,7 +1414,7 @@ final class ContinuedGame {
 		}
 		unsaved.close();
 		int different = 0;
-		for (int step = first; step <= last; step += apart) {
+		for (final int step : steps) {
 			final ContinuedGame loaded = load(story, saves[step]);
 			saves[step] = null;
 			String difference = null;
@@ -1169,7 +1437,7 @@ final class ContinuedGame {
 			}
 		}
 		if (different > 0) {
-			report.append(different).append(" of ").append(((last - first) / apart) + 1).append(" saves went another way\n");
+			report.append(different).append(" of ").append(steps.length).append(" saves went another way\n");
 		}
 		return report.toString();
 	}

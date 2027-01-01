@@ -344,6 +344,22 @@ class AreaSpellInterruptionTest {
 	}
 
 	@Test
+	void aStunBreaksTheChannelForGood() throws IOException {
+		final Interruption stunned = (test, spell) -> test.stun();
+		for (final Spell spell : Spell.values()) {
+			cast(spell);
+			assertTrue(isChanneling(), spell.toString());
+			stunned.run(this, spell);
+			for (int step = 0; step < 60; step++) {
+				assertTrue(!isChanneling(), spell.toString());
+				this.world.step(1);
+			}
+		}
+		nothingIsLeftAfter(stunned);
+		aSaveChangesNothingAfter(stunned);
+	}
+
+	@Test
 	void aSpellTakenAwayInAStunDoesNotGoOnAfterIt() throws IOException {
 		final Interruption taken = (test, spell) -> {
 			test.stun();

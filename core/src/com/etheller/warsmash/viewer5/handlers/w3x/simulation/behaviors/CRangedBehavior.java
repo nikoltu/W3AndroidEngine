@@ -11,6 +11,11 @@ public interface CRangedBehavior extends CBehavior {
 		return isWithinRange(simulation);
 	}
 
+	/** Asked at each of the unit's own ticks within a game step: the walk stops at the place instead of going on. */
+	default boolean stopsWalkAt(final CSimulation simulation, final float x, final float y) {
+		return false;
+	}
+
 	/** True when the walk to the target is pointless because the target is gone for good; the walk then ends. */
 	default boolean isTargetTaken(final CSimulation simulation) {
 		return false;

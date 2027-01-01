@@ -14,12 +14,14 @@ import com.badlogic.gdx.graphics.GL30;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.OffHeapBlock;
 import com.etheller.warsmash.util.UploadStaging;
 import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.handlers.ResourceHandler;
 import com.etheller.warsmash.viewer5.handlers.blp.BlpDecoder;
 import com.etheller.warsmash.viewer5.handlers.blp.CompressedMips;
 import com.etheller.warsmash.viewer5.handlers.blp.DdsDecoder;
+import com.etheller.warsmash.viewer5.handlers.blp.EmptyParts;
 import com.etheller.warsmash.viewer5.handlers.blp.MipLevels;
 
 /**
@@ -50,6 +52,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	private boolean disposed;
 	/** The viewer's frame this texture was last drawn in, or uploaded in. */
 	private int lastUsedFrame;
+	private EmptyParts emptyParts;
 	/** Let go to keep the viewer's textures in their budget; read again when it is drawn next. */
 	private boolean evicted;
 	/** Its GL texture is drawn by something that holds the handle itself, so it is never let go. */
@@ -192,6 +195,11 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	}
 
 	@Override
+	public boolean isSettled() {
+		return super.isSettled() && !this.evicted && !this.reloading && (this.upload == null);
+	}
+
+	@Override
 	public void markDrawn() {
 		this.lastUsedFrame = this.viewer.frame;
 		if (this.evicted && ((this.failedReloads == 0) || ((this.viewer.frame - this.reloadAtFrame) >= 0))) {
@@ -203,6 +211,15 @@ public abstract class RawOpenGLTextureResource extends Texture {
 				setPending(false);
 			}
 		}
+	}
+
+	@Override
+	public EmptyParts getEmptyParts() {
+		return this.emptyParts;
+	}
+
+	final long getUploadedBytes() {
+		return this.uploadedBytes;
 	}
 
 	final int getLastUsedFrame() {
@@ -219,6 +236,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	/** Gives the texture's GPU memory back; it is read again when it is drawn next. */
 	final void evict() {
 		final GL20 gl = this.viewer.gl;
+		this.emptyParts = null;
 		gl.glDeleteTexture(this.handle);
 		this.handle = gl.glGenTexture();
 		DrawState.forgetTextures();
@@ -403,8 +421,10 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	public void update(final ArgbImage image, final boolean sRGBFix) {
 		final int imageWidth = image.getWidth();
 		final int imageHeight = image.getHeight();
-		final ByteBuffer buffer = ByteBuffer.allocateDirect(imageWidth * imageHeight * BYTES_PER_PIXEL)
-				.order(ByteOrder.nativeOrder());
+		// outside the heap, where a phone keeps direct buffers; a picture that stays has a buffer of its own
+		final OffHeapBlock block = keepsPixels() ? null : OffHeapBlock.allocate(imageWidth * imageHeight * BYTES_PER_PIXEL);
+		final ByteBuffer buffer = block != null ? block.buffer()
+				: ByteBuffer.allocateDirect(imageWidth * imageHeight * BYTES_PER_PIXEL).order(ByteOrder.nativeOrder());
 		for (int y = 0; y < imageHeight; y++) {
 			for (int x = 0; x < imageWidth; x++) {
 				final int pixel = image.getRGB(x, y);
@@ -415,7 +435,14 @@ public abstract class RawOpenGLTextureResource extends Texture {
 			}
 		}
 		buffer.flip();
-		update(imageWidth, imageHeight, buffer, sRGBFix);
+		try {
+			update(imageWidth, imageHeight, buffer, sRGBFix);
+		}
+		finally {
+			if (block != null) {
+				block.free();
+			}
+		}
 	}
 
 	/**
@@ -423,6 +450,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	 */
 	public void update(final int imageWidth, final int imageHeight, final ByteBuffer rgba, final boolean sRGBFix) {
 		final GL20 gl = this.viewer.gl;
+		this.emptyParts = null;
 		final ByteBuffer buffer = rgba;
 		// Only the terrain's building shadows read pixels back. Every other texture kept its pixels on the Java heap,
 		// where Android counts direct buffers too, and a game with the menu behind it ran out of heap on phones.
@@ -508,6 +536,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 			try {
 				update(levels.getWidth(0), levels.getHeight(0),
 						keepsPixels ? levels.getRgba(0) : levels.getRgbaForUpload(0), sRGBFix);
+				this.emptyParts = levels.getEmptyParts();
 			}
 			finally {
 				finishUpload(levels, keepsPixels);
@@ -516,6 +545,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		}
 		final GL20 gl = this.viewer.gl;
 		this.data = keepsPixels ? levels.getRgba(0) : null;
+		this.emptyParts = null;
 		DrawState.forgetTextures();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.handle);
 		try {
@@ -540,6 +570,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		}
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAX_LEVEL, levels.count() - 1);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER, GL20.GL_LINEAR_MIPMAP_LINEAR);
+		this.emptyParts = levels.getEmptyParts();
 		this.width = levels.getWidth(0);
 		this.height = levels.getHeight(0);
 		countUpload(levels.byteCount());
@@ -552,6 +583,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 	public void update(final CompressedMips levels) {
 		final GL20 gl = this.viewer.gl;
 		this.data = null;
+		this.emptyParts = null;
 		DrawState.forgetTextures();
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.handle);
 		try {
@@ -574,6 +606,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAX_LEVEL, levels.count() - 1);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MIN_FILTER,
 				levels.count() > 1 ? GL20.GL_LINEAR_MIPMAP_LINEAR : this.minFilter);
+		this.emptyParts = levels.getEmptyParts();
 		this.width = levels.getWidth(0);
 		this.height = levels.getHeight(0);
 		countUpload(levels.byteCount());
@@ -738,6 +771,7 @@ public abstract class RawOpenGLTextureResource extends Texture {
 				texture.appliedWrapT = -1;
 			}
 			texture.data = null;
+			texture.emptyParts = this.levels != null ? this.levels.getEmptyParts() : this.blocks.getEmptyParts();
 			texture.width = this.levels != null ? this.levels.getWidth(0) : this.blocks.getWidth(0);
 			texture.height = this.levels != null ? this.levels.getHeight(0) : this.blocks.getHeight(0);
 			countUpload(this.levels != null ? this.levels.byteCount() : this.blocks.byteCount());

@@ -10,6 +10,10 @@ public final class LuaCoroutine {
 	final int ref;
 	boolean finished;
 	boolean released;
+	/** Whether the state may run another function in it once it has ended and was released. */
+	boolean ours;
+	/** Whether it ended and can run another function, which the native side told with the end. */
+	boolean reusable;
 
 	LuaCoroutine(final long thread, final int ref) {
 		this.thread = thread;

@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -20,11 +22,20 @@ public final class SoundStreamWorker {
 	 * too late to be heard.
 	 */
 	static final int MAX_QUEUED_CALLS = 512;
+	/** The length is not known: the pool alone decides over such a stream. */
+	private static final long UNKNOWN_END = -1;
+	private static final int ONE_SHOT_PRIORITY = 1;
+	// A loop is the oldest stream before long, and one that lost its place to a hit would not sound again.
+	private static final int LOOP_PRIORITY = 2;
 
 	/** The sound pool's calls on a stream or a sample; the stream ids are the pool's own. */
 	public interface Backend {
-		/** @return the stream id, 0 when the sound could not be started */
-		int play(int sampleId, float left, float right, int loop, float rate);
+		/**
+		 * @param priority which stream gives its place to another when all are taken and the worker made no room: the
+		 *                 oldest of the lowest
+		 * @return the stream id, 0 when the sound could not be started
+		 */
+		int play(int sampleId, float left, float right, int priority, int loop, float rate);
 
 		void stop(int streamId);
 
@@ -46,9 +57,11 @@ public final class SoundStreamWorker {
 	}
 
 	/** One play of a sample. The settings are written by the thread that plays and read by the worker. */
-	public static final class Stream {
+	public static final class Stream implements VoiceSlots.Holder {
 		private final int sampleId;
 		private final long askedAt;
+		private final boolean ofWorld;
+		private final float seconds;
 		private volatile float volume;
 		private volatile float pan;
 		private volatile float pitch;
@@ -60,9 +73,24 @@ public final class SoundStreamWorker {
 		private volatile boolean cancelled;
 		private volatile boolean volumeQueued;
 		private volatile boolean rateQueued;
+		// The worker's alone: when it is over, and the pitch that was worked out with.
+		private long endsAt;
+		private long heldSince;
+		private float playedPitch;
 
 		public Stream(final int sampleId, final float volume, final float pitch, final float pan,
 				final boolean looping, final long askedAt) {
+			this(sampleId, volume, pitch, pan, looping, askedAt, false, 0);
+		}
+
+		/**
+		 * @param ofWorld whether the volume is that of a sound heard from a place in the world
+		 * @param seconds its length, 0 when that is not known
+		 */
+		public Stream(final int sampleId, final float volume, final float pitch, final float pan,
+				final boolean looping, final long askedAt, final boolean ofWorld, final float seconds) {
+			this.ofWorld = ofWorld;
+			this.seconds = seconds;
 			this.sampleId = sampleId;
 			this.volume = volume;
 			this.pitch = pitch;
@@ -71,8 +99,24 @@ public final class SoundStreamWorker {
 			this.askedAt = askedAt;
 		}
 
+		@Override
 		public boolean isLooping() {
 			return this.looping;
+		}
+
+		@Override
+		public boolean isDialogue() {
+			return VoiceSlots.isDialogue(this.seconds);
+		}
+
+		@Override
+		public boolean isOfWorld() {
+			return this.ofWorld;
+		}
+
+		@Override
+		public float loudness() {
+			return this.volume;
 		}
 
 		public boolean isPaused() {
@@ -112,6 +156,10 @@ public final class SoundStreamWorker {
 	private final Consumer<Throwable> errors;
 	private final LinkedBlockingQueue<Runnable> queue = new LinkedBlockingQueue<>();
 	private final Thread thread;
+	private final int maxStreams;
+	/** What the pool plays, oldest first, as far as its length is known; the worker's alone. */
+	private final List<Stream> playing = new ArrayList<>();
+	private boolean allHeld;
 
 	/**
 	 * @param inBackground whether the game is off the screen, which a stream that starts then must respect
@@ -120,6 +168,14 @@ public final class SoundStreamWorker {
 	 */
 	public SoundStreamWorker(final String threadName, final Backend backend, final BooleanSupplier inBackground,
 			final LongSupplier clock, final long maxLateStartMillis, final Consumer<Throwable> errors) {
+		this(threadName, backend, inBackground, clock, maxLateStartMillis, errors, Integer.MAX_VALUE);
+	}
+
+	/** @param maxStreams how many streams the pool has: when all are taken the sound heard the least gives way */
+	public SoundStreamWorker(final String threadName, final Backend backend, final BooleanSupplier inBackground,
+			final LongSupplier clock, final long maxLateStartMillis, final Consumer<Throwable> errors,
+			final int maxStreams) {
+		this.maxStreams = maxStreams;
 		this.backend = backend;
 		this.inBackground = inBackground;
 		this.clock = clock;
@@ -144,6 +200,59 @@ public final class SoundStreamWorker {
 		}
 		catch (final InterruptedException e) {
 			Thread.currentThread().interrupt();
+		}
+	}
+
+	/** Makes room for the stream when the pool has none left. @return false when all that sounds is more important */
+	private boolean makeRoom(final Stream stream) {
+		final long now = this.clock.getAsLong();
+		for (int i = this.playing.size() - 1; i >= 0; i--) {
+			final Stream other = this.playing.get(i);
+			if (!other.looping && (other.heldSince == 0) && (now >= other.endsAt)) {
+				this.playing.remove(i);
+			}
+		}
+		if (this.playing.size() < this.maxStreams) {
+			return true;
+		}
+		// a loop is as little refused for being quiet as speech
+		final VoiceSlots.Grant<Stream> grant = VoiceSlots.request(this.playing, this.maxStreams, 0, false,
+				stream.looping || stream.isDialogue(), stream.ofWorld, stream.volume);
+		if (!grant.granted || grant.victim.looping) {
+			return false;
+		}
+		this.playing.remove(grant.victim);
+		this.backend.stop(grant.victim.streamId);
+		return true;
+	}
+
+	private void started(final Stream stream) {
+		stream.playedPitch = stream.pitch;
+		stream.endsAt = stream.seconds > 0
+				? this.clock.getAsLong() + (long) ((stream.seconds * 1000) / Math.max(stream.pitch, 0.01f))
+				: UNKNOWN_END;
+		if (stream.looping || (stream.endsAt != UNKNOWN_END)) {
+			this.playing.add(stream);
+			hold(stream);
+		}
+	}
+
+	/** A stream that is paused keeps its place, however long that lasts. */
+	private void hold(final Stream stream) {
+		final boolean held = stream.paused || this.allHeld;
+		if (held && (stream.heldSince == 0)) {
+			stream.heldSince = Math.max(1, this.clock.getAsLong());
+		}
+		else if (!held && (stream.heldSince != 0)) {
+			stream.endsAt += this.clock.getAsLong() - stream.heldSince;
+			stream.heldSince = 0;
+		}
+	}
+
+	private void holdAll(final boolean held) {
+		this.allHeld = held;
+		for (final Stream stream : this.playing) {
+			hold(stream);
 		}
 	}
 
@@ -176,15 +285,21 @@ public final class SoundStreamWorker {
 				notPlayed.run();
 				return;
 			}
-			final int id = this.backend.play(stream.sampleId, left(stream), right(stream), stream.looping ? -1 : 0,
-					stream.pitch);
+			if (!makeRoom(stream)) {
+				notPlayed.run();
+				return;
+			}
+			final int id = this.backend.play(stream.sampleId, left(stream), right(stream),
+					stream.looping ? LOOP_PRIORITY : ONE_SHOT_PRIORITY, stream.looping ? -1 : 0, stream.pitch);
 			if (id == 0) {
 				notPlayed.run();
 				return;
 			}
 			stream.streamId = id;
+			started(stream);
 			if (stream.cancelled) {
 				// Stopped while the pool started it.
+				this.playing.remove(stream);
 				this.backend.stop(id);
 			}
 			else if (stream.paused) {
@@ -193,6 +308,7 @@ public final class SoundStreamWorker {
 			else if (this.inBackground.getAsBoolean()) {
 				// autoPause only holds what played when it was called, and autoResume lets go of the same.
 				this.backend.autoPause();
+				holdAll(true);
 			}
 		});
 	}
@@ -203,6 +319,7 @@ public final class SoundStreamWorker {
 			this.queue.add(() -> {
 				final int id = stream.streamId;
 				if (id != 0) {
+					this.playing.remove(stream);
 					this.backend.stop(id);
 				}
 			});
@@ -216,6 +333,7 @@ public final class SoundStreamWorker {
 				final int id = stream.streamId;
 				if (id != 0) {
 					this.backend.pause(id);
+					hold(stream);
 				}
 			});
 		}
@@ -228,6 +346,7 @@ public final class SoundStreamWorker {
 				final int id = stream.streamId;
 				if (id != 0) {
 					this.backend.resume(id);
+					hold(stream);
 				}
 			});
 		}
@@ -240,6 +359,11 @@ public final class SoundStreamWorker {
 				final int id = stream.streamId;
 				if (id != 0) {
 					this.backend.setLoop(id, stream.looping ? -1 : 0);
+					if (!stream.looping && (stream.seconds > 0)) {
+						// it plays its last round to the end; where it is in it the pool does not tell
+						stream.endsAt = this.clock.getAsLong()
+								+ (long) ((stream.seconds * 1000) / Math.max(stream.pitch, 0.01f));
+					}
 				}
 			});
 		}
@@ -254,7 +378,13 @@ public final class SoundStreamWorker {
 				stream.rateQueued = false;
 				final int id = stream.streamId;
 				if (id != 0) {
-					this.backend.setRate(id, stream.pitch);
+					final float rate = stream.pitch;
+					this.backend.setRate(id, rate);
+					if (rate > 0) {
+						final long now = stream.heldSince != 0 ? stream.heldSince : this.clock.getAsLong();
+						stream.endsAt = now + (long) (((stream.endsAt - now) * stream.playedPitch) / rate);
+						stream.playedPitch = rate;
+					}
 				}
 			});
 		}
@@ -277,16 +407,25 @@ public final class SoundStreamWorker {
 	}
 
 	public void autoPause() {
-		this.queue.add(this.backend::autoPause);
+		this.queue.add(() -> {
+			this.backend.autoPause();
+			holdAll(true);
+		});
 	}
 
 	public void autoResume() {
-		this.queue.add(this.backend::autoResume);
+		this.queue.add(() -> {
+			this.backend.autoResume();
+			holdAll(false);
+		});
 	}
 
 	/** Unloads a sample once everything asked of it before has been carried out. */
 	public void unload(final int sampleId) {
-		this.queue.add(() -> this.backend.unload(sampleId));
+		this.queue.add(() -> {
+			this.backend.unload(sampleId);
+			this.playing.removeIf(stream -> stream.sampleId == sampleId);
+		});
 	}
 
 	/** Waits until what was asked so far has been carried out, or the time is up. */

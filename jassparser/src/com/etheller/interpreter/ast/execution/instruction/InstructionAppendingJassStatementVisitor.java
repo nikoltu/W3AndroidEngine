@@ -57,6 +57,7 @@ import com.etheller.interpreter.ast.statement.JassStatementVisitor;
 import com.etheller.interpreter.ast.statement.JassThrowStatement;
 import com.etheller.interpreter.ast.struct.JassStructMemberType;
 import com.etheller.interpreter.ast.util.JassSettings;
+import com.etheller.interpreter.ast.util.ScriptCompileException;
 import com.etheller.interpreter.ast.value.ArrayJassType;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.CodeJassValue;
@@ -180,6 +181,9 @@ public class InstructionAppendingJassStatementVisitor
 
 	@Override
 	public Void visit(final JassExitWhenStatement statement) {
+		if (this.loopStartInstructionPtrs.isEmpty()) {
+			throw new IllegalStateException("exitwhen outside of a loop");
+		}
 		insertExpressionInstructions(statement.getExpression());
 		final int conditionBranchInstructionPtr = this.instructions.size();
 		this.loopStartInstructionPtrs.peek().exitWhenInstPtrs.add(conditionBranchInstructionPtr);
@@ -189,22 +193,31 @@ public class InstructionAppendingJassStatementVisitor
 
 	@Override
 	public Void visit(final JassIfElseIfStatement statement) {
-		insertExpressionInstructions(statement.getCondition());
-		final int branchInstructionPtr = this.instructions.size();
-		this.instructions.add(null);
-		final Locals locals = saveLocals();
-		for (final JassStatement thenStatement : statement.getThenStatements()) {
-			thenStatement.accept(this);
+		// A chain of thousands of elseifs would not fit on the stack.
+		final ArrayDeque<Integer> branchEndInstructionPtrs = new ArrayDeque<>();
+		JassStatement tail = statement;
+		while (tail instanceof JassIfElseIfStatement) {
+			final JassIfElseIfStatement branch = (JassIfElseIfStatement) tail;
+			insertExpressionInstructions(branch.getCondition());
+			final int branchInstructionPtr = this.instructions.size();
+			this.instructions.add(null);
+			final Locals locals = saveLocals();
+			for (final JassStatement thenStatement : branch.getThenStatements()) {
+				thenStatement.accept(this);
+			}
+			loadLocals(locals);
+			branchEndInstructionPtrs.push(this.instructions.size());
+			this.instructions.add(null);
+			final int elseStatementsStart = this.instructions.size();
+			this.instructions.set(branchInstructionPtr,
+					this.pool.invertedConditionalJump(branchInstructionPtr, elseStatementsStart, 1, 1));
+			tail = branch.getElseifTail();
 		}
-		loadLocals(locals);
-		final int branchEndInstructionPtr = this.instructions.size();
-		this.instructions.add(null);
-		final int elseStatementsStart = this.instructions.size();
-		this.instructions.set(branchInstructionPtr,
-				this.pool.invertedConditionalJump(branchInstructionPtr, elseStatementsStart, 1, 1));
-		statement.getElseifTail().accept(this);
-		this.instructions.set(branchEndInstructionPtr,
-				this.pool.jump(branchEndInstructionPtr, this.instructions.size()));
+		tail.accept(this);
+		for (final int branchEndInstructionPtr : branchEndInstructionPtrs) {
+			this.instructions.set(branchEndInstructionPtr,
+					this.pool.jump(branchEndInstructionPtr, this.instructions.size()));
+		}
 		return null;
 	}
 
@@ -279,15 +292,25 @@ public class InstructionAppendingJassStatementVisitor
 
 	@Override
 	public Void visit(final JassGlobalStatement statement) {
-		statement.declare(this.scope);
+		try {
+			statement.declare(this.scope);
+		}
+		catch (final RuntimeException exc) {
+			throw ScriptCompileException.atLine(statement.getLineNo(), exc);
+		}
 		return null;
 	}
 
 	@Override
 	public Void visit(final JassGlobalDefinitionStatement statement) {
 		final String identifier = statement.getIdentifier();
-		statement.declare(this.scope);
-		insertExpressionInstructions(statement.getExpression());
+		try {
+			statement.declare(this.scope);
+			insertExpressionInstructions(statement.getExpression());
+		}
+		catch (final RuntimeException exc) {
+			throw ScriptCompileException.atLine(statement.getLineNo(), exc);
+		}
 		final int globalId = this.scope.getGlobalId(identifier);
 		if (globalId != -1) {
 			this.instructions.add(this.pool.globalAssignment(globalId));
@@ -476,8 +499,8 @@ public class InstructionAppendingJassStatementVisitor
 			try {
 				delegate.accept(this);
 			}
-			catch (final Exception exc) {
-				throw new IllegalStateException("pseudocompile fail beneath line no: " + statement.getLineNo(), exc);
+			catch (final RuntimeException exc) {
+				throw ScriptCompileException.atLine(statement.getLineNo(), exc);
 			}
 		}
 		return null;
@@ -569,10 +592,29 @@ public class InstructionAppendingJassStatementVisitor
 
 	@Override
 	public Void visit(final ArithmeticJassExpression expression) {
-		final JassExpression leftExpression = expression.getLeftExpression();
+		if (!(expression.getLeftExpression() instanceof ArithmeticJassExpression)) {
+			insertExpressionInstructions(expression.getLeftExpression());
+			insertRightSideInstructions(expression);
+			return null;
+		}
+		// "a + b + c + ..." grows to the left; one of thousands of steps would not fit on the stack.
+		final ArrayDeque<ArithmeticJassExpression> chain = new ArrayDeque<>();
+		JassExpression left = expression;
+		while (left instanceof ArithmeticJassExpression) {
+			chain.push((ArithmeticJassExpression) left);
+			left = ((ArithmeticJassExpression) left).getLeftExpression();
+		}
+		insertExpressionInstructions(left);
+		for (final ArithmeticJassExpression step : chain) {
+			insertRightSideInstructions(step);
+		}
+		return null;
+	}
+
+	/** The instructions of an operation whose left side is on the stack already. */
+	private void insertRightSideInstructions(final ArithmeticJassExpression expression) {
 		final JassExpression rightExpression = expression.getRightExpression();
 		final ArithmeticSign arithmeticSign = expression.getArithmeticSign();
-		insertExpressionInstructions(leftExpression);
 		final JassValue shortCircuitValue = arithmeticSign.getShortCircuitValue();
 		final boolean shortCircuitAllowed = shortCircuitValue != null;
 		int conditionalBranchInstructionPtr = -1;
@@ -596,7 +638,6 @@ public class InstructionAppendingJassStatementVisitor
 						this.pool.conditionalJump(conditionalBranchInstructionPtr, this.instructions.size(), 2));
 			}
 		}
-		return null;
 	}
 
 	@Override

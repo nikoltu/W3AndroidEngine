@@ -7,17 +7,21 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.zip.CRC32;
 
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.FolderSignature;
 import com.etheller.warsmash.datasources.GameLanguage;
+import com.etheller.warsmash.datasources.MpqDataSource;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
@@ -52,10 +56,18 @@ public final class MapListCache {
 	/** The files of a map kept unpacked that its place in the list is read from. */
 	private static final String[] UNPACKED_FILES = { "war3map.w3i", "war3map.j", "war3map.lua" };
 	private static final String SKIPPED = "!";
+	/** After this many maps opened what was read is kept: thousands take a slow card half a minute to open. */
+	static final int KEPT_AT_ONCE = 200;
+	/** By players, then by the name as it reads: colour codes and capitals are no part of the alphabet. */
+	private static final Comparator<GameCatalog.MapEntry> ORDER = Comparator
+			.comparingInt((final GameCatalog.MapEntry map) -> map.players)
+			.thenComparing(GameCatalog.MapEntry::sorted).thenComparing(map -> map.name);
 	/** Stands for the header of a list made while the map files changed: it is used in part only. */
 	private static final String CHANGING = "changing";
 	/** Starts the second line of a kept list, which says what the list was made for. */
 	private static final String IDENTITY = "=";
+	/** Begins the line that says how many maps follow; builds that do not know it read over it. */
+	private static final String COUNT = "count";
 
 	/** Where the launcher and the engine keep the list; set by the platform before either reads it. */
 	private static volatile File shared;
@@ -134,13 +146,41 @@ public final class MapListCache {
 			final DataSource data) {
 		final String identity = identity(dataKey, ini);
 		final Listing kept = previous(file, identity);
-		final Listing listing = scan(data, kept, archiveStamp(ini));
+		final Listing listing = scan(data, kept, archiveStamp(ini), part -> write(file, CHANGING, identity,
+				kept == null ? part : withRest(part, kept)));
 		listing.settled = header.equals(header(dataKey, ini));
 		if ((kept == null) || listing.stamps.keySet().containsAll(kept.stamps.keySet()) || !isFolderGone(ini)) {
 			// Files that changed meanwhile can be back as the header has them; each map's own stamp tells of it.
 			write(file, listing.settled ? header : CHANGING, identity, listing);
 		}
 		return listing;
+	}
+
+	/** What was read so far, and of the maps not read yet what was kept of them, each with the file it was read from. */
+	private static Listing withRest(final Listing part, final Listing kept) {
+		final Listing all = new Listing(new ArrayList<>(part.maps), new ArrayList<>(part.skipped));
+		final Set<String> read = new HashSet<>();
+		for (final GameCatalog.MapEntry entry : part.maps) {
+			read.add(entry.path);
+		}
+		for (final Skipped skip : part.skipped) {
+			read.add(skip.path);
+		}
+		for (final GameCatalog.MapEntry entry : kept.maps) {
+			if (!read.contains(entry.path)) {
+				all.maps.add(entry);
+			}
+		}
+		for (final Skipped skip : kept.skipped) {
+			if (!read.contains(skip.path)) {
+				all.skipped.add(skip);
+			}
+		}
+		all.stamps.putAll(kept.stamps);
+		for (final String path : read) {
+			all.stamps.put(path, part.stamps.get(path));
+		}
+		return all;
 	}
 
 	/** Whether a folder the maps are read from is not there. */
@@ -194,10 +234,10 @@ public final class MapListCache {
 			final String type = sources.getField("Type" + id);
 			facts.append('#').append(i).append('\n');
 			if ("Folder".equals(type)) {
-				addMapFacts(facts, root, "", 0, false);
+				addMapFacts(facts, root, "", false);
 			}
 			else if (CustomContent.SOURCE_TYPE.equals(type)) {
-				addMapFacts(facts, new File(root, "Maps"), "/Maps", 1, true);
+				addMapFacts(facts, new File(root, "Maps"), "/Maps", true);
 			}
 			else {
 				addArchiveFacts(facts, root);
@@ -247,32 +287,84 @@ public final class MapListCache {
 		facts.append(name).append('\t').append(file.length).append('\t').append(file.modified).append('\n');
 	}
 
+	/** What lies in a map folder, looked at for all folders of a level at once. */
+	private static final class Place {
+		final ManyFiles.Facts found;
+		/** Whether it is a folder below Maps, or Maps itself. */
+		final boolean maps;
+		/** The facts of a map kept as a folder of its files, else null. */
+		List<ManyFiles.Facts> unpacked;
+		boolean looksInside;
+		List<Place> inside = Collections.emptyList();
+
+		Place(final ManyFiles.Facts found, final boolean maps) {
+			this.found = found;
+			this.maps = maps;
+		}
+	}
+
 	/**
 	 * A folder source can hold maps in its root, in the folder of a game data layer and below Maps at any depth;
 	 * nothing else is looked into, since the data folders hold tens of thousands of files. As in the listing of the
 	 * data, a folder that is only a link to another one is left out: it may lead back to a folder it lies in.
 	 */
-	private static void addMapFacts(final StringBuilder facts, final File folder, final String name, final int depth,
+	private static void addMapFacts(final StringBuilder facts, final File folder, final String name,
 			final boolean inMaps) {
-		final File[] children = folder.listFiles();
-		if (children == null) {
-			return;
-		}
-		Arrays.sort(children);
-		for (final ManyFiles.Facts found : ManyFiles.look(Arrays.asList(children))) {
-			final File child = found.file;
-			final String childName = name + "/" + child.getName();
-			if (found.isDirectory) {
-				if (isMapName(child.getName())) {
-					addUnpackedFacts(facts, child, childName);
-				}
-				final boolean maps = child.getName().equalsIgnoreCase("Maps");
-				if ((inMaps || maps || (depth == 0)) && !Files.isSymbolicLink(child.toPath())) {
-					addMapFacts(facts, child, childName, depth + 1, inMaps || maps);
+		final Place root = new Place(ManyFiles.Facts.of(folder), inMaps);
+		// A slow card takes milliseconds for each folder, and the maps can lie in hundreds of them.
+		List<Place> level = Collections.singletonList(root);
+		for (boolean first = true; !level.isEmpty(); first = false) {
+			final List<File[]> listed = ManyFiles.look(level, place -> place.found.file.listFiles());
+			final List<File> children = new ArrayList<>();
+			for (final File[] files : listed) {
+				if (files != null) {
+					Arrays.sort(files);
+					children.addAll(Arrays.asList(files));
 				}
 			}
-			else if (isMapName(child.getName())) {
-				addFileFacts(facts, found, childName);
+			final boolean top = first && !inMaps;
+			final Iterator<ManyFiles.Facts> looked = ManyFiles.look(children).iterator();
+			final List<Place> folders = new ArrayList<>();
+			for (int i = 0; i < level.size(); i++) {
+				final Place place = level.get(i);
+				final int count = listed.get(i) == null ? 0 : listed.get(i).length;
+				place.inside = new ArrayList<>(count);
+				for (int k = 0; k < count; k++) {
+					final ManyFiles.Facts found = looked.next();
+					final Place child = new Place(found,
+							place.maps || found.file.getName().equalsIgnoreCase("Maps"));
+					place.inside.add(child);
+					if (found.isDirectory) {
+						folders.add(child);
+					}
+				}
+			}
+			level = ManyFiles.look(folders, place -> {
+				if (isMapName(place.found.file.getName())) {
+					place.unpacked = unpackedFacts(place.found.file);
+				}
+				place.looksInside = (place.maps || top) && !Files.isSymbolicLink(place.found.file.toPath());
+				return place;
+			});
+			level.removeIf(place -> !place.looksInside);
+		}
+		addPlaces(facts, root, name);
+	}
+
+	private static void addPlaces(final StringBuilder facts, final Place folder, final String name) {
+		for (final Place child : folder.inside) {
+			final String childName = name + "/" + child.found.file.getName();
+			if (child.unpacked != null) {
+				facts.append(childName).append('\n');
+				for (final ManyFiles.Facts file : child.unpacked) {
+					addFileFacts(facts, file, childName + "/" + file.file.getName());
+				}
+			}
+			if (child.found.isDirectory) {
+				addPlaces(facts, child, childName);
+			}
+			else if (isMapName(child.found.file.getName())) {
+				addFileFacts(facts, child.found, childName);
 			}
 		}
 	}
@@ -283,11 +375,11 @@ public final class MapListCache {
 	}
 
 	/** A map kept as a folder of its files; the folder's own time tells nothing of a file written over. */
-	private static void addUnpackedFacts(final StringBuilder facts, final File folder, final String name) {
-		facts.append(name).append('\n');
+	private static List<ManyFiles.Facts> unpackedFacts(final File folder) {
+		final List<ManyFiles.Facts> facts = new ArrayList<>();
 		final File[] children = folder.listFiles();
 		if (children == null) {
-			return;
+			return facts;
 		}
 		Arrays.sort(children);
 		for (final File child : children) {
@@ -295,11 +387,12 @@ public final class MapListCache {
 				if (file.equalsIgnoreCase(child.getName())) {
 					final ManyFiles.Facts found = ManyFiles.Facts.of(child);
 					if (found.isFile) {
-						addFileFacts(facts, found, name + "/" + child.getName());
+						facts.add(found);
 					}
 				}
 			}
 		}
+		return facts;
 	}
 
 	static Listing read(final File file, final String header) {
@@ -321,9 +414,13 @@ public final class MapListCache {
 			final List<GameCatalog.MapEntry> entries = new ArrayList<>();
 			final List<Skipped> skipped = new ArrayList<>();
 			final Map<String, String> stamps = new HashMap<>();
+			int count = -1;
 			for (int i = hasIdentity ? 2 : 1; i < lines.size(); i++) {
 				final String[] parts = lines.get(i).split("\t", -1);
-				if (((parts.length == 3) || (parts.length == 4)) && SKIPPED.equals(parts[0])) {
+				if ((parts.length == 2) && COUNT.equals(parts[0])) {
+					count = Integer.parseInt(parts[1]);
+				}
+				else if (((parts.length == 3) || (parts.length == 4)) && SKIPPED.equals(parts[0])) {
 					skipped.add(new Skipped(parts[1], Problem.valueOf(parts[2])));
 					if (parts.length == 4) {
 						stamps.put(parts[1], parts[3]);
@@ -337,6 +434,12 @@ public final class MapListCache {
 					}
 				}
 			}
+			if (!byIdentity && (count >= 0) && (count != (entries.size() + skipped.size()))) {
+				// A file cut off would leave out maps for good. What it has spares opening those maps again.
+				return null;
+			}
+			// Lists of earlier builds are kept in another order.
+			entries.sort(ORDER);
 			return new Listing(entries, skipped, stamps);
 		}
 		catch (final IOException | RuntimeException e) {
@@ -360,6 +463,7 @@ public final class MapListCache {
 		if (identity != null) {
 			text.append(IDENTITY).append(identity).append('\n');
 		}
+		text.append(COUNT).append('\t').append(listing.maps.size() + listing.skipped.size()).append('\n');
 		for (final GameCatalog.MapEntry entry : listing.maps) {
 			// A name with a tab or a line end in it cannot be kept in lines; such a list is made anew at every start.
 			if (!FolderSignature.plain(entry.path)) {
@@ -412,8 +516,13 @@ public final class MapListCache {
 	 * opened. A map is opened only to read its information, from its file and not from a copy in memory, and closed.
 	 */
 	static Listing scan(final DataSource data, final Listing kept, final String archiveStamp) {
-		final List<GameCatalog.MapEntry> entries = new ArrayList<>();
-		final List<Skipped> skipped = new ArrayList<>();
+		return scan(data, kept, archiveStamp, part -> {
+		});
+	}
+
+	/** @param parts is given what is read so far, now and then */
+	private static Listing scan(final DataSource data, final Listing kept, final String archiveStamp,
+			final Consumer<Listing> parts) {
 		final Map<String, String> stamps = new HashMap<>();
 		final Map<String, GameCatalog.MapEntry> keptEntries = new HashMap<>();
 		final Map<String, Skipped> keptSkipped = new HashMap<>();
@@ -464,10 +573,23 @@ public final class MapListCache {
 				unread.add(i);
 			}
 		}
-		final List<Object> read = ManyFiles.read(unread, i -> readMap(data, listed.get(i)));
-		for (int i = 0; i < read.size(); i++) {
-			shown[unread.get(i)] = read.get(i);
+		for (int from = 0; from < unread.size(); from += KEPT_AT_ONCE) {
+			if (from > 0) {
+				parts.accept(listing(shown, stamps));
+			}
+			final List<Integer> next = unread.subList(from, Math.min(unread.size(), from + KEPT_AT_ONCE));
+			final List<Object> read = ManyFiles.read(next, i -> readMap(data, listed.get(i)));
+			for (int i = 0; i < read.size(); i++) {
+				shown[next.get(i)] = read.get(i);
+			}
 		}
+		return listing(shown, stamps);
+	}
+
+	/** @param shown an entry, a map left out, or null for a file that is not told of */
+	private static Listing listing(final Object[] shown, final Map<String, String> stamps) {
+		final List<GameCatalog.MapEntry> entries = new ArrayList<>();
+		final List<Skipped> skipped = new ArrayList<>();
 		for (final Object map : shown) {
 			if (map instanceof GameCatalog.MapEntry) {
 				entries.add((GameCatalog.MapEntry) map);
@@ -476,8 +598,7 @@ public final class MapListCache {
 				skipped.add((Skipped) map);
 			}
 		}
-		Collections.sort(entries, (a, b) -> a.players == b.players ? a.name.compareTo(b.name)
-				: Integer.compare(a.players, b.players));
+		entries.sort(ORDER);
 		Collections.sort(skipped, (a, b) -> a.path.compareToIgnoreCase(b.path));
 		return new Listing(entries, skipped, stamps);
 	}
@@ -491,6 +612,11 @@ public final class MapListCache {
 		War3Map map = null;
 		try {
 			map = new War3Map(data, path, true);
+			final DataSource files = map.getInternalContentsDataSource();
+			// Half a download has the start of an archive, but not the tables of its files at the end.
+			if ((files instanceof MpqDataSource) && !((MpqDataSource) files).getArchive().hasFile()) {
+				throw new IOException("The archive names no file, it is incomplete or damaged");
+			}
 			problem = Problem.NO_INFORMATION;
 			final War3MapW3i info = map.readMapInformation();
 			if (!MapNames.isMap(map, info)) {

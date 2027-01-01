@@ -150,11 +150,11 @@ final class CustomMapNatives {
 		});
 		add("BlzGetUnitMaxHP", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
-			return IntegerJassValue.of(unit == null ? 0 : unit.getMaximumLife());
+			return IntegerJassValue.of(unit == null ? 0 : unit.getMaximumLifeForScript());
 		});
 		add("BlzGetUnitMaxMana", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
-			return IntegerJassValue.of(unit == null ? 0 : unit.getMaximumMana());
+			return IntegerJassValue.of(unit == null ? 0 : unit.getMaximumManaForScript());
 		});
 		add("BlzSetUnitMaxMana", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);

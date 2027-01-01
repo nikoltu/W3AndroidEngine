@@ -20,6 +20,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 import com.badlogic.gdx.files.FileHandle;
@@ -40,6 +41,13 @@ public final class CSaveStorage {
 	public static final String SAVE_EXTENSION = ".w3z";
 	/** The save a running game goes on from when it has to be set up again; not one of the player's. */
 	public static final String CONTINUATION_SAVE = "context-loss" + SAVE_EXTENSION;
+	/**
+	 * The name of the save of the game the player left by leaving the program (see LeftGame). No name a player or a
+	 * script gives a save begins with a dot, and the lists of the player's saves leave it out.
+	 */
+	public static final String LEFT_GAME = ".left-game";
+	/** The folder of the points a watched replay can go back to (see ReplayStates); no saves of the player's either. */
+	public static final String REPLAY_STATES = "replay-states";
 	private static final String CURRENT_PROFILE_FALLBACK = "Player";
 	private static String profile = CURRENT_PROFILE_FALLBACK;
 	/** The profile's folder was moved or deleted since it was set: what is kept of it in memory is another one's. */
@@ -47,6 +55,9 @@ public final class CSaveStorage {
 	private static final ThreadPoolExecutor BACKGROUND_WRITER = new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS,
 			new LinkedBlockingQueue<>(), runnable -> writer(runnable, "SaveWriter"));
 	private static Future<?> lastBackgroundWrite;
+	/** The files asked for and not written yet, as often as they were asked for. */
+	private static final List<FileHandle> FILES_TO_COME = new ArrayList<>();
+	private static final int MAX_FILES_TO_COME = 3;
 	/**
 	 * Files that other programs write, too, have a thread of their own: it may wait for one of those, and the game
 	 * waits for the saves.
@@ -103,11 +114,48 @@ public final class CSaveStorage {
 	}
 
 	public static boolean isContinuation(final FileHandle file) {
-		return CONTINUATION_SAVE.equals(file.path());
+		return CONTINUATION_SAVE.equals(file.path()) || isLeftGame(file.name())
+				|| REPLAY_STATES.equals(file.parent().name());
+	}
+
+	/** Whether a file is the save of the game the player left, which is none of the player's own. */
+	public static boolean isLeftGame(final String fileName) {
+		return (LEFT_GAME + SAVE_EXTENSION).equals(fileName);
+	}
+
+	/** The profile's save of the game left by leaving the program, there or not. */
+	public static FileHandle leftGame() {
+		return profileFile(LEFT_GAME + SAVE_EXTENSION);
 	}
 
 	public static FileHandle savedGame(final String name) {
 		finishBackgroundWrites();
+		if (LEFT_GAME.equals(name)) {
+			return leftGame();
+		}
+		return profileFile(stored(fileNameOf(name)));
+	}
+
+	/**
+	 * As {@link #savedGame} for a save about to be made, for which the game waits only when several before it are not
+	 * written yet: each of those is held in memory whole.
+	 */
+	public static FileHandle savedGameToWrite(final String name) {
+		final boolean many;
+		synchronized (CSaveStorage.class) {
+			many = FILES_TO_COME.size() >= MAX_FILES_TO_COME;
+		}
+		if (many) {
+			finishBackgroundWrites();
+		}
+		final FileHandle file = profileFile(fileNameOf(name));
+		synchronized (CSaveStorage.class) {
+			for (final FileHandle toCome : FILES_TO_COME) {
+				if (toCome.path().equalsIgnoreCase(file.path())) {
+					return toCome;
+				}
+			}
+		}
 		return profileFile(stored(fileNameOf(name)));
 	}
 
@@ -165,7 +213,7 @@ public final class CSaveStorage {
 		final FileHandle folder = profileFile("");
 		if (folder.isDirectory()) {
 			for (final FileHandle file : folder.list(SAVE_EXTENSION)) {
-				if (!HiddenFiles.isHidden(file.name())) {
+				if (!HiddenFiles.isHidden(file.name()) && !isLeftGame(file.name())) {
 					names.add(file.nameWithoutExtension());
 				}
 			}
@@ -194,6 +242,25 @@ public final class CSaveStorage {
 	/** Fills in what the writer could not know when it passed it: lengths of parts that were streamed. */
 	public interface Patcher {
 		void patch(RandomAccessFile file) throws IOException;
+	}
+
+	/** How a write ended. */
+	public enum Written {
+		DONE, STORAGE_FULL,
+		/** The folder is read-only, or another program holds the file. */
+		NOT_WRITABLE,
+		/** The fault is not the disk's. */
+		FAILED;
+
+		static Written of(final Throwable failure) {
+			if (!(failure instanceof IOException)) {
+				return FAILED;
+			}
+			// Java has no exception of its own for it; the texts are Linux's, Android's, Windows' and a quota's.
+			final String text = String.valueOf(failure.getMessage()).toLowerCase(Locale.ROOT);
+			return text.contains("no space left") || text.contains("enospc") || text.contains("not enough space")
+					|| text.contains("quota") ? STORAGE_FULL : NOT_WRITABLE;
+		}
 	}
 
 	/** Written beside the target first: a crash or a full disk must not take the previous file with it. */
@@ -226,6 +293,10 @@ public final class CSaveStorage {
 
 	static boolean writeAtomically(final FileHandle file, final Writer writer, final Patcher patcher,
 			final Disk disk) {
+		return write(file, writer, patcher, disk) == Written.DONE;
+	}
+
+	static Written write(final FileHandle file, final Writer writer, final Patcher patcher, final Disk disk) {
 		final File temporary = AtomicFileWrite.temporary(file.file(), ".tmp");
 		try {
 			file.parent().mkdirs();
@@ -244,14 +315,14 @@ public final class CSaveStorage {
 				}
 			}
 			disk.replace(temporary, file.file());
-			return true;
+			return Written.DONE;
 		}
 		catch (final Exception exc) {
 			Log.error(exc);
 			if (temporary.exists()) {
 				temporary.delete();
 			}
-			return false;
+			return Written.of(exc);
 		}
 	}
 
@@ -283,9 +354,24 @@ public final class CSaveStorage {
 	/** @param done told on the writer's thread whether the file was written, before the next write; or null */
 	public static synchronized void writeInBackground(final FileHandle file, final Writer writer,
 			final Patcher patcher, final Consumer<Boolean> done) {
+		writeAndTell(file, writer, patcher, done == null ? written -> {
+		} : written -> done.accept(written == Written.DONE));
+	}
+
+	/** @param done told on the writer's thread how the write ended, before the next write */
+	public static synchronized void writeAndTell(final FileHandle file, final Writer writer, final Patcher patcher,
+			final Consumer<Written> done) {
+		FILES_TO_COME.add(file);
 		runInBackground(() -> {
-			final boolean written = writeAtomically(file, writer, patcher);
-			if (done != null) {
+			Written written = Written.FAILED;
+			try {
+				written = write(file, writer, patcher, new Disk());
+			}
+			finally {
+				synchronized (CSaveStorage.class) {
+					FILES_TO_COME.remove(file);
+				}
+				// Also when the memory ran out over it: whoever asked waits for an answer.
 				done.accept(written);
 			}
 		});
@@ -293,6 +379,11 @@ public final class CSaveStorage {
 
 	private static synchronized void runInBackground(final Runnable write) {
 		lastBackgroundWrite = BACKGROUND_WRITER.submit(write);
+	}
+
+	/** Runs on the writer's thread once every write asked for so far is done. */
+	public static void runAfterBackgroundWrites(final Runnable work) {
+		runInBackground(work);
 	}
 
 	/** A write of one of the player's small files, after those asked for before it. No game may wait for it. */
@@ -316,6 +407,29 @@ public final class CSaveStorage {
 			pending = lastBackgroundWrite;
 		}
 		await(pending);
+	}
+
+	/** For a program the system may stop from now on: gives the writes under way so much time, and no more. */
+	public static void finishBackgroundWritesWithin(final long millis) {
+		final Future<?> pending;
+		synchronized (CSaveStorage.class) {
+			pending = lastBackgroundWrite;
+		}
+		if (pending == null) {
+			return;
+		}
+		try {
+			pending.get(millis, TimeUnit.MILLISECONDS);
+		}
+		catch (final TimeoutException exc) {
+			Log.warn("A saved game is still being written");
+		}
+		catch (final InterruptedException exc) {
+			Thread.currentThread().interrupt();
+		}
+		catch (final ExecutionException exc) {
+			Log.error(exc);
+		}
 	}
 
 	private static void await(final Future<?> pending) {

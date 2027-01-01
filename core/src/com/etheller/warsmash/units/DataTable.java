@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.StreamBytes;
 import com.etheller.warsmash.util.StringBundle;
@@ -77,13 +78,15 @@ public class DataTable implements ObjectData {
 	/** Packs the fields of every object, once the tables are final. */
 	void compactFields(final Map<FieldMap.SameElements, FieldMap.SameElements> known) {
 		for (final Element element : this.dataTable.values()) {
-			element.fields.compact();
-			element.fields.share(known);
+			element.compact(known);
 		}
 		for (final Element element : this.twins.values()) {
-			element.fields.compact();
-			element.fields.share(known);
+			element.compact(known);
 		}
+	}
+
+	Map<String, Element> getTwins() {
+		return this.twins;
 	}
 
 	void retainRows(final Set<StringKey> ids) {
@@ -166,6 +169,7 @@ public class DataTable implements ObjectData {
 		String input = "";
 		Element currentUnit = null;
 		final boolean first = true;
+		boolean skippedFields = false;
 		final Set<String> listFieldsRead = new HashSet<>();
 		this.filesRead++;
 		while ((input = reader.readLine()) != null) {
@@ -178,7 +182,7 @@ public class DataTable implements ObjectData {
 			if (input.startsWith("[") && input.contains("]")) {
 				final int start = input.indexOf("[") + 1;
 				final int end = input.indexOf("]");
-				final String newKey = input.substring(start, end);
+				final String newKey = HashedGameObject.sharedValue(input.substring(start, end));
 				final String newKeyBase = newKey;
 				final StringKey rowKey = new StringKey(newKey);
 				currentUnit = rowRead(rowKey);
@@ -193,7 +197,10 @@ public class DataTable implements ObjectData {
 			else if (input.contains("=")) {
 				if (currentUnit == null) {
 					// A field before the first [section] belongs to no entry (a damaged or cut-and-pasted file).
-					Log.warn("DataTable: a field before the first section is skipped: " + input);
+					if (!skippedFields) {
+						skippedFields = true;
+						Log.warn("DataTable: a field before the first section is skipped: " + input);
+					}
 					continue;
 				}
 				final int eIndex = input.indexOf("=");
@@ -232,7 +239,10 @@ public class DataTable implements ObjectData {
 						&& !listFieldsRead.add(currentUnit.getId() + "=" + fieldName.trim().toLowerCase(Locale.ROOT))) {
 					// A list given on two lines of one section is one list (the Temple of the Damned has its
 					// researches on two Researches lines).
-					final List<String> merged = new ArrayList<>(currentUnit.getFieldAsList(fieldName.trim()));
+					final List<String> merged = new ArrayList<>();
+					if (currentUnit.hasField(fieldName.trim())) {
+						merged.addAll(currentUnit.getFieldAsList(fieldName.trim()));
+					}
 					for (final String value : values) {
 						if (!merged.contains(value)) {
 							merged.add(value);
@@ -243,6 +253,63 @@ public class DataTable implements ObjectData {
 				}
 				currentUnit.setField(fieldName, values);
 			}
+		}
+	}
+
+	/**
+	 * A map may bring a text file of its own in place of the game's, empty, damaged or cut down to what it changes.
+	 * The sections the game cannot do without then come from the file below it.
+	 */
+	public void fillMissingSections(final DataSource data, final String path, final String... sections)
+			throws IOException {
+		for (final String section : sections) {
+			if (get(section) != null) {
+				continue;
+			}
+			final List<DataSource> sources = data.sourcesOf(path);
+			for (int i = 1; (i < sources.size()) && (get(section) == null); i++) {
+				final DataTable below = new DataTable(this.worldEditStrings);
+				below.readTXT(sources.get(i).getResourceAsStream(path), true);
+				final Element found = below.get(section);
+				if (found != null) {
+					put(section, found);
+					DataErrors.report(DataErrors.BAD_ENTRY, path + " without " + section,
+							path + " of the map has no section " + section + ", that of the game is used");
+				}
+			}
+		}
+	}
+
+	/**
+	 * The same for a section that several files share: another file has made it already, so the map's file is asked by
+	 * itself, and what this table still misses of the section comes from the file below. A map's file that has the
+	 * section leaves out what it leaves out.
+	 */
+	public void fillMissingFields(final DataSource data, final String path, final String section) throws IOException {
+		final List<DataSource> sources = data.sourcesOf(path);
+		for (int i = 0; i < sources.size(); i++) {
+			final DataTable file = new DataTable(this.worldEditStrings);
+			file.readTXT(sources.get(i).getResourceAsStream(path), true);
+			final Element found = file.get(section);
+			if (found == null) {
+				continue;
+			}
+			if (i > 0) {
+				final Element own = get(section);
+				if (own == null) {
+					put(section, found);
+				}
+				else {
+					for (final String field : found.keySet()) {
+						if (!own.hasField(field)) {
+							own.setField(field, found.getFieldAsList(field));
+						}
+					}
+				}
+				DataErrors.report(DataErrors.BAD_ENTRY, path + " without " + section,
+						path + " of the map has no section " + section + ", that of the game is used");
+			}
+			return;
 		}
 	}
 
@@ -338,7 +405,7 @@ public class DataTable implements ObjectData {
 			}
 		}
 		final String text = content.toString();
-		if (hasRowsStartingAfterTheKey(text)) {
+		if (hasCellsOutOfOrder(text)) {
 			readSLKCells(text);
 			return;
 		}
@@ -354,20 +421,12 @@ public class DataTable implements ObjectData {
 		while (input.startsWith("P;") || input.startsWith("F;")) {
 			input = reader.readLine();
 		}
-		final int yIndex = input.indexOf("Y") + 1;
-		final int xIndex = input.indexOf("X") + 1;
-		int colCount = 0;
-		int rowCount = 0;
-		boolean flipMode = false;
-		if (xIndex > yIndex) {
-			colCount = Integer.parseInt(input.substring(xIndex, input.lastIndexOf(";")));
-			rowCount = Integer.parseInt(input.substring(yIndex, xIndex - 2));
+		// Read field by field: the number of columns may close the record.
+		final int colCount = slkColumn(input);
+		if (colCount < 0) {
+			throw new IOException("The SLK table is damaged: it does not tell its number of columns");
 		}
-		else {
-			rowCount = Integer.parseInt(input.substring(yIndex, input.lastIndexOf(";")));
-			colCount = Integer.parseInt(input.substring(xIndex, yIndex - 2));
-			flipMode = true;
-		}
+		final boolean flipMode = input.indexOf("X") <= input.indexOf("Y");
 		this.filesRead++;
 		int rowStartCount = 0;
 		String[] dataNames = new String[Math.min(colCount, MAX_COLUMNS)];
@@ -486,7 +545,7 @@ public class DataTable implements ObjectData {
 				final int start = kInput.indexOf("\"") + 1;
 				final int end = kInput.lastIndexOf("\"");
 				if ((start - 1) != end) {
-					final String newKey = kInput.substring(start, end);
+					final String newKey = HashedGameObject.sharedValue(kInput.substring(start, end));
 					final StringKey rowKey = new StringKey(newKey);
 					currentUnit = rowRead(rowKey);
 					if (currentUnit == null) {
@@ -514,7 +573,8 @@ public class DataTable implements ObjectData {
 				}
 				final int fieldId = (subXIndex == -1) || (subXIndex > fieldIdEndIndex) ? 1
 						: parseInt(input, subXIndex + 1, fieldIdEndIndex);
-				if (dataNames[fieldId - 1] != null) {
+				// Optimized maps keep cells past the last named column, which no field asks for.
+				if ((fieldId <= dataNames.length) && (dataNames[fieldId - 1] != null)) {
 					int valueStart = eIndex + 1;
 					int valueEnd = kInput.length();
 					if (((valueEnd - valueStart) > 1) && (kInput.charAt(valueStart) == '"')
@@ -548,10 +608,10 @@ public class DataTable implements ObjectData {
 	}
 
 	/**
-	 * Map optimizers write SLK rows in either direction, so a row may end with its key cell; every cell then has to be
-	 * placed by its own coordinates.
+	 * Map optimizers write SLK rows in either direction, so a row may end with its key cell, and a column may be named
+	 * after the first rows; every cell then has to be placed by its own coordinates.
 	 */
-	static boolean hasRowsStartingAfterTheKey(final String text) {
+	static boolean hasCellsOutOfOrder(final String text) {
 		final int[] position = { 1, 1 };
 		int row = 1;
 		boolean rowStartedOffKey = false;
@@ -570,6 +630,9 @@ public class DataTable implements ObjectData {
 			if (((end - start) >= 2) && ((text.charAt(start) == 'C') || (text.charAt(start) == 'F'))
 					&& (text.charAt(start + 1) == ';') && slkPosition(text, start, end, position)) {
 				if (position[1] != row) {
+					if (position[1] == 1) {
+						return true;
+					}
 					row = position[1];
 					rowStartedOffKey = (row > 1) && (position[0] != 1);
 				}
@@ -692,7 +755,7 @@ public class DataTable implements ObjectData {
 		}
 		this.filesRead++;
 		for (final Map<Integer, String> cells : rows.values()) {
-			final String key = cells.containsKey(1) ? unquote(cells.get(1)) : "";
+			final String key = cells.containsKey(1) ? HashedGameObject.sharedValue(unquote(cells.get(1))) : "";
 			if (key.isEmpty()) {
 				continue;
 			}

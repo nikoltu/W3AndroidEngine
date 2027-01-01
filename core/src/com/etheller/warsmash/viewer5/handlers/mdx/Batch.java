@@ -7,6 +7,14 @@ public class Batch implements GenericIndexed {
 	public Material material;
 	public final SkinningType skinningType;
 	public final boolean hd;
+	/** A see-through layer laid on the opaque one of the same mesh, such as the painted skin on the team colour. */
+	boolean coat;
+	/** The solid layer of the same mesh that this one lies on, or null. */
+	Batch solid;
+	/** The run of {@link SeeThroughRuns} it was put into last. */
+	SeeThroughRuns runsOf;
+	int runsStamp;
+	int lastRun;
 
 	public Batch(final int index, final Geoset geoset, final Layer layer, final SkinningType skinningType) {
 		this.index = index;

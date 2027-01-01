@@ -854,6 +854,13 @@ public class CWorldCollision implements SavedAddedFields {
 		intersector.toY = y;
 		intersector.fromFootprintX = pathingGrid.getFootprintCellX(fromX, footprintCells);
 		intersector.fromFootprintY = pathingGrid.getFootprintCellY(fromY, footprintCells);
+		if ((intersector.fromFootprintX == pathingGrid.getFootprintCellX(x, footprintCells))
+				&& (intersector.fromFootprintY == pathingGrid.getFootprintCellY(y, footprintCells))) {
+			// on the cells it holds already it comes onto no more of anyone's
+			intersector.stepsFrom = false;
+			intersector.footprintHit = null;
+			return false;
+		}
 		try {
 			return intersectsFootprintOtherThan(pathingGrid, x, y, footprintCells, sourceUnitToIgnore, movementType);
 		}
@@ -891,7 +898,8 @@ public class CWorldCollision implements SavedAddedFields {
 				return this.seaUnitCollision.intersectLooking(area, intersector)
 						|| this.groundUnitCollision.intersectLooking(area, intersector);
 			}
-			return this.groundUnitCollision.intersectLooking(area, intersector);
+			return (movementType == MovementType.FLOAT ? this.seaUnitCollision : this.groundUnitCollision)
+					.intersectLooking(area, intersector);
 		}
 		finally {
 			intersector.walkingTick = NOT_A_TICK;
@@ -904,7 +912,14 @@ public class CWorldCollision implements SavedAddedFields {
 	 */
 	public void leaveOutHeldUpUnits(final boolean leaveOut) {
 		this.anyUnitExceptTwoIntersector.leavesOutHeldUp = leaveOut;
+		this.anyUnitExceptTwoIntersector.countsWhoStays = false;
 		this.anyUnitExceptTwoIntersector.metHeldUp = false;
+	}
+
+	/** The same, but the ones that make no room for the unit that asks count. */
+	public void leaveOutHeldUpUnitsThatMakeRoom() {
+		leaveOutHeldUpUnits(true);
+		this.anyUnitExceptTwoIntersector.countsWhoStays = true;
 	}
 
 	/** Whether a unit that is held up on its way counted in one of those tests since leaveOutHeldUpUnits. */
@@ -1093,6 +1108,8 @@ public class CWorldCollision implements SavedAddedFields {
 		private int walkingTick = NOT_A_TICK;
 		private boolean leavesOutHeldUp;
 		private boolean metHeldUp;
+		@SavedTransient
+		private boolean countsWhoStays;
 		private Rectangle overlappedAt;
 		private PathingGrid footprintGrid;
 		private int footprintX;
@@ -1149,7 +1166,8 @@ public class CWorldCollision implements SavedAddedFields {
 					return false;
 				}
 				if (CBehaviorMove.isUnderWay(intersectingObject)) {
-					if (this.leavesOutHeldUp) {
+					if (this.leavesOutHeldUp && !(this.countsWhoStays
+							&& CBehaviorMove.makesNoRoomFor(this.firstUnit, intersectingObject))) {
 						return false;
 					}
 					if ((intersectingObject != this.firstUnit) && (intersectingObject != this.secondUnit)) {

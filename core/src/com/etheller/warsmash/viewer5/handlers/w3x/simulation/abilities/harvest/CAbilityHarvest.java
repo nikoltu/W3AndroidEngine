@@ -87,7 +87,18 @@ public class CAbilityHarvest extends AbstractGenericSingleIconActiveAbility {
 		this.behaviorTreeAttack = new CBehaviorAttack(unit);
 		this.behaviorHarvest = new CBehaviorHarvest(unit, this);
 		this.behaviorReturnResources = new CBehaviorReturnResources(unit, this);
+		makeTreeAttack(unit);
+	}
 
+	@Override
+	public void setLevel(final CSimulation simulation, final CUnit unit, final int level) {
+		super.setLevel(simulation, unit, level);
+		if (this.treeAttack != null) {
+			makeTreeAttack(unit);
+		}
+	}
+
+	private void makeTreeAttack(final CUnit unit) {
 		final List<CUnitAttack> unitAttacks = unit.getUnitSpecificAttacks();
 		CUnitAttack bestFitTreeAttack = null;
 		for (final CUnitAttack attack : unitAttacks) {

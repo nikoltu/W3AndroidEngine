@@ -70,6 +70,9 @@ class TouchStage extends InputAdapter implements TouchTarget {
 					if (method.getName().equals("getInputProcessor")) {
 						return this.owner;
 					}
+					if (method.getName().equals("setInputProcessor")) {
+						this.owner = (InputProcessor) args[0];
+					}
 					final Class<?> type = method.getReturnType();
 					return type == boolean.class ? (Object) false : type == int.class ? (Object) 0
 							: type == long.class ? (Object) 0L : type == float.class ? (Object) 0f : null;

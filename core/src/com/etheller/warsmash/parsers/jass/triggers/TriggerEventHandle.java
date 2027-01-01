@@ -6,8 +6,9 @@ import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 
 /** What a script gets for a registered trigger event: the event is kept by its trigger, the id by this. */
-public class TriggerEventHandle extends AllocatedHandle {
-	private final RemovableTriggerEvent event;
+public class TriggerEventHandle extends AllocatedHandle implements TriggerPart {
+	/** Null once its trigger is destroyed, for a script in Lua. */
+	private RemovableTriggerEvent event;
 
 	public TriggerEventHandle(final RemovableTriggerEvent event) {
 		this.event = event;
@@ -20,6 +21,11 @@ public class TriggerEventHandle extends AllocatedHandle {
 	 */
 	public static HandleJassValue valueOf(final HandleJassType type, final RemovableTriggerEvent event) {
 		return new HandleJassValue(type, new TriggerEventHandle(event));
+	}
+
+	@Override
+	public void triggerGone() {
+		this.event = null;
 	}
 
 	/** The event a script names: a game saved by an earlier version can hold the event itself in its variables. */

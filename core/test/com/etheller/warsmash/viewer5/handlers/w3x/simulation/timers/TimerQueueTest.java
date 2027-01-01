@@ -390,4 +390,16 @@ class TimerQueueTest {
 		assertEquals(2, this.fired.size());
 		assertFalse(periodic.isRunning());
 	}
+
+	@Test
+	void aResumedOneShotTimerFiresOnceMoreAfterAFullPeriod() {
+		final ExactTestTimer timer = new ExactTestTimer("once", 0.5f, simulation -> {
+		});
+		timer.start(this.simulation);
+		steps(20);
+		timer.resume(this.simulation);
+		steps(40);
+		assertEquals(Arrays.asList("once", "once", "once"), this.fired);
+		assertFalse(timer.isRunning());
+	}
 }

@@ -54,6 +54,38 @@ class LauncherDatesTest {
 	}
 
 	@Test
+	void theDayAloneIsWrittenInTheSameOrder() {
+		final Date date = new GregorianCalendar(2026, Calendar.MARCH, 7, 15, 4).getTime();
+		final String[] days = { "3/7/2026", "07.03.2026", "7/3/2026", "07/03/2026", "07/03/2026", "07/03/2026", "2026. 3. 7.", "7.03.2026", "07/03/2026", "07.03.2026", "2026/3/7", "2026/3/7" };
+		for (final Locale locale : new Locale[] { Locale.US, new Locale("tr", "TR"), new Locale("ar", "EG") }) {
+			Locale.setDefault(locale);
+			for (int i = 0; i < days.length; i++) {
+				LauncherLanguage.use(LauncherLanguage.codes()[i]);
+				assertEquals(days[i], LauncherDates.day().format(date), LauncherLanguage.codes()[i]);
+			}
+		}
+	}
+
+	/** A pattern of its own on a page is the same in every language; names of files and logs have theirs elsewhere. */
+	@Test
+	void noPageHasAPatternOfItsOwn() throws IOException {
+		final List<String> found = new ArrayList<>();
+		for (final String folder : new String[] { "../android/src", "../desktop/src" }) {
+			try (Stream<Path> files = Files.walk(new File(folder).toPath())) {
+				for (final Path file : files.filter(path -> path.toString().matches(".*(Page|Pages|Screen|Activity|Views).java"))
+						.collect(Collectors.toList())) {
+					final String source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+					if (source.contains("new SimpleDateFormat(") || source.contains("formatShortFileSize(")
+							|| source.matches("(?s).*\\+ \" ?%\".*") || source.matches("(?s).*\" ?[kMG]B\".*")) {
+						found.add(file.getFileName().toString());
+					}
+				}
+			}
+		}
+		assertEquals(new ArrayList<>(), found);
+	}
+
+	@Test
 	void noPageWritesADateAsTheSystemDoes() throws IOException {
 		final List<String> found = new ArrayList<>();
 		for (final String folder : new String[] { "src/com/etheller/warsmash/launcher",

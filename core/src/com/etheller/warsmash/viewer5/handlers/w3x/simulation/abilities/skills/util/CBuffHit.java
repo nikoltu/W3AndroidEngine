@@ -7,8 +7,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 
 /** Shows for a moment that a wave or a breath hit the unit, and does nothing. */
 public class CBuffHit extends CBuffTimed {
-	/** A guess: measured is only that it is there for a short time. */
-	private static final float SECONDS = 1.0f;
+	private static final float SECONDS = 0.5f;
 
 	private CBuffHit(final int handleId, final War3ID alias) {
 		super(handleId, alias, alias, SECONDS);
@@ -34,6 +33,12 @@ public class CBuffHit extends CBuffTimed {
 		if (present instanceof CBuffHit) {
 			unit.remove(game, present);
 		}
+	}
+
+	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		// Measured: a pause of the unit does not keep it.
+		onTick(game, unit);
 	}
 
 	@Override

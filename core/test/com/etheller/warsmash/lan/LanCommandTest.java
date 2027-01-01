@@ -350,6 +350,7 @@ class LanCommandTest {
 	void linesAndSignalsOfOnePlayerDoNotFillTheOthersScreens() {
 		int lines = 0;
 		int signals = 0;
+		int pauses = 0;
 		for (int i = 0; i < 5000; i++) {
 			this.sender.minimapSignal(i, 5f);
 			this.sender.issueImmediateOrder(1, 0, 851972, false);
@@ -357,10 +358,13 @@ class LanCommandTest {
 			lines += this.validator.pass(1, line("line " + i)) ? 1 : 0;
 			signals += this.validator.pass(1, this.sent.get(0)) ? 1 : 0;
 			assertTrue(this.validator.pass(1, this.sent.get(1)));
+			this.sender.setGamePaused((i % 2) == 0);
+			pauses += this.validator.pass(1, this.sent.get(2)) ? 1 : 0;
 			this.sent.clear();
 		}
 		assertTrue((lines >= 10) && (lines <= 100), "lines: " + lines);
 		assertTrue((signals >= 20) && (signals <= 200), "signals: " + signals);
+		assertTrue((pauses >= 10) && (pauses <= 100), "pauses: " + pauses);
 		assertTrue(this.validator.pass(2, line("another player's")));
 	}
 

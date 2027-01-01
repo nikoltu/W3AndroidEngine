@@ -3,10 +3,12 @@ package com.etheller.warsmash.parsers.jass.ai;
 import java.util.Arrays;
 import java.util.BitSet;
 
+import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 
 /**
  * How far a ground unit has to walk from the computer player's town to a place. One search through the pathing cells
@@ -50,10 +52,15 @@ final class AIWalking {
 	/** Cells one background step settles, and how many game steps lie between the steps of one computer player. */
 	private static final int WARM_CELLS = 1000;
 	private static final int WARM_PERIOD = 4;
+	/**
+	 * A search of a large map takes more cells a step, to be through after so many steps: before the one in use is too
+	 * old, or the next question would make the whole of it anew in one game step.
+	 */
+	private static final int WARM_MOST_SLICES = 350;
 	/** The first search is made ahead from this step on (a computer player later for each player index, so that they do not start together), and a refresh this long before the old search is due. */
 	private static final int WARM_START_TICKS = 600;
 	private static final int WARM_LEAD_TICKS = 400;
-	/** The first slices of a search are small (the code is not yet compiled), growing by this much up to {@link #WARM_CELLS}. */
+	/** The first slices of a search are small (the code is not yet compiled), growing by this much up to the whole number. */
 	private static final int WARM_RAMP = 100;
 	/** Before the first search starts, cells of a throwaway search that make the code hot, and the cells cleaned per step after it. */
 	private static final int BURN_CELLS = 24000;
@@ -277,11 +284,30 @@ final class AIWalking {
 		ai.walkingNext = null;
 	}
 
-	/** Arrays of a search nobody uses any more, or new ones. */
+	/** Arrays of a search nobody uses any more, also another computer player's: they are megabytes on a large map. */
 	private static AIWalking spare(final AIController ai, final PathingGrid grid) {
-		final AIWalking spare = ai.walkingSpare;
-		ai.walkingSpare = null;
-		return (spare != null) && (spare.grid == grid) ? spare : null;
+		final AIController keeper = keeperOfSpare(ai, grid);
+		if (keeper == null) {
+			ai.walkingSpare = null;
+			return null;
+		}
+		final AIWalking spare = keeper.walkingSpare;
+		keeper.walkingSpare = null;
+		return spare;
+	}
+
+	private static AIController keeperOfSpare(final AIController ai, final PathingGrid grid) {
+		if ((ai.walkingSpare != null) && (ai.walkingSpare.grid == grid)) {
+			return ai;
+		}
+		for (final CPlayer player : ai.simulation.getPlayers()) {
+			final JassAIEnvironment script = player.getAiScript();
+			final AIController other = script == null ? null : script.getController();
+			if ((other != null) && (other.walkingSpare != null) && (other.walkingSpare.grid == grid)) {
+				return other;
+			}
+		}
+		return null;
 	}
 
 	static AIWalking of(final AIController ai, final float homeX, final float homeY) {
@@ -295,7 +321,9 @@ final class AIWalking {
 		final AIWalking next = ai.walkingNext;
 		if ((next != null) && (next.grid == grid) && next.near(homeX, homeY)
 				&& ((walking == null) || (walking.grid != grid) || !walking.near(homeX, homeY)
-						|| (((tick - walking.builtTick) > REFRESH_TICKS) && next.complete()))) {
+						|| (((tick - walking.builtTick) > REFRESH_TICKS) && next.complete())
+						// Made half way ahead on a large map, it is still far less to do than a search begun now.
+						|| ((tick - walking.builtTick) > (2 * REFRESH_TICKS)))) {
 			takeOver(ai, next);
 			walking = next;
 		}
@@ -425,7 +453,7 @@ final class AIWalking {
 
 	private int nextSlice() {
 		this.slices++;
-		return Math.min(WARM_CELLS, WARM_RAMP * this.slices);
+		return Math.min(Math.max(WARM_CELLS, (this.width * this.height) / WARM_MOST_SLICES), WARM_RAMP * this.slices);
 	}
 
 	/**
@@ -436,7 +464,7 @@ final class AIWalking {
 	private static void prepare(final AIController ai, final PathingGrid grid) {
 		AIWalking spare = ai.walkingSpare;
 		if (spare == null) {
-			if (ai.walkingNext == null) {
+			if ((ai.walkingNext == null) && (keeperOfSpare(ai, grid) == null)) {
 				ai.walkingSpare = new AIWalking(grid, ai.simulation.getGameTurnTick());
 				ai.walkingSpare.burnLeft = (ai.walking == null) ? -1 : 0;
 			}
@@ -554,17 +582,110 @@ final class AIWalking {
 		ai.walkingSpare = walking;
 	}
 
-	/** @return the walking distance as {@link #distanceTo(float, float)}, or -1 where it is longer than the limit */
+	/**
+	 * For a borrowed search (see {@link #borrow}), which begins anew and goes straight for the place.
+	 *
+	 * @return the walking distance as {@link #distanceTo(float, float)}, or -1 where it is longer than the limit
+	 */
 	float distanceWithin(final float x, final float y, final float limit) {
-		final int cell = nearestOpen(this.grid.getCellX(x), this.grid.getCellY(y), NEAREST_OPEN_CELLS);
-		if (cell < 0) {
+		final int goal = nearestOpen(this.grid.getCellX(x), this.grid.getCellY(y), NEAREST_OPEN_CELLS);
+		if ((goal < 0) || (this.startCell < 0)) {
 			return -1;
 		}
 		ensureFresh();
-		while (!isSettled(cell) && (this.heap.size > 0) && (this.heap.topCost() <= limit)) {
-			settleNext();
+		final float[] distances = this.distances;
+		final Heap heap = this.heap;
+		final int width = this.width;
+		final int goalX = goal % width;
+		final int goalY = goal / width;
+		Arrays.fill(distances, this.lowest, this.highest + 1, Float.MAX_VALUE);
+		this.lowest = this.startCell;
+		this.highest = this.startCell;
+		heap.size = 0;
+		distances[this.startCell] = 0;
+		heap.push(straightOn(this.startCell % width, this.startCell / width, goalX, goalY), this.startCell);
+		while ((heap.size > 0) && (heap.topCost() <= limit)) {
+			final int cell = heap.pop();
+			if (isSettled(cell)) {
+				continue;
+			}
+			final float cost = distances[cell];
+			distances[cell] = -cost;
+			if (cell == goal) {
+				return cost;
+			}
+			final int cx = cell % width;
+			final int cy = cell / width;
+			final boolean inside = (cx >= 2) && (cy >= 2) && (cx < (width - 2)) && (cy < (this.height - 2));
+			for (int stepIndex = 0; stepIndex < STEP_COSTS.length; stepIndex++) {
+				final int nx = cx + STEP_COLUMNS[stepIndex];
+				final int ny = cy + STEP_ROWS[stepIndex];
+				if (!inside && ((nx < 0) || (ny < 0) || (nx >= width) || (ny >= this.height))) {
+					continue;
+				}
+				final int neighbor = (ny * width) + nx;
+				final float next = cost + STEP_COSTS[stepIndex];
+				// The cells a step passes through lie between its ends, so they are inside the map too.
+				if ((next < distances[neighbor]) && isOpenStep(cell, neighbor, stepIndex)) {
+					distances[neighbor] = next;
+					this.lowest = Math.min(this.lowest, neighbor);
+					this.highest = Math.max(this.highest, neighbor);
+					heap.push(next + straightOn(nx, ny, goalX, goalY), neighbor);
+				}
+			}
 		}
-		return isSettled(cell) ? -this.distances[cell] : -1;
+		return -1;
+	}
+
+	/**
+	 * Never more than what is left to walk, by more than all rounding of the sums of a way: so each cell is still final
+	 * when it is taken, with the same distance to the bit as in a search to all sides.
+	 */
+	private static float straightOn(final int x, final int y, final int goalX, final int goalY) {
+		final int dx = goalX - x;
+		final int dy = goalY - y;
+		return (CELL * 0.999f) * (float) Math.sqrt((dx * dx) + (dy * dy));
+	}
+
+	/**
+	 * @return whether a way no longer than the limit leads to a cell at one of the four sides of a square thing that
+	 *         reaches so far from its middle; one touched only at a corner has hardly room for anybody
+	 */
+	boolean reachesSide(final float x, final float y, final float half, final float limit) {
+		final int left = this.grid.getCellX(x - half);
+		final int right = this.grid.getCellX(x + half) - 1;
+		final int bottom = this.grid.getCellY(y - half);
+		final int top = this.grid.getCellY(y + half) - 1;
+		ensureFresh();
+		while (true) {
+			// One in the middle of a wood has no open side, and is no reason to search on.
+			boolean anyOpen = false;
+			for (int cx = left; cx <= right; cx++) {
+				if (isReached(cx, bottom - 1) || isReached(cx, top + 1)) {
+					return true;
+				}
+				anyOpen |= open(cx, bottom - 1) || open(cx, top + 1);
+			}
+			for (int cy = bottom; cy <= top; cy++) {
+				if (isReached(left - 1, cy) || isReached(right + 1, cy)) {
+					return true;
+				}
+				anyOpen |= open(left - 1, cy) || open(right + 1, cy);
+			}
+			if (!anyOpen) {
+				return false;
+			}
+			if ((this.heap.size == 0) || (this.heap.topCost() > limit)) {
+				return false;
+			}
+			for (int i = 0; (i < BESIDE_CELLS) && (this.heap.size > 0) && (this.heap.topCost() <= limit); i++) {
+				settleNext();
+			}
+		}
+	}
+
+	private boolean isReached(final int cx, final int cy) {
+		return (cx >= 0) && (cy >= 0) && (cx < this.width) && (cy < this.height) && isSettled((cy * this.width) + cx);
 	}
 
 	/** Carries the search on by up to the number of cells. */
@@ -812,15 +933,9 @@ final class AIWalking {
 			int i = 0;
 			int child = 1;
 			while ((child + 1) < size) {
-				final long left = entries[child];
-				final long right = entries[child + 1];
-				if ((int) (right >>> 32) < (int) (left >>> 32)) {
-					child++;
-					entries[i] = right;
-				}
-				else {
-					entries[i] = left;
-				}
+				// The sign of the difference in place of a branch: which of the two is nearer cannot be foretold.
+				child += ((int) (entries[child + 1] >>> 32) - (int) (entries[child] >>> 32)) >>> 31;
+				entries[i] = entries[child];
 				i = child;
 				child = (2 * i) + 1;
 			}

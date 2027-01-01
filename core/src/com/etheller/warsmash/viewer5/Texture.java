@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5;
 
 import com.etheller.warsmash.viewer5.handlers.ResourceHandler;
+import com.etheller.warsmash.viewer5.handlers.blp.EmptyParts;
 
 public abstract class Texture extends HandlerResource<ResourceHandler> implements ViewerTextureRenderable {
 
@@ -29,6 +30,16 @@ public abstract class Texture extends HandlerResource<ResourceHandler> implement
 
 	protected final void setFallback(final boolean fallback) {
 		this.fallback = fallback;
+	}
+
+	/** Which parts of what it shows now are transparent, or null when that is not known. */
+	public EmptyParts getEmptyParts() {
+		return null;
+	}
+
+	/** Whether what is read from it stays as it is, as long as nobody replaces it. */
+	public boolean isSettled() {
+		return !this.pending;
 	}
 
 	public abstract void bind(final int unit);

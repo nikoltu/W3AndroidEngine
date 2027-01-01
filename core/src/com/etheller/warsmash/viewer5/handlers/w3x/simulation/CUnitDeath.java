@@ -37,6 +37,7 @@ final class CUnitDeath {
 		// A stun holds back the order it came upon; dead, the unit does not go on with it.
 		CUnitOrders.dropInterruptedOrder(self, simulation);
 		self.death.takesNoBuffs = false;
+		self.death.stillCounted = true;
 		self.beginBehavior(simulation, null, true);
 		if ((self.orders.currentBehavior == null) && !self.isDead()) {
 			// A script of the events of what it was doing gave it life again.
@@ -71,6 +72,7 @@ final class CUnitDeath {
 			}
 		}
 		if (result.isReviving()) {
+			self.death.stillCounted = false;
 			return;
 		}
 
@@ -108,6 +110,7 @@ final class CUnitDeath {
 		}
 
 		if (result.isReincarnating()) {
+			self.death.stillCounted = false;
 			// Measured on 1.29: a reincarnating unit fires its widget death event (TriggerRegisterDeathEvent), but not the
 			// unit or player unit death events.
 			self.fireDeathEvents(simulation);
@@ -117,6 +120,7 @@ final class CUnitDeath {
 			// Its place is free again, and a hero revived later is not held as a passenger any more.
 			self.getLoadedIn().getCargoData().removeUnit(self);
 			self.setPaused(false, simulation);
+			self.death.diedAboard = true;
 		}
 
 		if (self.production.constructing) {
@@ -139,8 +143,9 @@ final class CUnitDeath {
 		// A dead hero awaiting revive no longer counts as unlocked (requirements, GetPlayerTechCount); the
 		// per-type limit still counts it, see CPlayer.isTechtreeAllowedByMax.
 		// What was being built or upgraded to is already taken back by CAbilityBuildInProgress.onDeath above.
+		self.death.stillCounted = false;
 		if (CUnitProduction.canBeCounted(self)) {
-			CUnitProduction.removeFinishedFromTechtree(self, simulation, player);
+			CUnitProduction.removeFinishedFromTechtree(self, simulation, simulation.getPlayer(self.playerIndex));
 		}
 
 		// Award hero experience; illusions give neither experience nor bounty
@@ -148,26 +153,7 @@ final class CUnitDeath {
 			final CPlayer sourcePlayer = simulation.getPlayer(source.getPlayerIndex());
 			if (!sourcePlayer.hasAlliance(self.playerIndex, CAllianceType.PASSIVE)) {
 				sourcePlayer.scoreKill(self.unitType);
-				if (player.getPlayerState(simulation, CPlayerState.GIVES_BOUNTY) > 0) {
-					final int goldBountyAwarded = CBountyDice.roll(simulation.getSeededRandom(),
-							self.getGoldBountyAwardedBase(), self.getGoldBountyAwardedDice(),
-							self.getGoldBountyAwardedSides());
-					if (goldBountyAwarded > 0) {
-						sourcePlayer.addGold(goldBountyAwarded);
-						simulation.spawnTextTag(self, sourcePlayer.getId(), TextTagConfigType.GOLD_BOUNTY,
-								goldBountyAwarded);
-					}
-					final int lumberBountyAwarded = CBountyDice.roll(simulation.getSeededRandom(),
-							self.getLumberBountyAwardedBase(), self.getLumberBountyAwardedDice(),
-							self.getLumberBountyAwardedSides());
-					if (lumberBountyAwarded > 0) {
-						sourcePlayer.addLumber(lumberBountyAwarded);
-					}
-					// Measured on 1.29: the coins fly for either bounty of a kill, and for no other gain.
-					if ((goldBountyAwarded > 0) || (lumberBountyAwarded > 0)) {
-						simulation.spawnBountyEffect(self, sourcePlayer.getId());
-					}
-				}
+				giveBounty(self, player, simulation, sourcePlayer);
 				final CGameplayConstants gameplayConstants = simulation.getGameplayConstants();
 				if (gameplayConstants.isBuildingKillsGiveExp() || !source.isBuilding()) {
 					final CUnit killedUnit = self;
@@ -203,6 +189,7 @@ final class CUnitDeath {
 									xpReceivingHeroes.addAll(simulation.getPlayerHeroes(i));
 								}
 							}
+							xpReceivingHeroes.removeIf(CUnit::isDead);
 						}
 					}
 					xpReceivingHeroes.removeIf((hero) -> hero.getHeroData().isXpSuspended());
@@ -289,6 +276,10 @@ final class CUnitDeath {
 			heroData.setAwaitingRevive(false);
 			self.setHidden(false);
 		}
+		if (self.death.diedAboard) {
+			self.death.diedAboard = false;
+			self.setHidden(false);
+		}
 		final boolean wasCounted = endReincarnation(self, simulation) || !self.isDead() || self.death.animatedCorpse;
 		self.releaseChannelOrdersLock(simulation);
 		self.death.animatedCorpse = animatedCorpse;
@@ -324,8 +315,8 @@ final class CUnitDeath {
 		}
 		CUnitProduction.leaveFormOfDeath(self, simulation);
 		self.setScriptColor(null);
-		simulation.unitUpdatedType(self, self.typeId, true); // clear out some state
-		self.unitAnimationListener.playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 0.0f, true);
+		simulation.unitUpdatedType(self, self.getShownTypeId(simulation), true); // clear out some state
+		self.unitAnimationListener.playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, true);
 	}
 
 	/** Ends the wait of a reincarnating unit that is back by other means or gone; true for one that did wait. */
@@ -443,5 +434,30 @@ final class CUnitDeath {
 		game.getWorldCollision().addUnit(self);
 		self.setHidden(false);
 		game.unitRepositioned(self);
+	}
+
+	/** The gold and lumber a dead unit is worth, for the player whose unit killed it. */
+	static void giveBounty(final CUnit self, final CPlayer player, final CSimulation simulation,
+			final CPlayer sourcePlayer) {
+		if (player.getPlayerState(simulation, CPlayerState.GIVES_BOUNTY) > 0) {
+			final int goldBountyAwarded = CBountyDice.roll(simulation.getSeededRandom(),
+					self.getGoldBountyAwardedBase(), self.getGoldBountyAwardedDice(),
+					self.getGoldBountyAwardedSides());
+			if (goldBountyAwarded > 0) {
+				sourcePlayer.addGold(goldBountyAwarded);
+				simulation.spawnTextTag(self, sourcePlayer.getId(), TextTagConfigType.GOLD_BOUNTY,
+						goldBountyAwarded);
+			}
+			final int lumberBountyAwarded = CBountyDice.roll(simulation.getSeededRandom(),
+					self.getLumberBountyAwardedBase(), self.getLumberBountyAwardedDice(),
+					self.getLumberBountyAwardedSides());
+			if (lumberBountyAwarded > 0) {
+				sourcePlayer.addLumber(lumberBountyAwarded);
+			}
+			// Measured on 1.29: the coins fly for either bounty of a kill, and for no other gain.
+			if ((goldBountyAwarded > 0) || (lumberBountyAwarded > 0)) {
+				simulation.spawnBountyEffect(self, sourcePlayer.getId());
+			}
+		}
 	}
 }

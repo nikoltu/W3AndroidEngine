@@ -190,6 +190,46 @@ class LanSeatsTest {
 		assertEquals(9, a.rec.lobby.slots.get(11).team);
 	}
 
+	/** Two players in the last two of five forces; the others hold creeps and nobody. */
+	private static MapSeats moreForcesThanSeats(final boolean fixed) {
+		final MapSeats seats = new MapSeats();
+		seats.customForces = true;
+		seats.fixed = fixed;
+		seats.team[0] = 3;
+		seats.team[1] = 4;
+		return seats;
+	}
+
+	@Test
+	void opponentsOfAMapWithMoreForcesThanSeatsStayOpponents() throws Exception {
+		for (final boolean fixed : new boolean[] { false, true }) {
+			for (final boolean changed : new boolean[] { false, true }) {
+				final LanTestSupport own = new LanTestSupport();
+				try {
+					final LanHost.Config c = config(3, changed ? null : moreForcesThanSeats(fixed));
+					c.maxSlots = 2;
+					own.startHost(c);
+					final Node owner = own.joinAndWait("Owner");
+					final Node a = own.joinAndWait("A");
+					if (changed) {
+						final net.warsmash.lan.protocol.LanData.MapInfo map = new net.warsmash.lan.protocol.LanData.MapInfo();
+						map.name = "Forces.w3x";
+						assertTrue(own.host.changeMap(map, null, 2, 3, moreForcesThanSeats(fixed), false));
+					}
+					waitFor("both seats on their forces", () -> a.rec.lobby != null && a.rec.lobby.slots.size() == 2
+							&& a.rec.lobby.slots.get(0).team == 3 && a.rec.lobby.slots.get(1).team == 4);
+					// Another race is asked for with the team the seat shows.
+					a.client.slotRequest(1, 2, 4, 1, 100);
+					waitFor("the race", () -> owner.rec.lobby.slots.get(1).race == 2);
+					assertEquals(4, owner.rec.lobby.slots.get(1).team);
+				}
+				finally {
+					own.close();
+				}
+			}
+		}
+	}
+
 	@Test
 	void changingToAMapWithForcesPutsTheSeatsOnThem() throws Exception {
 		final LanHost.Config hc = config(PLAYERS_1_TO_5_AND_7_TO_11, null);
@@ -206,6 +246,19 @@ class LanSeatsTest {
 		assertEquals(a.client.participantId(), a.rec.lobby.slots.get(1).participantId,
 				"the player keeps a seat the new map has too");
 		assertEquals(0, a.rec.lobby.slots.get(1).team, "and is on the force the new map puts that seat in");
+	}
+
+	@Test
+	void theComputersOfTheMapBeforeGoWithIt() throws Exception {
+		final LanHost.Config hc = config(PLAYERS_0_TO_7_10_AND_11, withComputers());
+		final LanHost host = this.env.startHost(hc);
+		final Node a = this.env.joinAndWait("A");
+		waitFor("lobby of A", () -> a.rec.lobby != null);
+		assertEquals(LanProtocol.SLOT_COMPUTER, a.rec.lobby.slots.get(11).kind);
+		assertTrue(host.changeMap(hc.map, null, 12, PLAYERS_0_TO_7_10_AND_11, null, false));
+		waitFor("the new map's seats", () -> a.rec.lobby.slots.get(11).kind == LanProtocol.SLOT_OPEN);
+		assertEquals(LanProtocol.SLOT_OPEN, a.rec.lobby.slots.get(10).kind);
+		assertEquals(0, a.rec.lobby.slots.get(10).fixed);
 	}
 
 	private static void assertSeat(final SlotInfo s, final int kind, final int race, final int team, final int color,
@@ -252,6 +305,25 @@ class LanSeatsTest {
 		owner.client.hostSlot(1, LanProtocol.ACTION_KICK, 0);
 		waitFor("A gone", () -> owner.rec.lobby.slots.get(1).kind == LanProtocol.SLOT_OPEN);
 		assertSeat(owner.rec.lobby.slots.get(1), LanProtocol.SLOT_OPEN, 0, 1, 1, 100);
+	}
+
+	@Test
+	void aSeatTheHostOpensHasNothingOfTheComputerThatWasThere() throws Exception {
+		this.env.startHost(config(0, null));
+		final Node owner = this.env.joinAndWait("Owner");
+		owner.client.hostSlot(1, LanProtocol.ACTION_COMPUTER, 2);
+		owner.client.hostSetup(1, 3, 0, 7, 50);
+		waitFor("the computer", () -> owner.rec.lobby != null && owner.rec.lobby.slots.get(1).handicap == 50);
+		owner.client.hostSlot(1, LanProtocol.ACTION_OPEN, 0);
+		waitFor("the open seat", () -> owner.rec.lobby.slots.get(1).kind == LanProtocol.SLOT_OPEN);
+		final Node guest = this.env.joinAndWait("Guest");
+		waitFor("the guest's lobby", () -> guest.rec.lobby != null);
+		final SlotInfo seat = guest.rec.lobby.slots.get(1);
+		assertEquals(guest.client.participantId(), seat.participantId);
+		assertEquals(100, seat.handicap);
+		assertEquals(0, seat.race);
+		assertEquals(1, seat.team);
+		assertEquals(1, seat.color);
 	}
 
 	@Test

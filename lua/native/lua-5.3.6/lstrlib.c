@@ -100,7 +100,7 @@ static int str_lower (lua_State *L) {
   const char *s = luaL_checklstring(L, 1, &l);
   char *p = luaL_buffinitsize(L, &b, l);
   for (i=0; i<l; i++)
-    p[i] = tolower(uchar(s[i]));
+    p[i] = wc_tolower(uchar(s[i]));
   luaL_pushresultsize(&b, l);
   return 1;
 }
@@ -113,7 +113,7 @@ static int str_upper (lua_State *L) {
   const char *s = luaL_checklstring(L, 1, &l);
   char *p = luaL_buffinitsize(L, &b, l);
   for (i=0; i<l; i++)
-    p[i] = toupper(uchar(s[i]));
+    p[i] = wc_toupper(uchar(s[i]));
   luaL_pushresultsize(&b, l);
   return 1;
 }
@@ -265,21 +265,21 @@ static const char *classend (MatchState *ms, const char *p) {
 
 static int match_class (int c, int cl) {
   int res;
-  switch (tolower(cl)) {
-    case 'a' : res = isalpha(c); break;
-    case 'c' : res = iscntrl(c); break;
-    case 'd' : res = isdigit(c); break;
-    case 'g' : res = isgraph(c); break;
-    case 'l' : res = islower(c); break;
-    case 'p' : res = ispunct(c); break;
-    case 's' : res = isspace(c); break;
-    case 'u' : res = isupper(c); break;
-    case 'w' : res = isalnum(c); break;
-    case 'x' : res = isxdigit(c); break;
+  switch (wc_tolower(cl)) {
+    case 'a' : res = wc_isalpha(c); break;
+    case 'c' : res = wc_iscntrl(c); break;
+    case 'd' : res = wc_isdigit(c); break;
+    case 'g' : res = wc_isgraph(c); break;
+    case 'l' : res = wc_islower(c); break;
+    case 'p' : res = wc_ispunct(c); break;
+    case 's' : res = wc_isspace(c); break;
+    case 'u' : res = wc_isupper(c); break;
+    case 'w' : res = wc_isalnum(c); break;
+    case 'x' : res = wc_isxdigit(c); break;
     case 'z' : res = (c == 0); break;  /* deprecated option */
     default: return (cl == c);
   }
-  return (islower(cl) ? res : !res);
+  return (wc_islower(cl) ? res : !res);
 }
 
 
@@ -692,7 +692,7 @@ static void add_s (MatchState *ms, luaL_Buffer *b, const char *s,
       luaL_addchar(b, news[i]);
     else {
       i++;  /* skip ESC */
-      if (!isdigit(uchar(news[i]))) {
+      if (!wc_isdigit(uchar(news[i]))) {
         if (news[i] != L_ESC)
           luaL_error(L, "invalid use of '%c' in replacement string", L_ESC);
         luaL_addchar(b, news[i]);
@@ -858,7 +858,7 @@ static int lua_number2strx (lua_State *L, char *buff, int sz,
   if (fmt[SIZELENMOD] == 'A') {
     int i;
     for (i = 0; i < n; i++)
-      buff[i] = toupper(uchar(buff[i]));
+      buff[i] = wc_toupper(uchar(buff[i]));
   }
   else if (fmt[SIZELENMOD] != 'a')
     return luaL_error(L, "modifiers for format '%%a'/'%%A' not implemented");
@@ -894,9 +894,9 @@ static void addquoted (luaL_Buffer *b, const char *s, size_t len) {
       luaL_addchar(b, '\\');
       luaL_addchar(b, *s);
     }
-    else if (iscntrl(uchar(*s))) {
+    else if (wc_iscntrl(uchar(*s))) {
       char buff[10];
-      if (!isdigit(uchar(*(s+1))))
+      if (!wc_isdigit(uchar(*(s+1))))
         l_sprintf(buff, sizeof(buff), "\\%d", (int)uchar(*s));
       else
         l_sprintf(buff, sizeof(buff), "\\%03d", (int)uchar(*s));
@@ -922,6 +922,8 @@ static void checkdp (char *buff, int nb) {
 }
 
 
+static int wc_format_a (char *buff, size_t sz, const char *form, lua_Number n);
+
 static void addliteral (lua_State *L, luaL_Buffer *b, int arg) {
   switch (lua_type(L, arg)) {
     case LUA_TSTRING: {
@@ -935,7 +937,7 @@ static void addliteral (lua_State *L, luaL_Buffer *b, int arg) {
       int nb;
       if (!lua_isinteger(L, arg)) {  /* float? */
         lua_Number n = lua_tonumber(L, arg);  /* write as hexa ('%a') */
-        nb = lua_number2strx(L, buff, MAX_ITEM, "%" LUA_NUMBER_FRMLEN "a", n);
+        nb = wc_format_a(buff, MAX_ITEM, "%a", n);
         checkdp(buff, nb);  /* ensure it uses a dot */
       }
       else {  /* integers */
@@ -965,14 +967,14 @@ static const char *scanformat (lua_State *L, const char *strfrmt, char *form) {
   while (*p != '\0' && strchr(FLAGS, *p) != NULL) p++;  /* skip flags */
   if ((size_t)(p - strfrmt) >= sizeof(FLAGS)/sizeof(char))
     luaL_error(L, "invalid format (repeated flags)");
-  if (isdigit(uchar(*p))) p++;  /* skip width */
-  if (isdigit(uchar(*p))) p++;  /* (2 digits at most) */
+  if (wc_isdigit(uchar(*p))) p++;  /* skip width */
+  if (wc_isdigit(uchar(*p))) p++;  /* (2 digits at most) */
   if (*p == '.') {
     p++;
-    if (isdigit(uchar(*p))) p++;  /* skip precision */
-    if (isdigit(uchar(*p))) p++;  /* (2 digits at most) */
+    if (wc_isdigit(uchar(*p))) p++;  /* skip precision */
+    if (wc_isdigit(uchar(*p))) p++;  /* (2 digits at most) */
   }
-  if (isdigit(uchar(*p)))
+  if (wc_isdigit(uchar(*p)))
     luaL_error(L, "invalid format (width or precision too long)");
   *(form++) = '%';
   memcpy(form, strfrmt, ((p - strfrmt) + 1) * sizeof(char));
@@ -995,6 +997,79 @@ static void addlenmod (char *form, const char *lenmod) {
 }
 
 
+/* WC-DET: '%a' of a finite number; C libraries differ in the digits they write without a precision. The first digit is
+   1 (0 for zero), as in glibc and Bionic, and a precision rounds half to even. */
+static int wc_format_hex (char *buff, lua_Number n, const char *form) {
+  char digits[16 + 100];
+  char sign = '\0';
+  const char *hex = "0123456789abcdef";
+  int minus = 0, zero = 0, alt = 0, width = 0, precision = -1;
+  int e = 0, len = 0, i, fill, upper, body;
+  size_t at = 0;
+  double m = fabs((double)n);
+  uint64_t bits;  /* 1 digit before the point, 13 behind */
+  const char *p = form + 1;
+  for (; *p != '\0' && strchr("-+ #0", *p); p++) {
+    if (*p == '-') minus = 1;
+    else if (*p == '0') zero = 1;
+    else if (*p == '#') alt = 1;
+    else if (sign != '+') sign = *p;
+  }
+  while (wc_isdigit(uchar(*p))) width = width * 10 + (*p++ - '0');
+  if (*p == '.') {
+    precision = 0;
+    for (p++; wc_isdigit(uchar(*p)); p++) precision = precision * 10 + (*p - '0');
+  }
+  while (p[1] != '\0') p++;
+  upper = (*p == 'A');
+  if (signbit(n)) sign = '-';
+  if (m != 0) {
+    m = frexp(m, &e) * 2;
+    e--;
+  }
+  bits = (uint64_t)ldexp(m, 52);
+  if (precision >= 0 && precision < 13) {
+    int drop = (13 - precision) * 4;
+    uint64_t rest = bits & (((uint64_t)1 << drop) - 1), half = (uint64_t)1 << (drop - 1);
+    bits >>= drop;
+    if (rest > half || (rest == half && (bits & 1))) bits++;
+    bits <<= drop;
+  }
+  digits[len++] = hex[bits >> 52];
+  for (i = 48; i >= 0; i -= 4) digits[len++] = hex[(bits >> i) & 15];
+  if (precision < 0) {
+    while (len > 1 && digits[len - 1] == '0') len--;
+  }
+  else {
+    while (len < precision + 1) digits[len++] = '0';
+    len = precision + 1;
+  }
+  {
+    char power[8];
+    int powerlen = l_sprintf(power, sizeof(power), "p%+d", e);
+    body = (sign != '\0') + 2 + len + (len > 1 || alt) + powerlen;
+    fill = width > body ? width - body : 0;
+    if (!minus && !zero) while (fill > 0) { buff[at++] = ' '; fill--; }
+    if (sign != '\0') buff[at++] = sign;
+    buff[at++] = '0';
+    buff[at++] = 'x';
+    if (!minus) while (fill > 0) { buff[at++] = '0'; fill--; }
+    buff[at++] = digits[0];
+    if (len > 1 || alt) buff[at++] = '.';
+    memcpy(buff + at, digits + 1, (size_t)(len - 1));
+    at += (size_t)(len - 1);
+    memcpy(buff + at, power, (size_t)powerlen);
+    at += (size_t)powerlen;
+    while (fill > 0) { buff[at++] = ' '; fill--; }
+  }
+  buff[at] = '\0';
+  if (upper) {
+    for (i = 0; buff[i] != '\0'; i++) buff[i] = (char)wc_toupper(uchar(buff[i]));
+  }
+  return (int)at;
+}
+
+
 /* WC-DET: C libraries print nan (and its sign) and the infinities in different ways; here they are always
    "nan", "inf" and "-inf" (upper case for the upper case conversions), padded like any other string. */
 static int wc_format_nonfinite (char *buff, size_t sz, const char *form,
@@ -1011,10 +1086,10 @@ static int wc_format_nonfinite (char *buff, size_t sz, const char *form,
     else if (form[i] == ' ') space = 1;
     i++;
   }
-  while (isdigit(uchar(form[i])) && j < sizeof(f) - 3)  /* width */
+  while (wc_isdigit(uchar(form[i])) && j < sizeof(f) - 3)  /* width */
     f[j++] = form[i++];
   while (form[i] != '\0') i++;
-  upper = isupper(uchar(form[i - 1]));
+  upper = wc_isupper(uchar(form[i - 1]));
   f[j++] = 's';
   f[j] = '\0';
   p = text;
@@ -1022,9 +1097,16 @@ static int wc_format_nonfinite (char *buff, size_t sz, const char *form,
   else if (n < 0) strcpy(text, "-inf");
   else strcpy(text, plus ? "+inf" : space ? " inf" : "inf");
   if (upper) {
-    for (j = 0; text[j]; j++) text[j] = (char)toupper(uchar(text[j]));
+    for (j = 0; text[j]; j++) text[j] = (char)wc_toupper(uchar(text[j]));
   }
   return l_sprintf(buff, sz, f, p);
+}
+
+
+static int wc_format_a (char *buff, size_t sz, const char *form, lua_Number n) {
+  if (n != n || n == HUGE_VAL || n == -HUGE_VAL)
+    return wc_format_nonfinite(buff, sz, form, n);
+  return wc_format_hex(buff, n, form);
 }
 
 
@@ -1062,12 +1144,7 @@ static int str_format (lua_State *L) {
         }
         case 'a': case 'A': {
           lua_Number n = luaL_checknumber(L, arg);
-          if (n != n || n == HUGE_VAL || n == -HUGE_VAL)  /* WC-DET */
-            nb = wc_format_nonfinite(buff, MAX_ITEM, form, n);
-          else {
-            addlenmod(form, LUA_NUMBER_FRMLEN);
-            nb = lua_number2strx(L, buff, MAX_ITEM, form, n);
-          }
+          nb = wc_format_a(buff, MAX_ITEM, form, n);  /* WC-DET */
           break;
         }
         case 'e': case 'E': case 'f':
@@ -1151,13 +1228,11 @@ static const union {
 } nativeendian = {1};
 
 
-/* dummy structure to get native alignment requirements */
-struct cD {
-  char c;
-  union { double d; void *p; lua_Integer i; lua_Number n; } u;
-};
-
-#define MAXALIGN	(offsetof(struct cD, u))
+/* WC-DET: "native" is the 64-bit Windows the original game runs on, not the device: a long and a size_t are
+   not equally long on every one, and neither is the alignment. */
+#define WC_SIZELONG	4
+#define WC_SIZESIZET	8
+#define MAXALIGN	8
 
 
 /*
@@ -1250,17 +1325,17 @@ static KOption getoption (Header *h, const char **fmt, int *size) {
     case 'B': *size = sizeof(char); return Kuint;
     case 'h': *size = sizeof(short); return Kint;
     case 'H': *size = sizeof(short); return Kuint;
-    case 'l': *size = sizeof(long); return Kint;
-    case 'L': *size = sizeof(long); return Kuint;
+    case 'l': *size = WC_SIZELONG; return Kint;
+    case 'L': *size = WC_SIZELONG; return Kuint;
     case 'j': *size = sizeof(lua_Integer); return Kint;
     case 'J': *size = sizeof(lua_Integer); return Kuint;
-    case 'T': *size = sizeof(size_t); return Kuint;
+    case 'T': *size = WC_SIZESIZET; return Kuint;
     case 'f': *size = sizeof(float); return Kfloat;
     case 'd': *size = sizeof(double); return Kfloat;
     case 'n': *size = sizeof(lua_Number); return Kfloat;
     case 'i': *size = getnumlimit(h, fmt, sizeof(int)); return Kint;
     case 'I': *size = getnumlimit(h, fmt, sizeof(int)); return Kuint;
-    case 's': *size = getnumlimit(h, fmt, sizeof(size_t)); return Kstring;
+    case 's': *size = getnumlimit(h, fmt, WC_SIZESIZET); return Kstring;
     case 'c':
       *size = getnum(fmt, -1);
       if (*size == -1)

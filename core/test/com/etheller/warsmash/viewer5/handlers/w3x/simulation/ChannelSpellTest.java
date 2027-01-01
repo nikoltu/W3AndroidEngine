@@ -107,6 +107,24 @@ class ChannelSpellTest {
 	}
 
 	@Test
+	void aChannelAbilityOfAnItemDoesNotSayWhetherAScriptMayGiveTheOrderToAPoint() {
+		final CSimulation simulation = simulation();
+		TestObjects.set(simulation, "channelOrderTakesPoint", new HashMap<>());
+		TestObjects.set(simulation, "scriptPointOrder", true);
+		final CUnit unit = unitWith();
+		final int order = channel(1).getBaseOrderId();
+		final CAbilityChannel ofAnItem = channel(1);
+		ofAnItem.setItemAbility(TestObjects.allocate(CItem.class), 0);
+
+		simulation.onAbilityAddedToUnit(unit, ofAnItem);
+		assertFalse(simulation.isChannelPointOrderRefused(order));
+
+		// the unit's own ability without a target does
+		simulation.onAbilityAddedToUnit(unit, channel(2));
+		assertTrue(simulation.isChannelPointOrderRefused(order));
+	}
+
+	@Test
 	void theLockComesOnWhenTheChannelBeginsAndOffWhenItEnds() {
 		final CAbilityChannel cast = channel(1);
 		final CAbilityChannel other = channel(2);

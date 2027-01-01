@@ -13,6 +13,8 @@ import com.google.common.io.LittleEndianDataOutputStream;
  * war3map.w3i - the general map information file.
  */
 public class War3MapW3i {
+	private static final int NEWEST_VERSION = 39;
+
 	private int version;
 	private int saves;
 	private int editorVersion;
@@ -75,7 +77,7 @@ public class War3MapW3i {
 	}
 
 	private void load(final MapFileInput stream) throws IOException {
-		this.version = stream.readVersion();
+		this.version = stream.readVersion(NEWEST_VERSION);
 		this.saves = stream.readInt();
 		this.editorVersion = stream.readInt();
 
@@ -165,11 +167,31 @@ public class War3MapW3i {
 			readTables(stream, playerRaceHud);
 		}
 		catch (final MapFileInput.DamagedException e) {
-			if (this.players.isEmpty()) {
+			if (this.players.isEmpty() && (this.version <= NEWEST_VERSION)) {
 				throw e;
 			}
 			this.problem = e.getMessage();
 		}
+		if ((this.version > NEWEST_VERSION) && !hasSoundPlayers()) {
+			// A later editor put something before them that is not known; the map's script makes its players.
+			this.problem = "war3map.w3i (version " + this.version + "): its players and forces are not read";
+			this.players.clear();
+			this.forces.clear();
+			this.upgradeAvailabilityChanges.clear();
+			this.techAvailabilityChanges.clear();
+			this.randomUnitTables.clear();
+			this.randomItemTables.clear();
+		}
+	}
+
+	/** Whether what was read as players has numbers and kinds that players have. */
+	private boolean hasSoundPlayers() {
+		for (final Player player : this.players) {
+			if ((player.getId() < 0) || (player.getId() >= 32) || (player.getType() < 1) || (player.getType() > 4)) {
+				return false;
+			}
+		}
+		return !this.players.isEmpty();
 	}
 
 	/** The players, the forces and the optional tables; with a player there, the game starts with those that read. */

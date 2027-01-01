@@ -283,4 +283,125 @@ class TimeOfDayEventTest {
 		runUntil(30);
 		assertFired();
 	}
+
+	/** What an ability does at nightfall, counted. */
+	private int[] nightfalls() {
+		final int[] nights = new int[1];
+		this.game.registerTimeOfDayEvent(new CSimulation.TimeOfDayEvent() {
+			@Override
+			public void fire() {
+				nights[0]++;
+			}
+
+			@Override
+			public boolean isMatching(final double timeOfDay) {
+				return (timeOfDay < 6) || (timeOfDay >= 18);
+			}
+		});
+		return nights;
+	}
+
+	@Test
+	void aSecondEclipseGoesOnWithTheNightOfTheFirst() {
+		this.game.setGameTimeOfDay(12);
+		runUntil(1);
+		final int[] nights = nightfalls();
+		on(CLimitOp.LESS_THAN, 6);
+		this.game.addFalseTimeOfDay(0, 0, 5);
+		runUntil(3);
+		assertEquals(1, nights[0]);
+		assertEquals(1, this.firedAt.size());
+		this.game.addFalseTimeOfDay(0, 0, 5);
+		assertEquals(0, this.game.getGameTimeOfDay(), "it is not day again in between");
+		assertTrue(this.game.isNight());
+		runUntil(7);
+		assertTrue(this.game.isNight());
+		assertEquals(1, nights[0]);
+		assertEquals(1, this.firedAt.size(), "fired at " + this.firedAt);
+		runUntil(9);
+		assertTrue(this.game.isDay());
+	}
+
+	@Test
+	void aSecondFalseTimeOfAnotherHourIsReachedOnce() {
+		this.game.setGameTimeOfDay(12);
+		runUntil(1);
+		final int[] nights = nightfalls();
+		on(CLimitOp.GREATER_THAN, 19);
+		this.game.addFalseTimeOfDay(13, 0, 5);
+		runUntil(3);
+		this.game.addFalseTimeOfDay(20, 0, 5);
+		runUntil(5);
+		assertTrue(this.game.isNight());
+		assertEquals(1, nights[0]);
+		assertEquals(1, this.firedAt.size(), "fired at " + this.firedAt);
+	}
+
+	/** Also with the clock stopped, where no step takes the hours of another day off. */
+	@Test
+	void aClockSetToAnHourOfAnotherDayIsAtThatHour() {
+		for (final boolean stopped : new boolean[] { false, true }) {
+			this.game.setTimeOfDaySuspended(stopped);
+			for (final float[] hours : new float[][] { { 24, 0 }, { 36, 12 }, { 25, 1 }, { -12, 12 }, { -3, 21 }, { 7, 7 } }) {
+				this.game.setGameTimeOfDay(hours[0]);
+				for (int i = 0; i < 3; i++) {
+					final String when = hours[0] + ", step " + i + ", stopped " + stopped;
+					assertEquals(hours[1], this.game.getGameTimeOfDay(), 0.02f, when);
+					assertEquals((hours[1] >= 6) && (hours[1] < 18), this.game.isDay(), when);
+					this.game.update();
+				}
+			}
+		}
+	}
+
+	@Test
+	void aClockSetToAnHourOfAnotherDayRunsTheTriggersOfThatHour() {
+		this.game.setTimeOfDaySuspended(true);
+		this.game.setGameTimeOfDay(12);
+		on(CLimitOp.LESS_THAN, 6);
+		this.game.setGameTimeOfDay(-2);
+		assertEquals(0, this.firedAt.size(), "it is ten in the evening");
+		on(CLimitOp.LESS_THAN, 20);
+		this.game.setGameTimeOfDay(27);
+		assertEquals(List.of(3f, 3f), this.readThere);
+	}
+
+	@Test
+	void aClockThatRunsBackwardsGoesOnBeforeMidnight() {
+		this.game.setTimeOfDayScale(-20);
+		this.game.setGameTimeOfDay(1);
+		on(CLimitOp.LESS_THAN, 23);
+		on(CLimitOp.GREATER_THAN, 20);
+		on(CLimitOp.LESS_THAN, 17);
+		// An hour a second: midnight after one, 23:00 after two, 17:00 after eight.
+		runUntil(0.5);
+		assertEquals(0.5f, this.game.getScriptTimeOfDay(), 0.01f);
+		runUntil(1.5);
+		assertEquals(23.5f, this.game.getScriptTimeOfDay(), 0.01f);
+		assertEquals(23.5f, this.game.getGameTimeOfDay(), 0.01f);
+		runUntil(12);
+		assertEquals(13, this.game.getGameTimeOfDay(), 0.02f);
+		assertTrue(this.game.isDay());
+		assertEquals(3, this.firedAt.size(), "fired at " + this.firedAt);
+		assertEquals(1, this.firedAt.get(0), 0.06);
+		assertEquals(2, this.firedAt.get(1), 0.06);
+		assertEquals(8, this.firedAt.get(2), 0.06);
+	}
+
+	@Test
+	void aTimerInTheStepOfABackwardMidnightReadsAnHourOfTheDay() {
+		this.game.setTimeOfDayScale(-20);
+		this.game.setGameTimeOfDay(1);
+		final List<Float> read = new ArrayList<>();
+		for (final double time : new double[] { 0.96, 0.98, 1.02, 1.04 }) {
+			at(time, () -> read.add(this.game.getScriptTimeOfDay()));
+		}
+		at(1.045, () -> this.game.setTimeOfDayScale(-10));
+		runUntil(1.1);
+		assertEquals(0.04f, read.get(0), 0.005f);
+		assertEquals(0.02f, read.get(1), 0.005f);
+		assertEquals(23.98f, read.get(2), 0.005f);
+		assertEquals(23.96f, read.get(3), 0.005f);
+		assertEquals(23.9275f, this.game.getGameTimeOfDay(), 0.005f);
+	}
 }

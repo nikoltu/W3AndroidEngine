@@ -9,7 +9,6 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMusicPlace;
 
@@ -19,7 +18,7 @@ class SavedMusicTest {
 	private SavedMusicPlace place;
 
 	private MeleeUI ui() {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		ui.musicPlayer = (MusicPlayer) Proxy.newProxyInstance(MusicPlayer.class.getClassLoader(),
 				new Class<?>[] { MusicPlayer.class }, (proxy, method, arguments) -> {
 					this.calls.add(method.getName() + (arguments == null ? "" : arguments[0]));

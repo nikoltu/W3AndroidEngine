@@ -20,6 +20,12 @@ public abstract class ModelInstance extends Node {
 	public int right;
 	public int bottom;
 	public int top;
+	/** Where the grid has it, and how far it reaches there, see {@link Grid#moved}. */
+	float placedX;
+	float placedY;
+	float placedZ;
+	float placedReach;
+	float placedTall;
 	public int plane;
 	public float depth;
 	public int updateFrame;
@@ -50,12 +56,23 @@ public abstract class ModelInstance extends Node {
 	public boolean hiddenInMask;
 	/** Whether the scene did not draw it when it was last updated, although it was in view: the fog or its carrier hid it. */
 	boolean unseen;
+	/** The height of the water over its place; negative infinity for none, positive for what is part of the ground. */
+	public float waterSurface = Float.NEGATIVE_INFINITY;
+	/** Whether {@link #renderCoats()} has drawn them in this frame. */
+	public boolean coatsDrawn;
 	/** Whether the colors and texture animations are not those of the current frame, because nobody saw them. */
 	private boolean lookOutdated;
 
 	public Scene scene;
 
 	public List<ModelInstance> childrenInstances;
+	/** How far the largest of them reaches from the point it hangs on, at a scale of 1 of this one. */
+	float childrenReach;
+
+	/** Draws the see-through layers that lie on opaque ones, ahead of the others; false when there are none. */
+	protected boolean renderCoats() {
+		return false;
+	}
 
 	public ModelInstance(final Model model) {
 		this.scene = null;
@@ -243,7 +260,48 @@ public abstract class ModelInstance extends Node {
 		return result;
 	}
 
+	@Override
+	public Node setScale(final float[] varying) {
+		final Node result = super.setScale(varying);
+		updateSceneGridLocationInfo();
+		return result;
+	}
+
+	@Override
+	public Node setUniformScale(final float uniform) {
+		final Node result = super.setUniformScale(uniform);
+		updateSceneGridLocationInfo();
+		return result;
+	}
+
+	@Override
+	public Node scale(final float[] scale) {
+		final Node result = super.scale(scale);
+		updateSceneGridLocationInfo();
+		return result;
+	}
+
+	@Override
+	public Node uniformScale(final float scale) {
+		final Node result = super.uniformScale(scale);
+		updateSceneGridLocationInfo();
+		return result;
+	}
+
+	@Override
+	public Node setTransformation(final Vector3 location, final Quaternion rotation, final Vector3 scale) {
+		final Node result = super.setTransformation(location, rotation, scale);
+		updateSceneGridLocationInfo();
+		return result;
+	}
+
 	void updateSceneGridLocationInfo() {
+		if (this.parent != null) {
+			final ModelInstance carrier = getCarrier();
+			if (carrier != null) {
+				carrier.childrenChanged();
+			}
+		}
 		if (this.scene != null) {
 			// can't just use world location if it moves
 			float x, y;
@@ -288,6 +346,7 @@ public abstract class ModelInstance extends Node {
 		final GenericNode previousParentRoot = getRoot(this.parent);
 		if (previousParentRoot instanceof ModelInstance) {
 			((ModelInstance) previousParentRoot).childrenInstances.remove(this);
+			((ModelInstance) previousParentRoot).childrenChanged();
 		}
 
 		final Node returnValue = super.setParent(parent);
@@ -299,8 +358,36 @@ public abstract class ModelInstance extends Node {
 				root.childrenInstances = new ArrayList<>(2);
 			}
 			root.childrenInstances.add(this);
+			root.childrenChanged();
 		}
 		return returnValue;
+	}
+
+	/** One of the instances that hang on this one came, went, was built or got another size. */
+	private void childrenChanged() {
+		float reach = 0;
+		for (int i = 0, n = this.childrenInstances.size(); i < n; i++) {
+			final ModelInstance child = this.childrenInstances.get(i);
+			final Vector3 scale = child.localScale;
+			reach = Math.max(reach, child.model.bounds.reachOfOrigin
+					* Math.max(Math.abs(scale.x), Math.max(Math.abs(scale.y), Math.abs(scale.z))));
+		}
+		if (reach != this.childrenReach) {
+			this.childrenReach = reach;
+			updateSceneGridLocationInfo();
+		}
+	}
+
+	/** Whether something that hangs on this one could be seen by a camera that does not see this one. */
+	final boolean mayShowChildren(final Camera camera) {
+		if (this.childrenReach == 0) {
+			return false;
+		}
+		final Vector3 at = this.dirty ? this.localLocation : this.worldLocation;
+		final Vector3 scale = this.dirty ? this.localScale : this.worldScale;
+		final float biggest = Math.max(Math.abs(scale.x), Math.max(Math.abs(scale.y), Math.abs(scale.z)));
+		return RenderMathUtils.testSphere(camera.planes, at.x, at.y, at.z,
+				(this.model.bounds.reachOfOrigin + this.childrenReach) * biggest, this.plane) == -1;
 	}
 
 	@Override
@@ -346,20 +433,33 @@ public abstract class ModelInstance extends Node {
 			sy = this.worldScale.y;
 			sz = this.worldScale.z;
 		}
-		// Get the biggest scaling dimension.
-		if (sy > sx) {
-			sx = sy;
-		}
-
-		if (sz > sx) {
-			sx = sz;
-		}
-
 		final Bounds bounds = this.model.bounds;
 		final Vector4[] planes = camera.planes;
+		float biggest = Math.abs(sx);
+		if (Math.abs(sy) > biggest) {
+			biggest = Math.abs(sy);
+		}
+		if (Math.abs(sz) > biggest) {
+			biggest = Math.abs(sz);
+		}
+		// most are told to be out of view by this, for which the way they are turned does not count
+		if ((this.plane != -1)
+				&& (RenderMathUtils.distanceToPlane3(planes[this.plane], x, y, z) < (-bounds.reachOfOrigin * biggest))) {
+			return false;
+		}
+		// the middle of the model is as far from where it is placed as its size says, in the direction it is turned
+		final float mx = bounds.x * sx;
+		final float my = bounds.y * sy;
+		final float mz = bounds.z * sz;
+		final Quaternion q = this.dirty ? this.localRotation : this.worldRotation;
+		final float cx = ((1 - (2 * ((q.y * q.y) + (q.z * q.z)))) * mx) + (2 * ((q.x * q.y) - (q.w * q.z)) * my)
+				+ (2 * ((q.x * q.z) + (q.w * q.y)) * mz);
+		final float cy = (2 * ((q.x * q.y) + (q.w * q.z)) * mx) + ((1 - (2 * ((q.x * q.x) + (q.z * q.z)))) * my)
+				+ (2 * ((q.y * q.z) - (q.w * q.x)) * mz);
+		final float cz = (2 * ((q.x * q.z) - (q.w * q.y)) * mx) + (2 * ((q.y * q.z) + (q.w * q.x)) * my)
+				+ ((1 - (2 * ((q.x * q.x) + (q.y * q.y)))) * mz);
 
-		this.plane = RenderMathUtils.testSphere(planes, x + bounds.x, y + bounds.y, z + bounds.z, bounds.r * sx,
-				this.plane);
+		this.plane = RenderMathUtils.testSphere(planes, x + cx, y + cy, z + cz, bounds.reach * biggest, this.plane);
 
 		if (this.plane == -1) {
 			this.depth = RenderMathUtils.distanceToPlane3(planes[4], x, y, z);
@@ -379,10 +479,14 @@ public abstract class ModelInstance extends Node {
 		if ((bounds == null) || this.dirty) {
 			return false;
 		}
-		float sx = this.worldScale.x;
-		sx = Math.max(sx, Math.max(this.worldScale.y, this.worldScale.z));
-		return PickReach.lineMissesSphere(ray, this.worldLocation.x + bounds.x, this.worldLocation.y + bounds.y,
-				this.worldLocation.z + bounds.z, bounds.r * sx * growth);
+		final float[] at = this.worldMatrix.val;
+		final Vector3 scale = this.worldScale;
+		final float biggest = Math.max(Math.abs(scale.x), Math.max(Math.abs(scale.y), Math.abs(scale.z)));
+		return PickReach.lineMissesSphere(ray,
+				at[Matrix4.M03] + (at[Matrix4.M00] * bounds.x) + (at[Matrix4.M01] * bounds.y) + (at[Matrix4.M02] * bounds.z),
+				at[Matrix4.M13] + (at[Matrix4.M10] * bounds.x) + (at[Matrix4.M11] * bounds.y) + (at[Matrix4.M12] * bounds.z),
+				at[Matrix4.M23] + (at[Matrix4.M20] * bounds.x) + (at[Matrix4.M21] * bounds.y) + (at[Matrix4.M22] * bounds.z),
+				bounds.reach * biggest * growth);
 	}
 
 	/** Whether particles this instance made are still alive. */
@@ -494,6 +598,10 @@ public abstract class ModelInstance extends Node {
 		load();
 		if (this.scene != null) {
 			this.scene.instanceLoaded(this);
+		}
+		final ModelInstance carrier = getCarrier();
+		if (carrier != null) {
+			carrier.childrenChanged();
 		}
 		modelLoaded();
 	}

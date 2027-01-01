@@ -3,6 +3,7 @@ package com.etheller.warsmash.lan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -11,11 +12,18 @@ import org.junit.jupiter.api.Test;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
+import net.warsmash.lan.LanGameSetup;
+import net.warsmash.lan.client.LanClient;
+import net.warsmash.lan.protocol.LanData;
 import net.warsmash.lan.protocol.LanData.SlotInfo;
 import net.warsmash.lan.protocol.LanProtocol;
+import net.warsmash.lan.protocol.LanTimings;
+import net.warsmash.lan.transport.LanLoop;
 
 /** A lobby slot is the player of the same number: what the lobby says of a slot is put on that player and no other. */
 class LanSlotsTest {
@@ -86,5 +94,46 @@ class LanSlotsTest {
 				"the race is the script's");
 		assertEquals(0, config.getPlayer(3).getTeam(), "the lobby decides what the map leaves free");
 		assertTrue(config.getPlayer(3).isRacePrefSet(races.getRacePreferenceForRace(races.getRace(1))));
+	}
+
+	@Test
+	void theAdvancedOptionsOfTheLobbyAreThoseOfTheGame() throws IOException {
+		final LanLoop loop = new LanLoop("test-options", new LanTimings());
+		final LanClient client = new LanClient(loop, new LanClient.Config(), new LanClient.Listener() {
+		});
+		loop.shutdown();
+		for (int i = 0; i < 16; i++) {
+			final LanData.Options options = new LanData.Options();
+			options.lockTeams = (i & 1) != 0;
+			options.teamsTogether = (i & 2) != 0;
+			options.fullSharedControl = (i & 4) != 0;
+			options.randomRaces = (i & 8) != 0;
+			final War3MapConfig config = new War3MapConfig(28);
+			config.setPlacement(options.teamsTogether ? CMapPlacement.RANDOM : CMapPlacement.TEAMS_TOGETHER);
+			config.setLobbyTeams(true);
+			final LanGameSetup setup = new LanGameSetup();
+			setup.options = options;
+			new LanGameStart(client, setup, "Test.w3x").applyTo(config, races());
+			assertEquals(options.lockTeams, config.isMapFlagSet(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES), "options " + i);
+			assertEquals(options.fullSharedControl, config.isMapFlagSet(CMapFlag.MAP_SHARED_ADVANCED_CONTROL),
+					"options " + i);
+			assertEquals(options.randomRaces, config.isMapFlagSet(CMapFlag.MAP_RANDOM_RACES), "options " + i);
+			assertEquals(options.teamsTogether ? CMapPlacement.TEAMS_TOGETHER : CMapPlacement.RANDOM,
+					config.getPlacement(), "options " + i);
+		}
+	}
+
+	@Test
+	void whatTheMapItselfLocksOrPlacesStays() {
+		final War3MapConfig config = new War3MapConfig(28);
+		config.setMapFlag(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, true);
+		config.setPlacement(CMapPlacement.USE_MAP_SETTINGS);
+		LanGameStart.applyOptions(new LanData.Options(), config);
+		assertTrue(config.isMapFlagSet(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES));
+		assertEquals(CMapPlacement.USE_MAP_SETTINGS, config.getPlacement(), "a map without a lobby of its teams");
+		config.setLobbyTeams(true);
+		config.setPlacement(CMapPlacement.FIXED);
+		LanGameStart.applyOptions(new LanData.Options(), config);
+		assertEquals(CMapPlacement.FIXED, config.getPlacement());
 	}
 }

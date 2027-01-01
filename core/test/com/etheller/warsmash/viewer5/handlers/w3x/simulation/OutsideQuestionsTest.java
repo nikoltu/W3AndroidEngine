@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
@@ -143,6 +144,8 @@ class OutsideQuestionsTest {
 	}
 
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "looks inside the search on cells")
 	void theQuestionsOfOnePlayersScreenChangeNothingInTheGame() throws IOException {
 		int searchedLong = 0;
 		final List<String> apart = new ArrayList<>();

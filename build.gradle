@@ -26,6 +26,8 @@ allprojects {
         guavaVersion = '33.8.0-jre'
         commonsCompressVersion = '1.28.0'
         commonsIoVersion = '2.22.0'
+        // The LZMA decoder commons-compress leaves to the program; the version it is built with.
+        xzVersion = '1.10'
         // An exact version: the game data packer changes what the launcher writes, so a build names the one it ships.
         w3packerVersion = 'w3-packer-0.2.2'
     }
@@ -101,6 +103,7 @@ project(":core") {
         api "com.google.guava:guava:$guavaVersion"
         api "org.apache.commons:commons-compress:$commonsCompressVersion"
         api "commons-io:commons-io:$commonsIoVersion"
+        implementation "org.tukaani:xz:$xzVersion"
         api files(fileTree(dir:'../jars', includes: ['*.jar']))
         // A list of the interface makes its pictures with it; the desktop module ships the same one.
         testRuntimeOnly "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"

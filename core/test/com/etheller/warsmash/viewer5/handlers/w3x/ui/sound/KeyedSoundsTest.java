@@ -35,4 +35,10 @@ class KeyedSoundsTest {
 		assertEquals(0, volume(sounds.getSound("Nowhere")), 0.01);
 		assertEquals(0, volume(new KeyedSounds(first, null).getSound("ArrowLaunch")), 0.01);
 	}
+
+	@Test
+	void aLabelAScriptNeverAssignedIsSilent() throws IOException {
+		final DataTable first = table("Own", 10);
+		assertEquals(0, volume(new KeyedSounds(first, null, table("ArrowLaunch", 20)).getSound(null)), 0.01);
+	}
 }

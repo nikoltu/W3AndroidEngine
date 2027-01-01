@@ -14,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 
 public class CAbilityPocketFactory extends CAbilityPointTargetSpellBase {
 	private War3ID factoryUnitId;
@@ -51,6 +52,7 @@ public class CAbilityPocketFactory extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(), (float) caster.angleTo(target),
 				projectileSpeed, false, target, new CAbilityProjectileListener() {
 					@Override
@@ -67,7 +69,6 @@ public class CAbilityPocketFactory extends CAbilityPointTargetSpellBase {
 							return;
 						}
 						factoryUnit.addClassification(CUnitClassification.SUMMONED);
-						simulation.unitSummoned(caster, factoryUnit);
 						factoryUnit.add(game, new CBuffTimedLife(game.getHandleIdAllocator().createId(),
 								factoryUnitBuffId, getDuration(), false));
 						final CAbilityFactory factory = new CAbilityFactory(game.getHandleIdAllocator().createId(),

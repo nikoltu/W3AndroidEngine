@@ -15,6 +15,9 @@ public class GridCell {
 	/** What gets its instance when the cell first comes into view, or null. */
 	List<UnmadeInstance> unmade;
 	public final boolean visible;
+	/** Terrain, flying units and tall models stand well above or below height 0, so the cell is tested as a tall box. */
+	float lowest = -2048;
+	float highest = 4096;
 
 	public GridCell(final float left, final float right, final float bottom, final float top) {
 		this.left = left;
@@ -39,10 +42,19 @@ public class GridCell {
 		this.unmade = null;
 	}
 
+	/** Whether what stands in the cell may lay a shadow into the picture of a camera that does not see the cell. */
+	boolean isBeside(final Camera camera, final ShadowsBeside shadows) {
+		final float reachX = shadows.reachX();
+		final float reachY = shadows.reachY();
+		this.plane = RenderMathUtils.testCell(camera.planes, this.left + Math.min(0, reachX),
+				this.right + Math.max(0, reachX), this.bottom + Math.min(0, reachY), this.top + Math.max(0, reachY),
+				this.lowest, this.highest, this.plane);
+		return this.plane == -1;
+	}
+
 	public boolean isVisible(final Camera camera) {
-		// Terrain, flying units and tall models stand well above or below height 0, so the cell is tested as a tall box.
-		this.plane = RenderMathUtils.testCell(camera.planes, this.left, this.right, this.bottom, this.top, -2048, 4096,
-				this.plane);
+		this.plane = RenderMathUtils.testCell(camera.planes, this.left, this.right, this.bottom, this.top, this.lowest,
+				this.highest, this.plane);
 
 		return this.plane == -1;
 	}

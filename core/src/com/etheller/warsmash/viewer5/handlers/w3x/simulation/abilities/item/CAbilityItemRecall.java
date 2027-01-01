@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CTeleportPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -77,6 +78,11 @@ public class CAbilityItemRecall extends CAbilityPointTargetSpellBase {
 		return false;
 	}
 
+	private boolean isClusteringOn(final CGameplayConstants constants) {
+		return this.baseOrderId == OrderIds.darksummoning ? constants.isDarkSummoningCluster()
+				: constants.isAmuletOfRecallCluster();
+	}
+
 	private void recall(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final float targetX = target.getX();
 		final float targetY = target.getY();
@@ -99,6 +105,7 @@ public class CAbilityItemRecall extends CAbilityPointTargetSpellBase {
 		final float casterX = caster.getX();
 		final float casterY = caster.getY();
 		simulation.spawnSpellEffectOnPoint(casterX, casterY, 0, getAlias(), CEffectType.CASTER, 0).remove();
+		final boolean clustering = this.useClustering && isClusteringOn(simulation.getGameplayConstants());
 		final List<CUnit> flying = new ArrayList<>();
 		for (final CUnit unit : units) {
 			if (!CTeleportPlacement.canStillGo(unit)) {
@@ -111,7 +118,7 @@ public class CAbilityItemRecall extends CAbilityPointTargetSpellBase {
 			final float offsetX = unit.getX() - targetX;
 			final float offsetY = unit.getY() - targetY;
 			unit.order(simulation, OrderIds.stop, null);
-			if (this.useClustering) {
+			if (clustering) {
 				unit.setPointAndCheckUnstuck(casterX, casterY, simulation);
 			}
 			else {

@@ -23,6 +23,7 @@ import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
 import com.etheller.warsmash.util.LineBreaks;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
@@ -653,8 +654,8 @@ final class ItemPickupHud implements Disposable {
 		}
 		final RenderUnit taker = this.ui.war3MapViewer.getRenderPeer(takers.get(chosen));
 		if (taker != null) {
-			answer(taker, this.ui.getSelectedUnit(), unit -> unit.soundset.yes
-					.playUnitResponse(this.ui.war3MapViewer.worldScene.audioContext, unit), unit -> {
+			answer(taker, this.ui.getSelectedUnit(), unit -> this.ui.answer(unit, unit.soundset.yes,
+					unit.soundset.yes.randomLine()) == UnitSound.Answer.SPOKEN, unit -> {
 						this.ui.portraitTalk(unit.soundset.yes);
 						this.ui.selectedSoundCount = 0;
 					});

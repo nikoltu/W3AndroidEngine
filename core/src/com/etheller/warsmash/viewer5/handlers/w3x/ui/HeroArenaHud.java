@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.function.BooleanSupplier;
 import java.util.List;
 
@@ -17,7 +18,6 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.Disposable;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.PointerEvent;
@@ -44,6 +44,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.SteadyClock;
 
 /**
  * The console of the Hero Arena scheme, which takes the place of the classic one: the minimap in the bottom left
@@ -133,14 +134,23 @@ final class HeroArenaHud implements Disposable {
 	/** From the middle of the wheel of an aimed skill to its rim: the finger's way for the whole range. */
 	private static final float WHEEL_DP = 62;
 	private static final float WHEEL_TABLET_DP = 78;
+	/** The room left between the group buttons and the courier's, in group buttons. */
+	private static final int COURIER_OVER_GROUPS = 2;
 	private static final Color GOLD = new Color(1f, 0.83f, 0.07f, 1f);
+	/** The mark of a skill that is switched on: a ring in the icon's edge, this part of the button's radius thick. */
+	private static final Color SWITCHED_ON = new Color(0.25f, 1f, 0.3f, 1f);
+	private static final float SWITCHED_ON_RING = 0.08f;
+	private static final long SWITCHED_ON_PULSE_MILLIS = 1500;
+	/** How far the pictures of the ring and of its glow reach beyond the ring, in radii of the ring. */
+	private static final float SWITCHED_ON_REACH = 1.35f;
 	private static final Color HP_COLOR = new Color(0.1f, 0.85f, 0.1f, 1f);
 	private static final Color MANA_COLOR = new Color(0.2f, 0.45f, 1f, 1f);
 	private static final Color XP_COLOR = new Color(0.55f, 0.25f, 0.85f, 1f);
 
 	/** What a finger pressed on the console. */
 	enum Part {
-		NONE, ATTACK, DENY, LASTHIT, HEROES, ABILITY, ATTRIBUTE, ITEM, BUFF, PORTRAIT, WINDOW, GRID, ROW, MINION, FAN
+		NONE, ATTACK, DENY, LASTHIT, HEROES, ABILITY, ATTRIBUTE, ITEM, BUFF, PORTRAIT, WINDOW, GRID, ROW, MINION, FAN,
+		COURIER
 	}
 
 	/** One round button on the right: a spell of the hero, or a command of another unit. */
@@ -161,6 +171,8 @@ final class HeroArenaHud implements Disposable {
 		/** Whether the button can be pressed to act: a spell learned and on the card, or a command. */
 		boolean usable;
 		boolean active;
+		/** The skill is a switch and is on. */
+		boolean toggledOn;
 		boolean autoCast;
 		/** The order that turns the skill's autocast on, or off while it is on; 0 for a button without one. */
 		int autoCastOrderId;
@@ -189,6 +201,7 @@ final class HeroArenaHud implements Disposable {
 			this.menu = false;
 			this.usable = false;
 			this.active = false;
+			this.toggledOn = false;
 			this.autoCast = false;
 			this.autoCastOrderId = 0;
 			this.notEnoughMana = false;
@@ -215,6 +228,7 @@ final class HeroArenaHud implements Disposable {
 			this.menu = other.menu;
 			this.usable = other.usable;
 			this.active = other.active;
+			this.toggledOn = other.toggledOn;
 			this.autoCast = other.autoCast;
 			this.autoCastOrderId = other.autoCastOrderId;
 			this.notEnoughMana = other.notEnoughMana;
@@ -281,6 +295,20 @@ final class HeroArenaHud implements Disposable {
 	private final War3ID[] minionTypes = new War3ID[ArenaHudLayout.MINION_SLOTS];
 	private final float[] minionLife = new float[ArenaHudLayout.MINION_SLOTS];
 	private final int[] minionCount = new int[ArenaHudLayout.MINION_SLOTS];
+	/** The button of the unit that carries items for the player, and what it stands for. */
+	private final Slot courierSlot = new Slot();
+	private int courier;
+	private War3ID courierType;
+	/** The box round the group buttons in the interface's units, and that with the stick in pixels. */
+	private final float[] groupBox = new float[5];
+	private final float[] placedOver = new float[5];
+	private final float[] groupPixels = new float[5];
+	/** The boxes of the hero buttons and of the idle worker button, which a mirrored layout has on the groups' side. */
+	private final float[] edgeButtons = new float[8];
+	private final float[] placedBeside = new float[8];
+	private final float[] edgePixels = new float[8];
+	private final float[] stickUsual = new float[4];
+	private final float[] stickPlace = new float[4];
 	/** While a finger dragged from a minion's button aims: the skill or the unit type of the group it orders. */
 	private boolean minionAim;
 	/** The chain gesture: a finger from a minion's button over a skill the minions share and on to the target. */
@@ -311,6 +339,8 @@ final class HeroArenaHud implements Disposable {
 	private War3ID aimSkill;
 	private War3ID aimType;
 	private final float[] fan = new float[FAN_SEGMENTS * 20];
+	/** The fan of a whole picture round (0, 0) with the radius 1; the angles never change. */
+	private final float[] roundFan = ThumbRingView.unitFan(FAN_SEGMENTS, ICON_USED);
 	private final float[] radiusQuads = new float[RADIUS_SEGMENTS * 20];
 	private final float[] ringQuad = new float[20];
 	private final GlyphLayout glyphs = new GlyphLayout();
@@ -319,6 +349,8 @@ final class HeroArenaHud implements Disposable {
 	private final Vector3 worldPoint = new Vector3();
 	private Texture white;
 	private Texture disc;
+	private Texture switchedOnRing;
+	private Texture switchedOnGlow;
 	private Texture ring;
 	private Texture glow;
 	private Texture portraitFrame;
@@ -428,6 +460,7 @@ final class HeroArenaHud implements Disposable {
 		}
 		this.window = new ArenaShopWindow(ui, this);
 		this.cast = new ArenaCastGuide(ui);
+		ui.war3MapViewer.loadSkinTexture("RangeIndicator");
 	}
 
 	ArenaHudLayout hudLayout() {
@@ -464,6 +497,8 @@ final class HeroArenaHud implements Disposable {
 		this.disc.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
 		discMap.dispose();
 		this.plus = plusTexture();
+		this.switchedOnRing = switchedOnTexture(false);
+		this.switchedOnGlow = switchedOnTexture(true);
 		this.denySlot.texture = prohibitionTexture();
 		this.lastHitSlot.texture = texture(LAST_HIT_ICON);
 		this.heroesOnIcon = texture(HEROES_ON_ICON);
@@ -541,6 +576,27 @@ final class HeroArenaHud implements Disposable {
 		return texture;
 	}
 
+	/** The ring of a switched-on skill, its outer edge on the icon's, or the soft glow round it; white, to be tinted. */
+	private static Texture switchedOnTexture(final boolean glow) {
+		final int size = 128;
+		final float radius = size / (2 * SWITCHED_ON_REACH);
+		final float half = (radius * SWITCHED_ON_RING) / RING_INNER / 2;
+		final Pixmap map = new Pixmap(size, size, Pixmap.Format.RGBA8888);
+		map.setBlending(Pixmap.Blending.None);
+		for (int y = 0; y < size; y++) {
+			for (int x = 0; x < size; x++) {
+				final double away = Math.abs(Math.hypot((x + 0.5) - (size / 2.0), (y + 0.5) - (size / 2.0)) - (radius - half));
+				final double alpha = glow ? 0.6 * Math.max(0, 1 - (away / (4 * half))) : (half + 0.5) - away;
+				map.setColor(1, 1, 1, (float) Math.max(0, Math.min(1, alpha)));
+				map.drawPixel(x, y);
+			}
+		}
+		final Texture texture = new Texture(map);
+		texture.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
+		map.dispose();
+		return texture;
+	}
+
 	/**
 	 * The Deny button's picture, drawn here: a red ring with a slash from the top left to the bottom right on a dark
 	 * disc, edges smoothed by coverage. The fan shows the middle 88 % of it, so the ring stands inside that.
@@ -610,6 +666,8 @@ final class HeroArenaHud implements Disposable {
 			this.white.dispose();
 			this.disc.dispose();
 			this.plus.dispose();
+			this.switchedOnRing.dispose();
+			this.switchedOnGlow.dispose();
 			if (this.denySlot.texture != null) {
 				this.denySlot.texture.dispose();
 			}
@@ -647,6 +705,11 @@ final class HeroArenaHud implements Disposable {
 		// The groups end where the bar above them starts, and are placed in every frame.
 		final ControlGroupBar groups = this.ui.groups.getControlGroupBar();
 		final float topLimit = groups == null ? Float.NaN : groups.shownTopLimit();
+		final float barBottom = this.ui.arenaBarBottom();
+		if (groups != null) {
+			groups.shownBox(this.groupBox);
+		}
+		this.ui.groups.edgeButtons(this.edgeButtons);
 		return comesFrom(0, viewport.getScreenWidth()) | comesFrom(1, viewport.getScreenHeight())
 				| comesFrom(2, viewport.getWorldWidth()) | comesFrom(3, viewport.getWorldHeight())
 				| comesFrom(4, viewport.getMinWorldWidth()) | comesFrom(5, viewport.getMinWorldHeight())
@@ -657,6 +720,8 @@ final class HeroArenaHud implements Disposable {
 				| comesFrom(14, moved.scale(Element.ABILITIES)) | comesFrom(15, HudScreen.sideShare(viewport))
 				| comesFrom(16, Float.isNaN(topLimit) ? -1 : topLimit)
 				| comesFrom(17, TouchInputRouter.groupButtonScale()) | comesFrom(18, outerShown() ? 1 : 0)
+				| comesFrom(19, Float.isNaN(barBottom) ? -1 : barBottom)
+				| isChanged(this.groupBox, this.placedOver) | isChanged(this.edgeButtons, this.placedBeside)
 				| isLaidOutWithAnother(moved);
 	}
 
@@ -665,6 +730,15 @@ final class HeroArenaHud implements Disposable {
 		final boolean another = moved != this.laidOutWith;
 		this.laidOutWith = moved;
 		return another;
+	}
+
+	/** Whether the buttons stand elsewhere than when the courier's was placed by them. */
+	private static boolean isChanged(final float[] boxes, final float[] placedBy) {
+		if (Arrays.equals(boxes, placedBy)) {
+			return false;
+		}
+		System.arraycopy(boxes, 0, placedBy, 0, placedBy.length);
+		return true;
 	}
 
 	private boolean comesFrom(final int number, final float value) {
@@ -678,16 +752,21 @@ final class HeroArenaHud implements Disposable {
 	private void place() {
 		final ExtendViewport viewport = this.ui.uiViewport;
 		this.layout.setFrames(this.laidOutFrom[9] != 0);
+		final float barBottom = this.laidOutFrom[19];
+		this.layout.setBarBottom(barBottom < 0 ? Float.MAX_VALUE
+				: ((barBottom - viewport.getCamera().position.y) + (viewport.getWorldHeight() / 2))
+						* viewport.getScreenHeight() / viewport.getWorldHeight());
 		this.layout.layout(viewport.getScreenWidth(), viewport.getScreenHeight(), Gdx.graphics.getPpiY(),
 				Gdx.graphics.getDensity(), TouchHudLayout.effective().skillGap(),
 				HudScreen.sideShare(viewport) * viewport.getScreenWidth());
 		blockUsualDesign(this.usualDesign);
 		TouchHudLayout.effective().place(Element.ABILITIES, this.usualDesign, this.screen[7], this.screen[8],
-				this.screen[3], this.screen[4], this.placedDesign);
+				this.screen[3], this.screen[9], this.placedDesign);
 		this.layout.divide(this.screen, this.usualDesign, this.divider);
 		final ControlGroupBar groups = this.ui.groups.getControlGroupBar();
 		if (groups != null) {
 			groups.divide(this.divider);
+			groups.shownBox(this.groupBox);
 			this.divider.fit(this.placedDesign);
 		}
 		toPixels(this.placedDesign, this.placedPixels);
@@ -699,9 +778,11 @@ final class HeroArenaHud implements Disposable {
 		if (outerShown()) {
 			this.layout.stopAtOuterSpells(this.placedPixels, freeTop);
 		}
+		this.layout.setAttributeWithBlock(!TouchHudLayout.effective().isUsual(Element.ABILITIES));
 		this.layout.placeBlock(this.placedPixels,
 				((this.groupColumn[0] - this.screen[0]) * this.layout.width) / (this.screen[1] - this.screen[0]),
 				freeTop);
+		placeCourier(groups != null, freeTop);
 		showItems();
 		if (this.fontDp != this.layout.dp) {
 			this.fontDp = this.layout.dp;
@@ -711,6 +792,48 @@ final class HeroArenaHud implements Disposable {
 			this.barFont = this.ui.rootFrame.generateFontPixels(Math.round(dp(this.layout.tablet ? 14 : 12) * perPixel));
 			this.tipFont = this.ui.rootFrame.generateFontPixels(Math.round(dp(this.layout.tablet ? 15 : 13) * perPixel));
 		}
+	}
+
+	private void placeCourier(final boolean grouped, final float freeTop) {
+		final ExtendViewport viewport = this.ui.uiViewport;
+		final float[] drawn = this.groupBox;
+		final float[] box = this.groupPixels;
+		final float bottom = viewport.getCamera().position.y - (viewport.getWorldHeight() / 2);
+		final float perY = viewport.getScreenHeight() / viewport.getWorldHeight();
+		final float left = viewport.getCamera().position.x - (viewport.getWorldWidth() / 2);
+		final float perX = viewport.getScreenWidth() / viewport.getWorldWidth();
+		for (int i = 0; i < this.edgePixels.length; i += 2) {
+			this.edgePixels[i] = (this.edgeButtons[i] - left) * perX;
+			this.edgePixels[i + 1] = (this.edgeButtons[i + 1] - bottom) * perY;
+		}
+		if (grouped) {
+			box[0] = (drawn[0] - left) * perX;
+			box[1] = (drawn[1] - bottom) * perY;
+			box[2] = (drawn[2] - left) * perX;
+			box[3] = (drawn[3] - bottom) * perY;
+			box[4] = drawn[4] * perY;
+		}
+		else {
+			toPixels(this.groupColumn, box);
+			final float size = box[2];
+			box[2] += box[0];
+			box[3] = box[1] + size;
+			box[4] = size + dp(4);
+		}
+		// Under the bar of the heroes and the board, as the group buttons are.
+		final float limit = this.laidOutFrom[16];
+		final float top = limit < 0 ? freeTop : Math.min(freeTop, ((limit - bottom) * perY) - dp(4));
+		HeroArenaPlaces.stick(this.layout.width, this.layout.height, Gdx.graphics.getPpiY(), Gdx.graphics.getDensity(),
+				this.ui.chosenSize(), this.screen, this.stickUsual);
+		TouchHudLayout.effective().place(Element.STICK, this.stickUsual, this.screen[7], this.screen[8], this.screen[3],
+				this.screen[9], this.stickUsual);
+		toPixels(this.stickUsual, this.stickPlace);
+		final float radius = this.stickPlace[3] / 2;
+		this.stickPlace[0] += this.stickPlace[2] / 2;
+		this.stickPlace[1] += radius;
+		this.stickPlace[2] = radius;
+		this.layout.placeCourier(box, box[3] + (COURIER_OVER_GROUPS * box[4]) + dp(4), top, this.stickPlace,
+				this.edgePixels);
 	}
 
 	private void showItems() {
@@ -751,6 +874,7 @@ final class HeroArenaHud implements Disposable {
 				left = leftOver(this.minionSlots[i], minionCircle(i), bottom, left);
 			}
 		}
+		left = leftOver(this.courierSlot, this.layout.courier, bottom, left);
 		return Float.isNaN(left) ? left : worldX(left);
 	}
 
@@ -865,6 +989,10 @@ final class HeroArenaHud implements Disposable {
 						|| (this.builtTargeting && cardShowsOnlyCancel()))) {
 			// The aim may end a frame or two before the unit's own card is back in place of Cancel.
 			this.builtTargeting = targeting || (this.cardVersion != this.builtCardVersion);
+			if (this.builtTargeting && hero) {
+				refreshSwitchedOn(unit, this.slots);
+				refreshSwitchedOn(unit, this.fanSlots);
+			}
 			return;
 		}
 		this.builtUnit = unitHandle;
@@ -876,6 +1004,22 @@ final class HeroArenaHud implements Disposable {
 		buildSlots(unit, hero, menu, now);
 		// the block stops earlier while the outer spells are shown
 		layout();
+	}
+
+	/** A skill may be switched on or off while another is aimed; its card button comes back only after the aim. */
+	private static void refreshSwitchedOn(final ArenaHudModel unit, final Slot[] slots) {
+		for (final Slot slot : slots) {
+			if (!slot.shown || (slot.abilityHandleId == 0)) {
+				continue;
+			}
+			for (int i = 0; i < unit.abilityCount; i++) {
+				if (unit.abilityHandle[i] == slot.abilityHandleId) {
+					final int on = unit.abilitySwitchedOn[i];
+					slot.toggledOn = (on == ArenaHudModel.ON_EVERY_ORDER) || ((on != 0) && (on == slot.orderId));
+					break;
+				}
+			}
+		}
 	}
 
 	private void buildSlots(final ArenaHudModel unit, final boolean hero, final boolean menu, final long now) {
@@ -891,7 +1035,7 @@ final class HeroArenaHud implements Disposable {
 		this.fanOpen = false;
 		this.hasHero = false;
 		this.gridMode = false;
-		if ((unit == null) || !unit.owned) {
+		if ((unit == null) || (!unit.owned && (unit.unit != this.courier))) {
 			return;
 		}
 		if (unit.building && !unit.hero) {
@@ -1301,6 +1445,7 @@ final class HeroArenaHud implements Disposable {
 		slot.orderId = icon.getOrderId();
 		slot.menu = icon.isMenuButton();
 		slot.active = icon.isActive();
+		slot.toggledOn = icon.isToggledOn();
 		slot.autoCast = icon.isAutoCastActive();
 		slot.autoCastOrderId = icon.getAutoCastOrderId();
 		slot.notEnoughMana = icon.isNotEnoughMana();
@@ -1329,8 +1474,31 @@ final class HeroArenaHud implements Disposable {
 		return null;
 	}
 
-	/** Whether the skill is the Attribute Bonus kind: the object data's ability of code Aamk. */
-	static boolean isAttributeBonus(final CAbilityData abilityData, final War3ID skill) {
+	/**
+	 * The hero's Attribute Bonus among its skills, or null. Maps also make passive spells out of that ability: the
+	 * game's own one is the bonus, else the one with the most levels, the first of equal ones.
+	 */
+	static War3ID attributeBonus(final CAbilityData abilityData, final Iterable<War3ID> skills) {
+		War3ID bonus = null;
+		int levels = 0;
+		for (final War3ID skill : skills) {
+			if (!isAttributeBonus(abilityData, skill)) {
+				continue;
+			}
+			if (ATTRIBUTE_BONUS_CODE.equals(skill.asStringValue())) {
+				return skill;
+			}
+			final int count = abilityData.getLevelCount(skill);
+			if (count > levels) {
+				bonus = skill;
+				levels = count;
+			}
+		}
+		return bonus;
+	}
+
+	/** Whether the skill is made from the Attribute Bonus: the object data's ability of code Aamk. */
+	private static boolean isAttributeBonus(final CAbilityData abilityData, final War3ID skill) {
 		final GameObject data = abilityData.getEditorData(skill.asStringValue());
 		return (data != null) && ATTRIBUTE_BONUS_CODE.equals(data.readSLKTag("code"));
 	}
@@ -1729,6 +1897,7 @@ final class HeroArenaHud implements Disposable {
 	void render(final SpriteBatch batch, final ArenaHudModel unit, final long now) {
 		this.model = unit;
 		showItems();
+		buildCourier();
 		build(unit, now);
 		followCooldowns(now);
 		if (this.window.isModal()) {
@@ -1749,6 +1918,9 @@ final class HeroArenaHud implements Disposable {
 		}
 		else if (this.attackSlot.shown || this.hasHero || anySlot()) {
 			renderBlock(batch, now);
+		}
+		if (this.courierSlot.shown) {
+			renderRound(batch, this.courierSlot, this.layout.courier, now, false);
 		}
 		buildMinions();
 		if (!this.gridMode) {
@@ -1950,6 +2122,9 @@ final class HeroArenaHud implements Disposable {
 			batch.setColor(icon.isNotEnoughMana() ? this.color.set(0.3f * shade, 0.5f * shade, shade, 1f)
 					: this.color.set(shade, shade, shade, 1f));
 			batch.draw(icon.getTexture(), worldX(inner[0]), worldY(inner[1]), worldW(inner[2]), worldH(inner[3]));
+			if (icon.isToggledOn()) {
+				squareSwitchedOn(batch, inner, now);
+			}
 			final float cooldown = icon.cooldownLeft(now);
 			if (cooldown > 0) {
 				fillSquareSweep(worldX(inner[0]), worldY(inner[1]), worldW(inner[2]), worldH(inner[3]), cooldown,
@@ -1969,6 +2144,27 @@ final class HeroArenaHud implements Disposable {
 		batch.setColor(Color.WHITE);
 	}
 
+	/** The mark of a switched-on skill, inside the gold outline of its autocast. */
+	private void squareSwitchedOn(final SpriteBatch batch, final float[] square, final long now) {
+		final float line = (square[2] / 2) * SWITCHED_ON_RING;
+		final float[] box = this.badge;
+		box[0] = square[0] + dp(2);
+		box[1] = square[1] + dp(2);
+		box[2] = square[2] - dp(4);
+		box[3] = square[3] - dp(4);
+		final float pulse = switchedOnPulse(now);
+		outline(batch, box, this.color.set(SWITCHED_ON).mul(1, 1, 1, pulse), line);
+		additive(batch, true);
+		outline(batch, box, this.color.set(SWITCHED_ON).mul(1, 1, 1, pulse * 0.3f), 2 * line);
+		outline(batch, box, this.color.set(SWITCHED_ON).mul(1, 1, 1, pulse * 0.15f), 3 * line);
+		additive(batch, false);
+	}
+
+	/** How bright the mark is now, from 0.6 to 1. */
+	static float switchedOnPulse(final long now) {
+		return 0.8f + (0.2f * (float) Math.sin((2 * Math.PI * (now % SWITCHED_ON_PULSE_MILLIS)) / SWITCHED_ON_PULSE_MILLIS));
+	}
+
 	/** The card's button the grid's square of this place shows, null where the card has none. */
 	private CommandCardIcon gridIcon(final int index) {
 		final int row = index / ArenaHudLayout.GRID_COLUMNS;
@@ -1984,6 +2180,19 @@ final class HeroArenaHud implements Disposable {
 		return count <= ArenaHudLayout.ROW_SLOTS ? count : ArenaHudLayout.ROW_SLOTS - 1;
 	}
 
+	private int moreUnits;
+	private String moreUnitsText;
+
+	/** The text of the row's last square, kept while the number stays. */
+	private String moreUnits(final int count) {
+		if ((this.moreUnitsText == null) || (this.moreUnits != count)) {
+			this.moreUnits = count;
+			this.moreUnitsText = "+" + count;
+		}
+		return this.moreUnitsText;
+	}
+
+	/** The squares stand side by side: the rims, the pictures, the plain areas and the text are bound once each. */
 	private void renderRow(final SpriteBatch batch) {
 		final List<RenderUnit> selected = this.ui.selectedUnits;
 		final int count = selected.size();
@@ -1991,40 +2200,32 @@ final class HeroArenaHud implements Disposable {
 		if (this.rowOffset >= count) {
 			this.rowOffset = 0;
 		}
-		for (int i = 0; i < ArenaHudLayout.ROW_SLOTS; i++) {
-			if ((i > shown) || ((i == shown) && (count <= shown))) {
-				break;
-			}
-			final float[] rect = this.layout.row[i];
-			final float rim = this.slotBorder != null ? dp(3) : 0;
-			if (this.slotBorder != null) {
-				batch.setColor(Color.WHITE);
+		final int squares = Math.min(ArenaHudLayout.ROW_SLOTS, count > shown ? shown + 1 : shown);
+		batch.setColor(Color.WHITE);
+		if (this.slotBorder != null) {
+			for (int i = 0; i < squares; i++) {
+				final float[] rect = this.layout.row[i];
 				batch.draw(this.slotBorder, worldX(rect[0]), worldY(rect[1]), worldW(rect[2]), worldH(rect[3]));
 			}
-			final float[] inner = this.slotInner;
-			inner[0] = rect[0] + rim;
-			inner[1] = rect[1] + rim;
-			inner[2] = rect[2] - (2 * rim);
-			inner[3] = rect[3] - (2 * rim);
+		}
+		for (int i = 0; i < Math.min(squares, shown); i++) {
+			final Texture icon = rowIcon((this.rowOffset + i) % count);
+			if (icon != null) {
+				final float[] inner = rowInner(i);
+				batch.draw(icon, worldX(inner[0]), worldY(inner[1]), worldW(inner[2]), worldH(inner[3]));
+			}
+		}
+		for (int i = 0; i < squares; i++) {
+			final float[] inner = rowInner(i);
 			if (i == shown) {
-				if (count > shown) {
-					fill(batch, inner, 0.03f, 0.03f, 0.03f, 0.9f);
-					text(batch, this.barFont, "+" + (count - shown), inner, Color.WHITE);
-				}
+				fill(batch, inner, 0.03f, 0.03f, 0.03f, 0.9f);
 				continue;
 			}
 			final int at = (this.rowOffset + i) % count;
-			final boolean known = (this.model != null) && (at < this.model.selectedCount);
-			final UnitIconUI iconUI = !known ? null
-					: this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(this.model.selectedType[at]);
-			final Texture icon = iconUI == null ? null : iconUI.getIcon();
-			if (icon != null) {
-				batch.setColor(Color.WHITE);
-				batch.draw(icon, worldX(inner[0]), worldY(inner[1]), worldW(inner[2]), worldH(inner[3]));
-			}
-			else {
+			if (rowIcon(at) == null) {
 				fill(batch, inner, 0.03f, 0.03f, 0.03f, 0.9f);
 			}
+			final boolean known = rowKnown(at);
 			final float share = known ? this.model.selectedShare[at] : 0;
 			final float[] bar = this.badge;
 			bar[0] = inner[0];
@@ -2036,7 +2237,32 @@ final class HeroArenaHud implements Disposable {
 				outline(batch, inner, GOLD, dp(2));
 			}
 		}
+		if (squares > shown) {
+			text(batch, this.barFont, moreUnits(count - shown), rowInner(shown), Color.WHITE);
+		}
 		batch.setColor(Color.WHITE);
+	}
+
+	private boolean rowKnown(final int at) {
+		return (this.model != null) && (at < this.model.selectedCount);
+	}
+
+	private Texture rowIcon(final int at) {
+		final UnitIconUI iconUI = !rowKnown(at) ? null
+				: this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(this.model.selectedType[at]);
+		return iconUI == null ? null : iconUI.getIcon();
+	}
+
+	/** A square of the row inside its rim, until the next one is asked for. */
+	private float[] rowInner(final int i) {
+		final float[] rect = this.layout.row[i];
+		final float rim = this.slotBorder != null ? dp(3) : 0;
+		final float[] inner = this.slotInner;
+		inner[0] = rect[0] + rim;
+		inner[1] = rect[1] + rim;
+		inner[2] = rect[2] - (2 * rim);
+		inner[3] = rect[3] - (2 * rim);
+		return inner;
 	}
 
 	private void renderInventory(final SpriteBatch batch, final ArenaHudModel unit, final long now) {
@@ -2207,9 +2433,9 @@ final class HeroArenaHud implements Disposable {
 		final GlyphLayout shadow = number.shadow.of(font, text);
 		final float left = worldX(x) - (shadow.width / 2);
 		final float top = worldY(y) + (shadow.height / 2);
-		font.draw(batch, shadow, left + worldW(dp(1.5f)), top - worldH(dp(1.5f)));
+		number.shadow.draw(batch, font, text, left + worldW(dp(1.5f)), top - worldH(dp(1.5f)));
 		font.setColor(Color.WHITE);
-		font.draw(batch, number.front.of(font, text), left, top);
+		number.front.draw(batch, font, text, left, top);
 	}
 
 	private final BitmapFont[] numberFonts = new BitmapFont[4];
@@ -2255,17 +2481,26 @@ final class HeroArenaHud implements Disposable {
 
 	private void renderBuffs(final SpriteBatch batch) {
 		final int count = buffCount();
+		renderBuffs(batch, count, false);
+		renderBuffs(batch, count, true);
+	}
+
+	private void renderBuffs(final SpriteBatch batch, final int count, final boolean rims) {
 		int index = 0;
 		for (final BuffBarIcon icon : this.ui.buffBarIcons) {
 			if ((icon == null) || !icon.isVisible() || (icon.getTexture() == null)) {
 				continue;
 			}
 			buffAt(index++, count);
-			batch.setColor(Color.WHITE);
-			batch.draw(icon.getTexture(), worldX(this.buffRect[0]), worldY(this.buffRect[1]), worldW(this.buffRect[2]),
-					worldH(this.buffRect[3]));
-			outline(batch, this.buffRect, icon.isPositive() ? this.color.set(0.2f, 0.8f, 0.2f, 1f)
-					: this.color.set(0.9f, 0.15f, 0.1f, 1f), dp(1));
+			if (rims) {
+				outline(batch, this.buffRect, icon.isPositive() ? this.color.set(0.2f, 0.8f, 0.2f, 1f)
+						: this.color.set(0.9f, 0.15f, 0.1f, 1f), dp(1));
+			}
+			else {
+				batch.setColor(Color.WHITE);
+				batch.draw(icon.getTexture(), worldX(this.buffRect[0]), worldY(this.buffRect[1]),
+						worldW(this.buffRect[2]), worldH(this.buffRect[3]));
+			}
 		}
 	}
 
@@ -2390,6 +2625,45 @@ final class HeroArenaHud implements Disposable {
 		}
 	}
 
+	private void buildCourier() {
+		final ArenaHudModel frame = this.ui.commands.frames().current().arena;
+		final War3ID type = frame.written && (frame.courier != 0) && this.ui.arenaHudOn() ? frame.courierType : null;
+		if (type == null) {
+			this.courierSlot.clear();
+			this.courier = 0;
+			this.courierType = null;
+			return;
+		}
+		if (!type.equals(this.courierType)) {
+			this.courierType = type;
+			final UnitIconUI iconUI = this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(type);
+			this.courierSlot.texture = iconUI == null ? null : iconUI.getIcon();
+		}
+		this.courier = frame.courier;
+		this.courierSlot.tip = frame.courierName;
+		this.courierSlot.shown = true;
+		// The gold ring of a skill whose autocast is on marks the selected courier.
+		this.courierSlot.autoCast = isCourierSelected();
+	}
+
+	private boolean isCourierSelected() {
+		final List<RenderUnit> selected = this.ui.selectedUnits;
+		return (selected.size() == 1) && (selected.get(0).getSimulationUnit().getHandleId() == this.courier);
+	}
+
+	/** The courier alone is selected, or the hero again when it already is; the camera stays where it is. */
+	private void tapCourier() {
+		final ArenaHudModel frame = this.ui.commands.frames().current().arena;
+		final int wanted = !isCourierSelected() ? this.courier : frame.schemeHeroDead ? 0 : frame.schemeHero;
+		final RenderUnit unit = wanted == 0 ? null : this.ui.war3MapViewer.getRenderPeerOfHandle(wanted);
+		if ((unit == null) || !this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
+			return;
+		}
+		final List<RenderWidget> selection = Collections.singletonList(unit);
+		this.ui.selectArenaQuietly(selection);
+		this.ui.war3MapViewer.doSelectUnit(selection);
+	}
+
 	/** The group of the skill's living minions in the frame being drawn, -1 for none. */
 	private int skillGroupOf(final War3ID skill) {
 		final ArenaHudModel frame = this.model;
@@ -2442,6 +2716,7 @@ final class HeroArenaHud implements Disposable {
 						|| ((this.pressed == Part.LASTHIT) && (slot == this.lastHitSlot))
 						|| ((this.pressed == Part.HEROES) && (slot == this.heroesSlot))
 						|| ((this.pressed == Part.ATTRIBUTE) && (slot == this.attributeSlot))
+						|| ((this.pressed == Part.COURIER) && (slot == this.courierSlot))
 						|| ((this.pressed == Part.ABILITY) && (this.pressedIndex >= 0)
 								&& (this.slots[this.pressedIndex] == slot))
 						|| ((this.pressed == Part.FAN) && (this.pressedIndex >= 0)
@@ -2474,9 +2749,18 @@ final class HeroArenaHud implements Disposable {
 			final Color tint = dim || (slot == this.chainGrey) ? this.color.set(0.35f * shade, 0.35f * shade, 0.35f * shade, 1f)
 					: slot.notEnoughMana ? this.color.set(0.3f * shade, 0.5f * shade, 1f * shade, 1f)
 							: this.color.set(shade, shade, shade, 1f);
-			ThumbRingView.fillFan(this.fan, cx, cy, inner, tint.toFloatBits(), ICON_USED);
-			stretchFan(cx, cy, rx / ry);
+			ThumbRingView.placeFan(this.fan, this.roundFan, cx, cy, inner * (rx / ry), inner, tint.toFloatBits());
 			batch.draw(texture, this.fan, 0, this.fan.length);
+			if (!cancel && slot.toggledOn) {
+				final float pulse = switchedOnPulse(now);
+				final float w = rx * RING_INNER * SWITCHED_ON_REACH;
+				final float h = inner * SWITCHED_ON_REACH;
+				batch.setColor(this.color.set(SWITCHED_ON).mul(1, 1, 1, pulse));
+				batch.draw(this.switchedOnRing, cx - w, cy - h, 2 * w, 2 * h);
+				additive(batch, true);
+				batch.draw(this.switchedOnGlow, cx - w, cy - h, 2 * w, 2 * h);
+				additive(batch, false);
+			}
 			if (!cancel) {
 				final float cooldown = slot.cooldownLeft(now);
 				if (cooldown > 0) {
@@ -2509,31 +2793,24 @@ final class HeroArenaHud implements Disposable {
 		batch.setColor(Color.WHITE);
 	}
 
-	/** Makes a fan drawn round (cx, cy) wider by the factor, so circles stay round on a stretched interface. */
-	private void stretchFan(final float cx, final float cy, final float factor) {
-		if (Math.abs(factor - 1) < 1e-3f) {
-			return;
-		}
-		for (int i = 0; i < this.fan.length; i += 5) {
-			this.fan[i] = cx + ((this.fan[i] - cx) * factor);
-		}
-	}
-
 	/** A pie of the share of a circle, clockwise from the top, as the fan of quads the batch draws. */
 	private void fillPie(final float cx, final float cy, final float radius, final float stretch, final float share,
 			final float colorBits) {
 		final int segments = this.fan.length / 20;
 		final double sweep = 2 * Math.PI * share;
+		float x = cx;
+		float y = cy + radius;
 		for (int i = 0; i < segments; i++) {
-			final double a0 = (Math.PI / 2) - ((sweep * i) / segments);
-			final double a1 = (Math.PI / 2) - ((sweep * (i + 1)) / segments);
+			final double angle = (Math.PI / 2) - ((sweep * (i + 1)) / segments);
+			final float nextX = cx + ((float) Math.cos(angle) * radius * stretch);
+			final float nextY = cy + ((float) Math.sin(angle) * radius);
 			int at = i * 20;
 			at = vertex(at, cx, cy, colorBits);
-			at = vertex(at, cx + ((float) Math.cos(a0) * radius * stretch), cy + ((float) Math.sin(a0) * radius),
-					colorBits);
-			at = vertex(at, cx + ((float) Math.cos(a1) * radius * stretch), cy + ((float) Math.sin(a1) * radius),
-					colorBits);
-			vertex(at, cx + ((float) Math.cos(a1) * radius * stretch), cy + ((float) Math.sin(a1) * radius), colorBits);
+			at = vertex(at, x, y, colorBits);
+			at = vertex(at, nextX, nextY, colorBits);
+			vertex(at, nextX, nextY, colorBits);
+			x = nextX;
+			y = nextY;
 		}
 	}
 
@@ -2799,10 +3076,16 @@ final class HeroArenaHud implements Disposable {
 
 	// ---- fingers
 
+	private boolean isAmongGroups(final float x, final float y) {
+		final float[] box = this.groupPixels;
+		return (x >= box[0]) && (x <= box[2]) && (y >= box[1]) && (y <= box[3]);
+	}
+
 	/** What of the console lies under the console pixel, with the index of the slot in {@link #hitIndex}. */
 	Part partAt(final float x, final float y) {
 		this.hitIndex = -1;
-		final float slack = dp(4);
+		// The console is asked before the group buttons, which large ones stand close enough for.
+		final float slack = isAmongGroups(x, y) ? 0 : dp(4);
 		if (!this.gridMode && (this.attackSlot.shown || (this.ui.activeCommand != null) || inMenu())
 				&& ArenaHudLayout.insideCircle(this.layout.attack, x, y, slack)) {
 			return Part.ATTACK;
@@ -2875,7 +3158,7 @@ final class HeroArenaHud implements Disposable {
 			}
 		}
 		if (this.attributeSlot.shown && (ArenaHudLayout.insideCircle(this.layout.attribute, x, y, slack)
-				|| (this.learnTap.plusTakes(ATTRIBUTE_BUTTON, this.attributeSlot.learnable, TimeUtils.millis())
+				|| (this.learnTap.plusTakes(ATTRIBUTE_BUTTON, this.attributeSlot.learnable, SteadyClock.millis())
 						&& ArenaLearnTap.onPlus(this.layout.attribute, x, y)))) {
 			return Part.ATTRIBUTE;
 		}
@@ -2886,6 +3169,9 @@ final class HeroArenaHud implements Disposable {
 					return Part.MINION;
 				}
 			}
+		}
+		if (this.courierSlot.shown && ArenaHudLayout.insideCircle(this.layout.courier, x, y, slack)) {
+			return Part.COURIER;
 		}
 		if (this.builtUnit == 0) {
 			return Part.NONE;
@@ -2923,7 +3209,7 @@ final class HeroArenaHud implements Disposable {
 
 	private int hitIndex = -1;
 	/** What the places were made from: the screen, the interface's size, the player's own layout, see {@link #layout}. */
-	private final float[] laidOutFrom = new float[19];
+	private final float[] laidOutFrom = new float[20];
 	private TouchHudLayout laidOutWith;
 	private final TouchHudDivider divider = new TouchHudDivider();
 
@@ -2934,7 +3220,7 @@ final class HeroArenaHud implements Disposable {
 	 */
 	private int plusAt(final Slot[] shown, final float[][] circles, final int count, final int firstButton,
 			final float x, final float y, final boolean core) {
-		final long now = TimeUtils.millis();
+		final long now = SteadyClock.millis();
 		for (int i = 0; i < count; i++) {
 			if (shown[i].shown && this.learnTap.plusTakes(firstButton + i, shown[i].learnable, now)
 					&& (core ? ArenaLearnTap.onPlusCore(circles[i], x, y) : ArenaLearnTap.onPlus(circles[i], x, y))) {
@@ -3034,7 +3320,7 @@ final class HeroArenaHud implements Disposable {
 			this.pressed = part;
 			this.pressedIndex = this.hitIndex;
 			// The long-press timer runs on the frame clock; the event time of a finger has the platform's own base.
-			this.downMillis = TimeUtils.millis() - TouchInputRouter.inputAgeMillis();
+			this.downMillis = SteadyClock.millis() - TouchInputRouter.inputAgeMillis();
 			this.downX = x;
 			this.downY = y;
 			this.carrying = false;
@@ -3160,7 +3446,7 @@ final class HeroArenaHud implements Disposable {
 			}
 			if ((part == Part.ATTACK) && this.attackPress) {
 				this.attackHeld = false;
-				this.attackFlashMillis = TimeUtils.millis();
+				this.attackFlashMillis = SteadyClock.millis();
 			}
 			if (this.attackPress) {
 				this.attackPress = false;
@@ -3419,6 +3705,10 @@ final class HeroArenaHud implements Disposable {
 			this.tipTitle = this.minionSlots[index].tip;
 			this.tipBody = null;
 			return this.minionSlots[index].shown;
+		case COURIER:
+			this.tipTitle = this.courierSlot.tip;
+			this.tipBody = null;
+			return this.courierSlot.shown;
 		case GRID: {
 			final CommandCardIcon icon = gridIcon(index);
 			if ((icon == null) || !icon.isVisible()) {
@@ -3541,6 +3831,9 @@ final class HeroArenaHud implements Disposable {
 			}
 			break;
 		}
+		case COURIER:
+			tapCourier();
+			break;
 		case PORTRAIT:
 			this.ui.arenaHudPortraitTapped();
 			break;
@@ -3569,7 +3862,7 @@ final class HeroArenaHud implements Disposable {
 			for (int i = 0; i < this.fanSlots.length; i++) {
 				this.learnTap.noteLearnable(FIRST_FAN_BUTTON + i, this.fanSlots[i].shown && this.fanSlots[i].learnable);
 			}
-			this.learnTap.learned(skillButton(part, index), TimeUtils.millis());
+			this.learnTap.learned(skillButton(part, index), SteadyClock.millis());
 			this.ui.commands.onClick(this.heroAbility, slot.skill.getValue(), false);
 		}
 		return intent;
@@ -3600,7 +3893,7 @@ final class HeroArenaHud implements Disposable {
 	 * @return whether it was that second tap
 	 */
 	private boolean doubleTapped(final Part part, final int index) {
-		final long now = TimeUtils.millis();
+		final long now = SteadyClock.millis();
 		final int key = (part.ordinal() * 64) + index;
 		if ((key == this.lastMinionTap) && ((now - this.lastMinionTapMillis) <= this.ui.arenaSettings().doubleTapMs())) {
 			this.lastMinionTap = -1;
@@ -3632,7 +3925,10 @@ final class HeroArenaHud implements Disposable {
 		this.toggled = false;
 		this.togglesOnLift = false;
 		this.attackHeld = false;
-		this.carrying = false;
+		if (this.carrying) {
+			this.carrying = false;
+			this.ui.commands.cancelCarriedItem();
+		}
 		this.attackPress = false;
 		this.attackButton.cancel();
 		this.learnTap.reset();
@@ -3823,15 +4119,14 @@ final class HeroArenaHud implements Disposable {
 			final float wy = worldY(cy);
 			final float rx = worldW(radius * 0.4f);
 			final float ry = worldH(radius * 0.4f);
-			ThumbRingView.fillFan(this.fan, wx, wy, ry, Color.WHITE.toFloatBits(), ICON_USED);
-			stretchFan(wx, wy, rx / ry);
+			ThumbRingView.placeFan(this.fan, this.roundFan, wx, wy, rx, ry, Color.WHITE.toFloatBits());
 			batch.draw(this.cancelIcon, this.fan, 0, this.fan.length);
 		}
 	}
 
 	private void renderCastTarget(final SpriteBatch batch) {
 		final RenderWidget unit = this.cast.target();
-		if ((this.cursor == null) || ((unit == null) && (this.cast.hasArea() || (this.cast.lineWidth() > 0)))) {
+		if ((this.cursor == null) || ((unit == null) && (this.cast.showsArea() || this.pathShown))) {
 			return;
 		}
 		final float x = unit != null ? unit.getX() : this.cast.groundX();
@@ -3848,6 +4143,7 @@ final class HeroArenaHud implements Disposable {
 
 	/** The ground a skill that runs in a line covers, from the hero to its range, cut in lengths that follow the view. */
 	private void renderCastPath(final SpriteBatch batch) {
+		this.pathShown = false;
 		final float width = this.cast.lineWidth();
 		if (!(width > 0)) {
 			return;
@@ -3880,6 +4176,7 @@ final class HeroArenaHud implements Disposable {
 			pathVertex((i * 20) + 15, hx, hy, ux, uy, far * range, -half, bits, 0, 1 - far);
 		}
 		batch.draw(this.linePicture, this.pathQuads, 0, this.pathQuads.length);
+		this.pathShown = true;
 	}
 
 	private void pathVertex(final int at, final float hx, final float hy, final float ux, final float uy,
@@ -3894,6 +4191,7 @@ final class HeroArenaHud implements Disposable {
 	private final float[] pathQuads = new float[PATH_PARTS * 20];
 	private Texture linePicture;
 	private boolean linePictureAsked;
+	private boolean pathShown;
 
 	/**
 	 * A finger held long on a skill that made living minions, or on a minion's button, then dragged off it: from now
@@ -3968,7 +4266,7 @@ final class HeroArenaHud implements Disposable {
 		if (!this.chainOn) {
 			this.chain.cancel();
 		}
-		this.chainRefreshMillis = TimeUtils.millis();
+		this.chainRefreshMillis = SteadyClock.millis();
 	}
 
 	/** The minions the drag orders, looked up again in the simulation, since the groups are rebuilt as the minions think. */
@@ -4048,7 +4346,7 @@ final class HeroArenaHud implements Disposable {
 		final ArenaChainGesture.Over over = chainOverAt(x, y, this.pressed, this.pressedIndex);
 		this.chainOver = over;
 		final ArenaChainGesture.Stage before = this.chain.stage();
-		this.chain.move(over, this.chainOverSkill, TimeUtils.millis());
+		this.chain.move(over, this.chainOverSkill, SteadyClock.millis());
 		final boolean targets = (over == ArenaChainGesture.Over.WORLD)
 				&& (this.chain.stage() == ArenaChainGesture.Stage.TARGET);
 		if (!targets || (before != ArenaChainGesture.Stage.TARGET) || !this.chainTargets) {
@@ -4386,6 +4684,13 @@ final class HeroArenaHud implements Disposable {
 			}
 			x = minionCircle(index)[0];
 			y = minionCircle(index)[1];
+			break;
+		case "courier":
+			if (!this.courierSlot.shown) {
+				return false;
+			}
+			x = this.layout.courier[0];
+			y = this.layout.courier[1];
 			break;
 		case "item":
 			if ((index < 0) || (index >= ArenaHudLayout.INVENTORY_SLOTS) || !hasInventory(this.model)) {

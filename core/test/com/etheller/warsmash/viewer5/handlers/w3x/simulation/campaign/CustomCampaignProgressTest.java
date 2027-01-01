@@ -28,6 +28,7 @@ import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignResult;
 import com.etheller.warsmash.launcher.FileFolders;
 import com.etheller.warsmash.launcher.GameResult;
+import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.StorageRoot;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMenuData;
@@ -62,6 +63,95 @@ class CustomCampaignProgressTest {
 		CCampaignProgress.setCampaignList(CCampaignProgress.CampaignList.COMBINED);
 		StorageRoot.set(null);
 		Gdx.files = null;
+	}
+
+	/**
+	 * The game's campaigns and three of the player's, played by chance: won, won again on another difficulty, opened,
+	 * closed by a script, with their films, the program started anew in between and the campaign's file changed.
+	 */
+	@Test
+	void whatWasWonStaysWonWhateverIsPlayedAfterIt() {
+		final java.util.Random random = new java.util.Random(7);
+		final String[] keys = { null, "a.w3n", "b.w3n", "новая.w3n" };
+		final java.util.Map<String, Integer> won = new java.util.TreeMap<>();
+		final java.util.Set<String> open = new java.util.TreeSet<>();
+		final List<List<String>> maps = new ArrayList<>();
+		for (int i = 0; i < keys.length; i++) {
+			maps.add(new ArrayList<>(Arrays.asList("m0.w3x", "m1.w3x", "m2.w3x", "m3.w3x", "Secret.w3x")));
+		}
+		for (int step = 0; step < 3000; step++) {
+			final int at = random.nextInt(keys.length);
+			final boolean own = keys[at] != null;
+			final int campaign = own ? CampaignCatalog.CUSTOM_CAMPAIGN : random.nextInt(3);
+			final int mission = random.nextInt(5);
+			final String name = at + "|" + campaign + "|" + (own ? maps.get(at).get(mission).toLowerCase() : "" + mission);
+			CCampaignProgress.setCustomCampaign(keys[at]);
+			switch (random.nextInt(7)) {
+			case 0:
+			case 1: {
+				final int difficulty = random.nextInt(4) - 1;
+				if (own) {
+					CCampaignProgress.setCustomMissionWon(campaign, mission, maps.get(at).get(mission), difficulty);
+				}
+				else {
+					CCampaignProgress.setMissionWon(campaign, mission, difficulty);
+				}
+				won.merge(name, difficulty, Math::max);
+				break;
+			}
+			case 2:
+				CCampaignProgress.setMissionAvailable(campaign, mission, true);
+				open.add(at + "|" + campaign + "|" + mission);
+				break;
+			case 3:
+				CCampaignProgress.setMissionAvailable(campaign, mission, false);
+				open.remove(at + "|" + campaign + "|" + mission);
+				break;
+			case 4:
+				CCampaignProgress.setOpeningCinematicAvailable(campaign, random.nextBoolean());
+				CCampaignProgress.setEndingCinematicAvailable(campaign, random.nextBoolean());
+				CCampaignProgress.setDefaultDifficulty(random.nextInt(3));
+				CCampaignProgress.setMenuCampaignIndex(campaign);
+				break;
+			case 5:
+				if (own) {
+					// A newer version of the campaign's file lists its missions in another order.
+					java.util.Collections.shuffle(maps.get(at), random);
+				}
+				break;
+			default:
+				if (random.nextInt(20) == 0) {
+					CSaveStorage.finishSmallWrites();
+					CCampaignProgress.forgetLoaded();
+				}
+			}
+			if ((step % 10) == 0) {
+				check(keys, maps, won, open, step);
+			}
+		}
+	}
+
+	private void check(final String[] keys, final List<List<String>> maps, final java.util.Map<String, Integer> won,
+			final java.util.Set<String> open, final int step) {
+		CSaveStorage.finishSmallWrites();
+		final File folder = profileFile("");
+		for (int at = 0; at < keys.length; at++) {
+			final boolean own = keys[at] != null;
+			CCampaignProgress.Snapshot seen = own
+					? CCampaignProgress.readCustomSnapshots(folder).getOrDefault(keys[at], CCampaignProgress.emptySnapshot())
+							.ofMaps(maps.get(at))
+					: CCampaignProgress.readSnapshot(folder, CCampaignProgress.CampaignList.COMBINED);
+			for (int campaign = own ? CampaignCatalog.CUSTOM_CAMPAIGN : 0; campaign < (own ? CampaignCatalog.CUSTOM_CAMPAIGN + 1 : 3); campaign++) {
+				for (int mission = 0; mission < 5; mission++) {
+					final String name = at + "|" + campaign + "|"
+							+ (own ? maps.get(at).get(mission).toLowerCase() : "" + mission);
+					assertEquals(won.containsKey(name), seen.isMissionWon(campaign, mission), step + ": " + name);
+					assertEquals(won.getOrDefault(name, -1), seen.getMissionWonDifficulty(campaign, mission), step + ": " + name);
+					assertEquals(open.contains(at + "|" + campaign + "|" + mission),
+							seen.isMissionAvailable(campaign, mission), step + ": " + name);
+				}
+			}
+		}
 	}
 
 	private File profileFile(final String name) {
@@ -223,6 +313,59 @@ class CustomCampaignProgressTest {
 		return CampaignCatalog.customEntry(
 				new CampaignMenuData("Someone", "Test", catalog().entryOfSection("Undead").getData(), missions), "Undead",
 				new File("test.w3n"), new boolean[maps.length], progress);
+	}
+
+	/** Headings and interludes are buttons without a map: none of them is played, won or asked for. */
+	@Test
+	void buttonsWithoutAMapAreNotInTheWayOfTheMissions() throws IOException {
+		final CampaignCatalog catalog = catalog();
+		final String[] maps = { "", "One.w3x", "", " ", "Two.w3x", "" };
+		CCampaignProgress.setCustomCampaign("test.w3n");
+		for (int i = 0; i < maps.length; i++) {
+			CCampaignProgress.setCustomCampaignButtonVisible(i, true);
+		}
+		assertEquals(1, toPlay(launcherView("test.w3n"), maps));
+		CCampaignProgress.setCustomMissionWon(CampaignCatalog.CUSTOM_CAMPAIGN, 1, "One.w3x", 2);
+		CampaignCatalog.Entry entry = entryOf(launcherView("test.w3n"), maps);
+		assertEquals(4, toPlay(launcherView("test.w3n"), maps));
+		assertFalse(CampaignCatalog.isCompleted(entry, CCampaignProgress.emptySnapshot()));
+		final GameResult won = new GameResult();
+		won.result = "victory";
+		won.map = "One.w3x";
+		assertEquals(4, CampaignResult.continueMission(catalog, entry, CCampaignProgress.emptySnapshot(), won, false));
+		CCampaignProgress.setCustomMissionWon(CampaignCatalog.CUSTOM_CAMPAIGN, 4, "Two.w3x", 2);
+		entry = entryOf(launcherView("test.w3n"), maps);
+		assertEquals(-1, toPlay(launcherView("test.w3n"), maps));
+		assertEquals(4, CampaignChoice.furthestMission(entry, launcherView("test.w3n"), false));
+		won.map = "Two.w3x";
+		assertEquals(-1, CampaignResult.continueMission(catalog, entry, CCampaignProgress.emptySnapshot(), won, false));
+		assertTrue(CampaignCatalog.isCompleted(entry, CCampaignProgress.emptySnapshot()));
+		assertEquals(SkinArt.DIFFICULTY_HARD,
+				CampaignResult.campaignIcon(entry, CCampaignProgress.emptySnapshot(), false));
+	}
+
+	/** The last button is no answer to a game on a map the campaign's list leaves out: its missions are shown. */
+	@Test
+	void aMapLeftOutOfTheListGoesOnOnlyToTheMapItNames() throws IOException {
+		final CampaignCatalog catalog = catalog();
+		CCampaignProgress.setCustomCampaign("test.w3n");
+		for (int i = 0; i < 3; i++) {
+			CCampaignProgress.setCustomCampaignButtonVisible(i, true);
+		}
+		final CampaignCatalog.Entry entry = entryOf(launcherView("test.w3n"), "One.w3x", "Two.w3x", "Three.w3x");
+		final GameResult played = new GameResult();
+		played.map = "Interlude.w3x";
+		for (final String result : new String[] { "defeat", "victory" }) {
+			played.result = result;
+			assertEquals(-1, CampaignResult.continueMission(catalog, entry, CCampaignProgress.emptySnapshot(), played,
+					false), result);
+		}
+		played.nextLevel = "Two.w3x";
+		assertEquals(1, CampaignResult.continueMission(catalog, entry, CCampaignProgress.emptySnapshot(), played, false));
+	}
+
+	private int toPlay(final CCampaignProgress.Snapshot progress, final String... maps) throws IOException {
+		return CampaignChoice.firstToWin(entryOf(progress, maps), progress, false);
 	}
 
 	/** Only the game's own campaigns name the maps a chapter's hub travels to so; Act1_02 here is the next part. */

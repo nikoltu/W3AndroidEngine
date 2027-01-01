@@ -20,6 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
@@ -96,6 +97,7 @@ public class CAbilityWeb extends CAbilityTargetSpellBase implements CAutocastAbi
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit != null) {
 			// Measured on 1.29: the damaged event is raised once at the cast as well, besides the two at the landing.
@@ -113,6 +115,7 @@ public class CAbilityWeb extends CAbilityTargetSpellBase implements CAutocastAbi
 								final AbilityTarget target) {
 							final CUnit unitTarget = target.visit(AbilityTargetUnitVisitor.INSTANCE);
 							if ((unitTarget != null) && !unitTarget.isDead() && !isWebbed(unitTarget)) {
+								game.createTemporarySpellEffectOnUnit(unitTarget, getAlias(), CEffectType.TARGET);
 								final boolean flying = unitTarget.isUnitType(CUnitTypeJass.FLYING);
 								if (flying) {
 									// Measured (1.29): a flyer over ground no land unit could stand on is put

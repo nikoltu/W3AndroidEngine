@@ -537,7 +537,7 @@ class TimedFormTest {
 						ends.add((Boolean) args[1]);
 						return null;
 					default:
-						return null;
+						return method.getReturnType() == boolean.class ? false : null;
 					}
 				});
 	}

@@ -31,6 +31,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CBuildingPa
 public final class CBuildingPlaceSearch {
 	private static final int RINGS = 31;
 	private static final float CELL = 32f;
+	/** The widest a unit's cells reach from its centre. */
+	private static final float UNIT_REACH = 96f;
 	private static final float BUILD_GRID = 64f;
 	private static final float HALL_MINE_DISTANCE = 750f;
 	/** Necropolis, Halls of the Dead, Black Citadel: they take gold but may stand near a mine. */
@@ -47,6 +49,8 @@ public final class CBuildingPlaceSearch {
 	private float placeX;
 	private float placeY;
 	private final Rectangle footprintArea = new Rectangle();
+	private final Rectangle reachArea = new Rectangle();
+	private final Rectangle unitArea = new Rectangle();
 	private boolean unitFound;
 	/** The places for a tree: up to four cells of the rings stand for the same one. */
 	private final Set<Vector2> lookedAt = new HashSet<>();
@@ -208,15 +212,33 @@ public final class CBuildingPlaceSearch {
 	private boolean isUnitOnFootprint() {
 		setFootprintArea();
 		this.unitFound = false;
-		this.simulation.getWorldCollision().enumUnitsInRect(this.footprintArea, (unit) -> {
+		final Rectangle area = this.footprintArea;
+		this.reachArea.set(area.x - UNIT_REACH, area.y - UNIT_REACH, area.width + (2 * UNIT_REACH),
+				area.height + (2 * UNIT_REACH));
+		this.simulation.getWorldCollision().enumUnitsInRect(this.reachArea, (unit) -> {
 			final MovementType movementType = unit.getMovementType();
 			this.unitFound = !unit.isBuilding() && !unit.isDead() && !unit.isHidden() && (movementType != null)
 					&& (movementType != MovementType.FLY) && (movementType != MovementType.DISABLED)
-					&& this.footprintArea.contains(unit.getX(), unit.getY())
-					&& (!isCritterBesideShop(unit) || blocksWalkingAt(unit));
+					&& standsOnFootprint(unit)
+					&& (!isCritterBesideShop(unit)
+							|| (this.footprintArea.contains(unit.getX(), unit.getY()) && blocksWalkingAt(unit)));
 			return this.unitFound;
 		});
 		return this.unitFound;
+	}
+
+	/**
+	 * Measured (1.29): a unit keeps a building off by the pathing cells it holds, also when its centre is outside.
+	 */
+	private boolean standsOnFootprint(final CUnit unit) {
+		final float collisionSize = unit.getUnitType().getCollisionSize();
+		if (collisionSize <= 0) {
+			return this.footprintArea.contains(unit.getX(), unit.getY());
+		}
+		final float half = PathingGrid.getFootprintCells(collisionSize) * (CELL / 2);
+		this.unitArea.set(this.grid.getFootprintCenterX(unit.getX(), collisionSize) - half,
+				this.grid.getFootprintCenterY(unit.getY(), collisionSize) - half, 2 * half, 2 * half);
+		return this.footprintArea.overlaps(this.unitArea);
 	}
 
 	/**
@@ -237,6 +259,23 @@ public final class CBuildingPlaceSearch {
 	/** The gold mines a building that takes gold keeps away from, none for any other; see {@link #isMineNear}. */
 	public static List<CUnit> minesToAvoid(final CSimulation simulation, final CUnitType unitType) {
 		return keepsAwayFromMines(simulation, unitType) ? liveMines(simulation) : Collections.emptyList();
+	}
+
+	/**
+	 * The same with the mines a building stands on, which are hidden: the computer's halls also keep away from the place
+	 * where Acolytes work.
+	 */
+	public static List<CUnit> minesToAvoidAlsoTaken(final CSimulation simulation, final CUnitType unitType) {
+		if (!keepsAwayFromMines(simulation, unitType)) {
+			return Collections.emptyList();
+		}
+		final List<CUnit> mines = liveMines(simulation);
+		for (final CUnit unit : simulation.viewUnitsIncludingNew()) {
+			if (!unit.isDead() && !unit.isRemovedFromGame() && (unit.getOverlayedGoldMineData() != null)) {
+				mines.add(unit);
+			}
+		}
+		return mines;
 	}
 
 	private static List<CUnit> minesToAvoidBesides(final CSimulation simulation, final CUnitType unitType,
@@ -273,6 +312,39 @@ public final class CBuildingPlaceSearch {
 	public static boolean isTooNearToMine(final CSimulation simulation, final CUnitType unitType, final float x,
 			final float y) {
 		return isMineNear(minesToAvoid(simulation, unitType), x, y);
+	}
+
+	/**
+	 * Whether a building that needs water near it (a shipyard) has none there. Not measured: water counts where the
+	 * ground takes ships but no walking units, and the distance is that from the building's middle to the middle of a
+	 * pathing cell.
+	 */
+	public static boolean isTooFarFromWater(final CSimulation simulation, final CUnitType unitType, final float x,
+			final float y) {
+		final float radius = unitType.getRequireWaterRadius();
+		if (!(radius > 0)) {
+			return false;
+		}
+		final PathingGrid grid = simulation.getPathingGrid();
+		final int minX = Math.max(0, grid.getCellX(x - radius));
+		final int minY = Math.max(0, grid.getCellY(y - radius));
+		final int maxX = Math.min(grid.getWidth() - 1, grid.getCellX(x + radius));
+		final int maxY = Math.min(grid.getHeight() - 1, grid.getCellY(y + radius));
+		for (int cellY = minY; cellY <= maxY; cellY++) {
+			final float waterY = grid.getWorldY(cellY);
+			final float dy = waterY - y;
+			for (int cellX = minX; cellX <= maxX; cellX++) {
+				final float waterX = grid.getWorldX(cellX);
+				final float dx = waterX - x;
+				if (((dx * dx) + (dy * dy)) <= (radius * radius)) {
+					final short pathing = grid.getTerrainPathing(waterX, waterY);
+					if (MovementType.FLOAT.isPathable(pathing) && !MovementType.FOOT.isPathable(pathing)) {
+						return false;
+					}
+				}
+			}
+		}
+		return true;
 	}
 
 	/** The cliff layer, that of a bridge where one lies over it. */

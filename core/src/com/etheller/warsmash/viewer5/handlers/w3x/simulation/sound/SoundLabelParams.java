@@ -57,6 +57,11 @@ public final class SoundLabelParams {
 		return params;
 	}
 
+	/** The volume, 1 being the full one and that of a row without any. */
+	public float getLoudness() {
+		return this.hasVolume ? this.volume / 127f : 1;
+	}
+
 	public void applyTo(final CSound sound) {
 		if (this.hasVolume) {
 			sound.setVolume(this.volume);

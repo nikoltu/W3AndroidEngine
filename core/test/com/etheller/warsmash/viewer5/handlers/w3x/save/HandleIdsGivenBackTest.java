@@ -178,4 +178,17 @@ class HandleIdsGivenBackTest {
 			collected.close();
 		}
 	}
+
+	/** One variable goes on pointing at the timer it started with, another got it from the one it started in. */
+	@Test
+	void theIdOfWhatAVariableStartsWithWaitsForEveryVariable() throws IOException {
+		final String script = HandlesUsedAgainTest.declarations() + String.join("\n", "globals", "timer clock = CreateTimer()",
+				"timer kept = CreateTimer()", "timer first = CreateTimer()", "timer second = null", "integer round = 0",
+				"endglobals", "function Round takes nothing returns nothing", "set round = round + 1",
+				"call Say(\"new \" + I2S(GetHandleId(CreateTimer())))", "if round == 3 then", "set kept = null",
+				"set second = null", "endif", "endfunction", "function main takes nothing returns nothing",
+				"call DestroyTimer(kept)", "set second = first", "set first = null", "call DestroyTimer(second)",
+				"call TimerStart(clock, 0.1, true, function Round)", "endfunction", "");
+		SameScriptBothWays.assertAlike(() -> new SameScriptBothWays.Told(script), 16, 1, 5, 9);
+	}
 }

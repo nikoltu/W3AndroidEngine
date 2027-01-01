@@ -10,6 +10,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -135,6 +136,8 @@ class CBehaviorMoveStepTest {
 	}
 
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "looks inside the search on cells")
 	void aUnitWalksRoundAWallWithoutFurtherSearches() throws IOException {
 		final short[] pathing = new short[96 * 96];
 		for (int row = 20; row < 60; row++) {

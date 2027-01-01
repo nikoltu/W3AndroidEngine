@@ -12,6 +12,7 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.Texture;
+import com.etheller.warsmash.viewer5.handlers.blp.TextureTranscoder;
 
 /**
  * This needs a rename. Just a ripoff of ghostwolf's wrapper utility class, it's
@@ -58,6 +59,10 @@ public class WebGL {
 			.values().length];
 	public ANGLEInstancedArrays instancedArrays;
 
+	private boolean compilingOptional;
+	/** Null where there are none to be had. */
+	private final BuiltPrograms builtPrograms;
+
 	public WebGL(final GL20 gl) {
 		gl.glDepthFunc(GL20.GL_LEQUAL);
 		gl.glEnable(GL20.GL_DEPTH_TEST);
@@ -85,6 +90,8 @@ public class WebGL {
 		this.transparentTexture = new com.badlogic.gdx.graphics.Texture(transparentData);
 		transparentData.dispose();
 		this.instancedArrays = Extensions.angleInstancedArrays;
+		this.builtPrograms = Extensions.programBinaries == null ? null
+				: BuiltPrograms.open(gl, Extensions.programBinaries, TextureTranscoder.cacheFolder());
 	}
 
 	public void dispose() {
@@ -174,7 +181,9 @@ public class WebGL {
 			final String compileVertex = vertexSrc;
 			final String compileFragment = fragmentSrc;
 			shaderPrograms.put(hash, DesktopShaderAdapter.compileWithout(coreVertex, coreFragment,
-					() -> new CachedShaderProgram(compileVertex, compileFragment)));
+					() -> this.builtPrograms == null ? new CachedShaderProgram(compileVertex, compileFragment)
+							: this.builtPrograms.get(compileVertex, compileFragment,
+									() -> new CachedShaderProgram(compileVertex, compileFragment))));
 		}
 
 		final ShaderProgram shaderProgram = shaderPrograms.get(hash);
@@ -185,10 +194,35 @@ public class WebGL {
 		shaderPrograms.remove(hash);
 		final String report = ShaderFailure.describe(this.gl, vertexSrc, fragmentSrc, shaderProgram.getLog());
 		shaderProgram.dispose();
-		Log.error(report);
-		Log.error(ShaderFailure.numbered("Vertex shader source", vertexSrc));
-		Log.error(ShaderFailure.numbered("Fragment shader source", fragmentSrc));
+		if (!this.compilingOptional) {
+			Log.error(report);
+			Log.error(ShaderFailure.numbered("Vertex shader source", vertexSrc));
+			Log.error(ShaderFailure.numbered("Fragment shader source", fragmentSrc));
+		}
 		throw new ShaderFailure(report);
+	}
+
+	/**
+	 * Compiles the programs of a feature the game can do without.
+	 *
+	 * @param feature  what is drawn without when the driver refuses one of them, as the log then says in one line
+	 * @param programs calls {@link #createShaderProgram} for each
+	 * @return whether the driver took all of them; if not, the caller does not try again
+	 */
+	public boolean compileOptional(final String feature, final Runnable programs) {
+		this.compilingOptional = true;
+		try {
+			programs.run();
+			return true;
+		}
+		catch (final ShaderFailure failure) {
+			Log.error(feature + " cannot be compiled; drawing without: "
+					+ failure.getMessage().trim().replaceAll("\\s*\n\\s*", " | "));
+			return false;
+		}
+		finally {
+			this.compilingOptional = false;
+		}
 	}
 
 	/**
@@ -199,7 +233,8 @@ public class WebGL {
 		final Matcher versionMatcher = DESKTOP_VERSION.matcher(source);
 		// Without this a sampler is lowp, which a driver such as Mali's may honour for the float data textures (bone
 		// matrices, lights, heights) by returning reduced precision values.
-		String header = "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
+		String header = "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+				+ "precision highp samplerCube;\n";
 		String body = source;
 		if (versionMatcher.find()) {
 			if (Integer.parseInt(versionMatcher.group(1)) >= 300) {

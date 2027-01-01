@@ -39,7 +39,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
  * player's own, unless the native is in the list of those that read the local player on purpose.
  */
 @NoSurvivedErrors.Expected("Natives called in a world without data, map or interface")
-class TwoPlayersNativesTest {
+public class TwoPlayersNativesTest {
 	private static final int[] NUMBERS = { id("x001"), id(LocalPlayerWorld.ABILITY), 0, 1, id("xi01"), id("RAhr"),
 			id("HDhr"), id("Rx01"), 2 };
 	private static final String[] TEXTS = { LocalPlayerWorld.SHARED, LocalPlayerWorld.PACKAGE_ONLY, "stand" };
@@ -48,7 +48,7 @@ class TwoPlayersNativesTest {
 	 * frames they see, the windows they opened, the texts of their interface, what is played to them, their machine's
 	 * clock and what they are doing with the game.
 	 */
-	private static final Set<String> READ_THE_LOCAL_PLAYER = names("GetLocalPlayer", //
+	public static final Set<String> READ_THE_LOCAL_PLAYER = names("GetLocalPlayer", //
 			"GetCameraBoundMaxX", "GetCameraBoundMaxY", "GetCameraBoundMinX", "GetCameraBoundMinY",
 			"GetCameraEyePositionLoc", "GetCameraEyePositionX", "GetCameraEyePositionY", "GetCameraEyePositionZ",
 			"GetCameraField", "GetCameraFieldControlledByInput", "GetCameraTargetPositionLoc",

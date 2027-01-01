@@ -47,7 +47,7 @@ class SpellOrderedAgainTest {
 		final List<Object> targets = new ArrayList<>();
 		stage.game.listener = what -> {
 			final String[] words = what.split(" ");
-			if (!words[0].equals("event") || !words[3].equals(String.valueOf(caster.getHandleId()))) {
+			if (!words[0].equals("event") || !words[3].equals(String.valueOf(caster.getScriptHandleId()))) {
 				return;
 			}
 			final int event = Integer.parseInt(words[1]);

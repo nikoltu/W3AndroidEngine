@@ -1,7 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
+import com.badlogic.gdx.graphics.GL20;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.handlers.EmitterObject;
+import com.etheller.warsmash.viewer5.handlers.mdx.pkb.PkbStrands;
 import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2.HeadOrTail;
@@ -10,6 +12,25 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 	/** Not a flag of model files: set by code for tails that are as wide seen along their way as from the side. */
 	public static final int TAIL_KEEPS_WIDTH = 0x40000000;
 	public final boolean tailKeepsWidth;
+	/** Nor is this: particles made once, which rest where they are as long as the emitter is shown. */
+	public static final int STANDING = 0x08000000;
+	/** How long they outlast the last frame that shows them; more than the longest frame. */
+	public static final float STANDING_SECONDS = ParticleEmitter2.MAX_FRAME_SECONDS + 0.1f;
+	boolean standing;
+	/** Nor is this: the emission rate is for each unit of the way that the node covers, and not for each second. */
+	public static final int ALONG_WAY = 0x04000000;
+	boolean alongWay;
+	/** Whether it is of a Reforged effect, whose past can be told from its rate. */
+	boolean ofEffect;
+	/** What the particles are the points of, when they are drawn as ribbons; else null. */
+	PkbStrands strands;
+	/** Where its particles go; null when they fly straight on from the emitter. */
+	ParticleWays ways;
+	/** Null for the heads of all model files, which face the viewer or lie on the ground. */
+	HeadShape headShape;
+	/** There whenever a shape is. */
+	ParticleLook look;
+	float[] tint;
 	public float width;
 	public float length;
 	public float speed;
@@ -39,10 +60,34 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 	public int filterModeForShader;
 	public int filterModeForSort;
 	public int priorityPlane;
+	/** Whether the farthest of its particles are drawn first, as the file asks, where that changes the picture. */
+	boolean sorted;
+	/** The distance over which they fade that come near to what is behind them, where that is known; 0 for none. */
+	final float softness;
+	/** The run of {@link SeeThroughRuns} it was put into last. */
+	SeeThroughRuns runsOf;
+	int runsStamp;
+	int lastRun;
+
+	/** Whether it adds its light to the picture, so that it looks the same before and after others that do. */
+	boolean adds() {
+		return (this.blendSrc == FilterMode.ADDITIVE_ALPHA[0]) && (this.blendDst == FilterMode.ADDITIVE_ALPHA[1]);
+	}
 
 	public ParticleEmitter2Object(final MdxModel model, final MdlxParticleEmitter2 emitter, final int index) {
 		super(model, emitter, index);
 		this.tailKeepsWidth = (emitter.getFlags() & TAIL_KEEPS_WIDTH) != 0;
+		if (emitter instanceof OrientedParticleEmitter) {
+			final OrientedParticleEmitter oriented = (OrientedParticleEmitter) emitter;
+			this.headShape = oriented.headShape;
+			this.look = oriented.look;
+			this.tint = oriented.tint;
+			this.strands = oriented.strands;
+			this.ways = oriented.ways;
+		}
+		this.standing = (emitter.getFlags() & STANDING) != 0;
+		this.ofEffect = emitter.ofEffect;
+		this.alongWay = (emitter.getFlags() & ALONG_WAY) != 0;
 		this.width = emitter.getWidth();
 		this.length = emitter.getLength();
 		this.speed = emitter.getSpeed();
@@ -114,10 +159,14 @@ public class ParticleEmitter2Object extends GenericObject implements EmitterObje
 
 		this.filterModeForShader = emitter.getFilterMode().ordinal();
 		this.filterModeForSort = emitter.getFilterMode().ordinal() + 2;
-		this.blendSrc = blendModes[0];
-		this.blendDst = blendModes[1];
+		final boolean addsAndCovers = (emitter instanceof OrientedParticleEmitter)
+				&& ((OrientedParticleEmitter) emitter).addsAndCovers;
+		this.blendSrc = addsAndCovers ? GL20.GL_ONE : blendModes[0];
+		this.blendDst = addsAndCovers ? GL20.GL_ONE_MINUS_SRC_ALPHA : blendModes[1];
 
 		this.priorityPlane = emitter.getPriorityPlane();
+		this.sorted = (this.emitterUsesTgaOrSortPrimitivesFarZ != 0) && (emitter.getFilterMode() == MdlxParticleEmitter2.FilterMode.BLEND);
+		this.softness = (emitter.softness > 0) && !Float.isInfinite(emitter.softness) ? emitter.softness : 0;
 	}
 
 	public int getWidth(final float[] out, final int sequence, final int frame, final int counter) {

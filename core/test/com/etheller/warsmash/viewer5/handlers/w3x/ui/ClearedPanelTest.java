@@ -21,7 +21,7 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UnitDetailsModel;
 
 class ClearedPanelTest {
-	private static class SilentText extends StringFrame {
+	static class SilentText extends StringFrame {
 		private String shown;
 
 		private SilentText() {
@@ -31,6 +31,11 @@ class ClearedPanelTest {
 		@Override
 		public void setText(final String text, final GameUI gameUI, final Viewport viewport) {
 			this.shown = text;
+		}
+
+		@Override
+		public void positionBounds(final GameUI gameUI, final Viewport viewport) {
+			// without a font there is nothing to lay out
 		}
 	}
 
@@ -85,7 +90,7 @@ class ClearedPanelTest {
 
 	@Test
 	void nothingOfTheOldUnitStaysOnTheConsole() throws IllegalAccessException {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "rootFrame", TestObjects.allocate(GameUI.class));
 		final CommandCardIcon[][] card = new CommandCardIcon[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH];
 		for (final CommandCardIcon[] row : card) {
@@ -98,7 +103,6 @@ class ClearedPanelTest {
 			buffs[i] = new BuffBarIcon("Buff", null, "Level:");
 		}
 		TestObjects.set(ui, "buffBarIcons", buffs);
-		TestObjects.set(ui, "commands", new MeleeUICommands(ui));
 		final MeleeUIInfoPanel panel = new MeleeUIInfoPanel(ui);
 		TestObjects.set(ui, "infoPanel", panel);
 		fill(ui);
@@ -117,7 +121,7 @@ class ClearedPanelTest {
 
 	@Test
 	void aGoldMineShowsItsGold() throws IllegalAccessException {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "rootFrame", TestObjects.allocate(GameUI.class));
 		final MeleeUIInfoPanel panel = new MeleeUIInfoPanel(ui);
 		fill(ui);

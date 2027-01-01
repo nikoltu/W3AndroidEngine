@@ -671,15 +671,15 @@ class CreepHitAnswerTest {
 	}
 
 	@Test
-	void aCreepThatGuardsNeverCastsCyclone() {
+	void aCreepThatGuardsCastsCycloneAtItsFirstThoughtOfAFightWithoutAHit() {
 		final LoggingUnit caster = caster("cyclone", X);
 		final LoggingUnit enemy = unit(0, X + 100, 500);
-		fight(caster, enemy, true);
 		think(60);
-		hit(caster, enemy);
-		endStep();
-		think(20);
-		assertEquals(List.of(), caster.orders);
+		assertEquals(List.of(), caster.orders, "no fight yet");
+		fight(caster, enemy, false);
+		think(1);
+		assertEquals(List.of(OrderIds.cyclone + "@" + this.game.getGameTurnTick()), caster.orders);
+		assertEquals(List.of(enemy.getHandleId()), caster.targets);
 	}
 
 	/** Measured on 1.29: Sleep goes on the one that hit, whatever its life, when another awake one fights too. */

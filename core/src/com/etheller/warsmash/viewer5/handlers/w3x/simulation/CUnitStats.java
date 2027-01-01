@@ -50,7 +50,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 /**
  * Recomputes a unit's derived stats and state flags from its buffs, upgrades and type data, and reads and writes the stats scripts see.
  */
-final class CUnitStats {
+public final class CUnitStats {
 	private CUnitStats() {
 	}
 
@@ -102,9 +102,24 @@ final class CUnitStats {
 	 * Measured on 1.29: a Footman that dies, is raised from the dead or is paused by a script gives itself undefend as
 	 * well, which scripts that watch for deaths use.
 	 */
-	static void orderAbilitiesOff(final CUnit self, final CSimulation game) {
+	public static void orderAbilitiesOff(final CUnit self, final CSimulation game) {
 		final List<COrderNoTarget> orders = offOrders(self, game, false);
 		for (int i = 0, n = orders.size(); i < n; i++) {
+			self.fireOrderEvents(game, orders.get(i));
+		}
+	}
+
+	/**
+	 * A unit that goes from the game loses its abilities, and its Defend gives undefend when it is no longer there. Maps
+	 * give every unit that ability to hear of this: an undefend of a unit without it says that the unit is leaving.
+	 */
+	static void endAbilitiesOff(final CUnit self, final CSimulation game) {
+		final List<COrderNoTarget> orders = offOrders(self, game, false);
+		for (int i = 0, n = orders.size(); i < n; i++) {
+			final CAbility ability = game.getAbility(orders.get(i).getAbilityHandleId());
+			if (ability != null) {
+				self.remove(game, ability);
+			}
 			self.fireOrderEvents(game, orders.get(i));
 		}
 	}
@@ -144,10 +159,9 @@ final class CUnitStats {
 		case DISABLE_RANGED_ATTACK:
 		case DISABLE_SPECIAL_ATTACK:
 		case DISABLE_SPELLS:
+		case DISABLE_SPELLS_AND_ITEMS:
 		case ETHEREAL:
 		case POLYMORPHED:
-			byte extraEnabledAttacks = 0;
-			byte disabledAttacks = 0;
 			boolean isDisableAll = false;
 			boolean isDisableMove = false;
 			boolean isDisableAttack = false;
@@ -158,14 +172,6 @@ final class CUnitStats {
 			boolean isEthereal = false;
 			boolean isPolymorphed = false;
 			for (final StateModBuff buff : self.stateModBuffs) {
-				if (buff.getBuffType() == StateModBuffType.ENABLE_ATTACK) {
-					if (buff.getValue() != 0) {
-						extraEnabledAttacks |= buff.getValue();
-					}
-				}
-				if (buff.getBuffType() == StateModBuffType.DISABLE_ATTACK_INDEX) {
-					disabledAttacks |= buff.getValue();
-				}
 				if (buff.getBuffType() == StateModBuffType.DISABLE_ALL) {
 					if (buff.getValue() != 0) {
 						isDisableAll = true;
@@ -196,7 +202,8 @@ final class CUnitStats {
 						isDisableSpecialAttack = true;
 					}
 				}
-				if (buff.getBuffType() == StateModBuffType.DISABLE_SPELLS) {
+				if ((buff.getBuffType() == StateModBuffType.DISABLE_SPELLS)
+						|| (buff.getBuffType() == StateModBuffType.DISABLE_SPELLS_AND_ITEMS)) {
 					if (buff.getValue() != 0) {
 						isDisableSpells = true;
 					}
@@ -247,13 +254,10 @@ final class CUnitStats {
 				}
 			}
 			final List<CUnitAttack> newAttackList = new ArrayList<CUnitAttack>();
-			final CAbilityRoot root = self.getFirstAbilityOfType(CAbilityRoot.class);
-			final int attacksEnabled = root != null ? root.getWeaponsAttackBits(self.getUnitType().getAttacksEnabled())
-					: self.getUnitType().getAttacksEnabled();
+			final int attacksEnabled = attacksEnabled(self);
 			for (int i = 0; i < self.unitSpecificAttacks.size(); i++) {
 				final CUnitAttack attack = self.unitSpecificAttacks.get(i);
-				if ((((attacksEnabled & (1 << i)) != 0) || ((extraEnabledAttacks & (1 << i)) != 0))
-						&& ((disabledAttacks & (1 << i)) == 0) && !isDisableAttack
+				if (((attacksEnabled & (1 << i)) != 0) && !isDisableAttack
 						&& (!isDisableMeleeAttack || !attack.getWeaponType().equals(CWeaponType.NORMAL))
 						&& (!isDisableRangedAttack || attack.getWeaponType().equals(CWeaponType.NORMAL))
 						&& (!isDisableSpecialAttack || !((attack.getTargetsAllowed().size() == 1)
@@ -265,13 +269,22 @@ final class CUnitStats {
 			self.setUnitSpecificCurrentAttacks(newAttackList);
 			self.notifyAttacksChanged();
 			// A chase is a move behavior that hands over to the attack in reach, so the attack is looked for there too.
-			final CBehavior fightBehavior = ((self.orders.currentBehavior == self.moveBehavior) && (self.moveBehavior != null))
+			// So is the one a stun or sleep has interrupted, or it would go on when they end.
+			final CBehavior behavior = self.getBehaviorBesideStun();
+			final CBehavior fightBehavior = ((behavior == self.moveBehavior) && (self.moveBehavior != null))
 					? self.moveBehavior.getRangedBehavior()
-					: self.orders.currentBehavior;
+					: behavior;
 			if ((fightBehavior instanceof CBehaviorAttack)
-					&& !newAttackList.contains(((CBehaviorAttack) fightBehavior).getUnitAttack())) {
+					&& (isEthereal || !newAttackList.contains(((CBehaviorAttack) fightBehavior).getUnitAttack()))) {
 				CUnitAggro.endFightWithoutReturn(self);
-				self.performDefaultBehavior(game);
+				if (behavior == self.orders.currentBehavior) {
+					self.performDefaultBehavior(game);
+				}
+				else {
+					final CBehavior after = self.orders.interruptedDefaultBehavior;
+					self.endIfInterrupted(game, behavior);
+					self.orders.interruptedDefaultBehavior = after;
+				}
 			}
 			switch (type) {
 			case ENABLE_ATTACK:
@@ -297,6 +310,7 @@ final class CUnitStats {
 				self.checkDisabledAbilities(game, isDisableSpecialAttack);
 				break;
 			case DISABLE_SPELLS:
+			case DISABLE_SPELLS_AND_ITEMS:
 				self.checkDisabledAbilities(game, isDisableSpells);
 				break;
 			case ETHEREAL:
@@ -441,6 +455,10 @@ final class CUnitStats {
 					self.orders.currentBehavior.begin(game);
 					self.setDefaultBehavior(self.orders.currentBehavior);
 					self.stateNotifier.ordersChanged();
+					if ((self.orders.interruptedBehavior != null) && self.orders.interruptedBehavior.isChanneling()) {
+						// Other orders wait for the end of the stun, a channel is broken for good.
+						CUnitOrders.endCurrentOrder(self, game);
+					}
 				}
 			} else {
 				if ((self.orders.currentBehavior != null)
@@ -606,11 +624,13 @@ final class CUnitStats {
 		case INVISIBLE:
 		case DETECTED:
 			byte invisLevels = 0;
+			boolean ghost = false;
 			for (final StateModBuff buff : self.stateModBuffs) {
 				if (buff.getBuffType() == StateModBuffType.INVISIBLE) {
 					if ((buff.getValue() != 0)
 							&& (!self.paused || ((buff.getValue() & StateModBuff.INVISIBLE_UNLESS_PAUSED) == 0))) {
 						invisLevels = (byte) (invisLevels | buff.getValue());
+						ghost |= (buff.getValue() & StateModBuff.INVISIBLE_UNLESS_PAUSED) != 0;
 					}
 				}
 			}
@@ -618,6 +638,9 @@ final class CUnitStats {
 			self.visibility.invisLevels = invisLevels;
 			if (wasInvisible != ((invisLevels & 1) != 0)) {
 				game.resetUnitAlpha(self);
+				if (ghost && !wasInvisible) {
+					self.timesLostToMissiles++;
+				}
 			}
 
 			long detections = 0;
@@ -850,8 +873,12 @@ final class CUnitStats {
 			float totalNSMaxHPBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.MAXHP, 0);
 			totalNSMaxHPBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.MAXHPPCT, totalNSMaxHPBuff,
 					self.stats.baseMaximumLife);
-			final int newMaxLife = Math.round((self.stats.baseMaximumLife + totalNSMaxHPBuff) * self.handicap);
-			if (newMaxLife > self.stats.maximumLife) {
+			final float maxLifeBeforeHandicap = self.stats.baseMaximumLife + totalNSMaxHPBuff;
+			// The handicap leaves a point of life to a unit that has any.
+			final int newMaxLife = maxLifeBeforeHandicap > 0 ? Math.max(1, Math.round(maxLifeBeforeHandicap * self.handicap)) : 0;
+			if (self.stats.changingUpgrades) {
+				self.stats.maximumLife = newMaxLife;
+			} else if (newMaxLife > self.stats.maximumLife) {
 				// A corpse stays at 0 life; raising it would bring the unit back from the dead and kill it again.
 				if (!self.isDead()) {
 					self.life += newMaxLife - self.stats.maximumLife;
@@ -861,20 +888,24 @@ final class CUnitStats {
 				self.stats.maximumLife = newMaxLife;
 				self.life = Math.min(self.life, self.stats.maximumLife);
 			}
+			computeDerivedFields(self, NonStackingStatBuffType.MAXHPGENPCT);
 			break;
 		case MAXMPPCT:
 		case MAXMP:
 			float totalNSMaxMPBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.MAXMP, 0);
 			totalNSMaxMPBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.MAXMPPCT, totalNSMaxMPBuff,
 					self.stats.baseMaximumMana);
-			final int newMaxMana = self.stats.baseMaximumMana + Math.round(totalNSMaxMPBuff);
-			if (newMaxMana > self.stats.maximumMana) {
+			final int newMaxMana = Math.max(0, self.stats.baseMaximumMana + Math.round(totalNSMaxMPBuff));
+			if (self.stats.changingUpgrades) {
+				self.stats.maximumMana = newMaxMana;
+			} else if (newMaxMana > self.stats.maximumMana) {
 				self.stats.mana += newMaxMana - self.stats.maximumMana;
 				self.stats.maximumMana = newMaxMana;
 			} else {
 				self.stats.maximumMana = newMaxMana;
 				self.stats.mana = Math.min(self.stats.mana, self.stats.maximumMana);
 			}
+			computeDerivedFields(self, NonStackingStatBuffType.MAXMPGENPCT);
 			break;
 		case STR:
 		case STRPCT:
@@ -888,38 +919,11 @@ final class CUnitStats {
 		}
 	}
 
-	static void computeDerivedHeroFields(final CUnit self, final CSimulation game, final NonStackingStatBuffType type) {
-		switch (type) {
-		case STRPCT:
-		case STR:
-			if (self.getHeroData() != null) {
-				float totalStrBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.STR, 0);
-				totalStrBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.STRPCT, totalStrBuff,
-						self.getHeroData().getStrength().getCurrentBase());
-				self.getHeroData().setStrengthBuffBonus(game, self, Math.round(totalStrBuff));
-			}
-			break;
-		case AGIPCT:
-		case AGI:
-			if (self.getHeroData() != null) {
-				float totalAgiBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.AGI, 0);
-				totalAgiBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.AGIPCT, totalAgiBuff,
-						self.getHeroData().getAgility().getCurrentBase());
-				self.getHeroData().setAgilityBuffBonus(game, self, Math.round(totalAgiBuff));
-			}
-			break;
-		case INTPCT:
-		case INT:
-			if (self.getHeroData() != null) {
-				float totalIntBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.INT, 0);
-				totalIntBuff = self.nonStackingStatBuffs.sum(NonStackingStatBuffType.INTPCT, totalIntBuff,
-						self.getHeroData().getIntelligence().getCurrentBase());
-				self.getHeroData().setIntelligenceBuffBonus(game, self, Math.round(totalIntBuff));
-			}
-			break;
-		default:
-			throw new RuntimeException("Cannot run method with non-hero stat type");
-		}
+	/** What the buffs add to an attribute, the percentages reckoned from its own points. */
+	static int attributeBuffBonus(final CUnit self, final NonStackingStatBuffType flat, final NonStackingStatBuffType percent,
+			final int ownPoints) {
+		final float flatBonus = self.nonStackingStatBuffs.sum(flat, 0);
+		return Math.round(self.nonStackingStatBuffs.sum(percent, flatBonus, ownPoints));
 	}
 
 	static NonStackingFx addNonStackingFx(final CUnit self, final CSimulation game, final String stackingKey, final War3ID id,
@@ -974,6 +978,24 @@ final class CUnitStats {
 		existingBuffs.add(buff);
 	}
 
+	static void showHighestDisplayBuff(final CUnit self, final CSimulation game, final String stackingKey, final CBuff changed) {
+		final List<CBuff> buffs = self.nonStackingDisplayBuffs.get(stackingKey);
+		final CBuff shown = firstDisplayBuffOf(self, changed);
+		if ((buffs == null) || (shown == null) || !buffs.contains(shown)) {
+			return;
+		}
+		CBuff highest = shown;
+		for (final CBuff buff : buffs) {
+			if (buff.getLevel() > highest.getLevel()) {
+				highest = buff;
+			}
+		}
+		if (highest != shown) {
+			self.remove(game, shown);
+			self.add(game, highest);
+		}
+	}
+
 	/** The buff of the unit that is of the same kind: auras of different buffs share a class, not a display slot. */
 	private static CBuff firstDisplayBuffOf(final CUnit self, final CBuff buff) {
 		for (int i = 0, n = self.abilities.size(); i < n; i++) {
@@ -1022,6 +1044,67 @@ final class CUnitStats {
 		}
 	}
 
+	/**
+	 * Until {@link #endUpgradeChange} the maxima may be anything: between the old level of an upgrade and the new one a
+	 * unit that owes its life to the upgrade would have none left and die.
+	 *
+	 * @return whether the change began here and not in one around it
+	 */
+	static boolean beginUpgradeChange(final CUnit self) {
+		if (self.stats.changingUpgrades) {
+			return false;
+		}
+		self.stats.changingUpgrades = true;
+		self.stats.maximumLifeBeforeUpgrades = self.stats.maximumLife;
+		self.stats.maximumManaBeforeUpgrades = self.stats.maximumMana;
+		self.stats.sharedMaximumLife = self.stats.maximumLife;
+		self.stats.sharedMaximumMana = self.stats.maximumMana;
+		return true;
+	}
+
+	/** Takes the share of each maximum on the way, as one change after the other would, but for those of nothing. */
+	static void shareLifeMeanwhile(final CUnit self, final float oldLife) {
+		if ((oldLife > 0) && (self.stats.sharedMaximumLife > 0) && (self.stats.maximumLife > 0)) {
+			self.life = (oldLife * self.stats.maximumLife) / self.stats.sharedMaximumLife;
+			self.stats.sharedMaximumLife = self.stats.maximumLife;
+		}
+	}
+
+	static void shareManaMeanwhile(final CUnit self, final float oldMana) {
+		if ((self.stats.sharedMaximumMana > 0) && (self.stats.maximumMana > 0)) {
+			self.stats.mana = (oldMana / self.stats.sharedMaximumMana) * self.stats.maximumMana;
+			self.stats.sharedMaximumMana = self.stats.maximumMana;
+		}
+	}
+
+	static void endUpgradeChange(final CUnit self, final CSimulation game) {
+		final boolean lifeChanged = self.stats.maximumLife != self.stats.maximumLifeBeforeUpgrades;
+		final boolean manaChanged = self.stats.maximumMana != self.stats.maximumManaBeforeUpgrades;
+		final int sharedMaximumLife = self.stats.sharedMaximumLife;
+		final int sharedMaximumMana = self.stats.sharedMaximumMana;
+		dropUpgradeChange(self);
+		if (lifeChanged) {
+			if (sharedMaximumLife != self.stats.maximumLife) {
+				self.keepLifeShare(game, self.life, sharedMaximumLife);
+			}
+			else if (!self.isDead()) {
+				self.setLife(game, self.life);
+			}
+		}
+		if (manaChanged) {
+			self.setMana(sharedMaximumMana > 0 ? Math.min(self.stats.mana, self.stats.maximumMana) : 0);
+		}
+	}
+
+	/** The same for who sets the life and the mana by rules of its own. */
+	static void dropUpgradeChange(final CUnit self) {
+		self.stats.changingUpgrades = false;
+		self.stats.maximumLifeBeforeUpgrades = 0;
+		self.stats.maximumManaBeforeUpgrades = 0;
+		self.stats.sharedMaximumLife = 0;
+		self.stats.sharedMaximumMana = 0;
+	}
+
 	static void computeAllDerivedFields(final CUnit self) {
 		self.stats.baseLifeRegenPerTick = self.stats.lifeRegen * WarsmashConstants.SIMULATION_STEP_TIME;
 		computeDerivedFields(self, NonStackingStatBuffType.DEF);
@@ -1037,6 +1120,32 @@ final class CUnitStats {
 		computeDerivedFields(self, NonStackingStatBuffType.THORNSPCT);
 		computeDerivedFields(self, NonStackingStatBuffType.MAXHP);
 		computeDerivedFields(self, NonStackingStatBuffType.MAXMP);
+	}
+
+	/**
+	 * The attacks that are switched on, one bit each: those of the unit's type, or as a script says, and those that
+	 * upgrades and spells add and take. What only keeps the unit from attacking for a while is not looked at.
+	 */
+	static int attacksEnabled(final CUnit self) {
+		final CAbilityRoot root = self.getFirstAbilityOfType(CAbilityRoot.class);
+		int enabled = root != null ? root.getWeaponsAttackBits(self.getUnitType().getAttacksEnabled())
+				: self.getUnitType().getAttacksEnabled();
+		long disabled = 0;
+		for (final StateModBuff buff : self.stateModBuffs) {
+			if (buff.getBuffType() == StateModBuffType.ENABLE_ATTACK) {
+				enabled |= buff.getValue();
+			}
+			else if (buff.getBuffType() == StateModBuffType.DISABLE_ATTACK_INDEX) {
+				disabled |= buff.getValue();
+			}
+		}
+		for (int i = 0; i < self.unitSpecificAttacks.size(); i++) {
+			final Boolean byScript = self.unitSpecificAttacks.get(i).getScriptEnabled();
+			if (byScript != null) {
+				enabled = byScript ? enabled | (1 << i) : enabled & ~(1 << i);
+			}
+		}
+		return (int) (enabled & ~disabled);
 	}
 
 	static void computeAllUnitStates(final CUnit self, final CSimulation game) {

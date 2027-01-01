@@ -17,6 +17,7 @@ import com.google.common.io.LittleEndianDataOutputStream;
  */
 public class War3MapDoo {
 	private static final War3ID MAGIC_NUMBER = War3ID.fromString("W3do");
+	private static final int NEWEST_VERSION = 13;
 	private int version = 0;
 	private Boolean hasSkinId;
 	private final short[] u1 = new short[4];
@@ -43,7 +44,7 @@ public class War3MapDoo {
 			return;
 		}
 
-		this.version = stream.readVersion();
+		this.version = stream.readVersion(NEWEST_VERSION);
 		stream.readUInt8s(this.u1);
 		final long doodadCount = stream.readUInt32();
 		final int body = stream.position();

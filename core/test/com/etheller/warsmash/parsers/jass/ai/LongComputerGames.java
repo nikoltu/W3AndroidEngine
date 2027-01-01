@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeSet;
 
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.jass.ai.AIPlayersWorld.Ground;
@@ -20,6 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
@@ -27,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandRecorder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderExecutor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
@@ -116,7 +119,8 @@ final class LongComputerGames {
 		}
 		final Random random = new Random((this.seed * 1000003L) + step);
 		final List<CUnit> casters = living(game, true);
-		casters.removeIf(unit -> is(unit, "xBoa") || is(unit, "xFri") || is(unit, "aFoo"));
+		casters.removeIf(unit -> is(unit, "xBoa") || is(unit, "xFri") || is(unit, "aFoo") || is(unit, "bFoo")
+				|| is(unit, "aHer") || is(unit, "nzep"));
 		for (int i = 0; i < (casters.size() - MOST_CASTERS); i++) {
 			casters.get(i).kill(game);
 		}
@@ -344,6 +348,139 @@ final class LongComputerGames {
 				+ (move.getTarget() == null ? "nothing" : (int) move.getTarget().getX() + "," + (int) move.getTarget().getY())
 				+ (move.isPathfindingActive() ? " waits for a way" : "") + (move.getRangedBehavior() == null ? ""
 						: " for " + move.getRangedBehavior().getClass().getSimpleName());
+	}
+
+	/**
+	 * Plays the game on two machines that differ in all that is a player's own. The second one saves the game and goes
+	 * on with the loaded one after the given step, and its interface asks the game between the steps for all it shows.
+	 */
+	void playOnTwoMachines(final int steps, final int savedAt) throws Exception {
+		final PlayersMachine machine = new PlayersMachine();
+		final AIPlayersWorld plain = world();
+		final CPlayerUnitOrderListener plainPlayer = player(plain.game);
+		AIPlayersWorld other = null;
+		CPlayerUnitOrderListener otherPlayer = null;
+		try {
+			for (int step = 0; step <= steps; step++) {
+				if (step > 0) {
+					tell(plain);
+					command(plain.game, plainPlayer);
+					buyAndRide(plain.game, plainPlayer);
+					plain.game.update();
+					note(plain.game);
+				}
+				machine.enter();
+				try {
+					if (step == 0) {
+						other = world();
+						machine.rename(other.game);
+						otherPlayer = player(other.game);
+					}
+					else {
+						tell(other);
+						command(other.game, otherPlayer);
+						buyAndRide(other.game, otherPlayer);
+						other.game.update();
+						machine.show(other.game);
+					}
+					if (step == savedAt) {
+						final AIPlayersWorld fresh = world();
+						machine.rename(fresh.game);
+						ComputerPlayersSaveTest.load(other.game, scripts(other), new Object[0], fresh.game, scripts(fresh),
+								new Object[0]);
+						SimulationChecksum.gameClosed(other.game);
+						other = fresh;
+						otherPlayer = player(other.game);
+					}
+				}
+				finally {
+					machine.leave();
+				}
+				if (((step % SECOND) == 0) && !same(plain, other, step, "the game of the two machines")) {
+					break;
+				}
+			}
+		}
+		finally {
+			SimulationChecksum.gameClosed(plain.game);
+			if (other != null) {
+				SimulationChecksum.gameClosed(other.game);
+			}
+		}
+		for (final AIPlayersWorld world : List.of(plain, other)) {
+			for (int i = 0; i < world.ai.size(); i++) {
+				if (world.ai.get(i).errors() != 0) {
+					find(steps, "ERRORS " + world.ai.get(i).errors() + " in the script of player " + i);
+				}
+			}
+		}
+	}
+
+	/** What the game on two machines had in it. */
+	final Set<String> seen = new TreeSet<>();
+
+	private void note(final CSimulation game) {
+		if ((game.getGameTurnTick() % SECOND) != 0) {
+			return;
+		}
+		for (final CUnit unit : game.getUnits()) {
+			if (unit.isUnitType(CUnitTypeJass.SUMMONED)) {
+				this.seen.add("summoned");
+			}
+			if (is(unit, "nzep")) {
+				this.seen.add("bought");
+			}
+			if ((unit.getCargoData() != null) && !unit.getCargoData().isEmpty()) {
+				this.seen.add(is(unit, "xBoa") ? "sailed" : is(unit, "nzep") ? "flown" : "housed");
+			}
+			if (unit.isDead() && (unit.getPlayerIndex() < this.players)) {
+				this.seen.add("died");
+			}
+		}
+	}
+
+	/** A hero of the player with the casters buys a zeppelin at the dock, and it takes a few away and brings them back. */
+	private void buyAndRide(final CSimulation game, final CPlayerUnitOrderListener player) {
+		final int step = game.getGameTurnTick();
+		if (!hasGuest() || ((step % (10 * SECOND)) != 11)) {
+			return;
+		}
+		CUnit dock = null;
+		CUnit balloon = null;
+		final List<CUnit> riders = new ArrayList<>();
+		for (final CUnit unit : game.getUnits()) {
+			if (is(unit, "ngad")) {
+				dock = unit;
+			}
+			else if ((unit.getPlayerIndex() == this.guest) && !unit.isDead()) {
+				if (is(unit, "nzep")) {
+					balloon = unit;
+				}
+				else if (is(unit, "aHer") || is(unit, "bFoo")) {
+					riders.add(unit);
+				}
+			}
+		}
+		if (riders.size() < 3) {
+			game.createUnitSimple(War3ID.fromString(riders.isEmpty() ? "aHer" : "bFoo"), this.guest,
+					dock.getX() + 300, dock.getY() + (100 * riders.size()), 0);
+		}
+		if (balloon == null) {
+			game.getPlayer(this.guest).setGold(1000);
+			game.getPlayer(this.guest).setLumber(1000);
+			player.issueImmediateOrder(dock.getHandleId(), dock.getFirstAbilityOfType(CAbilitySellUnits.class).getHandleId(),
+					War3ID.fromString("nzep").getValue(), false);
+			return;
+		}
+		if (((step / (10 * SECOND)) % 2) == 0) {
+			for (final CUnit rider : riders) {
+				if (!rider.isHidden()) {
+					player.issueTargetOrder(rider.getHandleId(), 0, OrderIds.smart, balloon.getHandleId(), false);
+				}
+			}
+			return;
+		}
+		player.issuePointOrder(balloon.getHandleId(), 0, OrderIds.unloadall, dock.getX() + 500, dock.getY() + 500, false);
 	}
 
 	/** Plays the game three times. */

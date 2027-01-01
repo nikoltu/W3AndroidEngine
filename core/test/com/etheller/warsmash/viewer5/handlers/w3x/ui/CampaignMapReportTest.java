@@ -89,7 +89,7 @@ class CampaignMapReportTest {
 		entry.setAccessible(true);
 		@SuppressWarnings("unchecked")
 		final List<Object> entries = (List<Object>) TestObjects.get(campaigns, "campaignEntries");
-		entries.add(entry.newInstance(missions, "Own", 1, null, null, new ArrayList<>()));
+		entries.add(entry.newInstance(missions, 1, null, null, new ArrayList<>()));
 
 		TestObjects.call(campaigns, "startListedMission", new Class<?>[] { int.class, int.class }, 1, 0);
 		return dialog.shown;

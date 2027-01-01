@@ -3,9 +3,11 @@ package com.etheller.warsmash.android;
 import java.util.ArrayList;
 import java.util.List;
 
+import android.app.Activity;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.os.Build;
+import android.util.DisplayMetrics;
 import android.view.DisplayCutout;
 import android.view.InputDevice;
 import android.view.RoundedCorner;
@@ -33,6 +35,17 @@ final class SystemBars {
 				controller.hide(WindowInsets.Type.systemBars());
 			}
 		}
+	}
+
+	/** Window pixels per design pixel of a page this large: the whole screen's, or beside another app the window's. */
+	static float windowScale(final Activity activity, final float width, final float height, final float screenW,
+			final float screenH) {
+		if (!activity.isInMultiWindowMode()) {
+			return Math.min(screenW / width, screenH / height);
+		}
+		final DisplayMetrics window = new DisplayMetrics();
+		activity.getWindowManager().getDefaultDisplay().getMetrics(window);
+		return Math.min(window.widthPixels / width, window.heightPixels / height);
 	}
 
 	/** Tells the interface where the cut-outs of the screen (Android 9) and its rounded corners (Android 12) are. */

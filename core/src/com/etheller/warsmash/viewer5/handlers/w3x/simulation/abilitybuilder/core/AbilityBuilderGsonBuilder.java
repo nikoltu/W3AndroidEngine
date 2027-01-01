@@ -1033,6 +1033,8 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionClearUnitQueue.class, "clearUnitQueue")
 
 				.registerSubtype(ABActionCreateUnit.class, "createUnit")
+				.registerSubtype(ABActionCreateUnitAhead.class, "createUnitAhead")
+				.registerSubtype(ABActionBringUnitAhead.class, "bringUnitAhead")
 				.registerSubtype(ABActionDamageTarget.class, "damageTarget")
 				.registerSubtype(ABActionDamageArea.class, "damageArea")
 				.registerSubtype(ABActionDamageBurst.class, "damageBurst")
@@ -1048,6 +1050,7 @@ public abstract class AbilityBuilderGsonBuilder {
 				.registerSubtype(ABActionAddStunBuff.class, "addStunBuff")
 				.registerSubtype(ABActionAddHitBuff.class, "addHitBuff")
 				.registerSubtype(ABActionAddSlowBuff.class, "addSlowBuff")
+				.registerSubtype(ABActionAddHealingWoundBuff.class, "addHealingWoundBuff")
 				.registerSubtype(ABActionKillUnit.class, "killUnit")
 				.registerSubtype(ABActionRaiseSpellHitEvents.class, "raiseSpellHitEvents")
 				.registerSubtype(ABActionRemoveUnit.class, "removeUnit")

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.parsers.jass;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
@@ -14,7 +15,6 @@ import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.parsers.jass.triggers.LocationJass;
-import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -129,7 +129,7 @@ final class CameraNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final float x = arguments.get(0).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float y = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
-					this.link.sendCamera(() -> meleeUI.getCameraManager().jumpTo(x, y));
+					this.link.sendCamera(() -> meleeUI.getCameraManager().scriptJumpTo(x, y));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PanCameraTo",
@@ -152,7 +152,7 @@ final class CameraNatives extends CommonNatives {
 					final float y = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float duration = panSeconds(
 							arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue());
-					this.link.sendCamera(() -> meleeUI.getCameraManager().panToTimed(x, y, duration), duration);
+					this.link.sendCamera(() -> meleeUI.getCameraManager().scriptPanToTimed(x, y, duration), duration);
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PanCameraToWithZ",
@@ -176,7 +176,7 @@ final class CameraNatives extends CommonNatives {
 					final float duration = arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue();
 					final float seconds = panSeconds(duration);
 					this.link.sendCamera(() -> {
-						meleeUI.getCameraManager().panToTimed(x, y, seconds);
+						meleeUI.getCameraManager().scriptPanToTimed(x, y, seconds);
 						meleeUI.getCameraManager().setTargetZOffset(zOffsetDest, duration);
 					}, seconds);
 					return null;
@@ -301,6 +301,8 @@ final class CameraNatives extends CommonNatives {
 					}
 					if ((cameraSetup != null) && (cameraField != null)) {
 						cameraSetup.setField(cameraField, fieldValue);
+						cameraSetup.setFieldDuration(cameraField,
+								arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue());
 					}
 					return null;
 				});
@@ -345,6 +347,8 @@ final class CameraNatives extends CommonNatives {
 					if (cameraSetup != null) {
 						cameraSetup.setDestPositionX(x);
 						cameraSetup.setDestPositionY(y);
+						cameraSetup.setDestDuration(
+								arguments.get(3).visit(RealJassValueVisitor.getInstance()).floatValue());
 					}
 					return null;
 				});

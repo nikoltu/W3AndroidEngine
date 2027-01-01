@@ -10,6 +10,8 @@ import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class War3MapW3r {
+	private static final int NEWEST_VERSION = 7;
+
 	private int version;
 	private final List<Region> regions = new ArrayList<>();
 	private String problem;
@@ -23,7 +25,7 @@ public class War3MapW3r {
 	/** Map protectors write junk into the count: the regions that are there are read. */
 	private void load(final MapFileInput stream) throws IOException {
 		try {
-			this.version = stream.readVersion();
+			this.version = stream.readVersion(NEWEST_VERSION);
 			final int count = stream.readInt();
 			if (count < 0) {
 				throw stream.damaged("a count of " + count + " regions");

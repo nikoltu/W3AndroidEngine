@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
 
@@ -50,6 +51,21 @@ class GameReplaysDataTest {
 		files.put("terrainart\\water.slk", "classic water");
 		files.put("ui\\soundinfo\\uisounds.slk", "other sounds");
 		assertNotEquals(before, GameReplays.dataChecksum(new Fake(files)));
+	}
+
+	/** A device whose computer players think otherwise does not get into a LAN lobby; its replays stay playable. */
+	@Test
+	void aLanGameAlsoComparesTheComputersScriptsButNotTheLanguage() throws Exception {
+		final Map<String, String> files = new HashMap<>();
+		files.put("scripts\\human.ai", "as it came");
+		files.put("units\\humanunitstrings.txt", "Footman");
+		final long before = LanGameStart.dataChecksum(new Fake(files));
+		final int replay = GameReplays.dataChecksum(new Fake(files));
+		files.put("units\\humanunitstrings.txt", "Soldat");
+		assertEquals(before, LanGameStart.dataChecksum(new Fake(files)));
+		files.put("scripts\\human.ai", "another one");
+		assertNotEquals(before, LanGameStart.dataChecksum(new Fake(files)));
+		assertEquals(replay, GameReplays.dataChecksum(new Fake(files)));
 	}
 
 	@Test

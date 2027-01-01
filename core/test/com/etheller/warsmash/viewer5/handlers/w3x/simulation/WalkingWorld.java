@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorStop;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -58,6 +59,12 @@ public final class WalkingWorld {
 						new Class<?>[] { SimulationRenderController.class }, (proxy, method, args) -> null));
 		TestObjects.set(this.simulation, "pathfindingProcessors", new CPathfindingProcessor[16]);
 		TestObjects.set(this.simulation, "wayGates", new CWayGates());
+		TestObjects.set(this.simulation, "unitData", new CUnitData(null, null, null, null, null, 0, 1) {
+			@Override
+			public int getFormationRank(final War3ID typeId) {
+				return 0;
+			}
+		});
 		TestObjects.set(this.simulation, "unitSlots", new CUnitSlots());
 		TestObjects.set(this.simulation, "players",
 				new ArrayList<>(Collections.nCopies(16, TestObjects.allocate(CPlayer.class))));
@@ -158,6 +165,9 @@ public final class WalkingWorld {
 					this.watcher.searched(i);
 				}
 			}
+		}
+		if (this.simulation.getTwoStagePathing() != null) {
+			this.simulation.getTwoStagePathing().update(this.simulation);
 		}
 		this.tick++;
 		return left;

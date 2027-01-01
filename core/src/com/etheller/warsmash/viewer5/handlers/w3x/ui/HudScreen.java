@@ -4,13 +4,14 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.OnscreenKeyboard;
+import com.etheller.warsmash.input.touch.ScreenEdges;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 
 /** The part of the interface's design space the screen shows, in the design's own units (0.8 across, 0.6 high). */
 final class HudScreen {
 	/** How many numbers {@link #bounds} gives. */
-	static final int SIZE = 9;
+	static final int SIZE = 10;
 
 	private HudScreen() {
 	}
@@ -19,7 +20,8 @@ final class HudScreen {
 	 * @param out left and right edge of the visible screen and the top the interface hangs from, then the bottom and the
 	 *            top of the band between the console and the top bar, then the bottom and the top edge of the visible
 	 *            screen: one narrower than the design shows some more under and over it; then the left and right between
-	 *            which the buttons at the sides stand, clear of the cut-outs and the corners
+	 *            which the buttons at the sides stand, clear of the cut-outs and the corners, and the highest that a
+	 *            button the player moved may reach
 	 */
 	static void bounds(final Viewport viewport, final boolean packageInterface, final float[] out) {
 		final ExtendViewport extend = (ExtendViewport) viewport;
@@ -36,6 +38,7 @@ final class HudScreen {
 		final float side = sideShare(viewport) * (out[1] - out[0]);
 		out[7] = out[0] + side;
 		out[8] = out[1] - side;
+		out[9] = ScreenEdges.current().movedTop(out[4], out[6], height);
 	}
 
 	/** The share of the screen's width that cut-outs and corners take from each side for what hangs from it. */

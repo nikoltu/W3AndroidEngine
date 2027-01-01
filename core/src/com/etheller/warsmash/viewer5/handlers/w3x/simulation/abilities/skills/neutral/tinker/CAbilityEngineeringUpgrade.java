@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -33,6 +34,9 @@ public class CAbilityEngineeringUpgrade extends AbilityGenericSingleIconPassiveA
 	private NonStackingStatBuff speedBuff;
 	private int appliedDamage;
 	private CBuffEngineeringUpgrade buff;
+	/** It is just replacing an ability; what another upgrade makes of the new one is not replaced again. */
+	@SavedDefault("false")
+	private boolean replacing;
 
 	public CAbilityEngineeringUpgrade(final int handleId, final War3ID code, final War3ID alias,
 			final CAbilityTypeEngineeringUpgrade type) {
@@ -90,7 +94,7 @@ public class CAbilityEngineeringUpgrade extends AbilityGenericSingleIconPassiveA
 		}
 		this.appliedLevel = level;
 		if (level > 0) {
-			final CAbilityTypeEngineeringUpgradeLevelData data = this.type.getLevel(level);
+			final CAbilityTypeEngineeringUpgradeLevelData data = this.type.getLevel(this, level);
 			if (data.getMoveSpeedBonus() != 0) {
 				this.speedBuff = new NonStackingStatBuff(NonStackingStatBuffType.MVSPDPCT, SPEED_KEY,
 						data.getMoveSpeedBonus());
@@ -179,10 +183,13 @@ public class CAbilityEngineeringUpgrade extends AbilityGenericSingleIconPassiveA
 		}
 		final War3ID alias = added.getAlias();
 		for (final CAbility ability : new ArrayList<>(unit.getAbilities())) {
-			if (ability instanceof CAbilityEngineeringUpgrade) {
-				final War3ID target = ((CAbilityEngineeringUpgrade) ability).resolveHere(alias);
+			if ((ability instanceof CAbilityEngineeringUpgrade) && !((CAbilityEngineeringUpgrade) ability).replacing) {
+				final CAbilityEngineeringUpgrade upgrade = (CAbilityEngineeringUpgrade) ability;
+				final War3ID target = upgrade.resolveHere(alias);
 				if (!target.equals(alias)) {
+					upgrade.replacing = true;
 					swap(game, unit, alias, target);
+					upgrade.replacing = false;
 					return;
 				}
 			}

@@ -131,6 +131,39 @@ class ProblemReportTest {
 		return request;
 	}
 
+	/** A file another program holds, or that goes while the report is written. */
+	private File unreadable(final String name) {
+		return new File(this.folder.toFile(), name) {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public boolean isFile() {
+				return true;
+			}
+		};
+	}
+
+	@Test
+	void aPartThatCannotBeReadIsNamedAndTheOthersGoIn() throws IOException {
+		final ProblemReport.Request request = request();
+		request.crashLogs.add(unreadable("crash-1.txt"));
+		request.scriptLogs.add(unreadable("script-1.txt"));
+		request.sessionLogs.add(unreadable("session-2.txt"));
+		request.sessionLogs.add(file("session-1.txt", "earlier".getBytes(StandardCharsets.UTF_8)));
+		request.marks = unreadable("marks.txt");
+		request.screenshot = unreadable("shot.png");
+		request.replay = unreadable("Last.wsr");
+		request.map = unreadable("My.w3x");
+		request.save = file("Last.w3z", new byte[] { 1, 2 });
+		final Map<String, byte[]> parts = written(request);
+		assertEquals(3, parts.size(), parts.keySet().toString());
+		final String info = text(parts.values().toArray(new byte[0][])[2]);
+		for (final String name : new String[] { "crash-1.txt", "script-1.txt", "session-2.txt", "Marked moments", "Screenshot",
+				"Last.wsr", "My.w3x" }) {
+			assertTrue(info.matches("(?s).*" + name + "[^\n]*: cannot be read.*"), name + " in " + info);
+		}
+	}
+
 	/** Bytes that do not compress, so that a file takes in the zip what it takes on the disk. */
 	private File random(final String name, final int length) throws IOException {
 		final byte[] bytes = new byte[length];
@@ -176,6 +209,14 @@ class ProblemReportTest {
 		final Map<String, byte[]> zip = written(request);
 		assertEquals("newest\n", text(zip.get("script/200.jass.log")));
 		assertFalse(zip.containsKey("script/100.jass.log"));
+	}
+
+	@Test
+	void theStatesOfDifferingLanGamesGoIn() throws IOException {
+		final ProblemReport.Request request = request();
+		request.gameStates.add(file("state-20261121-120500-0000abcd-00000120-later-240.txt.gz", new byte[] { 1, 2, 3 }));
+		assertArrayEquals(new byte[] { 1, 2, 3 },
+				written(request).get("lan-states/state-20261121-120500-0000abcd-00000120-later-240.txt.gz"));
 	}
 
 	@Test
@@ -255,6 +296,10 @@ class ProblemReportTest {
 		for (int i = 0; i < (ProblemReport.KEEP + 2); i++) {
 			request.time = 1_700_000_000_000L + (i * 1000L);
 			result = ProblemReport.write(request, reports, UTC);
+			for (final String shown : result.leftOutShown) {
+				assertFalse(result.leftOut.contains(shown), "the player reads a text of the language files: " + shown);
+			}
+			assertEquals(result.leftOut.size(), result.leftOutShown.size());
 			assertTrue(result.file.isFile());
 			assertTrue(ProblemReport.isReport(result.file.getName()), result.file.getName());
 			assertEquals(result.file.length(), result.size);
@@ -263,6 +308,10 @@ class ProblemReportTest {
 		Arrays.sort(left);
 		assertEquals(Arrays.asList("bug-report-20231114-221322.zip", "bug-report-20231114-221323.zip",
 				"bug-report-20231114-221324.zip"), Arrays.asList(left));
+		// The clock is set back: the report the player has just asked for is not the one that goes.
+		request.time = 1_600_000_000_000L;
+		assertTrue(ProblemReport.write(request, reports, UTC).file.isFile());
+		assertEquals(ProblemReport.KEEP, reports.list().length);
 		assertFalse(ProblemReport.isReport("../bug-report-1.zip"));
 		assertFalse(ProblemReport.isReport("crash-20231114-221324.txt"));
 		try (InputStream in = Files.newInputStream(new File(reports, left[2]).toPath())) {
@@ -416,5 +465,98 @@ class ProblemReportTest {
 		assertTrue(leftOutMaps(content, "Maps\\Custom\\Own.w3x").isEmpty());
 		assertTrue(leftOutMaps(content, "Maps\\Custom\\Folder.w3x").isEmpty());
 		assertTrue(leftOutMaps(content, "/gone/Elsewhere.w3x").isEmpty());
+	}
+
+	@Test
+	void aLongCrashLogKeepsItsCauseAndItsEnd() throws IOException {
+		final StringBuilder log = new StringBuilder("Error\njava.lang.IllegalStateException: the cause\n\tat a.B.c(B.java:1)\n");
+		while (log.length() < (2 << 20)) {
+			log.append("a line of the app's log\n");
+		}
+		log.append("the last line\n");
+		final ProblemReport.Request request = request();
+		request.crashLogs.add(file("crash-20261121-120500.txt", log.toString().getBytes(StandardCharsets.UTF_8)));
+		final byte[] sent = written(request).get(ProblemReport.CRASH_FOLDER + "crash-20261121-120500.txt");
+		assertTrue(sent.length <= ((1 << 20) + 100), "" + sent.length);
+		assertTrue(text(sent).startsWith("Error\njava.lang.IllegalStateException: the cause\n\tat a.B.c(B.java:1)\n"));
+		assertTrue(text(sent).endsWith("a line of the app's log\nthe last line\n"));
+	}
+
+	@Test
+	void whatTheLastGameSpentItsTimeOnIsOnTheFirstPage() throws IOException {
+		final ProblemReport.Request request = request();
+		request.slowness = file("slowness.txt", "Pictures: 31 a second\n".getBytes(StandardCharsets.UTF_8));
+		final String info = text(written(request).get(ProblemReport.INFO));
+		assertTrue(info.contains("What the last game spent its time on, in milliseconds\nPictures: 31 a second\n\nIncluded"), info);
+	}
+
+	@Test
+	void thePlayersNamesAreCutOut() throws IOException {
+		final ProblemReport.Request request = request();
+		java.util.Collections.addAll(request.names, "J\u00f6rg", "Player", "Al");
+		request.facts.put("Latest", "Save/J\u00f6rg/a.w3z");
+		request.sessionLogs.add(file("session-1.log", ("profile J\u00f6rg plays; J\u00f6rgen stays\nPlayer 1, All\nuser "
+				+ System.getProperty("user.name") + "\n").getBytes(StandardCharsets.UTF_8)));
+		final Map<String, byte[]> zip = written(request);
+		assertTrue(text(zip.get("sessions/session-1.log")).startsWith("profile <NAME> plays; J\u00f6rgen stays\nPlayer 1, All\n"),
+				text(zip.get("sessions/session-1.log")));
+		assertTrue(text(zip.get(ProblemReport.INFO)).contains("Latest: Save/<NAME>/a.w3z"));
+	}
+
+	/** Every log at its largest. */
+	@Test
+	void theLargestReportIsMadeInShortTime() throws IOException {
+		final ProblemReport.Request request = request();
+		request.names.add("Somebody");
+		final java.util.Random random = new java.util.Random(1);
+		for (int i = 0; i < SessionLog.SESSIONS; i++) {
+			final StringBuilder log = new StringBuilder();
+			while (log.length() < SessionLog.SESSION_LIMIT) {
+				log.append("12:00:00.000 [INFO] PERF fps=").append(random.nextInt()).append(" at C:\\Warcraft\\Maps\\x")
+						.append(random.nextInt()).append(".mdx /data/user/0/com.etheller.warsmash/files/x\n");
+			}
+			request.sessionLogs.add(file("session-" + i + ".log", log.toString().getBytes(StandardCharsets.UTF_8)));
+			request.crashLogs.add(file("crash-2026010" + i + "-000000.txt", log.toString().getBytes(StandardCharsets.UTF_8)));
+		}
+		final long start = System.nanoTime();
+		final ProblemReport.Result result = ProblemReport.write(request, this.folder.resolve("Reports").toFile(), UTC);
+		final long millis = (System.nanoTime() - start) / 1_000_000;
+		System.out.println("The largest logs: " + millis + " ms, " + result.size + " bytes");
+		assertTrue(result.size <= ProblemReport.LIMIT);
+		assertTrue(millis < 20_000, millis + " ms");
+	}
+
+	@Test
+	void onAFullStorageOldReportsMakeRoomAndAtLastTheNewestLogsGoIn() throws IOException {
+		final File reports = this.folder.resolve("Full").toFile();
+		final ProblemReport.Request request = request();
+		for (int i = 0; i < 2; i++) {
+			ProblemReport.write(request, reports, UTC);
+			request.time += 1000;
+		}
+		request.sessionLogs.add(file("session-2.log", "the newest\n".getBytes(StandardCharsets.UTF_8)));
+		request.sessionLogs.add(file("session-1.log", "an older\n".getBytes(StandardCharsets.UTF_8)));
+		final int[] refused = { 1 };
+		final ProblemReport.Storage storage = file -> {
+			if (refused[0]-- > 0) {
+				throw new IOException("No space left on device");
+			}
+			return new java.io.FileOutputStream(file);
+		};
+		ProblemReport.Result made = ProblemReport.write(request, reports, UTC, storage);
+		assertTrue(unzip(Files.readAllBytes(made.file.toPath())).containsKey("sessions/session-1.log"));
+		assertEquals(2, reports.list().length, "the oldest made room");
+		refused[0] = 2;
+		request.time += 1000;
+		made = ProblemReport.write(request, reports, UTC, storage);
+		refused[0] = 1;
+		made = ProblemReport.write(request, reports, UTC, storage);
+		final Map<String, byte[]> zip = unzip(Files.readAllBytes(made.file.toPath()));
+		assertTrue(text(zip.get(ProblemReport.INFO)).contains("the storage is full"), text(zip.get(ProblemReport.INFO)));
+		assertEquals("the newest\n", text(zip.get("sessions/session-2.log")));
+		assertFalse(zip.containsKey("sessions/session-1.log"));
+		refused[0] = 9;
+		org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
+				() -> ProblemReport.write(request, reports, UTC, storage));
 	}
 }

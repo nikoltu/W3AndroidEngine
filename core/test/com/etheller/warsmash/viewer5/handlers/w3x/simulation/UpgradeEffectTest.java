@@ -117,6 +117,7 @@ class UpgradeEffectTest {
 		effects.put("ManaRegen", new CUpgradeEffectManaRegen(0.1f, 0.2f));
 		effects.put("MovementSpeed", new CUpgradeEffectMovementSpeed(20, 10));
 		effects.put("MovementSpeedPcnt", new CUpgradeEffectMovementSpeedPcnt(0.1f, 0.05f));
+		effects.put("GoldCapacity", new CUpgradeEffectGoldCapacity(5, 5));
 		effects.put("LumberCapacity", new CUpgradeEffectLumberCapacity(10, 10));
 		effects.put("SpellLevel", new CUpgradeEffectSpellLevel(1, 1, SPELL));
 		effects.put("Thorns", new CUpgradeEffectThorns(0.1f, 0.1f, true, "Rtst"));
@@ -247,6 +248,8 @@ class UpgradeEffectTest {
 			dump("attack" + index++ + " ", attack, numbers);
 		}
 		numbers.put("spell", String.valueOf(((CLevelingAbility) unit.getAbilities().get(0)).getLevel()));
+		numbers.put("gold",
+				String.valueOf(unit.getFirstAbilityOfType(CAbilityHarvest.class).getGoldCapacity()));
 		numbers.put("lumber",
 				String.valueOf(unit.getFirstAbilityOfType(CAbilityHarvest.class).getLumberCapacity()));
 		numbers.put("ultravision", String.valueOf(unit.visibility.ultravisionSources));
@@ -411,7 +414,8 @@ class UpgradeEffectTest {
 
 	private static Object roundTrip(final Object root) throws IOException {
 		final InvocationHandler noRules = (proxy, method, args) -> "replace".equals(method.getName()) ? args[0]
-				: (method.getReturnType() == boolean.class ? (Object) false : null);
+				: (method.getReturnType() == boolean.class ? (Object) false
+						: method.getReturnType() == int.class ? (Object) 0 : null);
 		final SavedObjectGraph.Rules rules = (SavedObjectGraph.Rules) Proxy.newProxyInstance(
 				UpgradeEffectTest.class.getClassLoader(), new Class<?>[] { SavedObjectGraph.Rules.class }, noRules);
 		final ByteArrayOutputStream bodyBytes = new ByteArrayOutputStream();

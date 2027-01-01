@@ -7,12 +7,12 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.util.SessionResources;
+import com.etheller.warsmash.util.SteadyClock;
 
 /**
  * The pulsing red outline round the bar of the Hero Arena scheme's locked target. It lies in the layer of the world
@@ -126,7 +126,7 @@ final class ArenaLockMarker extends AbstractRenderableFrame {
 		final float w = box.width;
 		final float h = box.height;
 		final float line = Math.min(LINE, Math.min(w, h) / 2);
-		batch.setColor(1f, 0.16f, 0.12f, this.bright ? 1f : pulseAlpha(TimeUtils.millis()));
+		batch.setColor(1f, 0.16f, 0.12f, this.bright ? 1f : pulseAlpha(SteadyClock.millis()));
 		batch.draw(this.white, x, y + h - line, w, line);
 		batch.draw(this.white, x, y, w, line);
 		batch.draw(this.white, x, y + line, line, h - (2 * line));

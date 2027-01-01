@@ -41,30 +41,39 @@ public class ABAttackPreDamageListener implements CUnitAttackPreDamageListener {
 		if (!this.useCastId) {
 			this.triggerId++;
 		}
-		final Object attackerBefore = localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, attacker);
-		final Object targetBefore = localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
-		final Object locationBefore = localStore.put(ABLocalStoreKeys.ATTACKIMPACTLOCATION + id, attackImpactLocation);
-		final Object attackBefore = localStore.put(ABLocalStoreKeys.THEATTACK + id, attack);
-		final Object settingsBefore = localStore.put(ABLocalStoreKeys.ATTACKSETTINGS + id, settings);
-		final Object baseBefore = localStore.put(ABLocalStoreKeys.BASEDAMAGEDEALT + id, damageResult.getBaseDamage());
-		final Object bonusBefore = localStore.put(ABLocalStoreKeys.BONUSDAMAGEDEALT + id, damageResult.getBonusDamage());
-		final Object resultBefore = localStore.put(ABLocalStoreKeys.PREDAMAGERESULT + id, damageResult);
+		final String attackerKey = ABLocalStoreKeys.ATTACKINGUNIT + id;
+		final String targetKey = ABLocalStoreKeys.ATTACKTARGET + id;
+		final String locationKey = ABLocalStoreKeys.ATTACKIMPACTLOCATION + id;
+		final String attackKey = ABLocalStoreKeys.THEATTACK + id;
+		final String settingsKey = ABLocalStoreKeys.ATTACKSETTINGS + id;
+		final String baseKey = ABLocalStoreKeys.BASEDAMAGEDEALT + id;
+		final String bonusKey = ABLocalStoreKeys.BONUSDAMAGEDEALT + id;
+		final String resultKey = ABLocalStoreKeys.PREDAMAGERESULT + id;
+		final String stackingKey = ABLocalStoreKeys.PREDAMAGESTACKING + id;
+		final Object attackerBefore = localStore.put(attackerKey, attacker);
+		final Object targetBefore = localStore.put(targetKey, target);
+		final Object locationBefore = localStore.put(locationKey, attackImpactLocation);
+		final Object attackBefore = localStore.put(attackKey, attack);
+		final Object settingsBefore = localStore.put(settingsKey, settings);
+		final Object baseBefore = localStore.put(baseKey, damageResult.getBaseDamage());
+		final Object bonusBefore = localStore.put(bonusKey, damageResult.getBonusDamage());
+		final Object resultBefore = localStore.put(resultKey, damageResult);
 		CUnitAttackEffectListenerStacking stacking = new CUnitAttackEffectListenerStacking();
-		final Object stackingBefore = localStore.put(ABLocalStoreKeys.PREDAMAGESTACKING + id, stacking);
+		final Object stackingBefore = localStore.put(stackingKey, stacking);
 		if (actions != null) {
 			for (ABAction action : actions) {
 				action.runAction(simulation, attacker, localStore, id);
 			}
 		}
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKINGUNIT + id, attackerBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKTARGET + id, targetBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKIMPACTLOCATION + id, locationBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.THEATTACK + id, attackBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKSETTINGS + id, settingsBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.BASEDAMAGEDEALT + id, baseBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.BONUSDAMAGEDEALT + id, bonusBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.PREDAMAGERESULT + id, resultBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.PREDAMAGESTACKING + id, stackingBefore);
+		ABListenerValues.takeBack(localStore, attackerKey, attackerBefore);
+		ABListenerValues.takeBack(localStore, targetKey, targetBefore);
+		ABListenerValues.takeBack(localStore, locationKey, locationBefore);
+		ABListenerValues.takeBack(localStore, attackKey, attackBefore);
+		ABListenerValues.takeBack(localStore, settingsKey, settingsBefore);
+		ABListenerValues.takeBack(localStore, baseKey, baseBefore);
+		ABListenerValues.takeBack(localStore, bonusKey, bonusBefore);
+		ABListenerValues.takeBack(localStore, resultKey, resultBefore);
+		ABListenerValues.takeBack(localStore, stackingKey, stackingBefore);
 		return stacking;
 	}
 

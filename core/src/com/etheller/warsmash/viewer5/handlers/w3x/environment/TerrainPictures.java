@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.Callable;
@@ -8,6 +10,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.ImageUtils.RgbaImage;
 import com.etheller.warsmash.viewer5.ModelViewer;
@@ -77,6 +80,26 @@ final class TerrainPictures {
 		}
 		return image != null ? image
 				: ImageUtils.getAnyExtensionRgbaImage(this.dataSource, path, errorType, sRGBCorrect, maxSize);
+	}
+
+	/** As {@link #get}, but one grey picture for a file that is missing or damaged, as a map may bring it. */
+	RgbaImage getOrFlat(final String path, final String errorType, final boolean sRGBCorrect, final int maxSize) {
+		try {
+			return get(path, errorType, sRGBCorrect, maxSize);
+		}
+		catch (final IOException | RuntimeException e) {
+			DataErrors.report(DataErrors.BAD_TEXTURE, path, "The " + errorType + " " + path + " is shown grey: " + e);
+			return flat(128);
+		}
+	}
+
+	static RgbaImage flat(final int size) {
+		final ByteBuffer pixels = ByteBuffer.allocateDirect(size * size * 4).order(ByteOrder.nativeOrder());
+		while (pixels.hasRemaining()) {
+			pixels.put((byte) 0x80).put((byte) 0x80).put((byte) 0x80).put((byte) 0xFF);
+		}
+		pixels.flip();
+		return new RgbaImage(size, size, pixels, false);
 	}
 
 	private boolean isAdded(final String path, final int maxSize) {

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop;
 
 import java.util.Arrays;
+import java.util.List;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
@@ -9,14 +10,17 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericAliasedAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CAbilityNeutralDetection;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
@@ -61,6 +65,8 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 
 	// Measured (1.29, whose data has no NeutralBuildingPollPeriod): a shop finds its patrons 2 s after it is made.
 	private static final float DEFAULT_POLL_PERIOD = 2.0f;
+
+	private static final War3ID SHOP_SHARING = War3ID.fromString("Aall");
 
 	private static final int INTERACTION_TYPE_ANY_UNIT_W_INVENTORY = 1;
 	private static final int INTERACTION_TYPE_ANY_NON_BUILDING = 2;
@@ -350,6 +356,39 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 	}
 
 	/**
+	 * The unit a purchase of the player goes to, whichever of the shop's abilities found it: one the player picked,
+	 * else one that carries items, else any. None for a building that is no shop.
+	 */
+	public static CUnit patronOf(final CUnit shop, final int playerIndex) {
+		CUnit best = null;
+		final List<CAbility> abilities = shop.getAbilities();
+		for (int i = 0, n = abilities.size(); i < n; i++) {
+			if (!(abilities.get(i) instanceof CAbilityNeutralBuilding)) {
+				continue;
+			}
+			final CAbilityNeutralBuilding building = (CAbilityNeutralBuilding) abilities.get(i);
+			final CUnit patron = building.getPatron(playerIndex);
+			if (patron == null) {
+				continue;
+			}
+			if ((building.playersWhoPicked & (1 << playerIndex)) != 0) {
+				return patron;
+			}
+			if ((best == null) || ((best.getInventoryData() == null) && (patron.getInventoryData() != null))) {
+				best = patron;
+			}
+		}
+		return best;
+	}
+
+	/** Whether the ability is one a player uses at another's shop: buying, a laboratory's look, or choosing who buys. */
+	public static boolean isForPatrons(final CAbility ability) {
+		return (ability instanceof CAbilitySellItems) || (ability instanceof CAbilitySellUnits)
+				|| (ability instanceof CAbilityAwakenHero) || (ability instanceof CAbilityNeutralDetection)
+				|| (ability instanceof CAbilityNeutralBuilding);
+	}
+
+	/**
 	 * Measured on 1.29: a Footman has an inventory ability whose requirement is not met (UnitInventorySize reads 0), and
 	 * a shop that wants a unit with an inventory does not pick it.
 	 */
@@ -360,25 +399,38 @@ public class CAbilityNeutralBuilding extends AbstractGenericAliasedAbility {
 
 	/**
 	 * Other players can only buy from a neutral building while one of their units is near it; the owner of a
-	 * shop does not need one.
+	 * shop does not need one to hire or awaken. Items are sold to nobody without one (CAbilitySellItems).
 	 */
 	public static boolean hasPatron(final CUnit shop, final int playerIndex) {
 		if (playerIndex == shop.getPlayerIndex()) {
 			return true;
 		}
-		final CAbilityNeutralBuilding neutralBuildingData = shop.getNeutralBuildingData();
-		return (neutralBuildingData == null) || (neutralBuildingData.getPatron(playerIndex) != null);
+		return (shop.getNeutralBuildingData() == null) || (patronOf(shop, playerIndex) != null);
 	}
 
 	/**
-	 * Whether the player sees how long the unit has left to live: on their own units and on a shop of a friend or of
-	 * the neutral player, not on other units of a friend or an enemy, summoned or not.
+	 * Whether the player sees how long the unit has left to live. Seen on 1.29: never on a structure, not even one's
+	 * own (a Pocket Factory is none); else on units the player controls, and on anybody's unit that has the shop
+	 * ability (Aneu, Ane2), an enemy's too. Shared advanced control and shop sharing (Aall) do not count.
 	 */
 	public static boolean showsTimedLife(final CSimulation game, final CUnit unit, final int playerIndex) {
-		return (unit.getPlayerIndex() == playerIndex)
-				|| ((unit.getNeutralBuildingData() != null) && unit.isUnitAlly(game.getPlayer(playerIndex)));
+		if (unit.isBuilding()) {
+			return false;
+		}
+		if ((unit.getPlayerIndex() == playerIndex) || game.getPlayer(unit.getPlayerIndex()).hasAlliance(playerIndex,
+				CAllianceType.SHARED_CONTROL)) {
+			return true;
+		}
+		final List<CAbility> abilities = unit.getAbilities();
+		for (int i = 0, n = abilities.size(); i < n; i++) {
+			final CAbility ability = abilities.get(i);
+			if ((ability instanceof CAbilityNeutralBuilding)
+					&& !SHOP_SHARING.equals(((CAbilityNeutralBuilding) ability).getCode())) {
+				return true;
+			}
+		}
+		return false;
 	}
-
 	private void selectUnit(final CSimulation game, final CUnit enumUnit, final int playerIndex) {
 		ensurePlayerSlots(game);
 		this.selectedPlayerUnit[playerIndex] = enumUnit;

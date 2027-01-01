@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.template;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,23 +46,44 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 			this.statBuffDataFields.add(new StatBuffFromDataField(statBuff));
 		}
 		this.auraStackingKey = "";
-
-		if (!this.levelData.get(getLevel() - 1).getBuffs().isEmpty()) {
-			buffId = this.levelData.get(getLevel() - 1).getBuffs().get(0);
-			this.auraStackingKey = buffId.asStringValue();
-		}
+		readBuffId();
 
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
 			createNewBuffs(statBuff);
 		}
 	}
 
-	/** Whether the constants let the unit have this bonus: an illusion may get no speed of boots, no regeneration. */
-	private static boolean gets(CSimulation game, CUnit unit, NonStackingStatBuff buff) {
-		if ((buff.getBuffType() == NonStackingStatBuffType.MVSPD)
-				|| (buff.getBuffType() == NonStackingStatBuffType.MVSPDPCT)) {
-			return CIllusionRules.getsMoveSpeed(game, unit);
+	private void readBuffId() {
+		if (!this.levelData.get(getLevel() - 1).getBuffs().isEmpty()) {
+			buffId = this.levelData.get(getLevel() - 1).getBuffs().get(0);
+			this.auraStackingKey = buffId.asStringValue();
 		}
+	}
+
+	/** Gives the unit another buff in place of the one it has, when a script names one. */
+	private void changeBuffId(final CSimulation game) {
+		final List<War3ID> buffs = this.levelData.get(getLevel() - 1).getBuffs();
+		if (getScriptFields().isEmpty() || buffs.isEmpty() || buffs.get(0).equals(this.buffId)) {
+			return;
+		}
+		final CUnit unit = this.caster;
+		if (unit != null) {
+			removeBuffFromUnit(game, unit);
+		}
+		readBuffId();
+		for (final StatBuffFromDataField statBuff : this.statBuffDataFields) {
+			createNewBuffs(statBuff);
+		}
+		if (unit != null) {
+			giveBuffs(game, unit);
+		}
+	}
+
+	/**
+	 * Whether the constants let the unit have this bonus: an illusion may get no armor and no regeneration. Measured on
+	 * 1.29: the speed of boots reaches an illusion also while the constants allow it no move speed bonus.
+	 */
+	private static boolean gets(CSimulation game, CUnit unit, NonStackingStatBuff buff) {
 		return CIllusionRules.getsStat(game, unit, buff.getBuffType());
 	}
 
@@ -186,6 +208,7 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 	public void setLevel(CSimulation game, CUnit unit, int level) {
 		super.setLevel(game, unit, level);
 		localStore.put(ABLocalStoreKeys.CURRENTLEVEL, level);
+		changeBuffId(game);
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
 			NonStackingStatBuffType type = statBuff.convertToNonStackingType(levelData.get(getLevel() - 1));
 			final boolean both = (type == NonStackingStatBuffType.ALLATK) || (type == NonStackingStatBuffType.ALLATKPCT);
@@ -206,6 +229,10 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 
 	@Override
 	public void onAdd(CSimulation game, CUnit unit) {
+		giveBuffs(game, unit);
+	}
+
+	private void giveBuffs(final CSimulation game, final CUnit unit) {
 		if (this.buffId != null) {
 			this.buff = new ABPermanentPassiveBuff(game.getHandleIdAllocator().createId(), this.buffId, this, unit,
 					localStore, null, null, 0, false, true);
@@ -234,6 +261,7 @@ public class CAbilityAbilityBuilderStatPassiveTemplate extends AbilityGenericSin
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(CSimulation game, CUnit unit) {
 	}
 

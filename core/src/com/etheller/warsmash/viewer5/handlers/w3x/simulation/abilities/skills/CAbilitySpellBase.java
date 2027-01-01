@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.EnumSet;
 import java.util.List;
 
@@ -14,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -21,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericSingleIconNoSmartActiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
@@ -33,6 +36,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivat
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.MeleeUIAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 
 public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmartActiveAbility implements CAbilitySpell {
 	protected static final CSpellDamageFlags DAMAGE_FLAGS = new CSpellDamageFlags();
@@ -176,6 +180,65 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 
 	public abstract boolean doEffect(CSimulation simulation, CUnit caster, AbilityTarget target);
 
+	/** Whether a spell shield on the target unit keeps the effect off it; the missile of a spell asks when it hits. */
+	protected boolean isStoppedBySpellShield() {
+		return false;
+	}
+
+	/** The effect of a cast, unless a spell shield of the target uses itself up on it; whether it is a channel. */
+	public final boolean doEffectUnlessShielded(final CSimulation simulation, final CUnit caster,
+			final AbilityTarget target) {
+		if (isStoppedBySpellShield() && (target != null)) {
+			final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
+			if ((targetUnit != null) && !targetUnit.checkForAbilityEffectReaction(simulation, caster, this)) {
+				return false;
+			}
+		}
+		return doEffect(simulation, caster, target);
+	}
+
+	/** Whether the missile hits the unit, or a spell shield uses itself up on it. */
+	protected final boolean isHitByMissile(final CSimulation simulation, final CUnit caster, final CUnit targetUnit,
+			final CProjectile projectile) {
+		return targetUnit.checkForAbilityProjReaction(simulation, caster, projectile)
+				&& targetUnit.checkForAbilityEffectReaction(simulation, caster, this);
+	}
+
+	/**
+	 * Whether a power up with this ability does its effect at the touch, with no cast of the unit that takes it (measured
+	 * on 1.29: no order and no spell is told to scripts, and the unit goes on with what it does).
+	 */
+	public boolean isActingAtTouch() {
+		return true;
+	}
+
+	/**
+	 * The effect with its price and cooldown; a unit that takes a power up goes on with what it does. A channel ends at
+	 * once: the unit does not keep the ability it would channel.
+	 *
+	 * @param target the taker itself, its place, or null for a spell without a target
+	 */
+	public final void actAtTouch(final CSimulation game, final CUnit taker, final AbilityTarget target) {
+		if (!canTakeEffect(game, taker, target)) {
+			return;
+		}
+		// The effect may change the numbers of the ability.
+		final War3ID cooldownKey = getCooldownKey();
+		final float cooldown = CUnitBonuses.cooldown(taker, this, getCooldown());
+		taker.setMana(Math.max(0, taker.getMana() - CReleaseCheats.manaCost(game, taker, getManaCost())));
+		final boolean channels = doEffect(game, taker, target);
+		if ((target == null) && showsEffectArt()) {
+			game.createTemporarySpellEffectOnUnit(taker, getAlias(), CEffectType.EFFECT);
+		}
+		if (!taker.isRemovedFromGame()) {
+			taker.beginCooldown(game, cooldownKey, cooldown);
+		}
+		game.unitSoundEffectEvent(taker, getAlias());
+		if (channels) {
+			doChannelEnd(game, taker, target, true);
+		}
+	}
+
 	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		return false;
 	}
@@ -233,6 +296,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -313,7 +377,7 @@ public abstract class CAbilitySpellBase extends AbstractGenericSingleIconNoSmart
 			return getAlias();
 		}
 		final War3ID group = this.item.getItemType().isIgnoreCooldown() ? null
-				: this.item.getItemType().getCooldownGroup();
+				: this.item.getCooldownGroup();
 		return (group != null) ? group : getCode();
 	}
 

@@ -911,6 +911,13 @@ public class CBehaviorAbilityBuilderBase extends CAbstractRangedBehavior impleme
 		fireEndEvents(game, interrupted);
 	}
 
+	@Override
+	public void endBeforeRecast(final CSimulation game) {
+		// Else the next one on the same target would pass for this one still under way.
+		this.castStartTick = 0;
+		end(game, false);
+	}
+
 	private void fireEndEvents(final CSimulation game, final boolean interrupted) {
 		if (!this.castEventsFired) {
 			return;

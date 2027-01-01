@@ -32,6 +32,12 @@ class ArenaCarriedDragTest {
 		letGoOver("arena deny");
 	}
 
+	/** As a menu that opens, a cutscene or another control scheme does. */
+	@Test
+	void aDragTheConsoleLosesPutsTheItemBack() throws IOException {
+		letGoOver(null);
+	}
+
 	private void letGoOver(final String target) throws IOException {
 		final HudStage hud = new HudStage(2400, 1080, 100, HudStage.Data.values()[0], true, 3, WindowFrames.all(0.4f));
 		try (GameFingers fingers = new GameFingers(new GameWindows(hud, 4, this.saves), TouchLayout.HERO_ARENA)) {
@@ -65,9 +71,14 @@ class ArenaCarriedDragTest {
 				}
 			}
 			fingers.down(0, from);
-			fingers.move(0, onto);
+			fingers.move(0, target == null ? new float[] { 1200, 300 } : onto);
 			assertTrue(fingers.ui.draggingItem != null, "the drag lifts the item");
-			fingers.up(0, onto);
+			if (target == null) {
+				console.cancelPointer();
+			}
+			else {
+				fingers.up(0, onto);
+			}
 			assertNull(fingers.ui.draggingItem);
 		}
 	}

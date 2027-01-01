@@ -167,6 +167,14 @@ public final class RenderEventPlayer {
 		}
 	}
 
+	/** What was made for a component the simulation holds the number of, or null; any other component itself. */
+	public Object made(final SimulationRenderComponent held) {
+		if (held instanceof ProxyRenderComponent) {
+			return this.proxied.get(((ProxyRenderComponent) held).getId());
+		}
+		return held instanceof ProxyLightning ? this.proxied.get(((ProxyLightning) held).getId()) : held;
+	}
+
 	private static boolean isOver(final Object component) {
 		return component instanceof TextTag ? ((TextTag) component).isOver()
 				: (component instanceof SimulationRenderComponent) && ((SimulationRenderComponent) component).isOver();
@@ -437,6 +445,12 @@ public final class RenderEventPlayer {
 			break;
 		case RenderCallCodes.BOUNTY_EFFECT:
 			this.target.spawnBountyEffect(e.f0, e.f1, e.a);
+			break;
+		case RenderCallCodes.UNIT_HURT:
+			this.target.unitHurt(unit(e.a), e.b, e.c, e.f0, e.d != 0);
+			break;
+		case RenderCallCodes.UNIT_HEALED:
+			this.target.unitHealed(unit(e.a), e.b, e.f0);
 			break;
 		case RenderCallCodes.EFFECT_ON_UNIT:
 			this.target.spawnEffectOnUnit(unit(e.a), (String) e.o0);

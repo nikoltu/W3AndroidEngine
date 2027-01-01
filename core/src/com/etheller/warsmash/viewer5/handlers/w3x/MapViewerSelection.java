@@ -166,8 +166,24 @@ final class MapViewerSelection {
 
 	static void doUnselectUnit(final War3MapViewer viewer, final RenderWidget widget) {
 		if (viewer.selected.remove(widget)) {
-			widget.getSelectionCircle();
+			final SplatMover circle = widget.getSelectionCircle();
+			if (circle != null) {
+				// Hidden only, it would show again with a unit that leaves its transport unselected.
+				circle.destroy(Gdx.gl30, viewer.terrain.centerOffset);
+				widget.unassignSelectionCircle();
+			}
 		}
+	}
+
+	/** The circles of all sizes: read by the first tap on a unit of each size, they held its frame up. */
+	static void loadCircles(final War3MapViewer viewer) {
+		for (final SelectionCircleSize circle : viewer.selectionCircleSizes) {
+			viewer.load(circleFile(circle), PathSolver.DEFAULT, null);
+		}
+	}
+
+	private static String circleFile(final SelectionCircleSize circle) {
+		return circle.texture.toLowerCase(Locale.ROOT).endsWith(".blp") ? circle.texture : circle.texture + ".blp";
 	}
 
 	static void doSelectUnit(final War3MapViewer viewer, final List<RenderWidget> units) {
@@ -185,12 +201,9 @@ final class MapViewerSelection {
 				for (int i = 0; i < viewer.selectionCircleSizes.size(); i++) {
 					final SelectionCircleSize selectionCircleSize = viewer.selectionCircleSizes.get(i);
 					if ((selectionSize < selectionCircleSize.size) || (i == (viewer.selectionCircleSizes.size() - 1))) {
-						path = selectionCircleSize.texture;
+						path = circleFile(selectionCircleSize);
 						break;
 					}
-				}
-				if (!path.toLowerCase(Locale.ROOT).endsWith(".blp")) {
-					path += ".blp";
 				}
 				allyKey = allyKey(viewer, unit);
 				final boolean aboveWater = aboveWater(viewer, unit);
@@ -299,12 +312,9 @@ final class MapViewerSelection {
 			for (int i = 0; i < viewer.selectionCircleSizes.size(); i++) {
 				final SelectionCircleSize selectionCircleSize = viewer.selectionCircleSizes.get(i);
 				if ((selectionSize < selectionCircleSize.size) || (i == (viewer.selectionCircleSizes.size() - 1))) {
-					path = selectionCircleSize.texture;
+					path = circleFile(selectionCircleSize);
 					break;
 				}
-			}
-			if (!path.toLowerCase(Locale.ROOT).endsWith(".blp")) {
-				path += ".blp";
 			}
 			allyKey = allyKey(viewer, unit);
 			final boolean aboveWater = aboveWater(viewer, unit);
@@ -528,7 +538,8 @@ final class MapViewerSelection {
 
 		RenderWidget entity = null;
 		RenderWidget tree = null;
-		float treeDepth = Float.MAX_VALUE;
+		// Depths are camera space z: the camera looks along -z, so of two hits the nearer has the larger one.
+		float treeDepth = -Float.MAX_VALUE;
 		War3MapViewer.intersectionHeap2.set(War3MapViewer.rayHeap[3], War3MapViewer.rayHeap[4],
 				War3MapViewer.rayHeap[5]);
 		final PresentationClock clock = viewer.getPresentation();
@@ -545,7 +556,7 @@ final class MapViewerSelection {
 						&& (War3MapViewer.intersectionHeap.z > viewer.terrain.getGroundHeight(
 								War3MapViewer.intersectionHeap.x, War3MapViewer.intersectionHeap.y))) {
 					viewer.worldScene.camera.worldToCamera(War3MapViewer.intersectionHeap, War3MapViewer.intersectionHeap);
-					if (War3MapViewer.intersectionHeap.z < treeDepth) {
+					if (War3MapViewer.intersectionHeap.z > treeDepth) {
 						tree = unit;
 						treeDepth = War3MapViewer.intersectionHeap.z;
 					}
@@ -557,7 +568,8 @@ final class MapViewerSelection {
 						|| !filter.call(unit.getSimulationWidget())) {
 					continue;
 				}
-				if (unit.isIntersectedOnMeshAlways()) {
+				// A model with no geoset that can be picked (a Circle of Power) is picked on its shapes instead.
+				if (unit.isIntersectedOnMeshAlways() && instance.hasPickMesh()) {
 					// A building is picked on its drawn mesh. Its collision shapes are not a gate: those of the graphics
 					// packages' models cover only parts of it, and where one is entered below the terrain (a building
 					// partly sunk into the ground) the hit would be discarded though the mesh above it is clicked.
@@ -565,7 +577,7 @@ final class MapViewerSelection {
 							&& instance.intersectRayWithMeshSlow(War3MapViewer.gdxRayHeap, War3MapViewer.intersectionHeap)
 							&& isAboveGround(viewer, War3MapViewer.intersectionHeap)) {
 						viewer.worldScene.camera.worldToCamera(War3MapViewer.intersectionHeap, War3MapViewer.intersectionHeap);
-						if ((entity == null) || (War3MapViewer.intersectionHeap.z < War3MapViewer.intersectionHeap2.z)) {
+						if ((entity == null) || (War3MapViewer.intersectionHeap.z > War3MapViewer.intersectionHeap2.z)) {
 							entity = unit;
 							War3MapViewer.intersectionHeap2.set(War3MapViewer.intersectionHeap);
 						}
@@ -578,7 +590,7 @@ final class MapViewerSelection {
 						|| (intersectRayWithUnitPickVolume(War3MapViewer.gdxRayHeap, unit, War3MapViewer.intersectionHeap)
 								&& isAboveGround(viewer, War3MapViewer.intersectionHeap))) {
 					viewer.worldScene.camera.worldToCamera(War3MapViewer.intersectionHeap, War3MapViewer.intersectionHeap);
-					if ((entity == null) || (War3MapViewer.intersectionHeap.z < War3MapViewer.intersectionHeap2.z)) {
+					if ((entity == null) || (War3MapViewer.intersectionHeap.z > War3MapViewer.intersectionHeap2.z)) {
 						entity = unit;
 						War3MapViewer.intersectionHeap2.set(War3MapViewer.intersectionHeap);
 					}
@@ -590,14 +602,25 @@ final class MapViewerSelection {
 					if (filter.call(unit.getSimulationWidget())) {
 						final float groundHeight = viewer.terrain.getGroundHeight(War3MapViewer.intersectionHeap.x, War3MapViewer.intersectionHeap.y);
 						if (War3MapViewer.intersectionHeap.z > groundHeight) {
-							if ((entity == null) && !unit.isIntersectedOnMeshAlways()) {
+							final boolean hasMesh = instance.hasPickMesh();
+							if ((entity == null) && (!unit.isIntersectedOnMeshAlways() || !hasMesh)) {
 								entity = unit;
-							} else {
+								viewer.worldScene.camera.worldToCamera(War3MapViewer.intersectionHeap2,
+										War3MapViewer.intersectionHeap);
+							}
+							else if (!hasMesh) {
+								viewer.worldScene.camera.worldToCamera(War3MapViewer.intersectionHeap, War3MapViewer.intersectionHeap);
+								if (War3MapViewer.intersectionHeap.z > War3MapViewer.intersectionHeap2.z) {
+									entity = unit;
+									War3MapViewer.intersectionHeap2.set(War3MapViewer.intersectionHeap);
+								}
+							}
+							else {
 								if (instance.intersectRayWithMeshSlow(War3MapViewer.gdxRayHeap, War3MapViewer.intersectionHeap)) {
 									if (War3MapViewer.intersectionHeap.z > viewer.terrain.getGroundHeight(War3MapViewer.intersectionHeap.x,
 											War3MapViewer.intersectionHeap.y)) {
 										viewer.worldScene.camera.worldToCamera(War3MapViewer.intersectionHeap, War3MapViewer.intersectionHeap);
-										if ((entity == null) || (War3MapViewer.intersectionHeap.z < War3MapViewer.intersectionHeap2.z)) {
+										if ((entity == null) || (War3MapViewer.intersectionHeap.z > War3MapViewer.intersectionHeap2.z)) {
 											entity = unit;
 											War3MapViewer.intersectionHeap2.set(War3MapViewer.intersectionHeap);
 										}

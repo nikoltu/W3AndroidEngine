@@ -46,7 +46,7 @@ class HeldTouchTargetTest {
 			"touchOverlaySlotAt", "cancelPointerDrag", "endTouchHover", "skipCinematic", "hasOrderableSelection",
 			"touchScrollBounds", "touchScroll", "touchRing", "touchStick", "touchCameraAwayFromHero", "touchArenaSlotAt",
 			"touchArenaHold", "pointKindAt", "selectionRoles", "isOwnOrderTargetAt", "followTargetAt", "isWayGateAt", "touchCenterOnHero", "touchArenaHud",
-			"touchItemPickup", "touchMinimapBox", "touchShown"));
+			"touchItemPickup", "touchMinimapBox", "touchShown", "touchZoomEnd"));
 	private static final int SLOT_X = 900;
 	private static final int OWN_TARGET_X = 300;
 

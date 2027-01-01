@@ -41,7 +41,7 @@ final class AITowns {
 		}
 		final CUnit mine = findGoldMineNear(units, start[0], start[1], 1600f);
 		ai.towns.add(new AITown(0, start[0], start[1], mine));
-		refreshTowns(ai, units);
+		refreshTowns(ai, units, units);
 		if (!ai.attackCaptain.isHomeSet()) {
 			AIAttack.resetCaptainLocations(ai);
 		}
@@ -93,15 +93,16 @@ final class AITowns {
 	}
 
 	static void refreshTowns(final AIController ai) {
-		refreshTowns(ai, ai.simulation.getUnits());
+		refreshTowns(ai, ai.simulation.getUnits(), ai.simulation.getUnitsOf(ai.playerIndex));
 	}
 
 	/** Also with the units made in this very step, which a script may have placed just before it asks. */
 	static void refreshTownsNow(final AIController ai) {
-		refreshTowns(ai, ai.simulation.viewUnitsIncludingNew());
+		final List<CUnit> units = ai.simulation.viewUnitsIncludingNew();
+		refreshTowns(ai, units, units);
 	}
 
-	private static void refreshTowns(final AIController ai, final List<CUnit> units) {
+	private static void refreshTowns(final AIController ai, final List<CUnit> units, final List<CUnit> ours) {
 		// The few units the towns ask for, found in one pass over the match's units rather than two for each town.
 		final List<CUnit> overlays = new ArrayList<>(0);
 		final List<CUnit> halls = new ArrayList<>(0);
@@ -109,6 +110,8 @@ final class AITowns {
 			if (unit.getOverlayedGoldMineData() != null) {
 				overlays.add(unit);
 			}
+		}
+		for (final CUnit unit : ours) {
 			if (isHallOf(ai, unit)) {
 				halls.add(unit);
 			}
@@ -122,7 +125,7 @@ final class AITowns {
 			town.setOverlay(findOverlayOn(overlays, mine));
 			town.setHall(findHallNear(halls, town));
 		}
-		for (final CUnit unit : units) {
+		for (final CUnit unit : ours) {
 			if (!ai.isOurs(unit) || !unit.isBuilding()) {
 				continue;
 			}
@@ -331,6 +334,10 @@ final class AITowns {
 		if (quiet.isEmpty() && watched.isEmpty()) {
 			return null;
 		}
+		if ((quiet.size() + watched.size()) == 1) {
+			// Chosen whether a way leads there or not, and the walk to a last far mine is the longest of all searches.
+			return quiet.isEmpty() ? watched.get(0) : quiet.get(0);
+		}
 		// The search from the captain's place in the town is made ahead (AIWalking.warm), one from the hall would not be.
 		final AICaptain captain = ai.attackCaptain;
 		final boolean captainInTown = captain.isHomeSet()
@@ -388,14 +395,17 @@ final class AITowns {
 		if (getNextExpansion(ai) == -1) {
 			return null;
 		}
-		final AITown town = ai.pendingExpansion;
+		return findFoe(ai, ai.pendingExpansion.getX(), ai.pendingExpansion.getY());
+	}
+
+	/** An enemy, creeps included, that stands so near a place that nothing is to be built there. */
+	static CUnit findFoe(final AIController ai, final float x, final float y) {
 		// The first in the order of a search of the place, not the oldest unit.
 		final CUnit[] found = { null };
-		ai.simulation.getWorldCollision().enumUnitsOrCorpsesInRect(new Rectangle(town.getX() - EXPANSION_FOE_RADIUS,
-				town.getY() - EXPANSION_FOE_RADIUS, EXPANSION_FOE_RADIUS * 2, EXPANSION_FOE_RADIUS * 2), (unit) -> {
+		ai.simulation.getWorldCollision().enumUnitsOrCorpsesInRect(new Rectangle(x - EXPANSION_FOE_RADIUS,
+				y - EXPANSION_FOE_RADIUS, EXPANSION_FOE_RADIUS * 2, EXPANSION_FOE_RADIUS * 2), (unit) -> {
 					if (!unit.isDead() && !unit.isHidden() && ai.isEnemy(unit) && !unit.isInvulnerable()
-							&& (distance(town.getX(), town.getY(), unit.getX(),
-									unit.getY()) <= EXPANSION_FOE_RADIUS)) {
+							&& (distance(x, y, unit.getX(), unit.getY()) <= EXPANSION_FOE_RADIUS)) {
 						found[0] = unit;
 						return true;
 					}
@@ -413,7 +423,8 @@ final class AITowns {
 
 	static boolean setExpansion(final AIController ai, final CUnit peon, final int typeId) {
 		final CUnitType type = ai.simulation.getUnitData().getUnitType(new War3ID(typeId));
-		if ((ai.pendingExpansion == null) || (peon == null) || (type == null) || !ai.isOurs(peon)) {
+		if ((ai.pendingExpansion == null) || (peon == null) || (type == null) || !ai.isOurs(peon)
+				|| AIConstruction.isPausing(ai)) {
 			return false;
 		}
 		final AbilityPointTarget location = AIConstruction.findTownStructureLocation(ai, type, peon,

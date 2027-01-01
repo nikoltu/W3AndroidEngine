@@ -42,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAb
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityUndeadBuild;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.combat.CAbilityColdArrows;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityStatDetails;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericNoIconAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
@@ -289,7 +290,8 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 		if ((ability instanceof CAbilityDropCorpses) && !CAbilityDropCorpses.hasCorpses(this.unit)) {
 			return null;
 		}
-		if ((this.menuBaseOrderId == 0) && ability.isIconShowing()) {
+		if ((this.menuBaseOrderId == 0) && (ability.isIconShowing()
+				|| ((ability instanceof CAbilityStatDetails) && ((CAbilityStatDetails) ability).hasButton()))) {
 			final AbilityUI ui = this.abilityDataUI.getUI(ability.getAlias());
 			if (ui == null) {
 				// An ability the object data has no interface row for (a map's own hidden helper) has no button.
@@ -554,10 +556,9 @@ public class CommandCardPopulatingAbilityVisitor implements CAbilityVisitor<Void
 			boolean controlShared = this.game.getPlayer(this.unit.getPlayerIndex()).hasAlliance(this.localPlayerIndex,
 					CAllianceType.SHARED_CONTROL);
 			if (!controlShared) {
-				final CAbilityNeutralBuilding neutralBuildingData = this.unit.getNeutralBuildingData();
-				if (neutralBuildingData != null) {
-					final CUnit selectedPlayerUnit = neutralBuildingData.getSelectedPlayerUnit(this.localPlayerIndex);
-					if (selectedPlayerUnit != null) {
+				// At another's shop there are only its wares and the choice of who buys them.
+				if ((this.unit.getNeutralBuildingData() != null) && CAbilityNeutralBuilding.isForPatrons(ability)) {
+					if (CAbilityNeutralBuilding.patronOf(this.unit, this.localPlayerIndex) != null) {
 						controlShared = true;
 					} else {
 						requiresPatron = true;

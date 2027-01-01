@@ -9,6 +9,11 @@ import java.util.Arrays;
 public final class LocalSearch {
 	private static final int[] STEP_X = { -1, 0, 1, -1, 1, -1, 0, 1 };
 	private static final int[] STEP_Y = { -1, -1, -1, 0, 0, 1, 1, 1 };
+	/** Places of the straight steps among those. */
+	private static final int SOUTH = 1;
+	private static final int WEST = 3;
+	private static final int EAST = 4;
+	private static final int NORTH = 6;
 	private static final int NO_NODE = -1;
 	private static final int CLOSED = Integer.MIN_VALUE;
 
@@ -22,12 +27,15 @@ public final class LocalSearch {
 	private int[] costs;
 	private int[] parents;
 	private int nodes;
+	private final int[] neighbours = new int[STEP_X.length];
 
 	private LocalField field;
 	private int width;
 	private int height;
 	private int goalX;
 	private int goalY;
+	private int nearest;
+	private long nearestDistance;
 
 	private boolean reached;
 	private boolean atTarget;
@@ -56,11 +64,15 @@ public final class LocalSearch {
 		this.costs[start] = 0;
 		this.parents[start] = NO_NODE;
 		this.open.put(start, estimate(startX - toX, startY - toY));
-		int nearest = start;
-		long nearestDistance = Long.MAX_VALUE;
+		this.nearest = start;
+		this.nearestDistance = Long.MAX_VALUE;
+		noteNearest(start, startX, startY);
 		while (!this.open.isEmpty() && (this.nodesTaken < nodeLimit)) {
 			final int node = this.open.take();
 			this.nodesTaken++;
+			if (node == OpenList.OUTDATED) {
+				continue;
+			}
 			final int x = this.cellXs[node];
 			final int y = this.cellYs[node];
 			this.reached = (x == toX) && (y == toY);
@@ -69,16 +81,19 @@ public final class LocalSearch {
 				collectWay(node);
 				return;
 			}
-			final long dx = x - toX;
-			final long dy = y - toY;
-			final long distance = (dx * dx) + (dy * dy);
-			if (distance < nearestDistance) {
-				nearestDistance = distance;
-				nearest = node;
-			}
 			enterNeighbours(node, x, y);
 		}
-		collectWay(nearest);
+		collectWay(this.nearest);
+	}
+
+	private void noteNearest(final int node, final int x, final int y) {
+		final long dx = x - this.goalX;
+		final long dy = y - this.goalY;
+		final long distance = (dx * dx) + (dy * dy);
+		if (distance < this.nearestDistance) {
+			this.nearestDistance = distance;
+			this.nearest = node;
+		}
 	}
 
 	private void begin(final LocalField localField, final int mapWidth, final int mapHeight, final int toX,
@@ -112,18 +127,31 @@ public final class LocalSearch {
 	}
 
 	private void enterNeighbours(final int node, final int x, final int y) {
+		final int[] beside = this.neighbours;
 		for (int i = 0; i < STEP_X.length; i++) {
-			final int nextX = x + STEP_X[i];
-			final int nextY = y + STEP_Y[i];
-			final boolean diagonal = (STEP_X[i] != 0) && (STEP_Y[i] != 0);
-			// the footprint in the two cells beside a diagonal step covers all it sweeps over
-			if (!isFree(nextX, nextY) || (diagonal && (!isFree(nextX, y) || !isFree(x, nextY)))) {
+			beside[i] = openNode(x + STEP_X[i], y + STEP_Y[i]);
+		}
+		final int before = this.costs[node];
+		for (int i = 0; i < STEP_X.length; i++) {
+			final int next = beside[i];
+			if (next == NO_NODE) {
 				continue;
 			}
-			final int next = number(nextX, nextY);
-			final int cost = this.costs[node]
-					+ (diagonal ? PathSearchConstants.LOCAL_DIAGONAL_COST : PathSearchConstants.LOCAL_STRAIGHT_COST);
+			final int nextX = x + STEP_X[i];
+			final int nextY = y + STEP_Y[i];
+			int cost = before + PathSearchConstants.LOCAL_STRAIGHT_COST;
+			if ((STEP_X[i] != 0) && (STEP_Y[i] != 0)) {
+				// the footprint in the two cells beside a diagonal step covers all it sweeps over
+				if ((beside[STEP_X[i] < 0 ? WEST : EAST] == NO_NODE)
+						|| (beside[STEP_Y[i] < 0 ? SOUTH : NORTH] == NO_NODE)) {
+					continue;
+				}
+				cost = before + PathSearchConstants.LOCAL_DIAGONAL_COST;
+			}
 			if (cost < this.costs[next]) {
+				if (this.costs[next] == Integer.MAX_VALUE) {
+					noteNearest(next, nextX, nextY);
+				}
 				this.costs[next] = cost;
 				this.parents[next] = node;
 				this.open.put(next, cost + estimate(nextX - this.goalX, nextY - this.goalY));
@@ -131,8 +159,13 @@ public final class LocalSearch {
 		}
 	}
 
-	private boolean isFree(final int x, final int y) {
-		return (x >= 0) && (y >= 0) && (x < this.width) && (y < this.height) && (this.costs[number(x, y)] != CLOSED);
+	/** The node of a cell the unit can stand in, NO_NODE for any other. */
+	private int openNode(final int x, final int y) {
+		if ((x < 0) || (y < 0) || (x >= this.width) || (y >= this.height)) {
+			return NO_NODE;
+		}
+		final int node = number(x, y);
+		return this.costs[node] == CLOSED ? NO_NODE : node;
 	}
 
 	/** The node of a cell; a new one asks once whether the unit can stand there. */

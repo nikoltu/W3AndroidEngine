@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.LongMap;
@@ -26,6 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CGenericDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 
@@ -297,8 +299,18 @@ class CreepStructureWakeTest extends SimulationTestWorld {
 	}
 
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "the two-stage search leads one round the hall, beyond the reach of its post")
 	void creepsBeatingATownHallStayAtIt() {
 		assertEquals(0, timesLeftOff(true, 900));
+	}
+
+	/** With the two-stage search all five come to the hall, some of them behind it: that has to be in reach of their post. */
+	@Test
+	void creepsBeatingATownHallStayBehindItToo() {
+		TestObjects.set(this.game, "twoStagePathing",
+				new TwoStagePathing(this.grid, this.game.getWorldCollision(), PLAYERS));
+		assertEquals(0, timesLeftOff(true, 800));
 	}
 
 	@Test

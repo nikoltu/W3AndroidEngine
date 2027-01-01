@@ -80,10 +80,16 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 				: EventLists.firing(this.eventTriggers);
 		final GlobalScope globalScope = simulation.getGlobalScope();
 		// 1.29: the expire-event triggers run before the timer's own callback.
+		CommonTriggerExecutionScope executionScope = this.eventScope;
+		// not for an expiry that a trigger of this one brings about
+		this.eventScope = null;
 		for (final Trigger trigger : eventTriggers) {
-			final CommonTriggerExecutionScope executionScope = eventScope(trigger);
-			globalScope.queueTrigger(null, null, trigger, executionScope, executionScope);
+			if (trigger.isEnabled()) {
+				executionScope = eventScope(executionScope, trigger);
+				globalScope.queueTrigger(null, null, trigger, executionScope, executionScope);
+			}
 		}
+		this.eventScope = isRepeats() ? executionScope : null;
 		try {
 			if (handlerFunc != null) {
 				final CapturingThreadPool threads = globalScope.getCapturingThreads();
@@ -110,16 +116,12 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 		return this.handlerScope;
 	}
 
-	private CommonTriggerExecutionScope eventScope(final Trigger trigger) {
-		if ((this.eventScope != null) && (this.eventScope.getTriggeringTrigger() == trigger)
-				&& !this.eventScope.isChanged()) {
-			return this.eventScope;
+	private CommonTriggerExecutionScope eventScope(final CommonTriggerExecutionScope previous, final Trigger trigger) {
+		if ((previous != null) && (previous.getTriggeringTrigger() == trigger) && !previous.isChanged()) {
+			return previous;
 		}
-		final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.expiringTimer(trigger, this);
-		if (isRepeats()) {
-			this.eventScope = scope;
-		}
-		return scope;
+		final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.forNextTrigger(previous, trigger);
+		return scope != null ? scope : CommonTriggerExecutionScope.expiringTimer(trigger, this);
 	}
 
 	@Override
@@ -130,6 +132,11 @@ public class CTimerJass extends CTimerJassBase implements CExtensibleHandle, CAl
 	@Override
 	public void removeEvent(final Trigger trigger) {
 		this.eventTriggers.remove(trigger);
+	}
+
+	@Override
+	public boolean isScripted() {
+		return true;
 	}
 
 	@Override

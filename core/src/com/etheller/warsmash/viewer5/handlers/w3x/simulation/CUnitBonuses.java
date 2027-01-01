@@ -80,6 +80,7 @@ public final class CUnitBonuses {
 			raised *= criticalFactor(caster, CUnitBonus.SPELL_CRITICAL_DAMAGE);
 			simulation.spawnTextTag(caster, caster.getPlayerIndex(), TextTagConfigType.CRITICAL_STRIKE,
 					Math.round(raised));
+			simulation.setHitCritical(true);
 		}
 		return raised;
 	}

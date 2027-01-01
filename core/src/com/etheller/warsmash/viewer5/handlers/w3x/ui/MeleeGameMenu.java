@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,7 +57,8 @@ final class MeleeGameMenu {
 
 	MeleeGameMenu(final GameUI rootFrame, final Viewport uiViewport, final SimpleFrame holder, final UIFrame backdrop,
 			final UIFrame mainPanel, final DataSource dataSource, final SavedGameDialog.Host host,
-			final Runnable optionsApplied, final Runnable touchLayoutEditor, final GameDataConstants gameData) {
+			final Runnable optionsApplied, final Runnable touchLayoutEditor, final BiConsumer<UIFrame, String> tips,
+			final GameDataConstants gameData) {
 		this.rootFrame = rootFrame;
 		this.uiViewport = uiViewport;
 		this.holder = holder;
@@ -113,6 +115,11 @@ final class MeleeGameMenu {
 			public void touchLayoutEditorRequested() {
 				touchLayoutEditor.run();
 			}
+
+			@Override
+			public void tip(final UIFrame control, final String text) {
+				tips.accept(control, text);
+			}
 		}, gameData.isCatchCursor(), gameData.isEnableMusic());
 		this.helpPanel = rootFrame.getFrameByName("HelpPanel", 0);
 		this.tipsPanel = rootFrame.getFrameByName("TipsPanel", 0);
@@ -133,10 +140,7 @@ final class MeleeGameMenu {
 			hideMain();
 			this.savedGames.showLoad();
 		});
-		button("OptionsButton", () -> {
-			hideMain();
-			this.options.show();
-		});
+		button("OptionsButton", this::showOptions);
 		button("HelpButton", this::showHelp);
 		button("TipsButton", this::showTips);
 		this.helpOk = button("HelpOKButton", this::showMain);
@@ -164,6 +168,19 @@ final class MeleeGameMenu {
 		SavedGame.checkAhead(CSaveStorage::savedGames);
 	}
 
+	/** The Save Game button's panel, from the open menu; nothing when this game cannot save. */
+	void showSaveDialog() {
+		if (this.saveButton.isEnabled()) {
+			hideMain();
+			this.savedGames.showSave();
+		}
+	}
+
+	void showOptions() {
+		hideMain();
+		this.options.show();
+	}
+
 	/** The Load Game button's panel, from the open menu; nothing when this game cannot load. */
 	void showLoadDialog() {
 		if (this.loadButton.isEnabled()) {
@@ -188,7 +205,7 @@ final class MeleeGameMenu {
 		SavedGameDialog.fit(this.holder, this.backdrop, this.mainPanel, this.rootFrame, this.uiViewport);
 	}
 
-	private void showHelp() {
+	void showHelp() {
 		hideMain();
 		this.helpPanel.setVisible(true);
 		SavedGameDialog.fit(this.holder, this.backdrop, this.helpPanel, this.rootFrame, this.uiViewport);
@@ -233,7 +250,8 @@ final class MeleeGameMenu {
 		return false;
 	}
 
-	void followKeyboard(final float holderTop) {
+	void update(final float holderTop) {
+		this.savedGames.update();
 		this.savedGames.followKeyboard(holderTop);
 	}
 

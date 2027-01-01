@@ -245,6 +245,28 @@ public final class LauncherOptions {
 		}
 	}
 
+	private static int healthBarColors(final EngineSettings engine) {
+		return engine.flag(KEY_TEAM_HEALTH_BARS, false) ? HEALTH_BAR_COLORS_OF_TEAM
+				: engine.flag(KEY_SIDE_HEALTH_BARS, false) ? HEALTH_BAR_COLORS_BY_SIDE : HEALTH_BAR_COLORS_BY_LIFE;
+	}
+
+	private static void setHealthBarColors(final EngineSettings engine, final int colors) {
+		engine.setFlag(KEY_TEAM_HEALTH_BARS, colors == HEALTH_BAR_COLORS_OF_TEAM);
+		engine.setFlag(KEY_SIDE_HEALTH_BARS, colors == HEALTH_BAR_COLORS_BY_SIDE);
+	}
+
+	/** What {@link #SHADOW_QUALITY} is while the player never chose one. */
+	static int shadowQualityDefault(final EngineSettings engine) {
+		final int mode = unitShadowsDefault(engine);
+		return mode < 2 ? mode : GraphicsSettings.receiveShadowsDefault(engine.mobile()) ? 3 : 2;
+	}
+
+	static void forgetShadowQuality(final EngineSettings engine) {
+		engine.forget(UNIT_SHADOWS.key);
+		engine.forget(UNIT_SHADOWS.legacyFlag);
+		engine.forget(KEY_RECEIVE_SHADOWS);
+	}
+
 	/**
 	 * The unit shadows a game casts while the player never chose a mode: what the configuration names, else a round
 	 * blob under Classic graphics and the models' own shadows under HD and DE. The row shows the same.
@@ -338,7 +360,17 @@ public final class LauncherOptions {
 			.tip("options_touch_point_tip").applies(Applies.LIVE);
 	public static final Row TOOLTIPS = check("options_tooltips", "enhancedTooltips", true);
 	public static final Row HEALTH_BARS = check("options_health_bars", "statusBars", false);
-	public static final Row TEAM_HEALTH_BARS = check("options_team_health_bars", "teamColorBars", false);
+	public static final String KEY_TEAM_HEALTH_BARS = "teamColorBars";
+	public static final String KEY_SIDE_HEALTH_BARS = "sideColorBars";
+	public static final int HEALTH_BAR_COLORS_BY_LIFE = 0;
+	public static final int HEALTH_BAR_COLORS_OF_TEAM = 1;
+	/** Green for the units of the player and of their allies, red for all others. */
+	public static final int HEALTH_BAR_COLORS_BY_SIDE = 2;
+	/** One choice over the two stored switches, of which the older one of the team colours decides. */
+	public static final Row HEALTH_BAR_COLORS = new Row("options_health_bar_colors", Kind.RADIO, KEY_TEAM_HEALTH_BARS,
+			HEALTH_BAR_COLORS_BY_LIFE, "options_health_bar_colors_life", "options_health_bar_colors_team",
+			"options_hero_dots_sides").composed(LauncherOptions::healthBarColors, LauncherOptions::setHealthBarColors)
+					.tip("options_health_bar_colors_tip").applies(Applies.LIVE);
 	public static final Row FORMATION = check("options_formation", "formationMovement", true);
 	public static final Row CINE_PORTRAITS = check("options_cine_portraits", "cinePortraits", false);
 	public static final Row HERO_BARS = check("options_hero_bars", "newHeroBars", true);
@@ -352,6 +384,15 @@ public final class LauncherOptions {
 	public static final Row COOLDOWN_NUMBERS = check("options_cooldown_numbers", KEY_COOLDOWN_NUMBERS, true)
 			.tip("options_cooldown_numbers_tip").applies(Applies.LIVE);
 
+	public static final String KEY_SMOOTH_ZOOM = "smoothZoom";
+	public static final Row SMOOTH_ZOOM = check("options_smooth_zoom", KEY_SMOOTH_ZOOM, true)
+			.tip("options_smooth_zoom_tip").applies(Applies.LIVE);
+
+	public static final String KEY_DAMAGE_NUMBERS = "damageNumbers";
+	/** Numbers of the damage the player's units deal and take; until chosen, on in the Hero Arena scheme only. */
+	public static final Row DAMAGE_NUMBERS = new Row("options_damage_numbers", Kind.CHECK, KEY_DAMAGE_NUMBERS, 0)
+			.defaultedBy(engine -> engine.playsHeroArena() ? 1 : 0).tip("options_damage_numbers_tip").applies(Applies.LIVE);
+
 	public static final String KEY_HERO_MINIMAP_COLORS = "heroMinimapColors";
 	public static final int HERO_COLORS_OF_PLAYERS = 0;
 	public static final int HERO_COLORS_BY_SIDE = 1;
@@ -364,8 +405,8 @@ public final class LauncherOptions {
 	public static final List<Row> ALL = Collections.unmodifiableList(Arrays.asList(PARTICLES, FIRE_QUALITY, SHADOW_QUALITY,
 			GAMMA, PERF_INDICATOR, SHOW_CLOCK, SHOW_ACTIONS, HEAT_RELIEF, SOUND_EFFECTS, SOUND_VOLUME, MUSIC, MUSIC_VOLUME, AMBIENT_SOUNDS,
 			MOVEMENT_SOUNDS, UNIT_SOUNDS, SUBTITLES, DRAG_SCROLL, KEY_SCROLL, EDGE_SCROLL, TOUCH_POINT, TOOLTIPS, HEALTH_BARS,
-			TEAM_HEALTH_BARS,
-			FORMATION, CINE_PORTRAITS, HERO_BARS, GOLDMINE_COUNTER, COOLDOWN_NUMBERS,
+			HEALTH_BAR_COLORS,
+			FORMATION, CINE_PORTRAITS, HERO_BARS, GOLDMINE_COUNTER, COOLDOWN_NUMBERS, DAMAGE_NUMBERS, SMOOTH_ZOOM,
 			HERO_MINIMAP_COLORS));
 
 	/** The tabs of the Options, in their order, as string resource names. */

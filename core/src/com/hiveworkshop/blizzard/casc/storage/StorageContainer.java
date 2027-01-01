@@ -29,6 +29,10 @@ public class StorageContainer {
 		final ByteBuffer containerBuffer = storageBuffer.slice();
 		containerBuffer.order(ByteOrder.LITTLE_ENDIAN);
 
+		if (containerBuffer.remaining() < ENCODING_KEY_SIZE) {
+			throw new MalformedCASCStructureException("storage buffer too small");
+		}
+
 		// key is in reversed byte order
 		final int checksumA;
 		final int checksumB;

@@ -17,4 +17,8 @@ public final class SavedMusicPlace {
 		this.positionMSecs = positionMSecs;
 		this.stopped = stopped;
 	}
+
+	public SavedMusicPlace movedTo(final int newPositionMSecs) {
+		return new SavedMusicPlace(this.tracks, this.random, this.index, Math.max(0, newPositionMSecs), this.stopped);
+	}
 }

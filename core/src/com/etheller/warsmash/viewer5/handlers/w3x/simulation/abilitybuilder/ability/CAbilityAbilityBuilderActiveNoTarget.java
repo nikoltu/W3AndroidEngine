@@ -174,18 +174,22 @@ public class CAbilityAbilityBuilderActiveNoTarget extends CAbilityAbilityBuilder
 	 * life and mana from before what the item gives.
 	 */
 	private void castInsideOrder(final CSimulation game, final CUnit caster, final int orderId, final int manaCost) {
-		caster.endChannelForItem(game, this);
+		if (isCarried()) {
+			caster.endChannelForItem(game, this);
+		}
 		// The actions may take the ability from the unit or change its numbers.
 		final War3ID cooldownKey = CBehaviorAbilityBuilderBase.cooldownKey(this);
 		final float cooldown = CUnitBonuses.cooldown(caster, this, getCooldown());
 		// A script may take the item away in an event.
 		final boolean itemUsed = this.item != null;
-		final boolean actsAfterEffectEvent = itemUsed && isCarried() && !firesNoSpellEvents(caster);
+		// The hero that takes a power up casts nothing: the spell of that is told to no script.
+		final boolean silent = firesNoSpellEvents(caster) || (itemUsed && !isCarried());
+		final boolean actsAfterEffectEvent = itemUsed && !silent;
 		this.runBeginCastingActions(game, caster, orderId);
 		if (!actsAfterEffectEvent) {
 			act(game, caster, orderId);
 		}
-		if (!firesNoSpellEvents(caster)) {
+		if (!silent) {
 			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this, null);
 			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this, null);
 			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this, null);
@@ -215,7 +219,9 @@ public class CAbilityAbilityBuilderActiveNoTarget extends CAbilityAbilityBuilder
 		final boolean attackedByItself = caster.isAttackingByItself();
 		final boolean inOwnFight = caster.isInFightOfItsOwn();
 		this.runEndCastingActions(game, caster, orderId);
-		if (stopsOrderWhenCast(caster) && !caster.isFightingByItself() && !caster.isIdleForAttack()) {
+		// measured on 1.29: the hero that takes a power up goes on with what it does
+		final boolean powerUp = (this.item != null) && !isCarried();
+		if (!powerUp && stopsOrderWhenCast(caster) && !caster.isFightingByItself() && !caster.isIdleForAttack()) {
 			caster.order(game, OrderIds.stop, null);
 			if (stopsLookingWhenCast(caster)) {
 				caster.stopLookingForTargets();

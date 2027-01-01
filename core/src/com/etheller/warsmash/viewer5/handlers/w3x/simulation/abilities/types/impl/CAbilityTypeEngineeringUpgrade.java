@@ -40,7 +40,10 @@ public class CAbilityTypeEngineeringUpgrade extends CAbilityType<CAbilityTypeEng
 					}
 					ladder.add(rung);
 				}
-				this.ladders.add(ladder);
+				// An upgrade that replaces itself would take itself off and put itself on without end.
+				if (!ladder.contains(alias)) {
+					this.ladders.add(ladder);
+				}
 			}
 		}
 	}
@@ -50,8 +53,8 @@ public class CAbilityTypeEngineeringUpgrade extends CAbilityType<CAbilityTypeEng
 		return this.ladders;
 	}
 
-	public CAbilityTypeEngineeringUpgradeLevelData getLevel(final int level) {
-		return getLevelData(Math.min(level, getLevelCount()) - 1);
+	public CAbilityTypeEngineeringUpgradeLevelData getLevel(final CAbility ability, final int level) {
+		return getLevelData(ability, Math.min(level, getLevelCount()) - 1);
 	}
 
 	@Override

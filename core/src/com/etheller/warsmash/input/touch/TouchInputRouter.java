@@ -26,6 +26,8 @@ public final class TouchInputRouter {
 	private static volatile TouchInputRouter installed;
 	private static volatile Interceptor interceptor;
 	private int shiftPointerId = -1;
+	private int shiftX;
+	private int shiftY;
 	/** The other fingers that came down on the held ring, one bit each: they are nothing up to their lift. */
 	private long stickExtraPointers;
 	private int arenaBarPointerId = -1;
@@ -57,6 +59,8 @@ public final class TouchInputRouter {
 	private volatile boolean mouseHeld;
 	/** The screen, or the editor over it, that the fingers now down were put on. */
 	private Object touched;
+	private int screenWidth;
+	private int screenHeight;
 	/** When the finger did what is worked off now; a slow frame comes to it much later. */
 	private long gestureMillis;
 	private boolean dispatching;
@@ -288,6 +292,14 @@ public final class TouchInputRouter {
 		}
 	}
 
+	/** The game was left and draws no more frames: the router stays with the process, but not the last screen with it. */
+	public static void screenClosed() {
+		final TouchInputRouter router = installed;
+		if (router != null) {
+			router.followScreen();
+		}
+	}
+
 	/**
 	 * Another screen or an editor has the touches now. The fingers still down were put on the one before, which is gone
 	 * or covered, so what they do from here on means nothing until they lift.
@@ -299,6 +311,28 @@ public final class TouchInputRouter {
 			return;
 		}
 		this.touched = now;
+		letGo();
+	}
+
+	/**
+	 * The game is shown in a window of this size from now on: turned, folded, or given more or less of the screen. Where
+	 * the fingers now down were put is somewhere else, so what they do means nothing until they lift.
+	 */
+	public static void screenResized(final int width, final int height) {
+		final TouchInputRouter router = installed;
+		if ((router == null) || ((router.screenWidth == width) && (router.screenHeight == height))) {
+			return;
+		}
+		final boolean before = router.screenWidth > 0;
+		router.screenWidth = width;
+		router.screenHeight = height;
+		if (before) {
+			router.events.clear();
+			router.letGo();
+		}
+	}
+
+	private void letGo() {
 		this.doubleTap.forget();
 		this.touching = 0;
 		releaseShift();
@@ -371,6 +405,12 @@ public final class TouchInputRouter {
 	public static ArenaSettings installedArenaSettings() {
 		final TouchInputRouter router = installed;
 		return router == null ? ArenaSettings.DEFAULTS : router.arena;
+	}
+
+	/** How many times as far apart two fingers are that zoomed by these camera steps. */
+	public static float pinchRatio(final float steps) {
+		final TouchInputRouter router = installedRouter();
+		return router == null ? 1 : (float) StrictMath.pow(router.settings.pinchStepRatio, steps);
 	}
 
 	/** How long a finger rests on a button of the interface until that is a long press. */
@@ -499,6 +539,7 @@ public final class TouchInputRouter {
 		this.gestureMillis = now;
 		followScreen();
 		updateRing(now);
+		updateShift();
 		this.recognizer.update(now);
 		this.doubleTap.update(now);
 		this.adapter.update(now);
@@ -550,6 +591,17 @@ public final class TouchInputRouter {
 			else {
 				endStick(target);
 			}
+		}
+	}
+
+	/** A Shift button that is taken away under its finger holds nothing any more; the finger means nothing up to its lift. */
+	private void updateShift() {
+		if (this.shiftPointerId == -1) {
+			return;
+		}
+		final TouchTarget target = currentTarget();
+		if ((target != null) && (target.touchOverlaySlotAt(this.shiftX, this.shiftY) != SHIFT_SLOT)) {
+			VirtualModifiers.setShiftHeld(false);
 		}
 	}
 
@@ -703,6 +755,8 @@ public final class TouchInputRouter {
 		if ((event.action == PointerEvent.Action.DOWN) && (this.shiftPointerId == -1) && (target != null)
 				&& (target.touchOverlaySlotAt(Math.round(event.x), Math.round(event.y)) == SHIFT_SLOT)) {
 			this.shiftPointerId = event.pointerId;
+			this.shiftX = Math.round(event.x);
+			this.shiftY = Math.round(event.y);
 			VirtualModifiers.setShiftHeld(true);
 			if (this.debugLog) {
 				Gdx.app.log(LOG_TAG, "shift held");
@@ -817,6 +871,9 @@ public final class TouchInputRouter {
 				Gdx.app.log(LOG_TAG, event.toString());
 			}
 			showTouch(event);
+			if (this.palmFilter.penEndsFingers(event)) {
+				this.recognizer.cancel();
+			}
 			this.recognizer.onEvent(event);
 			break;
 		}

@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.Set;
 
+import com.badlogic.gdx.Input;
+
 /**
  * The hotkey editor's model, shared by the desktop and Android launchers: the player's own keys over the defaults
  * of the chosen layout, kept in the CustomKeys file the game reads. A key equal to a command's default is never
@@ -130,5 +132,18 @@ public final class KeyEditor {
 			return keyOfChar((char) ('0' + (code - numpad0)));
 		}
 		return null;
+	}
+
+	/**
+	 * The key a press on the keyboard binds: a letter, a digit or a punctuation mark, the one the game answers for this
+	 * key. What the key types is not asked, as another layout types another mark with it; null for a key without one.
+	 */
+	public static String keyOfAndroidPress(final int code) {
+		final String key = keyOfAndroidCode(code);
+		if ((key != null) || (code < 0) || (code > Input.Keys.MAX_KEYCODE)) {
+			return key;
+		}
+		final String name = Input.Keys.toString(code);
+		return (name != null) && (name.length() == 1) ? keyOfChar(name.charAt(0)) : null;
 	}
 }

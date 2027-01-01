@@ -65,6 +65,8 @@ public final class TouchHudLayout {
 	private static volatile TouchHudLayout installed = USUAL;
 
 	private boolean mirror;
+	/** The same layout with every button on its usual side, for an installed one that is mirrored. */
+	private TouchHudLayout onUsualSides = this;
 	private float skillGap = 1;
 	private final float[] offsetX = new float[Element.values().length];
 	private final float[] offsetY = new float[Element.values().length];
@@ -76,14 +78,28 @@ public final class TouchHudLayout {
 		return scales;
 	}
 
-	/** The layout the game draws and reads touches with: the installed one under the touch scheme, else the usual. */
+	/**
+	 * The layout the game draws and reads touches with: the installed one under the touch scheme, else the usual. In
+	 * Hero Arena the group buttons and the console keep their sides, so a layout mirrored for the other touch schemes
+	 * leaves the rest on its side too: the hero buttons would lie on the group buttons.
+	 */
 	public static TouchHudLayout effective() {
-		return TouchInputRouter.isActive() ? installed : USUAL;
+		if (!TouchInputRouter.isActive()) {
+			return USUAL;
+		}
+		final TouchHudLayout layout = installed;
+		return TouchInputRouter.installedRouter().touchLayout() == TouchLayout.HERO_ARENA ? layout.onUsualSides
+				: layout;
 	}
 
 	/** Takes effect at once, also in the middle of a game. */
 	public static void install(final TouchHudLayout layout) {
-		installed = layout.copy();
+		final TouchHudLayout copy = layout.copy();
+		if (copy.mirror) {
+			copy.onUsualSides = copy.copy();
+			copy.onUsualSides.setMirrored(false);
+		}
+		installed = copy;
 	}
 
 	public static TouchHudLayout installed() {
@@ -150,8 +166,13 @@ public final class TouchHudLayout {
 	}
 
 	public boolean isUsual(final Element element) {
+		return isUnmoved(element) && !isMirrored(element);
+	}
+
+	/** Whether the player neither moved nor resized the element, on whichever side it is. */
+	public boolean isUnmoved(final Element element) {
 		final int at = element.ordinal();
-		return (this.offsetX[at] == 0) && (this.offsetY[at] == 0) && (this.scale[at] == 1) && !isMirrored(element);
+		return (this.offsetX[at] == 0) && (this.offsetY[at] == 0) && (this.scale[at] == 1);
 	}
 
 	/** Whether the element is on the other side: the layout is mirrored and the element goes with it. */

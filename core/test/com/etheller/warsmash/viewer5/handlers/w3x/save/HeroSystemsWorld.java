@@ -189,7 +189,7 @@ abstract class HeroSystemsWorld {
 		final StringBuilder heard = new StringBuilder();
 		for (final String said : this.story.heard) {
 			for (int i = 0; i < items.length; i++) {
-				if (said.endsWith(" " + items[i].getHandleId())) {
+				if (said.endsWith(" " + items[i].getScriptHandleId())) {
 					heard.append(heard.length() == 0 ? "" : ", ").append(said, 0, said.indexOf(' ')).append(' ').append(i);
 				}
 			}

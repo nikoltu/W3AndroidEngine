@@ -9,6 +9,9 @@ public class Extensions {
 
 	public static AudioExtension audio;
 
+	/** Null where built programs are not to be kept. */
+	public static ProgramBinaryExtension programBinaries;
+
 	public static int GL_LINE = 0;
 	public static int GL_FILL = 0;
 }

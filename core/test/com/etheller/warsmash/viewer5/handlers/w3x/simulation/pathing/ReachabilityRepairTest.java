@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -180,5 +181,67 @@ class ReachabilityRepairTest {
 		reach.validate(graph, grid);
 		assertEquals(before, reach.label(3, 3), "the part was found again, not kept");
 		assertEquals(before, reach.part(graph, grid, 50, 50));
+	}
+
+	private static ArgbImage solid(final int width, final int height) {
+		final int[] pixels = new int[width * height];
+		java.util.Arrays.fill(pixels, 0xFFFF0000);
+		return new ArgbImage(width, height, pixels);
+	}
+
+	/** Finding the large part again goes over the whole map, for a few points shut in by a house. */
+	@Test
+	void aBuildingThatShutsAPocketKeepsTheRestOfTheMapFound() throws IOException {
+		final War3MapWpm wpm = new War3MapWpm(null);
+		wpm.getSize()[0] = SIZE;
+		wpm.getSize()[1] = SIZE;
+		wpm.setPathing(new short[SIZE * SIZE]);
+		final PathingGrid grid = new PathingGrid(wpm, new float[] { 0, 0 });
+		// a yard at the bottom edge, open at cells 30 to 33 of its top
+		for (int i = 0; i < 24; i++) {
+			grid.setCellPathing(20, i, PathingFlags.UNWALKABLE);
+			grid.setCellPathing(43, i, PathingFlags.UNWALKABLE);
+			if ((i < 10) || (i > 13)) {
+				grid.setCellPathing(20 + i, 24, PathingFlags.UNWALKABLE);
+			}
+		}
+		final SharedGraph graph = new SharedGraph();
+		final Reachability reach = new Reachability(grid, MovementType.FOOT, 16f, false);
+		final int map = reach.part(graph, grid, 3, 60);
+		assertEquals(map, reach.part(graph, grid, 30, 10));
+		final RemovablePathingMapInstance gate = grid.blitRemovablePathingOverlayTexture(world(32), world(24), 0,
+				solid(6, 4));
+		reach.validate(graph, grid);
+		assertEquals(map, reach.label(3, 60), "the map was found again");
+		final int yard = reach.label(30, 10);
+		assertNotEquals(0, yard, "the yard was found again");
+		assertNotEquals(map, yard);
+		gate.remove();
+		reach.validate(graph, grid);
+		assertNotEquals(0, reach.label(3, 60), "the map was found again");
+		assertEquals(reach.label(3, 60), reach.label(30, 10));
+	}
+
+	/** A wall with one gap left far away: the two sides are still one part, by the long way round. */
+	@Test
+	void aWallWithALongWayRoundKeepsThePart() throws IOException {
+		final War3MapWpm wpm = new War3MapWpm(null);
+		wpm.getSize()[0] = SIZE;
+		wpm.getSize()[1] = SIZE;
+		wpm.setPathing(new short[SIZE * SIZE]);
+		final PathingGrid grid = new PathingGrid(wpm, new float[] { 0, 0 });
+		for (int i = 0; i < 40; i++) {
+			grid.setCellPathing(i, 30, PathingFlags.UNWALKABLE);
+		}
+		for (int i = 44; i < (SIZE - 4); i++) {
+			grid.setCellPathing(i, 30, PathingFlags.UNWALKABLE);
+		}
+		final SharedGraph graph = new SharedGraph();
+		final Reachability reach = new Reachability(grid, MovementType.FOOT, 16f, false);
+		final int map = reach.part(graph, grid, 3, 60);
+		grid.blitRemovablePathingOverlayTexture(world(42), world(30), 0, solid(6, 4));
+		reach.validate(graph, grid);
+		assertEquals(map, reach.label(3, 60));
+		assertEquals(map, reach.label(3, 3));
 	}
 }

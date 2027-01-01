@@ -230,6 +230,23 @@ class CUnitTargetChoiceTest {
 	}
 
 	@Test
+	void theNextLookComesHalfASecondAfterATargetIsTakenAndThenOnASecondsBeat() throws Exception {
+		final CUnit held = footman(ENEMY, 200);
+		assertTakes(held);
+		final int first = 100 + CUnitAcquisition.FIRST_RETARGET_TICKS;
+		assertEquals(first, this.chooser.acquisition.nextRetargetScanTick);
+
+		TestObjects.set(this.game, "gameTurnTick", first);
+		this.chooser.reacquireBetterTarget(this.game, held, false);
+		assertEquals(first + CUnitAcquisition.RETARGET_SCAN_TICKS, this.chooser.acquisition.nextRetargetScanTick);
+
+		// looks that nothing asked for do not move the beat
+		TestObjects.set(this.game, "gameTurnTick", first + (3 * CUnitAcquisition.RETARGET_SCAN_TICKS) + 7);
+		this.chooser.reacquireBetterTarget(this.game, held, false);
+		assertEquals(first + (4 * CUnitAcquisition.RETARGET_SCAN_TICKS), this.chooser.acquisition.nextRetargetScanTick);
+	}
+
+	@Test
 	void ofTwoAlikeTheNearerOneIsTaken() {
 		footman(ENEMY, 300);
 		assertTakes(footman(ENEMY, 200));

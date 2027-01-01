@@ -76,9 +76,8 @@ public class CUnitAttackInstant extends CUnitAttack {
 					target.visit(AbilityTargetVisitor.POINT) != null ? target.visit(AbilityTargetVisitor.POINT)
 							: new AbilityPointTarget(x, y),
 					damage, settings);
-			float damageDealt = widget.damage(cSimulation, source, ATTACK_FLAGS, getAttackType(),
-					getWeaponType().getDamageType(), getWeaponSound(), modDamage.computeFinalDamage(),
-					modDamage.getBonusDamage());
+			float damageDealt = strike(cSimulation, source, widget, ATTACK_FLAGS, this, getWeaponSound(),
+					modDamage.computeFinalDamage(), modDamage.getBonusDamage(), modDamage.isCritical());
 			runAfterHit(cSimulation, source, target, damageDealt, settings, modDamage);
 			attackListener.onHit(target, damage);
 		}

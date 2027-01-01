@@ -29,6 +29,7 @@ import android.util.Log;
 
 import com.badlogic.gdx.audio.Sound;
 import com.etheller.warsmash.viewer5.SoundLoops;
+import com.etheller.warsmash.viewer5.StreamedTrack;
 import com.etheller.warsmash.viewer5.VoiceSlots;
 
 /**
@@ -425,9 +426,8 @@ final class StreamedSound implements Sound {
 		private volatile boolean parked;
 		/** Stopped by whoever played it, so that it is not sounded again. */
 		private volatile boolean cancelled;
-		private AudioTrack track;
+		private StreamedTrack track;
 		private int trackSampleRate;
-		private boolean trackPlaying;
 
 		private Voice(final StreamedSound sound, final float volume, final float pitch, final float pan,
 				final boolean looping, final boolean dialogue) {
@@ -447,6 +447,11 @@ final class StreamedSound implements Sound {
 		@Override
 		public boolean isDialogue() {
 			return this.dialogue;
+		}
+
+		@Override
+		public float loudness() {
+			return this.volume;
 		}
 
 		/** Gives the voice up for a dialogue, to be started again when one is free. */
@@ -490,9 +495,7 @@ final class StreamedSound implements Sound {
 		private synchronized void stop() {
 			this.stopped = true;
 			if (this.track != null) {
-				this.track.pause();
-				this.track.flush();
-				this.trackPlaying = false;
+				this.track.drop();
 			}
 			notifyAll();
 		}
@@ -520,27 +523,14 @@ final class StreamedSound implements Sound {
 
 		private synchronized void applyState() {
 			if (this.track != null) {
-				final boolean held = held();
-				if (held && this.trackPlaying) {
-					this.track.pause();
-					this.trackPlaying = false;
-				}
-				else if (!held && !this.trackPlaying) {
-					this.track.play();
-					this.trackPlaying = true;
-				}
+				this.track.setPlaying(!held());
 			}
 			notifyAll();
 		}
 
 		private void applyPitch() {
 			if ((this.track != null) && (this.pitch > 0)) {
-				try {
-					this.track.setPlaybackRate(Math.round(this.trackSampleRate * this.pitch));
-				}
-				catch (final IllegalArgumentException e) {
-					// Out of the track's range: the sound plays at its own speed.
-				}
+				this.track.setRate(Math.round(this.trackSampleRate * this.pitch));
 			}
 		}
 
@@ -630,7 +620,6 @@ final class StreamedSound implements Sound {
 			int sampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE);
 			int encoding = AudioFormat.ENCODING_PCM_16BIT;
 			short[] stereo = new short[0];
-			long framesWritten = 0;
 			boolean inputDone = false;
 			while (!isStopped()) {
 				final long seekMicros = this.pendingSeekMicros;
@@ -684,11 +673,10 @@ final class StreamedSound implements Sound {
 							codec.releaseOutputBuffer(outputIndex, false);
 							return;
 						}
-						framesWritten += frames;
 					}
 					codec.releaseOutputBuffer(outputIndex, false);
 					if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-						drain(framesWritten, sampleRate);
+						drain(sampleRate);
 						return;
 					}
 				}
@@ -698,9 +686,7 @@ final class StreamedSound implements Sound {
 		/** What was already handed to the track belongs to the place before a seek. */
 		private synchronized void dropWrittenSamples() {
 			if ((this.track != null) && !this.stopped) {
-				this.track.pause();
-				this.track.flush();
-				this.trackPlaying = false;
+				this.track.drop();
 				applyState();
 			}
 		}
@@ -750,18 +736,12 @@ final class StreamedSound implements Sound {
 			if (this.track != null) {
 				this.track.release();
 				this.track = null;
-				this.trackPlaying = false;
 			}
 			final int minimum = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_STEREO,
 					AudioFormat.ENCODING_PCM_16BIT);
 			final int size = Math.max(minimum, ((sampleRate * TRACK_BUFFER_MILLIS) / 1000) * 4);
-			this.track = new AudioTrack.Builder()
-					.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
-							.setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-					.setAudioFormat(new AudioFormat.Builder().setSampleRate(sampleRate)
-							.setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-							.setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-					.setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(size).build();
+			// Twice what was asked for, as the system may give a larger buffer.
+			this.track = new StreamedTrack(() -> new TrackOutput(sampleRate, size), size / 2, SystemClock::uptimeMillis);
 			this.trackSampleRate = sampleRate;
 			applyPitch();
 			applyState();
@@ -780,10 +760,10 @@ final class StreamedSound implements Sound {
 					if (this.stopped || (this.track == null)) {
 						return false;
 					}
-					result = this.track.write(samples, written, count - written, AudioTrack.WRITE_NON_BLOCKING);
+					result = this.track.write(samples, written, count - written);
 				}
 				if (result < 0) {
-					Log.e(TAG, "Unable to play " + this.sound.path + ": " + result);
+					Log.e(TAG, "No output to play " + this.sound.path);
 					return false;
 				}
 				written += result;
@@ -795,42 +775,103 @@ final class StreamedSound implements Sound {
 		}
 
 		/** Waits until what was written has been heard. */
-		private void drain(final long framesWritten, final int sampleRate) {
-			long lastPosition = -1;
+		private void drain(final int sampleRate) {
+			long lastUnheard = -1;
 			long lastProgress = SystemClock.uptimeMillis();
 			while (true) {
 				final long waitStarted = SystemClock.uptimeMillis();
 				if (!waitWhileHeld()) {
 					return;
 				}
-				final long position;
+				final long unheard;
+				final boolean unstarted;
 				synchronized (this) {
 					if (this.track == null) {
 						return;
 					}
-					position = this.track.getPlaybackHeadPosition() & 0xFFFFFFFFL;
+					unheard = this.track.unheardFrames();
+					unstarted = this.track.isUnstarted();
 				}
-				if (position >= framesWritten) {
+				if (unheard <= 0) {
 					return;
 				}
 				final long now = SystemClock.uptimeMillis();
-				if ((position != lastPosition) || ((now - waitStarted) > WRITE_RETRY_MILLIS)) {
-					lastPosition = position;
+				if ((unheard != lastUnheard) || ((now - waitStarted) > WRITE_RETRY_MILLIS)) {
+					lastUnheard = unheard;
 					lastProgress = now;
 				}
-				if ((position == 0) || ((now - lastProgress) > (TRACK_BUFFER_MILLIS * 2))) {
+				if (unstarted || ((now - lastProgress) > (TRACK_BUFFER_MILLIS * 2))) {
 					// A track starts once its buffer is full, so a sound shorter than that has not started yet; a
 					// stopped track plays what it was given, but no longer tells how far it got.
 					synchronized (this) {
 						if (this.track != null) {
-							this.track.stop();
+							this.track.finish();
 						}
 					}
-					SystemClock.sleep((((framesWritten - position) * 1000) / sampleRate) + TRACK_BUFFER_MILLIS);
+					SystemClock.sleep(((unheard * 1000) / sampleRate) + TRACK_BUFFER_MILLIS);
 					return;
 				}
 				SystemClock.sleep(WRITE_RETRY_MILLIS * 2);
 			}
+		}
+	}
+
+	private static final class TrackOutput implements StreamedTrack.Output {
+		private final AudioTrack track;
+
+		private TrackOutput(final int sampleRate, final int size) {
+			this.track = new AudioTrack.Builder()
+					.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+							.setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+					.setAudioFormat(new AudioFormat.Builder().setSampleRate(sampleRate)
+							.setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+							.setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+					.setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(size).build();
+		}
+
+		@Override
+		public int write(final short[] samples, final int offset, final int count) {
+			return this.track.write(samples, offset, count, AudioTrack.WRITE_NON_BLOCKING);
+		}
+
+		@Override
+		public long heardFrames() {
+			return this.track.getPlaybackHeadPosition() & 0xFFFFFFFFL;
+		}
+
+		@Override
+		public void setRate(final int samplesPerSecond) {
+			try {
+				this.track.setPlaybackRate(samplesPerSecond);
+			}
+			catch (final IllegalArgumentException e) {
+				// Out of the track's range: the sound plays at its own speed.
+			}
+		}
+
+		@Override
+		public void play() {
+			this.track.play();
+		}
+
+		@Override
+		public void pause() {
+			this.track.pause();
+		}
+
+		@Override
+		public void flush() {
+			this.track.flush();
+		}
+
+		@Override
+		public void stop() {
+			this.track.stop();
+		}
+
+		@Override
+		public void release() {
+			this.track.release();
 		}
 	}
 }

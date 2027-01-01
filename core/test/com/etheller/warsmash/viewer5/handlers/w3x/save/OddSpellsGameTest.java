@@ -166,7 +166,33 @@ class OddSpellsGameTest {
 	@ParameterizedTest
 	@ValueSource(strings = { "", "-1", "0", "2147483647", "zzzz", "NaN", "1e40", "x001,x001" })
 	void spells(final String value) throws IOException {
-		goesOnTheSame(new Spells(value), "event " + SpellStage.EFFECT + " ", 190);
+		// a wait of more seconds than any game lasts ends in none: 13 second casts and 3 first ones fewer
+		final boolean endless = value.equals("2147483647") || value.equals("1e40");
+		goesOnTheSame(new Spells(value), "event " + SpellStage.EFFECT + " ", endless ? 182 : 190);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "2147483647", "1e40" })
+	void aCooldownOrCastTimeOfBillionsOfSecondsDoesNotEnd(final String value) throws IOException {
+		final ContinuedGame game = new ContinuedGame(new Spells(value));
+		game.playTo(END);
+		for (int cast = 0; cast < Spells.CASTS.length; cast++) {
+			final String code = Spells.CASTS[cast];
+			if (code.equals("AHad") || code.equals("Arai") || code.equals("AEme")) {
+				continue;
+			}
+			assertEquals(1, effects(game, cast, "Cool1"), code + " with that cooldown");
+			// for these it is the wait between two waves
+			final boolean waves = code.equals("AHbz") || code.equals("AHfs") || code.equals("ANrf");
+			assertEquals(waves ? 1 : 0, effects(game, cast, "Cast1"), code + " with that cast time");
+		}
+		game.close();
+	}
+
+	private static long effects(final ContinuedGame game, final int cast, final String field) {
+		final String type = Spells.id('s', cast, Arrays.asList(Spells.FIELDS).indexOf(field));
+		final String event = "event " + SpellStage.EFFECT + " unit " + Spells.caster(game, type).getScriptHandleId() + " ";
+		return game.said.stream().filter(said -> said.contains(event)).count();
 	}
 
 	/** Units that have every kind of upgrade when it is raised and taken back, and houses that research. */

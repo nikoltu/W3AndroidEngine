@@ -55,6 +55,8 @@ final class PlatformNatives {
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
 	private final ScriptDataSender sender;
+	/** The log is told of one expression whose finds depend on the device. */
+	private boolean devicePatternTold;
 
 	private PlatformNatives(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
 		this.program = program;
@@ -224,7 +226,12 @@ final class PlatformNatives {
 		add("JNStringRegex", (arguments, globalScope, triggerScope) -> {
 			final int group = integer(arguments, 2);
 			try {
-				final Matcher matcher = Pattern.compile(string(arguments, 1)).matcher(string(arguments, 0));
+				final String expression = string(arguments, 1);
+				if (!this.devicePatternTold && ScriptPattern.isOfTheDevice(expression)) {
+					this.devicePatternTold = true;
+					Log.warn("JNStringRegex: may find something else on another device: " + expression);
+				}
+				final Matcher matcher = ScriptPattern.compile(expression).matcher(string(arguments, 0));
 				if (matcher.find() && (group >= 0) && (group <= matcher.groupCount())) {
 					final String found = matcher.group(group);
 					return text(found == null ? "" : found);

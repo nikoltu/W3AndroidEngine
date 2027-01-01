@@ -31,6 +31,7 @@ import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.datasources.MpqDataSource;
 import com.etheller.warsmash.datasources.SubdirDataSource;
 import com.etheller.warsmash.datasources.UnpackedMapDataSource;
+import com.etheller.warsmash.launcher.MapFileException;
 import com.etheller.warsmash.parsers.w3x.doo.War3MapDoo;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.parsers.w3x.unitsdoo.War3MapUnitsDoo;
@@ -111,11 +112,8 @@ public class War3Map implements DataSource {
 			this.dataSource = this.baseDataSource;
 			this.graphics = LayeredDataSource.graphicsOf(dataSource);
 		}
-		catch (final IOException e) {
-			throw new RuntimeException(e);
-		}
-		catch (final MPQException e) {
-			throw new RuntimeException(e);
+		catch (final IOException | MPQException e) {
+			throw unopened(mapFileName, e);
 		}
 	}
 
@@ -123,12 +121,15 @@ public class War3Map implements DataSource {
 		try {
 			open(dataSource, mapFileName);
 		}
-		catch (final IOException e) {
-			throw new RuntimeException(e);
+		catch (final IOException | MPQException e) {
+			throw unopened(mapFileName.getPath(), e);
 		}
-		catch (final MPQException e) {
-			throw new RuntimeException(e);
-		}
+	}
+
+	/** What the menu shows of a failure is the message of its deepest cause, so that one names the file. */
+	private static RuntimeException unopened(final String file, final Exception e) {
+		final IOException reason = MapFileException.of(file, e);
+		return new RuntimeException(reason.getMessage(), reason);
 	}
 
 	private void open(final DataSource dataSource, final File mapFileName) throws IOException, MPQException {
@@ -307,6 +308,7 @@ public class War3Map implements DataSource {
 		try (InputStream stream = required("war3map.w3e")) {
 			environment = new War3MapW3e(stream);
 		}
+		environment.widenToATile();
 		return environment;
 	}
 

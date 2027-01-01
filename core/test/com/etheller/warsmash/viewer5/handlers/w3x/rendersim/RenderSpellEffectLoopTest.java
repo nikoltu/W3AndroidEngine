@@ -381,4 +381,78 @@ class RenderSpellEffectLoopTest {
 		assertFalse(run(effect, 3000));
 		assertRestsOnLastFrameOf(2);
 	}
+
+	@Test
+	void anEffectTakenAwayAndThenDestroyedIsOver() {
+		sequence("Stand", LOOPING);
+		sequence("Death", NON_LOOPING);
+		final RenderSpellEffect effect = effect(RenderSpellEffect.DEFAULT_ANIMATION_QUEUE).holdUntilDestroyed();
+		effect.removeWithoutDeath();
+		effect.setKillWhenDone(true);
+		assertTrue(run(effect, 100));
+	}
+
+	@Test
+	void anEffectEndedTwiceGoesOnWithItsDeath() {
+		sequence("Stand", LOOPING);
+		sequence("Death", NON_LOOPING);
+		final RenderSpellEffect effect = effect(RenderSpellEffect.DEFAULT_ANIMATION_QUEUE).holdUntilDestroyed();
+		effect.setKillWhenDone(true);
+		assertFalse(run(effect, 600));
+		effect.setKillWhenDone(true);
+		effect.setAnimations(RenderSpellEffect.DEATH_ONLY, true);
+		assertEquals(LENGTH + 600, this.instance.frame);
+		assertTrue(run(effect, 600));
+	}
+
+	@Test
+	void anAnimationPlayedOnADestroyedEffectDoesNotKeepIt() {
+		sequence("Stand", LOOPING);
+		sequence("Death", NON_LOOPING);
+		final RenderSpellEffect effect = effect(RenderSpellEffect.DEFAULT_ANIMATION_QUEUE).holdUntilDestroyed();
+		effect.setKillWhenDone(true);
+		effect.playScriptAnimation("stand");
+		assertTrue(run(effect, 3 * LENGTH));
+	}
+
+	@Test
+	void anEffectDestroyedInTheStepThatMadeItDiesOnceItsModelIsRead() {
+		sequence("Birth", NON_LOOPING);
+		sequence("Stand", LOOPING);
+		sequence("Death", NON_LOOPING);
+		TestObjects.set(this.instance, "waiting", true);
+		final RenderSpellEffect effect = effect(PrimaryTag.BIRTH, PrimaryTag.STAND, PrimaryTag.DEATH);
+		effect.holdUntilDestroyed();
+		effect.setKillWhenDone(true);
+		assertFalse(run(effect, 100));
+		effect.setKillWhenDone(true);
+		TestObjects.set(this.instance, "waiting", false);
+		this.instance.modelLoadedObserver.run();
+		assertEquals(2, this.instance.sequence);
+		assertFalse(run(effect, LENGTH / 2));
+		assertTrue(run(effect, LENGTH));
+	}
+
+	@Test
+	void anEffectWhoseModelCannotBeReadIsOverOnceItIsDestroyed() {
+		TestObjects.set(this.instance, "waiting", true);
+		final RenderSpellEffect effect = heldEffect();
+		effect.setKillWhenDone(true);
+		TestObjects.set(this.instance.model, "ok", false);
+		TestObjects.set(this.instance.model, "pending", true);
+		assertFalse(run(effect, 1000));
+		TestObjects.set(this.instance.model, "pending", false);
+		assertTrue(run(effect, 100));
+	}
+
+	@Test
+	void anEffectWhoseUnitIsGoneIsOverAsSoonAsItIsDestroyed() {
+		final RenderSpellEffect effect = heldEffect("Stand", "Death");
+		this.instance.scene = null;
+		assertFalse(effect.updateAnimations(this.viewer, 0.1f));
+		effect.setKillWhenDone(true);
+		assertTrue(effect.updateAnimations(this.viewer, 0.1f));
+		effect.setKillWhenDone(true);
+		assertTrue(effect.updateAnimations(this.viewer, 0.1f));
+	}
 }

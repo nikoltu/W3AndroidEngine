@@ -10,9 +10,11 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.viewer5.gl.VertexArrays;
+import com.etheller.warsmash.viewer5.handlers.w3x.MarkView;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxGeoset;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
 
@@ -24,18 +26,27 @@ public class CliffMesh {
 	public int instanceBuffer;
 	public int indices;
 
-	// The cliffs of the whole map are queued every frame but rarely change, so the instance buffer is only sent when
-	// the queue differs from what was sent last; sending it every frame was most of the cliff cost on phones.
+	// The cliffs of the whole map stay as they are, so the instance buffer is only sent when some were queued; sending
+	// it every frame was most of the cliff cost on phones.
 	private float[] renderJobs = new float[16 * 16];
 	private int renderJobCount;
-	private float[] uploadedJobs = new float[0];
-	private int uploadedJobCount = -1;
-	private FloatBuffer uploadBuffer;
+	/** Cliffs that are looked for in the picture together, as they were queued one after the other. */
+	private static final int GROUP = 8;
+	/** The least and the greatest column and row of the cliffs of each group. */
+	private float[] groups = new float[4 * 4];
+	/** How far the model reaches from its place, and how high a cliff may lie over or under the corners beside it. */
+	private float reach = 256;
+	/** Whether the buffer does not have all of them yet. */
+	private boolean queued;
+	/** The program whose arrays were last made to begin at the cliff {@link #placedFirst}. */
+	private ShaderProgram placed;
+	private int placedFirst;
 	private final GL30 gl;
 	private final VertexArrays arrays;
 	private final String path;
 	/** The files of a model not read yet, null once it is. */
 	private DataSource dataSource;
+	private boolean unreadable;
 
 	public void dispose() {
 		if (this.dataSource != null) {
@@ -73,6 +84,9 @@ public class CliffMesh {
 				throw new IOException(path + " is a cliff model without geometry");
 			}
 			final MdlxGeoset geoset = model.getGeosets().get(0);
+			if (!isWhole(geoset)) {
+				throw new IOException(path + " is a cliff model with parts missing");
+			}
 
 			this.vertexBuffer = gl.glGenBuffer();
 			gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.vertexBuffer);
@@ -91,6 +105,9 @@ public class CliffMesh {
 
 			this.instanceBuffer = gl.glGenBuffer();
 
+			for (final float way : geoset.getVertices()) {
+				this.reach = Math.max(this.reach, Math.abs(way));
+			}
 			this.indices = geoset.getFaces().length;
 			this.indexBuffer = gl.glGenBuffer();
 			gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.indexBuffer);
@@ -100,54 +117,127 @@ public class CliffMesh {
 		this.dataSource = null;
 	}
 
-	public void renderQueue(final float[] position) {
-		if ((this.renderJobCount + 4) > this.renderJobs.length) {
-			this.renderJobs = Arrays.copyOf(this.renderJobs, this.renderJobs.length * 2);
+	/** Whether every corner a face names has all the buffers are read for. */
+	private static boolean isWhole(final MdlxGeoset geoset) {
+		final int points = geoset.getVertices().length / 3;
+		if ((geoset.getNormals().length < (points * 3)) || (geoset.getUvSets().length == 0)
+				|| (geoset.getUvSets()[0].length < (points * 2))) {
+			return false;
 		}
-		System.arraycopy(position, 0, this.renderJobs, this.renderJobCount, 4);
-		this.renderJobCount += 4;
-	}
-
-	// Arrays.equals over a range needs a newer Android than the port supports.
-	private boolean sameAsUploaded(final int jobCount) {
-		final float[] jobs = this.renderJobs;
-		final float[] uploaded = this.uploadedJobs;
-		for (int i = 0; i < jobCount; i++) {
-			if (jobs[i] != uploaded[i]) {
+		for (final short point : geoset.getFaces()) {
+			if ((point & 0xFFFF) >= points) {
 				return false;
 			}
 		}
 		return true;
 	}
 
-	/** Leaves its own vertex array object bound; the caller goes back to the one everything else is drawn with. */
-	public void render(final ShaderProgram cliffShader) {
-		final int jobCount = this.renderJobCount;
-		if (jobCount == 0) {
+	/** @return false, and says why once, for a model that is missing or damaged: its cliffs are not drawn */
+	boolean loadIfWhole() {
+		if (this.unreadable) {
+			return false;
+		}
+		try {
+			load();
+		}
+		catch (final IOException | RuntimeException e) {
+			this.unreadable = true;
+			DataErrors.report(DataErrors.BAD_ENTRY, "cliff model " + this.path,
+					"The cliff model " + this.path + " is not drawn: " + e);
+		}
+		return !this.unreadable;
+	}
+
+	public void renderQueue(final float[] position) {
+		if ((this.renderJobCount + 4) > this.renderJobs.length) {
+			this.renderJobs = Arrays.copyOf(this.renderJobs, this.renderJobs.length * 2);
+		}
+		System.arraycopy(position, 0, this.renderJobs, this.renderJobCount, 4);
+		addToGroup(this.renderJobCount / 4, position[0], position[1]);
+		this.renderJobCount += 4;
+		this.queued = true;
+	}
+
+	private void addToGroup(final int cliff, final float column, final float row) {
+		final int group = (cliff / GROUP) * 4;
+		if (group == this.groups.length) {
+			this.groups = Arrays.copyOf(this.groups, this.groups.length * 2);
+		}
+		final boolean first = (cliff % GROUP) == 0;
+		this.groups[group] = first ? column : Math.min(this.groups[group], column);
+		this.groups[group + 1] = first ? row : Math.min(this.groups[group + 1], row);
+		this.groups[group + 2] = first ? column : Math.max(this.groups[group + 2], column);
+		this.groups[group + 3] = first ? row : Math.max(this.groups[group + 3], row);
+	}
+
+	private boolean isGroupInView(final int cliff, final MarkView view, final float originX, final float originY) {
+		final int group = (cliff / GROUP) * 4;
+		return view.mayShow((originX + (this.groups[group] * 128)) - this.reach,
+				(originY + (this.groups[group + 1] * 128)) - this.reach,
+				originX + (this.groups[group + 2] * 128) + this.reach,
+				originY + (this.groups[group + 3] * 128) + this.reach, view.getLowest() - (2 * this.reach),
+				view.getHighest() + this.reach);
+	}
+
+	/** Takes the cliffs back that are drawn of the model. */
+	void clearQueue() {
+		this.renderJobCount = 0;
+		this.queued = false;
+	}
+
+	/** Draws the cliffs from the first to the last in view, in the order they were queued in; see {@link #render}. */
+	void renderInView(final ShaderProgram cliffShader, final MarkView view, final float originX, final float originY) {
+		int end = this.renderJobCount / 4;
+		int first = 0;
+		while ((first < end) && !isGroupInView(first, view, originX, originY)) {
+			first += GROUP;
+		}
+		if (first >= end) {
 			return;
 		}
-		this.renderJobCount = 0;
+		int last = ((end - 1) / GROUP) * GROUP;
+		while ((last > first) && !isGroupInView(last, view, originX, originY)) {
+			end = last;
+			last -= GROUP;
+		}
+		render(cliffShader, first, end - first);
+	}
 
-		if ((jobCount != this.uploadedJobCount) || !sameAsUploaded(jobCount)) {
-			if (this.uploadedJobs.length < jobCount) {
-				this.uploadedJobs = new float[this.renderJobs.length];
-				this.uploadBuffer = ByteBuffer.allocateDirect(this.renderJobs.length * 4).order(ByteOrder.nativeOrder())
-						.asFloatBuffer();
-			}
-			System.arraycopy(this.renderJobs, 0, this.uploadedJobs, 0, jobCount);
-			this.uploadedJobCount = jobCount;
-			this.uploadBuffer.clear();
-			this.uploadBuffer.put(this.renderJobs, 0, jobCount);
-			this.uploadBuffer.flip();
+	/**
+	 * Draws the cliffs queued so far, the same ones each time. Leaves its own vertex array object bound; the caller
+	 * goes back to the one everything else is drawn with.
+	 */
+	public void render(final ShaderProgram cliffShader) {
+		if (this.renderJobCount > 0) {
+			render(cliffShader, 0, this.renderJobCount / 4);
+		}
+	}
+
+	private void render(final ShaderProgram cliffShader, final int first, final int count) {
+		final int jobCount = this.renderJobCount;
+		if (this.queued) {
+			this.queued = false;
+			final FloatBuffer upload = ByteBuffer.allocateDirect(jobCount * 4).order(ByteOrder.nativeOrder())
+					.asFloatBuffer();
+			upload.put(this.renderJobs, 0, jobCount);
+			upload.flip();
 			this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.instanceBuffer);
-			this.gl.glBufferData(GL20.GL_ARRAY_BUFFER, jobCount * 4, this.uploadBuffer, GL20.GL_STATIC_DRAW);
+			this.gl.glBufferData(GL20.GL_ARRAY_BUFFER, jobCount * 4, upload, GL20.GL_STATIC_DRAW);
 		}
 
 		if (this.arrays.bind(cliffShader)) {
 			setUpArrays(cliffShader);
+			this.placed = null;
+		}
+		if ((this.placed != cliffShader) || (this.placedFirst != first)) {
+			this.placed = cliffShader;
+			this.placedFirst = first;
+			this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.instanceBuffer);
+			this.gl.glVertexAttribPointer(cliffShader.getAttributeLocation("vOffset"), 4, GL20.GL_FLOAT, false, 0,
+					first * 16);
 		}
 		PerfStats.draw();
-		this.gl.glDrawElementsInstanced(GL20.GL_TRIANGLES, this.indices, GL30.GL_UNSIGNED_SHORT, 0, jobCount / 4);
+		this.gl.glDrawElementsInstanced(GL20.GL_TRIANGLES, this.indices, GL30.GL_UNSIGNED_SHORT, 0, count);
 	}
 
 	private void setUpArrays(final ShaderProgram cliffShader) {

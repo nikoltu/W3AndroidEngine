@@ -64,6 +64,23 @@ class ImportFailureTextTest {
 		}
 	}
 
+	/** Of more than one sentence: what happened, and what the player can do about it. */
+	@Test
+	void whatFailedIsToldWithTheWayOnInEveryLanguage() throws IOException {
+		for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+			for (final String name : new String[] { "launcher_failed", "game_unreadable", "setup_problem_other",
+				"import_fail_io", "import_fail_no_classic", "import_fail_no_game_data", "import_fail_changed",
+				"import_fail_read", "import_fail_space", "controls_unsaved", "options_report_failed",
+				"import_report_failed", "game_import_failed", "game_import_no_folder", "backup_problem_failed",
+				"backup_problem_space", "data_folder_import_no_marker" }) {
+				final String text = language.getValue().get(name).replace("%1$s", "x").replace("(.zip)", "");
+				final int parts = text.split("[.;:] |[.;。；：]|\n").length;
+				assertTrue(parts > 1,
+						language.getKey() + " " + name + ": " + text);
+			}
+		}
+	}
+
 	private static GameImport failed(final GameImport.Failed failure) {
 		final GameImport flow = new GameImport(false);
 		flow.planning(new File("game"));

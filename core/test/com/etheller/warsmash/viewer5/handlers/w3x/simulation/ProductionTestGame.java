@@ -178,8 +178,8 @@ class ProductionTestGame extends CSimulation {
 	}
 
 	@Override
-	public CUnit createUnit(final War3ID typeId, final int playerIndex, final float x, final float y,
-			final float facing) {
+	CUnit createUntoldUnit(final War3ID typeId, final int playerIndex, final float x, final float y,
+			final float facing, final boolean constructing) {
 		return addUnit(typeId);
 	}
 

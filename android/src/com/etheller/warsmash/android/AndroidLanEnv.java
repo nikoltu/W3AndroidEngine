@@ -31,7 +31,8 @@ final class AndroidLanEnv implements LanLauncherModel.Env {
 	private final Context context;
 	private final Handler main = new Handler(Looper.getMainLooper());
 	private LanMapIndex index;
-	private volatile long dataChecksum;
+	/** Null until the game data are read. */
+	private volatile Long dataChecksum;
 
 	private RejoinStore rejoinStore;
 
@@ -39,7 +40,7 @@ final class AndroidLanEnv implements LanLauncherModel.Env {
 		this.context = context.getApplicationContext();
 	}
 
-	void setDataChecksum(final long checksum) {
+	void setDataChecksum(final Long checksum) {
 		this.dataChecksum = checksum;
 	}
 
@@ -110,7 +111,13 @@ final class AndroidLanEnv implements LanLauncherModel.Env {
 
 	@Override
 	public long dataChecksum() {
-		return this.dataChecksum;
+		final Long checksum = this.dataChecksum;
+		return checksum == null ? 0 : checksum;
+	}
+
+	@Override
+	public boolean dataChecksumKnown() {
+		return this.dataChecksum != null;
 	}
 
 	@Override

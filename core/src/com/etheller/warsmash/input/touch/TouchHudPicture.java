@@ -35,7 +35,7 @@ public final class TouchHudPicture {
 
 	/** An editor of this layout for the screen the picture shows. */
 	public TouchHudEditor editor(final TouchHudLayout layout) {
-		return new TouchHudEditor(layout, this.screen[7], this.screen[8], this.screen[2], this.screen[3], this.screen[4]);
+		return new TouchHudEditor(layout, this.screen[7], this.screen[8], this.screen[2], this.screen[3], this.screen[9]);
 	}
 
 	/** Puts the picture in the middle of its place. */

@@ -64,7 +64,8 @@ class CameraDragOverCliffTest {
 		this.camera = new Camera();
 		this.camera.viewport(new Rectangle(0, 0, WIDTH, HEIGHT));
 		this.manager = new GameCameraManager(
-				new CameraPreset[] { new CameraPreset(304, 70, 90, 90, 90, 1650, 5000, 100, 0, 0, 0) },
+				new CameraPreset[] { new CameraPreset(304, 70, 90, 90, 90, 1650, 5000, 100, 0, 0, 0),
+						new CameraPreset(304, 70, 90, 90, 90, 1850, 5000, 100, 0, 0, 0) },
 				new CameraRates(100, 100, 100, 1000, 1, 1));
 		this.manager.camera = this.camera;
 		TestObjects.set(this.manager, "worldUp", new Vector3(0, 0, 1));
@@ -76,7 +77,7 @@ class CameraDragOverCliffTest {
 		TestObjects.set(scene, "camera", this.camera);
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "worldScene", scene);
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", viewer);
 		TestObjects.set(this.ui, "cameraManager", this.manager);
 		TestObjects.set(this.ui, "scoreScreen", TestObjects.allocate(MeleeScoreScreen.class));
@@ -151,6 +152,61 @@ class CameraDragOverCliffTest {
 					}
 				}
 			}
+		}
+	}
+
+	private Vector2 groundAt(final int x, final int y) {
+		final Vector3 at = new Vector3();
+		this.ui.war3MapViewer.getClickLocationOnZPlane(at, x, y, this.manager.getShownTarget().z);
+		return new Vector2(at.x, at.y);
+	}
+
+	/** Two fingers that zoom hold the ground as those that only pull do, whatever comes first in a frame. */
+	@Test
+	void theGroundStaysUnderFingersThatPullAndZoom() {
+		for (final int rate : new int[] { 30, 60, 120 }) {
+			start(0);
+			press(700);
+			final Vector2 held = groundAt(WIDTH / 2, 700);
+			int number = 0;
+			for (int i = 1; i <= rate; i++) {
+				final int y = 700 - ((i * 400) / rate);
+				this.input.touchDragged(WIDTH / 2, 0, y, 0);
+				if (i > (rate / 4)) {
+					this.input.zoomCamera(-1.7f / rate);
+				}
+				frame(++number, rate, Float.NaN);
+				assertEquals(0, groundAt(WIDTH / 2, y).dst(held), 0.6f, "frame " + i + " of " + rate);
+			}
+			assertTrue(this.camera.location.dst(this.manager.getShownTarget()) > 1700, "zoomed out");
+			this.ui.allowDrag = false;
+			this.manager.letPinchGo();
+			for (int i = 1; i <= rate; i++) {
+				frame(++number, rate, Float.NaN);
+				assertEquals(0, groundAt(WIDTH / 2, 300).dst(held), 0.6f, "after the lift, frame " + i + " of " + rate);
+			}
+			assertTrue(this.manager.isSettled());
+		}
+	}
+
+	/** The fingers come back while the view still comes to rest: it does not jump. */
+	@Test
+	void theCameraIsTakenAgainWhileItComesToRest() {
+		start(0);
+		press(700);
+		this.input.touchDragged(WIDTH / 2, 0, 700, 0);
+		this.input.zoomCamera(-0.9f);
+		frame(1, 60, Float.NaN);
+		this.ui.allowDrag = false;
+		this.manager.letPinchGo();
+		frame(2, 60, Float.NaN);
+		frame(3, 60, Float.NaN);
+		press(400);
+		this.manager.catchPinched(WIDTH / 2, 400, 0);
+		final Vector2 held = groundAt(WIDTH / 2, 400);
+		for (int i = 0; i < 40; i++) {
+			frame(4 + i, 60, 400 - (i * 5));
+			assertEquals(0, groundAt(WIDTH / 2, 400 - (i * 5)).dst(held), 0.6f, "frame " + i);
 		}
 	}
 

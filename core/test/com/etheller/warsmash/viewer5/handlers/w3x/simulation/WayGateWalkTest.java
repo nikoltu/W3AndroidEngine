@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.LongMap;
@@ -29,6 +31,7 @@ import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
@@ -78,6 +81,7 @@ class WayGateWalkTest {
 	private final List<CUnit> walkers = new ArrayList<>();
 	private final Map<Integer, CUnit> byHandleId = new HashMap<>();
 	private int nextHandleId = 1;
+	private boolean twoStage;
 
 	private void setUp(final boolean river) throws IOException {
 		this.walkers.clear();
@@ -138,6 +142,9 @@ class WayGateWalkTest {
 		}
 		TestObjects.set(this.game, "players", players);
 		TestObjects.set(this.game, "pathfindingProcessors", new CPathfindingProcessor[players.size()]);
+		if (this.twoStage) {
+			switchOnTwoStagePathing();
+		}
 	}
 
 	private static <T> T silent(final Class<T> type) {
@@ -272,10 +279,15 @@ class WayGateWalkTest {
 	/** Orders a unit that stands so from the gate past the point it leads to, 2192 south of it; whether it jumped. */
 	private boolean takesGateToTheSouth(final float x, final float y, final float collision, final int owner)
 			throws IOException {
+		return takesGateToTheSouth(0, x, y, collision, owner);
+	}
+
+	private boolean takesGateToTheSouth(final float gateX, final float x, final float y, final float collision,
+			final int owner) throws IOException {
 		setUp(false);
-		openGate(0, 4000, -16, 4000 - 2192);
-		final CUnit footman = walker(owner, x, 4000 + y, collision);
-		order(footman, OrderIds.move, 152, 4000 - 2568);
+		openGate(gateX, 4000, gateX - 16, 4000 - 2192);
+		final CUnit footman = walker(owner, gateX + x, 4000 + y, collision);
+		order(footman, OrderIds.move, gateX + 152, 4000 - 2568);
 		boolean jumped = false;
 		float lastY = footman.getY();
 		for (int i = 0; (i < 600) && (footman.getCurrentBehavior() != footman.getStopBehavior()); i++) {
@@ -283,12 +295,14 @@ class WayGateWalkTest {
 			jumped |= (lastY - footman.getY()) > 500;
 			lastY = footman.getY();
 		}
-		assertAt(footman, 152, 4000 - 2568);
+		assertAt(footman, gateX + 152, 4000 - 2568);
 		return jumped;
 	}
 
 	/** Measured on 1.29: only a search that comes to the gate before its goal leads through it. */
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "the squares of the two-stage search lie otherwise here, see the test for that")
 	void aPointOrderLeadsThroughAGateTheSearchComesTo() throws IOException {
 		for (final float collision : new float[] { 16, 31, 32, 48 }) {
 			for (final int owner : new int[] { 0, COMPUTER }) {
@@ -305,6 +319,20 @@ class WayGateWalkTest {
 		}
 	}
 
+	/**
+	 * Which of two ways the two-stage search comes to first depends on where the squares of the map lie, up to 512 wide: a
+	 * unit in the same open square as a gate is at the gate. With the gate a small square further east all four are as
+	 * measured.
+	 */
+	@Test
+	void withTheTwoStageSearchAPointOrderLeadsThroughAGateItComesTo() throws IOException {
+		this.twoStage = true;
+		assertFalse(takesGateToTheSouth(64, 552, 32, 16, 0), "from the east");
+		assertFalse(takesGateToTheSouth(64, -48, -568, 16, 0), "from the south");
+		assertTrue(takesGateToTheSouth(64, -48, 632, 16, 0), "from the north");
+		assertTrue(takesGateToTheSouth(64, -648, 32, 16, 0), "from the west");
+	}
+
 	/** Maps often send a unit on from a region at the far side of a gate; that runs in the middle of the jump. */
 	@Test
 	void anOrderFromARegionBehindTheGateIsFollowed() throws IOException {
@@ -316,13 +344,15 @@ class WayGateWalkTest {
 			region.addRect(new Rectangle((X - 200), (Y + FAR) - 200, 400, 400), this.game.getRegionManager());
 			region.getEnterTriggers().add(new CRegionTriggerEnter(null, null, null) {
 				@Override
-				public void fire(final CUnit unit, final CRegion entered) {
+				public CommonTriggerExecutionScope fire(final CUnit unit, final CRegion entered,
+						final CommonTriggerExecutionScope previous) {
 					if (orderId == OrderIds.move) {
 						order(unit, orderId, 400, FAR);
 					}
 					else {
 						assertTrue(unit.order(WayGateWalkTest.this.game, orderId, null));
 					}
+					return previous;
 				}
 			});
 			order(footman, OrderIds.move, 0, FAR + 600);
@@ -348,9 +378,10 @@ class WayGateWalkTest {
 				final int[] fired = new int[1];
 				region.getEnterTriggers().add(new CRegionTriggerEnter(null, null, null) {
 					@Override
-					public void fire(final CUnit unit, final CRegion entered) {
+					public CommonTriggerExecutionScope fire(final CUnit unit, final CRegion entered,
+							final CommonTriggerExecutionScope previous) {
 						if (fired[0]++ > 0) {
-							return;
+							return previous;
 						}
 						if (orderId == OrderIds.move) {
 							order(unit, orderId, 400, 300);
@@ -358,6 +389,7 @@ class WayGateWalkTest {
 						else {
 							assertTrue(unit.order(WayGateWalkTest.this.game, orderId, null));
 						}
+						return previous;
 					}
 				});
 				order(footman, OrderIds.move, 0, 600);
@@ -425,6 +457,8 @@ class WayGateWalkTest {
 	}
 
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "looks inside the search on cells")
 	void aCrowdAtItsGoalSearchesNoMoreForAGateElsewhere() throws IOException, ReflectiveOperationException {
 		assertEquals(pointsLookedAtByACrowd(false), pointsLookedAtByACrowd(true));
 	}
@@ -499,6 +533,17 @@ class WayGateWalkTest {
 			walk(3000);
 			assertAt(footman, 1500, 5000);
 		}
+	}
+
+	@Test
+	void aSmartOrderOnAGateThatIsNotActiveIsRefused() throws IOException {
+		setUp(false);
+		final CUnit gate = openGate(0, 0, 0, FAR);
+		final CUnit footman = walker(0, 500, 0, 16);
+		ability(gate).setGateEnabled(false);
+		assertFalse(footman.order(this.game, OrderIds.smart, gate));
+		ability(gate).setGateEnabled(true);
+		assertTrue(footman.order(this.game, OrderIds.smart, gate));
 	}
 
 	@Test
@@ -633,6 +678,135 @@ class WayGateWalkTest {
 		assertTrue(footman.order(this.game, OrderIds.move, gate));
 		walk(2000);
 		assertAt(footman, 0, FAR, 40);
+	}
+
+	private void blockAround(final float x, final float y) {
+		for (int i = -1; i <= 1; i++) {
+			for (int j = -1; j <= 1; j++) {
+				this.grid.setCellPathing(this.grid.getCellX(X + x) + i, this.grid.getCellY(Y + y) + j,
+						PathingFlags.UNWALKABLE);
+			}
+		}
+	}
+
+	/** Beside a gate that leads back, as beside none: a gate moves nobody to a point that is blocked. */
+	@Test
+	void aGateToABlockedPointTakesNobodyThroughWithAWayBackEither() throws IOException {
+		for (final boolean back : new boolean[] { false, true }) {
+			setUp(false);
+			// something in the straight way to the gate
+			blockAround(700, 0);
+			final CUnit gate = openGate(0, 0, 0, 5000);
+			blockAround(0, 5000);
+			if (back) {
+				openGate(0, 5300, 0, -200);
+			}
+			final CUnit footman = walker(0, 1400, 0, 16);
+			assertTrue(footman.order(this.game, OrderIds.move, gate));
+			float lastY = footman.getY();
+			for (int i = 0; (i < 2000) && (footman.getCurrentBehavior() != footman.getStopBehavior()); i++) {
+				step();
+				assertTrue(Math.abs(footman.getY() - lastY) < 100, "moved by a gate, with a way back: " + back);
+				lastY = footman.getY();
+			}
+		}
+	}
+
+	@Test
+	void aWayBackToABlockedPointIsNone() throws IOException {
+		setUp(false);
+		blockAround(700, 0);
+		final CUnit gate = openGate(0, 0, 0, 5000);
+		openGate(0, 5300, 0, -300);
+		blockAround(0, -300);
+		final CUnit footman = walker(0, 1400, 0, 16);
+		assertTrue(footman.order(this.game, OrderIds.move, gate));
+		walk(2000);
+		assertAt(footman, 0, 5000, 40);
+	}
+
+	/** Sent to the gate itself, with a straight way there and with a gate behind it that leads back. */
+	@Test
+	void aUnitSentToAGateThatClosesStopsThere() throws IOException {
+		for (int change = 0; change < 3; change++) {
+			for (final boolean back : new boolean[] { false, true }) {
+				setUp(false);
+				final CUnit gate = openGate(0, 0, 0, 5000);
+				if (back) {
+					blockAround(700, 0);
+					openGate(0, 5300, 0, -200);
+				}
+				final CUnit footman = walker(0, 1400, 0, 16);
+				assertTrue(footman.order(this.game, OrderIds.move, gate));
+				for (int i = 0; i < 30; i++) {
+					step();
+				}
+				if (change == 0) {
+					ability(gate).setGateEnabled(false);
+				}
+				else if (change == 1) {
+					ability(gate).setDestination(null);
+				}
+				else {
+					gate.remove(this.game, ability(gate));
+				}
+				final int steps = walk(2000);
+				assertTrue(steps < 400, "change " + change + " back " + back + " still walks after " + steps);
+				assertAt(footman, 0, 0, 260);
+			}
+		}
+	}
+
+	private void walkWithoutAJump(final CUnit unit, final String when) {
+		float lastY = unit.getY();
+		for (int i = 0; (i < 2000) && (unit.getCurrentBehavior() != unit.getStopBehavior()); i++) {
+			step();
+			assertTrue(Math.abs(unit.getY() - lastY) < 100, "moved by the gate " + when);
+			lastY = unit.getY();
+		}
+	}
+
+	@Test
+	void aPointThatIsBlockedWhileTheUnitIsOnItsWayTakesNobody() throws IOException {
+		for (final boolean back : new boolean[] { false, true }) {
+			setUp(false);
+			final CUnit gate = openGate(0, 0, 0, 5000);
+			if (back) {
+				blockAround(700, 0);
+				openGate(0, 5300, 0, -200);
+			}
+			final CUnit footman = walker(0, 1400, 0, 16);
+			assertTrue(footman.order(this.game, OrderIds.move, gate));
+			for (int i = 0; i < 30; i++) {
+				step();
+			}
+			blockAround(0, 5000);
+			walkWithoutAJump(footman, "with a way back: " + back);
+			// on foot to the other side, as near as it gets
+			assertAt(footman, 0, 5000, 100);
+		}
+	}
+
+	@Test
+	void aFlyerIsHeldBackOnlyByWhatNobodyFliesOver() throws IOException {
+		for (final boolean unflyable : new boolean[] { false, true }) {
+			setUp(false);
+			final CUnit gate = openGate(0, 0, 0, 5000);
+			this.grid.setCellPathing(this.grid.getCellX(X), this.grid.getCellY(Y + 5000),
+					unflyable ? PathingFlags.UNFLYABLE | PathingFlags.UNWALKABLE : PathingFlags.UNWALKABLE);
+			final CUnit flyer = unit(0, X + 900, Y, PathingGrid.MovementType.FLY, 16);
+			flyer.add(this.game, new CAbilityMove(this.nextHandleId++));
+			this.game.getWorldCollision().addUnit(flyer);
+			this.walkers.add(flyer);
+			assertTrue(flyer.order(this.game, OrderIds.move, gate));
+			if (unflyable) {
+				walkWithoutAJump(flyer, "in the air");
+			}
+			else {
+				assertTrue(walk(2000) < 300);
+			}
+			assertAt(flyer, 0, 5000, 100);
+		}
 	}
 
 	@Test
@@ -818,6 +992,32 @@ class WayGateWalkTest {
 		return null;
 	}
 
+	/** The same with the two-stage search; the one ordered first keeps to its row of cells. */
+	@Test
+	void withTheTwoStageSearchTheOneOrderedSecondTurnsAsideToo() throws IOException {
+		this.twoStage = true;
+		for (final float apart : new float[] { 800, 810, 1100 }) {
+			for (final boolean leftFirst : new boolean[] { true, false }) {
+				assertEquals("second", firstToTurnAside(apart, leftFirst), "apart " + apart);
+				final CUnit first = this.walkers.get(leftFirst ? 0 : 1);
+				final CUnit second = this.walkers.get(leftFirst ? 1 : 0);
+				for (int i = 0; i < 60; i++) {
+					step();
+					assertEquals(Y, first.getY(), 8f, "apart " + apart + ", step " + i);
+				}
+				final float[] places = { first.getX(), first.getY(), second.getX(), second.getY() };
+				assertEquals("second", firstToTurnAside(apart, leftFirst));
+				for (int i = 0; i < 60; i++) {
+					step();
+				}
+				final CUnit firstAgain = this.walkers.get(leftFirst ? 0 : 1);
+				final CUnit secondAgain = this.walkers.get(leftFirst ? 1 : 0);
+				assertArrayEquals(places, new float[] { firstAgain.getX(), firstAgain.getY(), secondAgain.getX(),
+						secondAgain.getY() });
+			}
+		}
+	}
+
 	@Test
 	void ofTwoSentThroughEachOtherTheOneOrderedSecondTurnsAside() throws IOException {
 		for (final float apart : new float[] { 800, 810, 1100 }) {
@@ -827,12 +1027,25 @@ class WayGateWalkTest {
 	}
 
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "the squares of the two-stage search lie otherwise here, see the test for that")
 	void aUnitSentIntoAClosedRingEndsOnItsEastOrNorth() throws IOException {
+		walkToAClosedRing(40);
+	}
+
+	/** The squares of the two-stage search are two cells wide: only from an even cell on are they those of the ring. */
+	@Test
+	void withTheTwoStageSearchItEndsThereRoundARingOfWholeSquares() throws IOException {
+		this.twoStage = true;
+		walkToAClosedRing(41);
+	}
+
+	private void walkToAClosedRing(final int cellsAway) throws IOException {
 		for (final float collision : new float[] { 16, 32 }) {
 			for (int side = 0; side < 4; side++) {
 				setUp(false);
-				final int goalX = (int) (X / CELL) + 40;
-				final int goalY = (int) (Y / CELL) + 40;
+				final int goalX = (int) (X / CELL) + cellsAway;
+				final int goalY = (int) (Y / CELL) + cellsAway;
 				for (int x = -6; x < 6; x++) {
 					for (int y = -6; y < 6; y++) {
 						if ((x < -4) || (x > 3) || (y < -4) || (y > 3)) {

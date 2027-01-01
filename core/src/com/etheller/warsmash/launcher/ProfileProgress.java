@@ -39,7 +39,7 @@ public final class ProfileProgress {
 	public static final String FILE = "progress.json";
 	public static final int FORMAT = 1;
 	/** Changes with every change of a formula, so that a file made by another one is made again. */
-	public static final int FORMULA = 6;
+	public static final int FORMULA = 7;
 	public static final int RACES = 5;
 
 	/** What the games alone do not tell. */
@@ -223,7 +223,7 @@ public final class ProfileProgress {
 		}
 		final Map<String, int[]> customWins = new HashMap<>();
 		final Map<Long, Integer> gamesPerDay = new HashMap<>();
-		final Set<ProfileGame> continued = ProfileGame.continuedElsewhere(ordered);
+		final Set<ProfileGame> continued = ProfileGame.continuedElsewhere(games);
 		long xp = 0;
 		for (int index = 0; index < ordered.size(); index++) {
 			final ProfileGame game = ordered.get(index);

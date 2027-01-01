@@ -226,6 +226,35 @@ final class WalkDistances {
 				this.grid.getWorldY(this.firstY + (cell / this.side)));
 	}
 
+	/** The middle of the open cell nearest to the point, the first one row by row of several, or the point if none is near. */
+	static float[] nearestOpen(final PathingGrid grid, final MovementType movementType, final float collisionSize,
+			final float x, final float y, final int maxCells) {
+		final int pointX = grid.getCellX(x);
+		final int pointY = grid.getCellY(y);
+		final float[] nearest = { x, y };
+		double nearestDistance = Double.POSITIVE_INFINITY;
+		// the middle of a cell of a ring is at least so many cells away, less the half cell the point may be off its own
+		for (int ring = 0; (ring <= maxCells) && ((ring == 0) || ((ring - 0.5) * (ring - 0.5) * 1024 < nearestDistance)); ring++) {
+			for (int cy = pointY - ring; cy <= (pointY + ring); cy++) {
+				final int step = (Math.abs(cy - pointY) == ring) || (ring == 0) ? 1 : 2 * ring;
+				for (int cx = pointX - ring; cx <= (pointX + ring); cx += step) {
+					final float cellX = grid.getWorldX(cx);
+					final float cellY = grid.getWorldY(cy);
+					final double deltaX = cellX - x;
+					final double deltaY = cellY - y;
+					final double distance = (deltaX * deltaX) + (deltaY * deltaY);
+					if ((distance < nearestDistance) && grid.contains(cellX, cellY)
+							&& grid.isPathable(cellX, cellY, movementType, collisionSize)) {
+						nearestDistance = distance;
+						nearest[0] = cellX;
+						nearest[1] = cellY;
+					}
+				}
+			}
+		}
+		return nearest;
+	}
+
 	/** Whether nothing is in the way on the straight line. */
 	static boolean isLineFree(final PathingGrid grid, final MovementType movementType, final float collisionSize,
 			final float fromX, final float fromY, final float toX, final float toY) {

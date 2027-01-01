@@ -31,6 +31,10 @@ public class SpriteFrame extends AbstractUIFrame {
 	private float modelMinX;
 	private float modelMinY;
 	private float modelScale = 1f;
+	/** The size and the model's scale the frame had before {@link #fit}. */
+	private float fitWidth;
+	private float fitHeight;
+	private float fitScale;
 	private float modelAlpha = 1f;
 	private float colorAlpha = 1f;
 	private float appliedX = Float.NaN;
@@ -38,6 +42,8 @@ public class SpriteFrame extends AbstractUIFrame {
 	private float appliedScale = Float.NaN;
 	private float appliedAlpha = 1f;
 	private Boolean appliedShown;
+	/** Draws the children after the model; null for the engine's own frames, whose children are drawn with the rest. */
+	private OverModels overModels;
 
 	public SpriteFrame(final String name, final UIFrame parent, final Scene scene, final Viewport uiViewport) {
 		super(name, parent);
@@ -48,6 +54,10 @@ public class SpriteFrame extends AbstractUIFrame {
 	/** The scene the model is drawn in, in place of the interface's; before the model is set. */
 	public void setScene(final Scene scene) {
 		this.scene = scene;
+	}
+
+	public void setOverModels(final OverModels overModels) {
+		this.overModels = overModels;
 	}
 
 	public void setModel(final MdxModel model) {
@@ -118,6 +128,10 @@ public class SpriteFrame extends AbstractUIFrame {
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
+		if ((this.overModels != null) && (this.instance != null) && !getChildFrames().isEmpty()
+				&& this.overModels.hold(this, batch, baseFont)) {
+			return;
+		}
 		super.internalRender(batch, baseFont, glyphLayout);
 	}
 
@@ -297,6 +311,20 @@ public class SpriteFrame extends AbstractUIFrame {
 		SimThreadGuard.assertGl();
 		this.modelAlpha = alpha;
 		updateInstanceLocation(this.uiViewport);
+	}
+
+	/** Gives the frame another size and draws its model as much larger or smaller. */
+	public void fit(final float width, final float height) {
+		if (this.fitWidth == 0) {
+			this.fitWidth = getAssignedWidth();
+			this.fitHeight = getAssignedHeight();
+			this.fitScale = this.modelScale;
+		}
+		setWidth(width);
+		setHeight(height);
+		if ((this.fitWidth > 0) && (this.fitHeight > 0)) {
+			setModelScale(this.fitScale * Math.min(width / this.fitWidth, height / this.fitHeight));
+		}
 	}
 
 	public void setModelScale(final float scale) {

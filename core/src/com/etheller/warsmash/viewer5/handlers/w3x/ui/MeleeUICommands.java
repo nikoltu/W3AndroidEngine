@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
@@ -33,6 +32,7 @@ import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.RenderMathUtils;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.ViewerTextureRenderable;
 import com.etheller.warsmash.viewer5.handlers.mdx.Attachment;
@@ -46,6 +46,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SplatModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.OrderButtonUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -78,6 +79,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSpellBook;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityStatDetails;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityAwakenHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityNeutralBuilding;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellItems;
@@ -131,6 +133,10 @@ final class MeleeUICommands {
 	private final ItemCommandCardCommandListener itemCommandCardCommandListener = new ItemCommandCardCommandListener();
 
 	private PlacementFootprint footprint;
+	/** The radius of an area as wide as a footman. */
+	private static final float SMALLEST_CIRCLE = 32f;
+	private float circleRadius;
+	private TargetCursor targetCursor;
 
 	final MeleeUI ui;
 
@@ -377,9 +383,9 @@ final class MeleeUICommands {
 				numberOverlayFrame.addSetPoint(
 						new SetPoint(FramePoint.BOTTOMRIGHT, commandCardIcon, FramePoint.BOTTOMRIGHT, 0, 0));
 				numberOverlayFrame.setWidth(GameUI.convertX(this.ui.uiViewport,
-						MeleeUI.DEFAULT_INVENTORY_ICON_WIDTH) * 0.4f);
+						MeleeUI.DEFAULT_INVENTORY_ICON_WIDTH) * CommandCardIcon.NUMBER_OVERLAY_RATIO);
 				numberOverlayFrame.setHeight(GameUI.convertY(this.ui.uiViewport,
-						MeleeUI.DEFAULT_INVENTORY_ICON_WIDTH) * 0.4f);
+						MeleeUI.DEFAULT_INVENTORY_ICON_WIDTH) * CommandCardIcon.NUMBER_OVERLAY_RATIO);
 				numberOverlayFrame.setTexture("CommandButtonNumberOverlay", this.ui.rootFrame);
 				final SingleStringFrame numberOverlayStringFrame = new SingleStringFrame(
 						"SmashCommandButton_NumberOverlayText", numberOverlayFrame, Color.WHITE, TextJustify.CENTER,
@@ -453,6 +459,7 @@ final class MeleeUICommands {
 				.generateFont(MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH * COOLDOWN_NUMBER_SIZE);
 		this.ui.smashCommandButtons = (SimpleFrame) this.ui.rootFrame.createFrameByType("SIMPLEFRAME",
 				"SmashCommandButtons", this.ui.rootFrame, "", 0);
+		this.ui.smashCommandButtons.setChildrenInLayers(true);
 		for (int j = 0; j < MeleeUI.COMMAND_CARD_HEIGHT; j++) {
 			for (int i = 0; i < MeleeUI.COMMAND_CARD_WIDTH; i++) {
 				final CommandCardIcon commandCardIcon = new CommandCardIcon("SmashCommandButton_" + commandButtonIndex,
@@ -490,9 +497,9 @@ final class MeleeUICommands {
 				numberOverlayFrame.addSetPoint(
 						new SetPoint(FramePoint.BOTTOMRIGHT, commandCardIcon, FramePoint.BOTTOMRIGHT, 0, 0));
 				numberOverlayFrame.setWidth(GameUI.convertX(this.ui.uiViewport,
-						MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH) * 0.4f);
+						MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH) * CommandCardIcon.NUMBER_OVERLAY_RATIO);
 				numberOverlayFrame.setHeight(GameUI.convertY(this.ui.uiViewport,
-						MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH) * 0.4f);
+						MeleeUI.DEFAULT_COMMAND_CARD_ICON_WIDTH) * CommandCardIcon.NUMBER_OVERLAY_RATIO);
 				numberOverlayFrame.setTexture("CommandButtonNumberOverlay", this.ui.rootFrame);
 				final SingleStringFrame numberOverlayStringFrame = new SingleStringFrame(
 						"SmashCommandButton_NumberOverlayText", numberOverlayFrame, Color.WHITE, TextJustify.CENTER,
@@ -578,6 +585,10 @@ final class MeleeUICommands {
 			clearAndRepopulateCommandCard();
 			return;
 		}
+		if (abilityToUse instanceof CAbilityStatDetails) {
+			this.ui.statDetailsPanel.toggle();
+			return;
+		}
 		if (abilityToUse != null) {
 			RenderUnit commanded = this.ui.selectedUnit;
 			if (!rightClick && isGroupCommand(abilityToUse)) {
@@ -631,6 +642,9 @@ final class MeleeUICommands {
 							openMenu(0);
 						}
 					}
+				}
+				else if (rightClick) {
+					// The autocast is switched already and the card does not show it yet: no order is left to aim.
 				}
 				else if (isSelfCastRepeat(commanded, abilityToUse, orderId)) {
 					// Clicking the button of a command that already waits for its target casts it on the caster.
@@ -733,6 +747,13 @@ final class MeleeUICommands {
 			clearAndRepopulateCommandCard();
 			return;
 		}
+		if (this.ui.draggingItem != null) {
+			// As any other command button (see onClick).
+			setDraggingItem(null);
+			this.ui.activeCommandUnit = null;
+			this.ui.activeCommand = null;
+			this.ui.activeCommandOrderId = -1;
+		}
 		if (orderId == 0) {
 			this.ui.subMenuOrderIdStack.clear();
 			this.ui.activeCommandUnit = null;
@@ -792,6 +813,19 @@ final class MeleeUICommands {
 		this.cursorState = state;
 	}
 
+	/** The colour of the cursor over a unit: red over an enemy, green over one the player controls, yellow over the rest. */
+	Color colorOver(final RenderWidget over) {
+		if ((over instanceof RenderUnit) && this.ui.unitView.unit((RenderUnit) over)) {
+			if (!this.ui.unitView.isTeamAllied()) {
+				return Color.RED;
+			}
+			if (this.ui.unitView.isTeamControlShared()) {
+				return Color.GREEN;
+			}
+		}
+		return Color.YELLOW;
+	}
+
 	void setCursorState(final MenuCursorState state) {
 		setCursorState(state, Color.WHITE);
 	}
@@ -825,7 +859,12 @@ final class MeleeUICommands {
 						}
 					}
 				}
-				handlePlacementCursor(ability, radius);
+				if (isCircleSeen(radius)) {
+					handlePlacementCursor(ability, radius);
+				}
+				else {
+					handleTargetCursor(ability);
+				}
 			}
 			else {
 				handleTargetCursor(ability);
@@ -938,7 +977,7 @@ final class MeleeUICommands {
 		@Override
 		public Void accept(final AbilityBuilderActiveAbility ability) {
 			final float uiAreaOfEffect = ability.getUIAreaOfEffect();
-			if (Float.isNaN(uiAreaOfEffect)) {
+			if (!isCircleSeen(uiAreaOfEffect)) {
 				handleTargetCursor(ability);
 			}
 			else {
@@ -950,7 +989,7 @@ final class MeleeUICommands {
 		@Override
 		public Void accept(final GenericSingleIconActiveAbility ability) {
 			final float uiAreaOfEffect = ability.getUIAreaOfEffect();
-			if (Float.isNaN(uiAreaOfEffect)) {
+			if (!isCircleSeen(uiAreaOfEffect)) {
 				handleTargetCursor(ability);
 			}
 			else {
@@ -961,7 +1000,21 @@ final class MeleeUICommands {
 
 		@Override
 		public Void accept(final GenericNoIconAbility ability) {
-			// this should probably never happen
+			// the inventory aims for the spell of the item being used, with that spell's circle
+			if (ability instanceof CAbilityInventory) {
+				final CAbility used = ((CAbilityInventory) ability).getUsedAbility(
+						MeleeUICommands.this.ui.war3MapViewer.simulation,
+						MeleeUICommands.this.ui.activeCommandOrderId);
+				final float uiAreaOfEffect = used instanceof GenericSingleIconActiveAbility
+						? ((GenericSingleIconActiveAbility) used).getUIAreaOfEffect()
+						: used instanceof AbilityBuilderActiveAbility
+								? ((AbilityBuilderActiveAbility) used).getUIAreaOfEffect()
+								: Float.NaN;
+				if (isCircleSeen(uiAreaOfEffect)) {
+					handlePlacementCursor(used, uiAreaOfEffect);
+					return null;
+				}
+			}
 			handleTargetCursor(ability);
 			return null;
 		}
@@ -1033,7 +1086,38 @@ final class MeleeUICommands {
 				MeleeUICommands.this.ui.releaseBuildingPathingPreview();
 				MeleeUICommands.this.ui.cursorFrame.setVisible(true);
 			}
-			MeleeUICommands.this.ui.cursorFrame.setSequence("Target");
+			if (releaseCircle()) {
+				MeleeUICommands.this.ui.cursorFrame.setVisible(true);
+			}
+			showTargetCursor();
+		}
+
+		/** The circle of the spell aimed before, when another is chosen in its place. */
+		private boolean releaseCircle() {
+			final MeleeUI ui = MeleeUICommands.this.ui;
+			if (ui.placementCursor == null) {
+				return false;
+			}
+			ui.placementCursor.destroy(Gdx.gl30, ui.war3MapViewer.terrain.centerOffset);
+			ui.placementCursor = null;
+			return true;
+		}
+
+		private void showTargetCursor() {
+			final MeleeUI ui = MeleeUICommands.this.ui;
+			final RenderWidget over = ui.mouseOverUnit;
+			if (MeleeUICommands.this.targetCursor == null) {
+				MeleeUICommands.this.targetCursor = new TargetCursor(ui.war3MapViewer.simulation,
+						ui.war3MapViewer.getLocalPlayerIndex(), ui::onSimulationSide);
+			}
+			final String sequence = (ui.activeCommand == null) || (ui.activeCommandUnit == null) ? TargetCursor.PLAIN
+					: MeleeUICommands.this.targetCursor.over(ui.activeCommand,
+							ui.activeCommandUnit.getSimulationUnit(), ui.activeCommandOrderId,
+							over == null ? null : over.getSimulationWidget(), ui.war3MapViewer.getPresentedTick(),
+							SteadyClock.millis());
+			ui.cursorFrame.setSequence(sequence);
+			ui.cursorFrame.setVertexColor(
+					sequence.equals(TargetCursor.ON_TARGET) ? MeleeUICommands.this.colorOver(over) : Color.WHITE);
 		}
 
 		private void handleBuildCursor(final AbstractCAbilityBuild ability) {
@@ -1046,10 +1130,7 @@ final class MeleeUICommands {
 			if (MeleeUICommands.this.ui.cursorModelInstance == null) {
 				// An area target chosen right before this building still has its marker on the ground.
 				MeleeUICommands.this.ui.releaseBuildingPathingPreview();
-				if (MeleeUICommands.this.ui.placementCursor != null) {
-					MeleeUICommands.this.ui.placementCursor.destroy(Gdx.gl30, viewer.terrain.centerOffset);
-					MeleeUICommands.this.ui.placementCursor = null;
-				}
+				releaseCircle();
 				final War3ID buildingTypeId = new War3ID(previewBuildUnitId);
 				MeleeUICommands.this.cursorBuildingUnitType = viewer.simulation.getUnitData()
 						.getUnitType(buildingTypeId);
@@ -1117,13 +1198,14 @@ final class MeleeUICommands {
 				final PlacementFootprint.Reading reading = MeleeUICommands.this.footprint.at(
 						MeleeUICommands.this.cursorBuildingUnitType,
 						MeleeUICommands.this.ui.activeCommandUnit.getSimulationUnit(), MeleeUI.clickLocationTemp.x,
-						MeleeUI.clickLocationTemp.y, viewer.getPresentedTick(), TimeUtils.millis());
+						MeleeUI.clickLocationTemp.y, viewer.getPresentedTick(), SteadyClock.millis());
 				if (reading != null) {
 					showFootprint(reading);
 				}
 			}
 			MeleeUICommands.this.ui.cursorModelInstance.setLocation(MeleeUI.clickLocationTemp);
-			SequenceUtils.randomSequence(MeleeUICommands.this.ui.cursorModelInstance, PrimaryTag.STAND);
+			standAs(MeleeUICommands.this.ui.cursorModelInstance,
+					viewer.getUnitTypeData(MeleeUICommands.this.cursorBuildingUnitType.getTypeId()));
 			MeleeUICommands.this.ui.cursorFrame.setVisible(false);
 			if (justLoaded) {
 				MeleeUICommands.this.ui.cursorModelInstance.setScene(viewer.worldScene);
@@ -1146,12 +1228,12 @@ final class MeleeUICommands {
 			if (MeleeUICommands.this.ui.placementCursor == null) {
 				final float halfWidth = width * 16;
 				final float halfHeight = height * 16;
-				viewer.terrain.addSplatBatchModel(MeleeUI.BUILDING_PATHING_PREVIEW_KEY,
-						MeleeUICommands.this.ui.cursorModelUnderneathPathingRedGreenSplatModel);
 				MeleeUICommands.this.ui.placementCursor =
 						MeleeUICommands.this.ui.cursorModelUnderneathPathingRedGreenSplatModel.add(
 						reading.x - halfWidth, reading.y - halfHeight, reading.x + halfWidth, reading.y + halfHeight, 10,
 						viewer.terrain.centerOffset);
+				viewer.terrain.addSplatBatchModel(MeleeUI.BUILDING_PATHING_PREVIEW_KEY,
+						MeleeUICommands.this.ui.cursorModelUnderneathPathingRedGreenSplatModel);
 			}
 			MeleeUICommands.this.ui.placementCursor.setLocation(reading.x, reading.y, viewer.terrain.centerOffset);
 		}
@@ -1166,7 +1248,11 @@ final class MeleeUICommands {
 				MeleeUICommands.this.ui.cursorFrame.setVisible(false);
 				return;
 			}
+			if (radius != MeleeUICommands.this.circleRadius) {
+				releaseCircle();
+			}
 			if (MeleeUICommands.this.ui.placementCursor == null) {
+				MeleeUICommands.this.circleRadius = radius;
 				MeleeUICommands.this.ui.placementCursor = viewer.terrain.addUberSplat(
 						MeleeUICommands.this.ui.rootFrame.getSkinField("PlacementCursor"), MeleeUI.clickLocationTemp.x,
 						MeleeUI.clickLocationTemp.y, 10, radius, true, true, true, true);
@@ -1175,6 +1261,14 @@ final class MeleeUICommands {
 					MeleeUI.clickLocationTemp.y, viewer.terrain.centerOffset);
 			MeleeUICommands.this.ui.cursorFrame.setVisible(false);
 		}
+	}
+
+	/**
+	 * Whether a circle of this radius shows where a spell is aimed. Maps give spells without an area of their own one of
+	 * 0 or 1: those are aimed with the cursor, as its circle could not be seen.
+	 */
+	static boolean isCircleSeen(final float radius) {
+		return radius >= SMALLEST_CIRCLE;
 	}
 
 	/** Puts the model of a flag where the frame says its target stands. */
@@ -1262,8 +1356,9 @@ final class MeleeUICommands {
 			}
 		}
 		if (itemInSlot != null) {
-			final String iconPath = this.ui.war3MapViewer.getAbilityDataUI().getItemUI(itemInSlot.getTypeId())
-					.getItemIconPathForDragging();
+			final String iconPath = itemInSlot.getIconOverride() != null ? itemInSlot.getIconOverride()
+					: this.ui.war3MapViewer.getAbilityDataUI().getItemUI(itemInSlot.getTypeId())
+							.getItemIconPathForDragging();
 			this.ui.cursorFrame.setReplaceableId(21, this.ui.war3MapViewer.blp(iconPath));
 
 			final UnitDetailsModel inventory = inventoryOfSelected();
@@ -1465,6 +1560,7 @@ final class MeleeUICommands {
 					button.foodCost, button.manaCost, unit.mana < button.manaCost, button.cooldownRemaining,
 					button.cooldownTotal, button.charges);
 			cardIcon.setCommand(button.id, button.kind == CommandButtonModel.KIND_MENU);
+			cardIcon.setToggledOn(button.switchedOn);
 			cardIcon.setMissingRequirement(button.disabledReason == CommandButtonModel.REQUIREMENTS);
 			cardIcon.setButtonEffect(hasButtonEffect(card, button));
 		}
@@ -1553,16 +1649,59 @@ final class MeleeUICommands {
 		return true;
 	}
 
+	/** An open menu and a waiting command have a cancel button at least: without one the player lost the unit. */
+	void closeLostMenu() {
+		if ((this.ui.activeCommand != null) && (this.ui.draggingItem == null)) {
+			this.ui.input.cancelActiveCommand();
+		}
+		this.ui.subMenuOrderIdStack.clear();
+	}
+
 	int getSubMenuOrderId() {
 		return this.ui.subMenuOrderIdStack.isEmpty() ? 0
 				: this.ui.subMenuOrderIdStack.get(this.ui.subMenuOrderIdStack.size() - 1);
+	}
+
+	/**
+	 * A picture of the unit (its hero button, its place in the group panel, the portrait) was pressed while a command
+	 * waits for its target: what a click on the unit in the world does. A refused one tells why and goes on waiting, and a
+	 * command that takes places is given to where the unit stands.
+	 */
+	void useActiveCommandOnPicture(final boolean shiftDown, final RenderUnit unit) {
+		if (this.ui.input.isWaitingCommandLost()) {
+			return;
+		}
+		if (this.ui.draggingItem == null) {
+			this.activeCommandUnitTargetFilter.reset();
+			if (!this.activeCommandUnitTargetFilter.call(unit.getSimulationUnit())
+					&& !isTakenByAnother(unit.getSimulationUnit())) {
+				this.ui.input.useActiveCommandWhereStands(shiftDown, unit);
+				return;
+			}
+		}
+		useActiveCommandOnUnit(shiftDown, unit);
+	}
+
+	/** Whether another of the selection takes the unit that the shown one refuses, as a healer heals the one shown. */
+	private boolean isTakenByAnother(final CUnit target) {
+		if (!isGroupCommand(this.ui.activeCommand)) {
+			return false;
+		}
+		final CUnit shown = this.ui.activeCommandUnit.getSimulationUnit();
+		for (final OrderTakers.Taker taker : takersOf(target).find(this.ui.input.commandedUnits())) {
+			if ((taker.unit != shown) && (taker.widget != null)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void useActiveCommandOnUnit(final boolean shiftDown, final RenderWidget rayPickUnit) {
 		if (this.ui.input.isWaitingCommandLost()) {
 			return;
 		}
-		if (this.ui.draggingItem != null) {
+		final boolean givesItem = this.ui.draggingItem != null;
+		if (givesItem) {
 			this.ui.unitOrderListener.issueDropItemAtTargetOrder(
 					this.ui.activeCommandUnit.getSimulationUnit().getHandleId(), this.ui.activeCommand.getHandleId(),
 					this.ui.activeCommandOrderId, this.ui.draggingItem.getHandleId(),
@@ -1575,20 +1714,25 @@ final class MeleeUICommands {
 		this.ui.war3MapViewer.showTargetFeedback(rayPickUnit);
 		final UnitSound yesSound = this.ui.activeCommand instanceof CAbilityAttack ? this.ui.getSelectedUnit()
 				.soundset.yesAttack : this.ui.getSelectedUnit().soundset.yes;
-		if (yesSound.playUnitResponse(this.ui.war3MapViewer.worldScene.audioContext, this.ui.getSelectedUnit())) {
-			this.ui.infoPanel.portraitTalk(yesSound);
-		}
+		this.ui.selectedUnitAnswers(yesSound);
 		this.ui.selectedSoundCount = 0;
 		if (this.ui.activeCommand instanceof CAbilityRally) {
 			this.ui.war3MapViewer.getUiSounds().getSound("RallyPointPlace").play(this.ui.uiScene.audioContext, 0, 0, 0);
 		}
-		if (!shiftDown) {
+		if (!shiftDown || givesItem) {
 			this.ui.subMenuOrderIdStack.clear();
 			this.ui.activeCommandUnit = null;
 			this.ui.activeCommand = null;
 			this.ui.activeCommandOrderId = -1;
 			clearAndRepopulateCommandCard();
 		}
+	}
+
+	/** Who of the selection can carry the waiting command out on the target. */
+	private OrderTakers takersOf(final CWidget target) {
+		return new OrderTakers(this.ui.war3MapViewer.simulation, this.ui.localPlayer.getId(),
+				this.ui.activeCommandOrderId, this.ui.activeCommandUnit.getSimulationUnit(), this.ui.activeCommand, target,
+				new AbilityPointTarget(target.getX(), target.getY()), false);
 	}
 
 	private void giveTargetOrder(final boolean shiftDown, final CWidget target) {
@@ -1599,10 +1743,7 @@ final class MeleeUICommands {
 					target.getHandleId(), shiftDown);
 			return;
 		}
-		final OrderTakers takers = new OrderTakers(this.ui.war3MapViewer.simulation, this.ui.localPlayer.getId(),
-				orderId, unit, this.ui.activeCommand, target, new AbilityPointTarget(target.getX(), target.getY()),
-				false);
-		for (final OrderTakers.Taker taker : takers.choose(this.ui.input.commandedUnits())) {
+		for (final OrderTakers.Taker taker : takersOf(target).choose(this.ui.input.commandedUnits())) {
 			if (taker.widget != null) {
 				this.ui.unitOrderListener.issueTargetOrder(taker.unit.getHandleId(), taker.ability.getHandleId(),
 						orderId, taker.widget.getHandleId(), shiftDown);
@@ -1686,8 +1827,14 @@ final class MeleeUICommands {
 				&& !isInventoryIcon(frame);
 	}
 
+	/** Whether the next left click gives a place or a target: that of a command or of a signal to the allies. */
 	public boolean hasActiveCommand() {
-		return this.ui.activeCommand != null;
+		return (this.ui.activeCommand != null) || this.ui.minimapSignalTargeting;
+	}
+
+	/** A building that is a later stage of its model is placed as that stage. */
+	static void standAs(final MdxComplexInstance picture, final RenderUnitType type) {
+		SequenceUtils.randomSequence(picture, PrimaryTag.STAND, type.getRequiredAnimationNames(), false);
 	}
 
 	/** The see-through of a building ghost, as the game data gives it to the ghosts of ordered buildings. */
@@ -1719,7 +1866,8 @@ final class MeleeUICommands {
 			final RenderUnit selectedUnit2 = MeleeUICommands.this.ui.selectedUnit;
 			final CUnit simulationUnit = selectedUnit2.getSimulationUnit();
 			final CAbilityInventory inventoryData = simulationUnit.getInventoryData();
-			if (inventoryData == null) {
+			if ((inventoryData == null) || !MeleeUICommands.this.ui.input.isControlledByLocalPlayer(simulationUnit)) {
+				// The items of another player's hero are only looked at.
 				return;
 			}
 			if (rightClick) {
@@ -1779,7 +1927,7 @@ final class MeleeUICommands {
 				else {
 					final String externStringKey = receiver.getExternStringKey();
 					if ((externStringKey != null) && !externStringKey.isEmpty()) {
-						MeleeUICommands.this.ui.messages.showInterfaceError(simulationUnit.getPlayerIndex(),
+						MeleeUICommands.this.ui.messages.showInterfaceError(MeleeUICommands.this.ui.localPlayer.getId(),
 								externStringKey);
 					}
 				}

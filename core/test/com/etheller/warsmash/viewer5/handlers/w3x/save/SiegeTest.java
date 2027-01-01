@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -18,7 +19,6 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CTerrainCorner;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -400,13 +400,9 @@ class SiegeTest {
 	private static final class Cliff extends Duel {
 		@Override
 		void placed(final ContinuedGame game) {
-			final CTerrainCorner[][] corners = (CTerrainCorner[][]) TestObjects
-					.get(TestObjects.get(game.game, "terrainData"), "corners");
-			for (int x = 11; x < corners.length; x++) {
-				for (final CTerrainCorner corner : corners[x]) {
-					TestObjects.set(corner, "layerHeight", (byte) 3);
-				}
-			}
+			final Object corners = TestObjects.get(TestObjects.get(game.game, "terrainData"), "cornerArrays");
+			final byte[] layerHeights = (byte[]) TestObjects.get(corners, "layerHeights");
+			Arrays.fill(layerHeights, 11 * (int) TestObjects.get(corners, "rows"), layerHeights.length, (byte) 3);
 		}
 	}
 

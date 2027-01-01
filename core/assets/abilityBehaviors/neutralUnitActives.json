@@ -6,6 +6,10 @@
 			"instantCast": {
 				"type": "rawBoolean",
 				"value": "true"
+			},
+			"noSpellEvents": {
+				"type": "rawBoolean",
+				"value": "true"
 			}
 		},
 		"specialFields": {

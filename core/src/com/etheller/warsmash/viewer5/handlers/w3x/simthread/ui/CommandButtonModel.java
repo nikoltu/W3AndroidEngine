@@ -49,7 +49,10 @@ public final class CommandButtonModel {
 	public int disabledReason;
 	public boolean autocastable;
 	public boolean autocastOn;
+	/** The unit does this order now. */
 	public boolean toggledOn;
+	/** The button's skill is a switch (Immolation, Mana Shield, Defend) and is on. */
+	public boolean switchedOn;
 	public float cooldownRemaining;
 	public float cooldownTotal;
 	/** Charges left, -1 when the button has none. */
@@ -85,6 +88,7 @@ public final class CommandButtonModel {
 		autocastable = false;
 		autocastOn = false;
 		toggledOn = false;
+		switchedOn = false;
 		cooldownRemaining = 0;
 		cooldownTotal = 0;
 		charges = -1;
@@ -113,6 +117,7 @@ public final class CommandButtonModel {
 		autocastable = other.autocastable;
 		autocastOn = other.autocastOn;
 		toggledOn = other.toggledOn;
+		switchedOn = other.switchedOn;
 		cooldownRemaining = other.cooldownRemaining;
 		cooldownTotal = other.cooldownTotal;
 		charges = other.charges;

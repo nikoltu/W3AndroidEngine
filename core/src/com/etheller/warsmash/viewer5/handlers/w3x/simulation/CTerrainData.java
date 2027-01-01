@@ -9,11 +9,12 @@ import java.util.Locale;
 import java.util.Set;
 
 import com.etheller.warsmash.datasources.DataSource;
-import com.etheller.warsmash.parsers.w3x.w3e.Corner;
 import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorners;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 
@@ -34,8 +35,11 @@ public final class CTerrainData {
 	private final int rows;
 	private final float centerOffsetX;
 	private final float centerOffsetY;
-	/** Indexed [column][row], as the drawn terrain's. */
-	private final CTerrainCorner[][] corners;
+	/** What a game saved before {@link #cornerArrays} were has, [column][row]; null in every other. */
+	private CTerrainCorner[][] corners;
+	/** In the save as they are: an object for each corner was half of all objects of a big map's save. */
+	@SavedDefault("null")
+	private RenderCorners cornerArrays;
 	private final CCliffLayout.CliffTypes cliffTypes;
 	/** The cells the cliff layout walks, found again when it is needed after the map was loaded. */
 	@SavedTransient
@@ -77,29 +81,35 @@ public final class CTerrainData {
 		final float[] centerOffset = w3eFile.getCenterOffset();
 		this.centerOffsetX = centerOffset[0];
 		this.centerOffsetY = centerOffset[1];
-		final Corner[][] mapCorners = w3eFile.getCorners();
-		this.corners = new CTerrainCorner[this.columns][this.rows];
-		this.waterHeights = new float[this.columns * this.rows];
-		for (int row = 0; row < this.rows; row++) {
-			for (int column = 0; column < this.columns; column++) {
-				this.corners[column][row] = new CTerrainCorner(mapCorners[row][column]);
-				this.waterHeights[(row * this.columns) + column] = mapCorners[row][column].getWaterHeight();
-			}
-		}
+		final RenderCorners corners = new RenderCorners(w3eFile.getCorners());
+		this.cornerArrays = corners;
+		this.waterHeights = corners.waterHeights();
 		for (final War3ID groundTile : w3eFile.getGroundTiles()) {
 			this.groundTileIds.add(groundTile.getValue());
 		}
-		CCliffLayout.markCliffs(new CCliffLayout.CornerObjects(this.corners), this.columns, this.rows);
+		CCliffLayout.markCliffs(corners, this.columns, this.rows);
 		layOutCliffs();
 		this.groundCornerHeights = new float[this.columns * this.rows];
 		for (int row = 0; row < this.rows; row++) {
 			for (int column = 0; column < this.columns; column++) {
-				this.groundCornerHeights[(row * this.columns) + column] = this.corners[column][row]
-						.computeFinalGroundHeight();
+				this.groundCornerHeights[(row * this.columns) + column] = corners.computeFinalGroundHeight(column, row);
 			}
 		}
 		// As the drawn terrain: the last row and column keep their plain heights, ramps only lift the others.
 		updateGroundHeights(0, 0, this.columns - 1, this.rows - 1);
+	}
+
+	private RenderCorners corners() {
+		final RenderCorners arrays = this.cornerArrays;
+		return arrays != null ? arrays : takeSavedCorners();
+	}
+
+	private synchronized RenderCorners takeSavedCorners() {
+		if (this.cornerArrays == null) {
+			this.cornerArrays = new RenderCorners(this.corners, this.waterHeights);
+			this.corners = null;
+		}
+		return this.cornerArrays;
 	}
 
 	/**
@@ -183,13 +193,12 @@ public final class CTerrainData {
 				|| (row >= this.rows)) {
 			return false;
 		}
-		final CTerrainCorner corner = this.corners[column][row];
-		final int index = corner.getGroundTexture();
+		final int index = corners().getGroundTexture(column, row);
 		if (((index < this.groundTileIds.size()) && (this.groundTileIds.get(index) == this.blightGroundTile))
 				|| !canTakeTerrainType(this.blightGroundTile)) {
 			return false;
 		}
-		setTerrainType(column, row, this.blightGroundTile, corner.getGroundVariation());
+		setTerrainType(column, row, this.blightGroundTile, corners().getGroundVariation(column, row));
 		return true;
 	}
 
@@ -207,7 +216,7 @@ public final class CTerrainData {
 
 		@Override
 		public String getRampModelDir(final int cliffType) {
-			return this.rampModelDirs.get(cliffType);
+			return cliffType < this.rampModelDirs.size() ? this.rampModelDirs.get(cliffType) : null;
 		}
 
 		@Override
@@ -223,7 +232,7 @@ public final class CTerrainData {
 
 	private void layOutCliffs() {
 		this.visionVersion++;
-		final CCliffLayout.Corners corners = new CCliffLayout.CornerObjects(this.corners);
+		final RenderCorners corners = corners();
 		if (this.cliffLayoutCells == null) {
 			this.cliffLayoutCells = CCliffLayout.findCells(corners, this.columns, this.rows);
 		}
@@ -237,12 +246,12 @@ public final class CTerrainData {
 	}
 
 	private void updateGroundHeights(final int x, final int y, final int width, final int height) {
-		final CCliffLayout.Corners cornerObjects = new CCliffLayout.CornerObjects(this.corners);
+		final RenderCorners corners = corners();
 		for (int j = y; j < (y + height); j++) {
 			for (int i = x; i < (x + width); i++) {
 				final float deformed = this.deformation == null ? 0 : this.deformation[(j * this.columns) + i];
-				final float rampHeight = CCliffLayout.rampHeight(cornerObjects, this.columns, this.rows, i, j);
-				this.groundCornerHeights[(j * this.columns) + i] = this.corners[i][j].computeFinalGroundHeight()
+				final float rampHeight = CCliffLayout.rampHeight(corners, this.columns, this.rows, i, j);
+				this.groundCornerHeights[(j * this.columns) + i] = corners.computeFinalGroundHeight(i, j)
 						+ rampHeight + deformed;
 			}
 		}
@@ -272,40 +281,22 @@ public final class CTerrainData {
 		return (int) ((y - this.centerOffsetY) / 128.0f);
 	}
 
-	/** The corner of the cell the point is in, or null outside the map's cells. */
-	public CTerrainCorner getCorner(final float x, final float y) {
-		final int column = cellX(x);
-		final int row = cellY(y);
-		if ((column >= 0) && (column < (this.columns - 1)) && (row >= 0) && (row < (this.rows - 1))) {
-			return this.corners[column][row];
-		}
-		return null;
-	}
-
 	/** Puts back the blight of every corner from bits in corner order, as the drawn terrain captures it. */
 	public void restoreBlight(final byte[] ground) {
 		final int count = this.columns * this.rows;
 		if ((ground == null) || ((ground.length * 8) < count)) {
 			return;
 		}
+		final RenderCorners corners = corners();
 		for (int row = 0; row < this.rows; row++) {
 			for (int column = 0; column < this.columns; column++) {
 				final int index = (row * this.columns) + column;
-				this.corners[column][row].setBlight((ground[index >> 3] & (1 << (index & 7))) != 0);
+				corners.setBlighted(column, row, (ground[index >> 3] & (1 << (index & 7))) != 0);
 			}
 		}
 	}
 
-	/** The terrain corner nearest to the point, halves rounding up, as a ground type change picks its center. */
-	private CTerrainCorner nearestCorner(final float x, final float y) {
-		final int column = nearestColumn(x);
-		final int row = nearestRow(y);
-		if ((column < 0) || (column >= this.columns) || (row < 0) || (row >= this.rows)) {
-			return null;
-		}
-		return this.corners[column][row];
-	}
-
+	/** The column of the corner nearest to the point, halves rounding up, as a ground type change picks its center. */
 	public int nearestColumn(final float x) {
 		return (int) Math.floor(getTerrainSpaceX(x) + 0.5f);
 	}
@@ -314,21 +305,31 @@ public final class CTerrainData {
 		return (int) Math.floor(getTerrainSpaceY(y) + 0.5f);
 	}
 
-	/** Whether units cannot climb the cell: it spans cliff levels and no ramp is on it. */
-	boolean isCliffWall(final int column, final int row) {
-		final CTerrainCorner corner = this.corners[column][row];
-		return corner.cliff && !corner.romp
-				&& !CCliffLayout.isCornerRampEntrance(new CCliffLayout.CornerObjects(this.corners), this.columns, this.rows, column, row);
+	private boolean isCorner(final int column, final int row) {
+		return (column >= 0) && (column < this.columns) && (row >= 0) && (row < this.rows);
 	}
 
-	/** The corner at the bottom left of the cell holding the point, or null outside the map. */
-	private CTerrainCorner cornerAt(final float x, final float y) {
-		final int cellX = cellX(x);
-		final int cellY = cellY(y);
-		if ((cellX >= 0) && (cellX < (this.columns - 1)) && (cellY >= 0) && (cellY < (this.rows - 1))) {
-			return this.corners[cellX][cellY];
-		}
-		return null;
+	private boolean isCell(final int cellX, final int cellY) {
+		return (cellX >= 0) && (cellX < (this.columns - 1)) && (cellY >= 0) && (cellY < (this.rows - 1));
+	}
+
+	/** Whether the corner at the bottom left of the point's cell is in one of the map's cells and not blighted so. */
+	boolean canChangeBlight(final float x, final float y, final boolean blighted) {
+		final int column = cellX(x);
+		final int row = cellY(y);
+		return isCell(column, row) && (corners().isBlighted(column, row) != blighted);
+	}
+
+	/** Of a corner that {@link #canChangeBlight}. */
+	void setBlighted(final float x, final float y, final boolean blighted) {
+		corners().setBlighted(cellX(x), cellY(y), blighted);
+	}
+
+	/** Whether units cannot climb the cell: it spans cliff levels and no ramp is on it. */
+	boolean isCliffWall(final int column, final int row) {
+		final RenderCorners corners = corners();
+		return corners.isCliff(column, row) && !corners.isRomp(column, row)
+				&& !CCliffLayout.isCornerRampEntrance(corners, this.columns, this.rows, column, row);
 	}
 
 	/** Ground tile types a ground type change can load: those the map already uses, and the data tables' while there is room. */
@@ -336,17 +337,19 @@ public final class CTerrainData {
 
 	/** The ground type (a tile raw code) of the corner nearest to the point; 0 outside the map. */
 	public int getTerrainType(final float x, final float y) {
-		final CTerrainCorner corner = nearestCorner(x, y);
-		if (corner == null) {
+		final int column = nearestColumn(x);
+		final int row = nearestRow(y);
+		if (!isCorner(column, row)) {
 			return 0;
 		}
-		final int index = corner.getGroundTexture();
+		final int index = corners().getGroundTexture(column, row);
 		return index < this.groundTileIds.size() ? this.groundTileIds.get(index) : 0;
 	}
 
 	public int getTerrainVariation(final float x, final float y) {
-		final CTerrainCorner corner = nearestCorner(x, y);
-		return corner == null ? 0 : corner.getGroundVariation();
+		final int column = nearestColumn(x);
+		final int row = nearestRow(y);
+		return isCorner(column, row) ? corners().getGroundVariation(column, row) : 0;
 	}
 
 	/** Whether the type is one a corner can take now: a tile of the map or one that can still be added. */
@@ -365,13 +368,14 @@ public final class CTerrainData {
 			this.groundTileIds.add(tileType);
 			index = this.groundTileIds.size() - 1;
 		}
-		this.corners[column][row].setGroundTexture(index);
-		this.corners[column][row].setGroundVariation(variation);
+		corners().setGroundTexture(column, row, index);
+		corners().setGroundVariation(column, row, variation);
 	}
 
 	public int getLayerHeight(final float x, final float y) {
-		final CTerrainCorner corner = cornerAt(x, y);
-		return corner == null ? OUTSIDE_LAYER_HEIGHT : corner.getLayerHeight();
+		final int column = cellX(x);
+		final int row = cellY(y);
+		return isCell(column, row) ? corners().getLayerHeight(column, row) : OUTSIDE_LAYER_HEIGHT;
 	}
 
 	/** The highest cliff level at the corners of a cell. */
@@ -379,7 +383,7 @@ public final class CTerrainData {
 		int level = 0;
 		for (int y = row; y <= Math.min(row + 1, this.rows - 1); y++) {
 			for (int x = column; x <= Math.min(column + 1, this.columns - 1); x++) {
-				level = Math.max(level, this.corners[x][y].getLayerHeight());
+				level = Math.max(level, corners().getLayerHeight(x, y));
 			}
 		}
 		return level;
@@ -392,8 +396,8 @@ public final class CTerrainData {
 	public int getViewerLevel(final float x, final float y, final boolean floating) {
 		final int column = (((int) Math.floor(getTerrainSpaceX(x) * 4)) + 2) >> 2;
 		final int row = (((int) Math.floor(getTerrainSpaceY(y) * 4)) + 2) >> 2;
-		final int level = this.corners[Math.max(0, Math.min(column, this.columns - 1))][Math.max(0,
-				Math.min(row, this.rows - 1))].getLayerHeight();
+		final int level = corners().getLayerHeight(Math.max(0, Math.min(column, this.columns - 1)),
+				Math.max(0, Math.min(row, this.rows - 1)));
 		if (floating && isWater(x, y)) {
 			final float spaceX = getTerrainSpaceX(x);
 			final float spaceY = getTerrainSpaceY(y);
@@ -409,18 +413,19 @@ public final class CTerrainData {
 	 * lies above the ground there.
 	 */
 	public int getNearestLayerHeight(final float x, final float y) {
-		final CTerrainCorner corner = nearestCorner(x, y);
-		if (corner == null) {
+		final int column = nearestColumn(x);
+		final int row = nearestRow(y);
+		if (!isCorner(column, row)) {
 			return OUTSIDE_LAYER_HEIGHT;
 		}
-		final int level = corner.getLayerHeight();
+		final int level = corners().getLayerHeight(column, row);
 		final float walkable = this.walkableHeights == null ? Float.NEGATIVE_INFINITY
 				: this.walkableHeights.getHeight(x, y);
 		if (walkable == Float.NEGATIVE_INFINITY) {
 			return level;
 		}
 		return level + Math.max(0,
-				(int) Math.floor(((walkable / 128f) - corner.computeFinalGroundHeight()) + 0.5f));
+				(int) Math.floor(((walkable / 128f) - corners().computeFinalGroundHeight(column, row)) + 0.5f));
 	}
 
 	/** The top of the walkable destructables at a point, negative infinity where there is none. */
@@ -433,14 +438,16 @@ public final class CTerrainData {
 	}
 
 	public boolean isWater(final float x, final float y) {
-		final CTerrainCorner corner = cornerAt(x, y);
-		return (corner != null) && (corner.getWater() != 0);
+		final int column = cellX(x);
+		final int row = cellY(y);
+		return isCell(column, row) && corners().hasWater(column, row);
 	}
 
 	/** Whether the point is on a ramp (a walkable slope between cliff levels), where sight is not cut by them. */
 	public boolean isRamp(final float x, final float y) {
-		final CTerrainCorner corner = cornerAt(x, y);
-		return (corner != null) && corner.romp;
+		final int column = cellX(x);
+		final int row = cellY(y);
+		return isCell(column, row) && corners().isRomp(column, row);
 	}
 
 	/**
@@ -449,9 +456,9 @@ public final class CTerrainData {
 	 * cliffs out again.
 	 */
 	public void hideCell(final int column, final int row) {
-		this.corners[column][row].hideCliff = true;
+		corners().setHideCliff(column, row, true);
 		if (this.cliffLayoutCells != null) {
-			this.cliffLayoutCells.hidden(column, row, this.corners[column][row].isRamp());
+			this.cliffLayoutCells.hidden(column, row, corners().isRamp(column, row));
 		}
 	}
 
@@ -463,7 +470,7 @@ public final class CTerrainData {
 	public void endCliffLayout() {
 		if (this.cliffLayoutCells != null) {
 			try {
-				CCliffLayout.updateWaiting(new CCliffLayout.CornerObjects(this.corners), this.columns, this.rows,
+				CCliffLayout.updateWaiting(corners(), this.columns, this.rows,
 						this.cliffLayoutCells, this.cliffTypes, CCliffLayout.Listener.NONE);
 			}
 			catch (final IOException e) {
@@ -475,7 +482,7 @@ public final class CTerrainData {
 
 	/**
 	 * The height scripts read (GetLocationZ): the original game interpolates a tile bilinearly from its four corners,
-	 * and over water it reads the water surface.
+	 * and near a corner with water it reads the water surface of that corner.
 	 */
 	public float getLocationZ(final float x, final float y) {
 		return locationZ(x, y, true);
@@ -512,6 +519,16 @@ public final class CTerrainData {
 		return locationZ(x, y, false);
 	}
 
+	/** How far the water drawn at a place stands over its ground, 0 where there is none. */
+	public float getWaterDepth(final float x, final float y) {
+		if (!isWater(x, y)) {
+			return 0;
+		}
+		final float spaceX = getTerrainSpaceX(x);
+		final float spaceY = getTerrainSpaceY(y);
+		return Math.max(0, getWaterHeight(spaceX, spaceY, (int) spaceX, (int) spaceY) - getGroundZ(x, y));
+	}
+
 	private float locationZ(final float x, final float y, final boolean overWater) {
 		deform();
 		final float userCellSpaceX = (x - this.centerOffsetX) / 128.0f;
@@ -530,8 +547,13 @@ public final class CTerrainData {
 		final float bottom = bottomLeft + ((bottomRight - bottomLeft) * sqX);
 		final float top = topLeft + ((topRight - topLeft) * sqX);
 		final float ground = (bottom + ((top - bottom) * sqY)) * 128.0f;
-		if (overWater && (this.corners[cellX][cellY].getWater() != 0)) {
-			return Math.max(ground, getWaterHeight(userCellSpaceX, userCellSpaceY, cellX, cellY));
+		if (overWater) {
+			// The corner nearest to the place says whether there is water, and how high.
+			final int column = cellX + (sqX >= 0.5f ? 1 : 0);
+			final int row = cellY + (sqY >= 0.5f ? 1 : 0);
+			if (corners().hasWater(column, row)) {
+				return Math.max(ground, (this.waterHeights[(row * this.columns) + column] + this.waterHeightOffset) * 128.0f);
+			}
 		}
 		return ground;
 	}
@@ -587,13 +609,21 @@ public final class CTerrainData {
 		}
 	}
 
-	/** Raises the corner at the bottom left of the cell holding the point by the given world units, for good. */
-	public void adjustGround(final float x, final float y, final float amount) {
+	/**
+	 * Raises the corner at the bottom left of the cell holding the point by the given world units, for good.
+	 *
+	 * @return false for a point outside the map, which has no corner
+	 */
+	public boolean adjustGround(final float x, final float y, final float amount) {
 		final int column = cellX(x);
 		final int row = cellY(y);
-		final CTerrainCorner corner = this.corners[column][row];
-		corner.setGroundHeight(corner.getGroundHeight() + (amount / 512));
+		if ((column < 0) || (column >= this.columns) || (row < 0) || (row >= this.rows)) {
+			return false;
+		}
+		final RenderCorners corners = corners();
+		corners.setGroundHeight(column, row, corners.getGroundHeight(column, row) + (amount / 512));
 		updateGroundHeights(column, row, 1, 1);
+		return true;
 	}
 
 	/** Raises the corners of a rectangle {x0, y0, x1, y1} for good, each by its world units in the buffer. */
@@ -602,10 +632,10 @@ public final class CTerrainData {
 		final int y = rect[1];
 		final int width = (rect[2] - rect[0]) + 1;
 		final int height = (rect[3] - rect[1]) + 1;
+		final RenderCorners corners = corners();
 		for (int j = y; j < (y + height); j++) {
 			for (int i = x; i < (x + width); i++) {
-				final CTerrainCorner corner = this.corners[i][j];
-				corner.setGroundHeight(corner.getGroundHeight() + (modBuffer[(i - x) + ((j - y) * width)] / 512));
+				corners.setGroundHeight(i, j, corners.getGroundHeight(i, j) + (modBuffer[(i - x) + ((j - y) * width)] / 512));
 			}
 		}
 		updateGroundHeights(x, y, width, height);

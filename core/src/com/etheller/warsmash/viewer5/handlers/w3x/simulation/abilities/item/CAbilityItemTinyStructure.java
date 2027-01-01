@@ -122,6 +122,9 @@ public class CAbilityItemTinyStructure extends CAbilityPointTargetSpellBase {
 		if (structure == null) {
 			return false;
 		}
+		// Measured on 1.29: a caster on ground the structure took goes to the first free cell of the search from its
+		// own place, before the others are moved, and can walk away from there.
+		caster.setPointAndCheckUnstuck(caster.getX(), caster.getY(), simulation);
 		AbstractCAbilityBuild.moveControlledUnitsAside(simulation, structure, caster, false);
 		structure.setBuildTimeOverride(this.buildTime);
 		final CAbilityBuildInProgress buildInProgress = new CAbilityBuildInProgress(

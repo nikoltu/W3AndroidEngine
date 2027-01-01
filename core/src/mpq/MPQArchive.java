@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.SeekableByteChannel;
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.List;
 
 import mpq.compression.Compression;
 import mpq.data.BlockTableEntry;
@@ -23,6 +26,7 @@ public class MPQArchive {
 	private BlockTable blockTable;
 	private short version;
 	private long archiveSize;
+	private boolean packedTables;
 	private boolean sectorChecksumsTold;
 	
 	/** The locale a file is read in when an archive holds it for several; Storm is told the language of the game. */
@@ -39,13 +43,21 @@ public class MPQArchive {
 	// bytes of an archive header read at once: past the 8 of the identifier and size, enough for every format version
 	private static final int HEADER_READ = 256;
 	private static final int MAX_TABLE_ENTRIES = 1 << 22;
+	// the size a header of the fourth format version says of itself
+	private static final int WHOLE_HEADER_SIZE = 208;
+	// how many headers are tried after one that leads to no file; a file made of headers would be tried for ever
+	private static final int MOST_HEADERS = 16;
 	// the most read at once while the header is looked for, a multiple of the 512 bytes it is aligned to
 	private static final int MAX_SEARCH_WINDOW = 1 << 16;
+	// how far into a channel headers are looked for: archives start theirs in the first blocks, with little junk ahead,
+	// and a file of 300 MB that is none would take a slow card half a minute
+	private static final int MAX_SEARCH = 1 << 24;
 	
 	// how much of a header has to be right, see readHeaderAt
 	private static final int WHOLE_TABLES = 0;
 	private static final int ANY_BLOCK_COUNT = 1;
 	private static final int ANY_TABLES = 2;
+	private static final int OFF_THE_GRID = 3;
 	
 	private static boolean readFully(SeekableByteChannel in, long position, ByteBuffer buffer) throws IOException{
 		in.position(position);
@@ -83,19 +95,23 @@ public class MPQArchive {
 			int blockCount = archiveheader.getBlockTableSize();
 			if( hashCount <= 0 || hashCount > MAX_TABLE_ENTRIES || (hashCount & hashCount - 1) != 0 ) return null;
 			if( offset + hashPosition + (long) hashCount * HashTableEntry.STRUCT_SIZE > size ) return null;
-			if( check == ANY_BLOCK_COUNT ) return offset + blockPosition < size ? archiveheader : null;
-			if( blockCount < 0 || blockCount > MAX_TABLE_ENTRIES ) return null;
-			if( offset + blockPosition + (long) blockCount * BlockTableEntry.STRUCT_SIZE > size ) return null;
+			if( check == ANY_BLOCK_COUNT && offset + blockPosition >= size ) return null;
+			if( check == WHOLE_TABLES && (blockCount < 0 || blockCount > MAX_TABLE_ENTRIES) ) return null;
+			if( check == WHOLE_TABLES && offset + blockPosition + (long) blockCount * BlockTableEntry.STRUCT_SIZE > size ) return null;
 		}
+		packedTables = header.getHeaderSize() == WHOLE_HEADER_SIZE;
 		return archiveheader;
 	}
 	
+	// no identifier stands here or after: half a download is searched to its end once and not for every kind of header
+	private long noIdentifierFrom = Long.MAX_VALUE;
+	
 	// the first offset at which an identifier of either kind stands, or -1 when there is none
-	private static long firstIdentifier(SeekableByteChannel in, long start, long size) throws IOException{
+	private long firstIdentifier(SeekableByteChannel in, long start, long size) throws IOException{
 		// most archives start with theirs: the window is small at first
 		int length = 512;
 		ByteBuffer window = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
-		for( long offset = start ; offset + FileHeader.STRUCT_SIZE <= size ; offset+= length ){
+		for( long offset = start ; offset < noIdentifierFrom && offset < MAX_SEARCH && offset + FileHeader.STRUCT_SIZE <= size ; offset+= length ){
 			if( offset > start && length < MAX_SEARCH_WINDOW ){
 				length = MAX_SEARCH_WINDOW;
 				window = ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
@@ -107,6 +123,7 @@ public class MPQArchive {
 				if( identifier == FileHeader.ARCHIVE_IDENTIFIER_INT || identifier == FileHeader.USERDATA_IDENTIFIER_INT ) return offset + at;
 			}
 		}
+		noIdentifierFrom = Math.min(noIdentifierFrom, start);
 		return -1;
 	}
 	
@@ -117,6 +134,7 @@ public class MPQArchive {
 		if( start < 0 ) throw new MPQException("channel does not contain a MPQ archive");
 		ArchiveHeader archiveheader = locateArchive(in, start, size, WHOLE_TABLES);
 		if( archiveheader == null ) archiveheader = locateArchive(in, start, size, ANY_BLOCK_COUNT);
+		if( archiveheader == null ) archiveheader = locateArchive(in, start, size, OFF_THE_GRID);
 		// no candidate passed: use the first identifier as before, and let loading its tables report what is wrong
 		if( archiveheader == null ) archiveheader = locateArchive(in, start, size, ANY_TABLES);
 		if( archiveheader == null ) throw new MPQException("channel does not contain a MPQ archive");
@@ -133,7 +151,7 @@ public class MPQArchive {
 			if( !readFully(in, offset, id) ) break;
 			int identifier = header.getIdentifierInt();
 			if( identifier == FileHeader.ARCHIVE_IDENTIFIER_INT ){
-				ArchiveHeader archiveheader = readHeaderAt(in, offset, size, check);
+				ArchiveHeader archiveheader = readHeaderAt(in, offset, size, check == OFF_THE_GRID ? ANY_BLOCK_COUNT : check);
 				if( archiveheader != null ){
 					archiveOffset = offset;
 					return archiveheader;
@@ -144,7 +162,9 @@ public class MPQArchive {
 				if( !readFully(in, offset + FileHeader.STRUCT_SIZE, pointer) ) continue;
 				long target = offset + ((long) pointer.getInt(0) & 0xFFFFFFFFL);
 				if( target <= offset || target + FileHeader.STRUCT_SIZE > size ) continue;
-				ArchiveHeader archiveheader = readHeaderAt(in, target, size, check);
+				// Storm looks at every 512 bytes only: a header elsewhere is a decoy while there is one where it looks
+				if( (target & 512 - 1) != 0 && check != OFF_THE_GRID ) continue;
+				ArchiveHeader archiveheader = readHeaderAt(in, target, size, check == OFF_THE_GRID ? ANY_BLOCK_COUNT : check);
 				if( archiveheader != null ){
 					archiveOffset = target;
 					return archiveheader;
@@ -178,7 +198,7 @@ public class MPQArchive {
 		}
 		// version 3
 		int csize;
-		if( version >= 3 ){
+		if( version >= 3 && packedTables ){
 			csize = storedSize(archiveheader.getHashTableSizeCompressed(), rsize);
 		}else{
 			csize = rsize;
@@ -211,19 +231,12 @@ public class MPQArchive {
 		if( csize < rsize ) buffer = unpackTable(buffer, rsize);
 		
 		// *** deserialize hashtable
-		HashTable.Entry[] entries = new HashTable.Entry[htsize];
-		HashTableEntry htentry = new HashTableEntry();
-		for( int i = 0 ; i < htsize ; i+= 1 ){
-			htentry.move(buffer);
-			HashTable.Entry tempentry = new HashTable.Entry();
-			tempentry.hash = htentry.getHash();
-			tempentry.locale = htentry.getLocale();
-			tempentry.platform = htentry.getPlatform();
-			tempentry.blockIndex = htentry.getBlockIndex();
-			entries[i] = tempentry;
-			buffer.position(buffer.position() + HashTableEntry.STRUCT_SIZE);
-		}
-		hashTable = new HashTable(entries);
+		HashTable table = new HashTable(htsize);
+		// a view of a HashTableEntry for each entry took more memory than the table
+		buffer.order(ByteOrder.LITTLE_ENDIAN);
+		for( int i = 0, at = buffer.position() ; i < htsize ; i+= 1, at+= HashTableEntry.STRUCT_SIZE )
+			table.set(i, buffer.getLong(at), buffer.getShort(at + 8), buffer.getInt(at + 12));
+		hashTable = table;
 	}
 	
 	private void deserializeBlockTable(SeekableByteChannel in, ArchiveHeader archiveheader) throws IOException, MPQException{
@@ -246,7 +259,7 @@ public class MPQArchive {
 		// version 4
 		int csize;
 		int chsize;
-		if( version >= 3 ){
+		if( version >= 3 && packedTables ){
 			csize = storedSize(archiveheader.getBlockTableSizeCompressed(), rsize);
 			chsize = storedSize(archiveheader.getHighBlockTableSizeCompressed(), rhsize);
 		}else{
@@ -337,7 +350,37 @@ public class MPQArchive {
 	public void loadArchive(SeekableByteChannel in, boolean fold) throws IOException, MPQException{
 		// *** find archive header
 		ArchiveHeader archiveheader = locateArchive(in);
+		load(in, archiveheader, fold);
+		if( hasFile() ) return;
 		
+		// A copy of the true header ahead of it says where tables would be, and there are none. An archive that has no
+		// file at all stays the one that was found.
+		long emptyOffset = archiveOffset;
+		boolean emptyPacked = packedTables;
+		long size = in.size();
+		long next = firstIdentifier(in, emptyOffset + 512, size);
+		for( int tried = 0 ; next >= 0 && tried < MOST_HEADERS ; tried+= 1 ){
+			ArchiveHeader other = locateArchive(in, next, size, ANY_BLOCK_COUNT);
+			if( other == null ) break;
+			try{
+				load(in, other, fold);
+				if( hasFile() ) return;
+			}catch( MPQException e ){
+				// a false header, too
+			}
+			next = firstIdentifier(in, archiveOffset + 512, size);
+		}
+		archiveOffset = emptyOffset;
+		packedTables = emptyPacked;
+		load(in, archiveheader, fold);
+	}
+	
+	// whether a lookup can find anything
+	public boolean hasFile(){
+		return hashTable != null && blockTable != null && hashTable.hasBlock(blockTable.size(), this::isFileBlock);
+	}
+	
+	private void load(SeekableByteChannel in, ArchiveHeader archiveheader, boolean fold) throws IOException, MPQException{
 		// *** deserialize archive globals
 		archiveSize = (long) archiveheader.getArchiveSize() & 0xFFFFFFFFL;
 		// force old allows support for Warcraft III archives with corrupted version field (not 0)
@@ -397,6 +440,23 @@ public class MPQArchive {
 	public int countFiles(){
 		if( hashTable == null || blockTable == null ) return 0;
 		return hashTable.countNames(blockTable.size(), this::isFileBlock);
+	}
+	
+	/** The files that read without their names, which only the key of an encrypted one is made of. */
+	public List<ArchivedFile> filesWithoutNames(){
+		List<ArchivedFile> files = new ArrayList<>();
+		if( hashTable == null || blockTable == null ) return files;
+		BitSet blocks = hashTable.blocks(blockTable.size(), this::isFileBlock);
+		for( int block = blocks.nextSetBit(0) ; block >= 0 ; block = blocks.nextSetBit(block + 1) ){
+			BlockTable.Entry entry = blockTable.lookupEntry(block);
+			if( entry.hasFlag(BlockTable.FLAG_ENCRYPTED) ) continue;
+			try{
+				files.add(new ArchivedFile(this, null, entry));
+			}catch( MPQException e ){
+				// a protector's decoy, which the game never asks for
+			}
+		}
+		return files;
 	}
 	
 	private int lookupBlock(HashLookup hash) throws MPQException{

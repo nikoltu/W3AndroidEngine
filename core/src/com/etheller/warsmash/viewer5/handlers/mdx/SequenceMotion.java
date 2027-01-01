@@ -13,11 +13,18 @@ final class SequenceMotion {
 	final int[] nodes;
 	final int[] geosets;
 	final int[] layers;
+	final NodeTracks tracks;
 
 	SequenceMotion(final MdxModel model, final int sequence) {
 		this.nodes = nodes(model, sequence);
 		this.geosets = geosets(model.geosets, sequence);
 		this.layers = layers(model.layers, sequence);
+		this.tracks = new NodeTracks(model.sortedGenericObjects, sequence);
+	}
+
+	/** Whether only nodes move: the colours, layers and texture places are the same all through the sequence. */
+	boolean keepsLook() {
+		return (this.geosets.length == 0) && (this.layers.length == 0);
 	}
 
 	private static int[] nodes(final MdxModel model, final int sequence) {

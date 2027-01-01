@@ -7,8 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The types and natives that newer game versions added to common.j and that the engine has code for, and the constants
@@ -619,9 +617,6 @@ public final class CommonSupplement {
 		"native UnitUnequipItemFromSlot(unit,loadoutslot) item"
 	};
 
-	private static final Pattern DECLARED = Pattern
-			.compile("(?m)^[ \\t]*(?:constant[ \\t]+)?(native|type)[ \\t]+([A-Za-z_]\\w*)");
-
 	private CommonSupplement() {
 	}
 
@@ -648,12 +643,16 @@ public final class CommonSupplement {
 		final Set<String> declared = new HashSet<>();
 		final Set<String> knownTypes = new HashSet<>(Arrays.asList("handle", "integer", "real", "boolean", "string",
 				"code", "nothing"));
-		final String declarations = withoutComments(commonJ);
-		final Matcher matcher = DECLARED.matcher(declarations);
-		while (matcher.find()) {
-			declared.add(matcher.group(2).toLowerCase(Locale.US));
-			if (matcher.group(1).equals("type")) {
-				knownTypes.add(matcher.group(2).toLowerCase(Locale.US));
+		final ScriptLines lines = new ScriptLines(commonJ);
+		while (lines.next()) {
+			final int word = lines.afterConstant();
+			final boolean type = lines.is(word, "type");
+			if ((type || lines.is(word, "native")) && (lines.count() > word + 1)) {
+				final String name = lines.word(word + 1).toLowerCase(Locale.US);
+				declared.add(name);
+				if (type) {
+					knownTypes.add(name);
+				}
 			}
 		}
 		final StringBuilder prefix = new StringBuilder();
@@ -682,7 +681,7 @@ public final class CommonSupplement {
 			}
 		}
 		return prefix.append(source)
-				.append(CommonConstants.missingFrom(declarations + "\n" + source, mapScript)).toString();
+				.append(CommonConstants.missingFrom(commonJ + "\n" + source, mapScript)).toString();
 	}
 
 	/** Whether the file is of a version that declares the fields of the spells itself, so that no map's need is asked. */
@@ -747,23 +746,5 @@ public final class CommonSupplement {
 			}
 		}
 		return declaration.append(" returns ").append(entry.substring(close + 2).trim()).toString();
-	}
-
-	static String withoutComments(final String script) {
-		final StringBuilder out = new StringBuilder(script.length());
-		boolean comment = false;
-		for (int i = 0; i < script.length(); i++) {
-			final char c = script.charAt(i);
-			if (c == '\n' || c == '\r') {
-				comment = false;
-			}
-			else if (!comment && (c == '/') && (i + 1 < script.length()) && (script.charAt(i + 1) == '/')) {
-				comment = true;
-			}
-			if (!comment) {
-				out.append(c);
-			}
-		}
-		return out.toString();
 	}
 }

@@ -194,6 +194,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private transient final SimulationRenderController simulationRenderController;
 	@SavedTransient
 	private transient StepEndListener stepEndListener;
+	/** The hit dealt next is a critical one, for the picture alone. */
+	@SavedTransient
+	private transient boolean hitCritical;
 	private int gameTurnTick = 0;
 	private boolean scriptStartPending = false;
 	private int lastFogModifierPlace;
@@ -237,12 +240,18 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private final Map<Integer, CUnit> handleIdToUnit = new HashMap<>();
 	private final Map<Integer, CDestructable> handleIdToDestructable = new HashMap<>();
 	private final Map<Integer, CItem> handleIdToItem = new HashMap<>();
+	/** Made when a script first reads a number that it got of no handle as one. */
+	@SavedTransient
+	private Map<Integer, CWidget> widgetsByScriptId;
 	private final Map<Integer, CAbility> handleIdToAbility = new HashMap<>();
 	/** By order id: whether the first Channel ability a unit got that answers to the order takes a point. */
 	private Map<Integer, Boolean> channelOrderTakesPoint = new HashMap<>();
 	/** The units that have or had an autocast ability, listed when first asked for. */
 	@SavedTransient
 	private transient Set<CUnit> autocasters;
+	/** By player: the units of {@link #units} it owns, in the same order; null when it has to be made again. */
+	@SavedTransient
+	private transient List<List<CUnit>> unitsByOwner;
 	/** The game time the tick of the drawn facings was last worked out for, and that tick: every unit asks each step. */
 	@SavedTransient
 	private transient double drawnFacingTime;
@@ -253,6 +262,8 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private transient CUnitClock unitClock;
 	@SavedTransient
 	private transient CListenerWalk listenerWalk;
+	@SavedTransient
+	private transient SteppingAbilities steppingAbilities;
 	@SavedTransient
 	private boolean inOrderlessCast;
 	private CStructureLooks structureLooks;
@@ -272,6 +283,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private final List<CTimer> addedTimers = new ArrayList<>();
 	private boolean firingTimers;
 	private final List<Trigger> addedOnTickTriggers = new ArrayList<>();
+	/** Only games saved before a removal took effect at once have any. */
 	private final List<Trigger> removedOnTickTriggers = new ArrayList<>();
 	private final LinkedList<Trigger> onTickTriggers = new LinkedList<>();
 	@SavedTransient
@@ -339,6 +351,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private final List<String> queuedCinematics = new ArrayList<>();
 	/** The fog modifiers scripts have made that have not shown their state yet, in the order made; null for none. */
 	private List<CFogModifierJassSingle> fogModifiersToShow;
+	/** Whether a script ever made a unit rescuable; older saves do not tell. */
+	@SavedDefault("true")
+	private boolean rescuableUnits;
 	/** The expiry time of the exact timer whose callback runs now; NaN outside of one. */
 	@SavedDefault("NaN")
 	private double timerFiringExactTime = Double.NaN;
@@ -437,7 +452,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				configAskedPlayers.add(configPlayer);
 			}
 			this.players.add(newPlayer);
-			this.defaultPlayerUnitOrderExecutors.add(new CPlayerUnitOrderExecutor(this, i));
+			this.defaultPlayerUnitOrderExecutors.add(new CPlayerUnitOrderExecutor(this, i, true));
 			if (((newPlayer.getController() == CMapControl.NEUTRAL)
 					|| (newPlayer.getController() == CMapControl.RESCUABLE))
 					&& (i < (this.gameData.getMaxPlayers() - 4))) {
@@ -608,6 +623,30 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return this.units;
 	}
 
+	/**
+	 * The units of {@link #getUnits} the player owns, in the same order, the dead too. A unit that comes, goes or
+	 * changes its owner has new lists made, so one that is being walked through stays as it was.
+	 */
+	public List<CUnit> getUnitsOf(final int playerIndex) {
+		SimThreadGuard.assertSim();
+		if (this.unitsByOwner == null) {
+			this.unitsByOwner = new ArrayList<>();
+			for (int i = 0, n = this.units.size(); i < n; i++) {
+				final CUnit unit = this.units.get(i);
+				while (this.unitsByOwner.size() <= unit.getPlayerIndex()) {
+					this.unitsByOwner.add(new ArrayList<>());
+				}
+				this.unitsByOwner.get(unit.getPlayerIndex()).add(unit);
+			}
+		}
+		return ((playerIndex >= 0) && (playerIndex < this.unitsByOwner.size())) ? this.unitsByOwner.get(playerIndex)
+				: Collections.emptyList();
+	}
+
+	void unitOwnerChanged() {
+		this.unitsByOwner = null;
+	}
+
 	/** The units, also new ones, that have an ability with an autocast, on or off; some may have lost it since. */
 	Collection<CUnit> getAutocasters() {
 		if (this.autocasters == null) {
@@ -681,6 +720,16 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	public static final byte TIMER_NOT_QUEUED = 0;
 	public static final byte TIMER_ADDED = 1;
 	public static final byte TIMER_ACTIVE = 2;
+
+	/** Far more than any map has; each takes half a kilobyte, and a script that starts them without end a step of its own. */
+	static final int MOST_SCRIPT_TIMERS = 1 << 16;
+
+	/** Stops the script that starts timers, or threads that wait, without end, before they take all the memory. */
+	public void checkRoomForScriptTimer() {
+		if ((timers().size() + this.addedTimers.size()) >= MOST_SCRIPT_TIMERS) {
+			throw new IllegalStateException(MOST_SCRIPT_TIMERS + " timers and waiting threads at once");
+		}
+	}
 
 	// A timer knows which of the two lists holds it, so one that is in neither is not searched for in them.
 	private void removeFromQueues(final CTimer timer) {
@@ -785,6 +834,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.newUnits.add(unit);
 		CUnitStats.startNewUnitRegen(unit, this);
 		this.handleIdToUnit.put(unit.getHandleId(), unit);
+		noteScriptId(unit);
 		if (!this.started) {
 			final int[] typeLast = this.startTypeLastIndices.computeIfAbsent(typeId, id -> new int[1]);
 			typeLast[0] = this.startUnitCount;
@@ -799,6 +849,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		final CDestructable dest = this.destructableData.create(this, typeId, x, y, this.handleIdAllocator,
 				pathingInstance, pathingInstanceDeath);
 		this.handleIdToDestructable.put(dest.getHandleId(), dest);
+		noteScriptId(dest);
 		this.worldCollision.addDestructable(dest);
 		this.destructables.add(dest);
 		dest.setBlighted(this, dest.checkIsOnBlight(this));
@@ -806,10 +857,13 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	}
 
 	public CItem internalCreateItem(final War3ID alias, final float unitX, final float unitY) {
-		final CItem item = this.itemData.create(this, alias, unitX, unitY, this.handleIdAllocator.createHandleId());
+		final CItem item = this.itemData.create(this, alias, unitX, unitY,
+				this.handleIdAllocator.createWidgetNumber());
+		item.setScriptHandleId(this.handleIdAllocator.createHandleId());
 		// Measured on 1.29: an item takes one image pool number, a destructable none.
 		item.setShadowPoolIds(new int[] { this.handleIdAllocator.createImageId() });
 		this.handleIdToItem.put(item.getHandleId(), item);
+		noteScriptId(item);
 		this.items.add(item);
 		this.worldCollision.addItem(item);
 		return item;
@@ -918,6 +972,19 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	public CUnit createUnit(final War3ID typeId, final int playerIndex, final float x, final float y,
 			final float facing, final boolean constructing) {
+		final CUnit createdUnit = createUntoldUnit(typeId, playerIndex, x, y, facing, constructing);
+		if ((createdUnit != null) && !constructing) {
+			createdUnit.fireOrderEventsOfFirstAutocast(this);
+		}
+		return createdUnit;
+	}
+
+	/**
+	 * A unit whose order events of its first autocast its maker fires once the food of the unit is counted: a script reads
+	 * the food in them.
+	 */
+	CUnit createUntoldUnit(final War3ID typeId, final int playerIndex, final float x, final float y,
+			final float facing, final boolean constructing) {
 		if (this.unitData.getUnitType(typeId) == null) {
 			return null;
 		}
@@ -960,9 +1027,6 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			createdUnit.startSightGlides();
 			if (createdUnit.isHero()) {
 				heroCreateEvent(createdUnit);
-			}
-			if (!constructing) {
-				createdUnit.fireOrderEventsOfFirstAutocast(this);
 			}
 		}
 		return createdUnit;
@@ -1078,7 +1142,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	/**
 	 * Measured on Reforged 3.0.1 (Lua maps) and on 1.29: the enter-region events of a created unit are delivered after the
 	 * script that created it has finished, to the triggers that were registered when the unit was created, the latest
-	 * registered first.
+	 * registered first. A map in JASS hears of the unit in the next step, also when it is written out as Lua.
 	 */
 	public void setLateCreationRegionEvents(final boolean late) {
 		this.lateCreationRegionEvents = late;
@@ -1151,7 +1215,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.deferNewUnitFog = !keepPlace;
 		final CUnit newUnit;
 		try {
-			newUnit = createUnit(typeId, playerIndex, x, y, facing);
+			newUnit = createUntoldUnit(typeId, playerIndex, x, y, facing, false);
 		}
 		finally {
 			this.deferNewUnitFog = false;
@@ -1160,6 +1224,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CPlayer player = getPlayer(playerIndex);
 			final CUnitType newUnitType = newUnit.getUnitType();
 			countFood(newUnit);
+			newUnit.fireOrderEventsOfFirstAutocast(this);
 			player.addTechtreeUnlocked(this, typeId);
 			newUnit.unlockUpgradedFromTypes(this, player);
 			player.scoreUnitGained(newUnitType);
@@ -1303,17 +1368,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		if ((handle != null) || (handleId < HandleIdAllocator.FIRST_HANDLE_ID)) {
 			return handle;
 		}
-		final CUnit unit = this.handleIdToUnit.get(handleId);
-		if (unit != null) {
-			return unit;
-		}
-		final CItem item = this.handleIdToItem.get(handleId);
-		if (item != null) {
-			return item;
-		}
-		final CDestructable destructable = this.handleIdToDestructable.get(handleId);
-		if (destructable != null) {
-			return destructable;
+		final CWidget widget = widgetsByScriptId().get(handleId);
+		if (widget != null) {
+			return widget;
 		}
 		for (final CPlayer player : this.players) {
 			if (player.getHandleId() == handleId) {
@@ -1321,6 +1378,44 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			}
 		}
 		return null;
+	}
+
+	/** An order to revive or awaken a hero is the hero's number, for a script the one GetHandleId tells it. */
+	public int orderIdFromScript(final int orderId) {
+		if (orderId >= HandleIdAllocator.FIRST_HANDLE_ID) {
+			final CWidget hero = widgetsByScriptId().get(orderId);
+			if (hero instanceof CUnit) {
+				return hero.getHandleId();
+			}
+		}
+		return orderId;
+	}
+
+	public int orderIdForScript(final int orderId) {
+		final CUnit hero = orderId >= HandleIdAllocator.FIRST_HANDLE_ID ? this.handleIdToUnit.get(orderId) : null;
+		return hero == null ? orderId : hero.getScriptHandleId();
+	}
+
+	private Map<Integer, CWidget> widgetsByScriptId() {
+		if (this.widgetsByScriptId == null) {
+			this.widgetsByScriptId = new HashMap<>();
+			this.handleIdToDestructable.values().forEach(this::noteScriptId);
+			this.handleIdToItem.values().forEach(this::noteScriptId);
+			this.handleIdToUnit.values().forEach(this::noteScriptId);
+		}
+		return this.widgetsByScriptId;
+	}
+
+	private void noteScriptId(final CWidget widget) {
+		if (this.widgetsByScriptId != null) {
+			this.widgetsByScriptId.put(widget.getScriptHandleId(), widget);
+		}
+	}
+
+	private void forgetScriptId(final CWidget widget) {
+		if (this.widgetsByScriptId != null) {
+			this.widgetsByScriptId.remove(widget.getScriptHandleId(), widget);
+		}
 	}
 
 	public CAbility getAbility(final int handleId) {
@@ -1345,11 +1440,13 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	protected void onAbilityAddedToUnit(final CUnit unit, final CAbility ability) {
 		this.handleIdToAbility.put(ability.getHandleId(), ability);
+		unit.countAbilityChange();
 		unit.showItemAbilityArt(this, ability);
 		if ((this.autocasters != null) && (ability instanceof CAutocastAbility)) {
 			this.autocasters.add(unit);
 		}
-		if (ability instanceof ChannelAbility) {
+		// Measured on 1.29: a Channel ability a held item gives does not count, however often the item is used or passed on.
+		if ((ability instanceof ChannelAbility) && (ability.getItem() == null)) {
 			this.channelOrderTakesPoint.putIfAbsent(((ChannelAbility) ability).getChannelSpell().getBaseOrderId(),
 					(ability instanceof CAbilityChannelPointTarget)
 							|| (ability instanceof CAbilityChannelUnitOrPointTarget));
@@ -1357,9 +1454,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	}
 
 	/**
-	 * Measured on 1.29: the first Channel ability any unit of the game got that answers to an order gives the order its
-	 * target type, and while that is no target or a unit the script cannot give the order to a point, whatever ability
-	 * of the unit answers to it. The player's own orders are taken all the same.
+	 * Measured on 1.29: the first Channel ability any unit of the game got, other than from an item, that answers to an
+	 * order gives the order its target type, and while that is no target or a unit the script cannot give the order to
+	 * a point, whatever ability of the unit answers to it. The player's own orders are taken all the same.
 	 */
 	public boolean isChannelPointOrderRefused(final int baseOrderId) {
 		return (this.scriptPointOrder || this.scriptTargetOrder)
@@ -1368,6 +1465,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	protected void onAbilityRemovedFromUnit(final CUnit unit, final CAbility ability) {
 		this.handleIdToAbility.remove(ability.getHandleId());
+		unit.countAbilityChange();
 		unit.hideItemAbilityArt(ability);
 	}
 
@@ -1383,21 +1481,27 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return projectile;
 	}
 
+	/** An attack's missile that starts where it is, not at the unit that sent it. */
+	public void launchProjectile(final CAttackProjectile projectile, final CUnitAttackSettings settings,
+			final int bounceIndex) {
+		this.simulationRenderController.spawnProjectileArt(projectile, projectile.getSource(), settings, bounceIndex);
+		leadMidStepLaunch(projectile);
+		this.newProjectiles.add(projectile);
+	}
+
 	/**
 	 * Where a unit's missiles start: its launch offsets, which the unit data gives forward and sideways, turned to
 	 * the launch facing (radians).
 	 */
 	private float projectileLaunchX(final CUnit source, final float launchX, final float launchFacing) {
-		final War3ID typeId = source.getTypeId();
-		final float offsetX = this.unitData.getProjectileLaunchX(typeId);
-		final float offsetY = this.unitData.getProjectileLaunchY(typeId);
+		final float offsetX = this.unitData.getProjectileLaunchX(source);
+		final float offsetY = this.unitData.getProjectileLaunchY(source);
 		return launchX + (offsetY * (float) StrictMath.cos(launchFacing)) + (offsetX * (float) StrictMath.sin(launchFacing));
 	}
 
 	private float projectileLaunchY(final CUnit source, final float launchY, final float launchFacing) {
-		final War3ID typeId = source.getTypeId();
-		final float offsetX = this.unitData.getProjectileLaunchX(typeId);
-		final float offsetY = this.unitData.getProjectileLaunchY(typeId);
+		final float offsetX = this.unitData.getProjectileLaunchX(source);
+		final float offsetY = this.unitData.getProjectileLaunchY(source);
 		return (launchY + (offsetY * (float) StrictMath.sin(launchFacing))) - (offsetX * (float) StrictMath.cos(launchFacing));
 	}
 
@@ -1645,14 +1749,13 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit ignoreIntersectionsWithThisSecondUnit, final float startX, final float startY,
 			final CPathPoint goal, final PathingGrid.MovementType movementType, final float collisionSize,
 			final boolean allowSmoothing, final CBehaviorMove queueItem) {
-		if (TwoStagePathing.isEnabled() && (this.twoStagePathing == null)) {
-			this.twoStagePathing = new TwoStagePathing(this.pathingGrid, this.worldCollision,
-					this.pathfindingProcessors.length);
-		}
-		if ((this.twoStagePathing != null) && this.twoStagePathing.request(this, ignoreIntersectionsWithThisSecondUnit,
+		final TwoStagePathing twoStage = getTwoStagePathing();
+		if ((twoStage != null) && twoStage.request(this, ignoreIntersectionsWithThisSecondUnit,
 				goal, movementType, collisionSize, allowSmoothing, queueItem)) {
+			queueItem.setSearchedOnCells(false);
 			return;
 		}
+		queueItem.setSearchedOnCells(true);
 		findPathOnCells(ignoreIntersectionsWithThisUnit, ignoreIntersectionsWithThisSecondUnit, startX, startY, goal,
 				movementType, collisionSize, allowSmoothing, queueItem);
 	}
@@ -1660,6 +1763,15 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	/** Whether units on the ground walk with the two-stage search, and by the rules that belong to it. */
 	public boolean usesTwoStagePathing() {
 		return (this.twoStagePathing != null) || TwoStagePathing.isEnabled();
+	}
+
+	/** Null while it is switched off. */
+	public TwoStagePathing getTwoStagePathing() {
+		if ((this.twoStagePathing == null) && TwoStagePathing.isEnabled()) {
+			this.twoStagePathing = new TwoStagePathing(this.pathingGrid, this.worldCollision,
+					this.pathfindingProcessors.length);
+		}
+		return this.twoStagePathing;
 	}
 
 	/** Leaves a search to the CPathfindingProcessor of the unit's player. */
@@ -1734,6 +1846,15 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				unit.getUnitType().getCollisionSize(), unit.getX(), unit.getY(), toX, toY, reach);
 	}
 
+	/** Whether some point a unit can walk to, ignoring other units, is no farther than a distance from another point. */
+	public boolean canStandWithin(final CUnit unit, final float toX, final float toY, final double distance) {
+		if (this.pathfindingGraph == null) {
+			this.pathfindingGraph = new CPathfindingProcessor.SharedGraph();
+		}
+		return this.pathfindingGraph.canStandWithin(this.pathingGrid, unit.getMovementType(),
+				unit.getUnitType().getCollisionSize(), unit.getX(), unit.getY(), toX, toY, distance);
+	}
+
 	CStructureLooks getStructureLooks() {
 		if (this.structureLooks == null) {
 			this.structureLooks = new CStructureLooks();
@@ -1744,11 +1865,16 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	/** Whether the unit could walk from one point to another, wherever it stands now, ignoring other units. */
 	public boolean canWalkBetween(final CUnit unit, final float fromX, final float fromY, final float toX,
 			final float toY) {
+		return canWalkBetween(unit, fromX, fromY, toX, toY, 0);
+	}
+
+	public boolean canWalkBetween(final CUnit unit, final float fromX, final float fromY, final float toX,
+			final float toY, final float reach) {
 		if (this.pathfindingGraph == null) {
 			this.pathfindingGraph = new CPathfindingProcessor.SharedGraph();
 		}
 		return this.pathfindingGraph.canReach(this.pathingGrid, unit.getMovementType(),
-				unit.getUnitType().getCollisionSize(), fromX, fromY, toX, toY, 0);
+				unit.getUnitType().getCollisionSize(), fromX, fromY, toX, toY, reach);
 	}
 
 	/** Path search nodes that only earlier searches used are made again when needed; a save leaves them out. */
@@ -1863,8 +1989,13 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		shareVision();
 		CFogModifierPass.run(this, this.players, true);
 		final long[] visionOfOwner = getVisionOfOwners();
+		final CPlayerFogOfWar[] fogs = new CPlayerFogOfWar[this.players.size()];
+		for (int i = 0; i < fogs.length; i++) {
+			fogs[i] = this.players.get(i).getFogOfWar();
+		}
+		final boolean fogAlone = isFogAloneHiding();
 		for (final CUnit unit : this.units) {
-			unit.updateSeenBy(this, this.players.size(), visionOfOwner[unit.getPlayerIndex()]);
+			unit.updateSeenBy(this, fogs, fogAlone, visionOfOwner[unit.getPlayerIndex()]);
 		}
 		PerfStats.addStep(PerfStats.Step.FOG, System.nanoTime() - fogStart);
 	}
@@ -2004,6 +2135,12 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return playerIndex >= (this.players.size() - 4);
 	}
 
+	/** Whether nothing but the sight of units shows a place: the fog is on, and no unit's own vision is shared. */
+	private boolean isFogAloneHiding() {
+		// where ground once seen does not show, ground never seen does not either
+		return this.sharedVisions.isEmpty() && (getFogStateFromSettings(CFogState.FOGGED.getMask()) != 0);
+	}
+
 	public boolean isUnitVisionShared(final CUnit unit, final CPlayer viewer) {
 		return !this.sharedVisions.isEmpty()
 				&& this.sharedVisions.containsKey((((long) unit.getHandleId()) << 8) | viewer.getId())
@@ -2074,11 +2211,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit unit = unitIterator.next();
 			if (unit.update(this)) {
 				CUnitProduction.cancelRevival(unit, this, false);
+				CUnitStats.endAbilitiesOff(unit, this);
 				unitIterator.remove();
+				this.unitsByOwner = null;
 				for (final CAbility ability : unit.getAbilities()) {
 					this.handleIdToAbility.remove(ability.getHandleId());
 				}
 				this.handleIdToUnit.remove(unit.getHandleId());
+				forgetScriptId(unit);
 				this.simulationRenderController.removeUnit(unit);
 				getPlayerHeroes(unit.getPlayerIndex()).remove(unit);
 				unit.onRemove(this);
@@ -2090,9 +2230,12 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			CUnitUpdate.regenerateNewUnit(this.newUnits.get(i), this);
 		}
 		finishAddingNewUnits();
-		for (int i = 0; i < this.units.size(); i++) {
-			this.units.get(i).checkRescue(this);
+		if (isAnyoneRescuable()) {
+			for (int i = 0; i < this.units.size(); i++) {
+				this.units.get(i).checkRescue(this);
+			}
 		}
+		CRepulsion.update(this);
 		PerfStats.stepEnd(PerfStats.Step.UNITS);
 		if (!this.removedDestructables.isEmpty()) {
 			for (final CDestructable destructable : this.removedDestructables) {
@@ -2101,6 +2244,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				destructable.onRemove(this);
 				// Measured on 1.29: the id of a removed destructable is given again, like a removed unit's.
 				this.handleIdToDestructable.remove(destructable.getHandleId(), destructable);
+				forgetScriptId(destructable);
 				destructable.dropEvents();
 				this.handleIdAllocator.release(destructable);
 			}
@@ -2131,6 +2275,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.gameTurnTick++;
 		final float timeOfDayBefore = getGameTimeOfDay();
 		final boolean falseTimeOfDayBefore = this.falseTimeOfDay != null;
+		boolean backOverMidnight = false;
 		if (this.falseTimeOfDay != null) {
 			if (!this.falseTimeOfDay.tick()) {
 				this.falseTimeOfDay = null;
@@ -2139,19 +2284,22 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final float elapsedBefore = this.currentGameDayTimeElapsed;
 			final float elapsedAfter = elapsedBefore
 					+ (WarsmashConstants.SIMULATION_STEP_TIME * this.timeOfDayScale);
-			this.currentGameDayTimeElapsed = elapsedAfter % this.gameplayConstants.getGameDayLength();
+			this.currentGameDayTimeElapsed = secondOfTheDay(elapsedAfter);
+			backOverMidnight = elapsedAfter < 0;
 			scheduleTimeOfDayEvents(elapsedBefore, elapsedAfter,
 					(this.gameTurnTick - 1) * (double) WarsmashConstants.SIMULATION_STEP_TIME);
 		}
 		final float timeOfDayAfter = getGameTimeOfDay();
-		setDaytime((timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
-				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours()));
+		updateDaytime(timeOfDayAfter);
 		showMadeFogModifiers();
 		fireDueTimers();
 		dropShownFogModifiers();
 		checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
 		if (falseTimeOfDayBefore) {
 			fireTimeOfDayJump(dayTimeElapsedAt(timeOfDayBefore), dayTimeElapsedAt(timeOfDayAfter));
+		}
+		else if (backOverMidnight) {
+			fireTimeOfDayJump(0, dayTimeElapsedAt(timeOfDayAfter));
 		}
 		PerfStats.stepEnd(PerfStats.Step.TIMERS);
 		fireOnTickTriggers();
@@ -2199,18 +2347,28 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			this.onTickTriggers.addAll(this.addedOnTickTriggers);
 			this.addedOnTickTriggers.clear();
 		}
-		if (!this.onTickTriggers.isEmpty()) {
-			for (final Trigger trigger : this.onTickTriggers) {
-				if (!trigger.isEnabled()) {
+		if (!this.removedOnTickTriggers.isEmpty()) {
+			this.onTickTriggers.removeAll(this.removedOnTickTriggers);
+			this.removedOnTickTriggers.clear();
+		}
+		if (this.onTickTriggers.isEmpty()) {
+			return;
+		}
+		final CListenerWalk walk = getListenerWalk();
+		final int first = walk.start(this.onTickTriggers);
+		final int end = walk.end();
+		try {
+			for (int i = first; i < end; i++) {
+				final Trigger trigger = walk.get(i);
+				if (!trigger.isEnabled() || !walk.isStillIn(this.onTickTriggers, first, i)) {
 					continue;
 				}
 				final TriggerExecutionScope triggerScope = trigger.getTriggerExecutionScope();
 				trigger.fire(this.globalScope, triggerScope, triggerScope);
 			}
 		}
-		if (!this.removedOnTickTriggers.isEmpty()) {
-			this.onTickTriggers.removeAll(this.removedOnTickTriggers);
-			this.removedOnTickTriggers.clear();
+		finally {
+			walk.finish(first);
 		}
 	}
 
@@ -2316,6 +2474,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 				CUnitStats.endNewUnitRegen(unit);
 			}
 			this.units.addAll(this.newUnits);
+			this.unitsByOwner = null;
 			this.newUnits.clear();
 		}
 		finishRemovals();
@@ -2338,16 +2497,24 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			if (unit.getFoodMade() != 0) {
 				getPlayer(unit.getPlayerIndex()).setUnitFoodMade(unit, 0);
 			}
+			if (!unit.isRemovedFromGame()) {
+				CUnitStats.endAbilitiesOff(unit, this);
+			}
 			unit.setRemovalPending(false);
 			if (unit.isRemovedFromGame()) {
 				// Its update already ended it in this step.
 				continue;
 			}
-			this.units.remove(unit);
+			this.unitsByOwner = null;
+			if (!this.units.remove(unit)) {
+				// Made in the step of a save too, whose end a loaded game has not come to yet.
+				this.newUnits.remove(unit);
+			}
 			for (final CAbility ability : unit.getAbilities()) {
 				this.handleIdToAbility.remove(ability.getHandleId());
 			}
 			this.handleIdToUnit.remove(unit.getHandleId());
+			forgetScriptId(unit);
 			this.simulationRenderController.removeUnit(unit);
 			getPlayerHeroes(unit.getPlayerIndex()).remove(unit);
 			unit.onRemove(this);
@@ -2387,6 +2554,12 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			});
 		}
 		this.handleIdAllocator.release(unit);
+		for (final CAbility ability : unit.getAbilities()) {
+			// That of an item goes to the next one who carries it.
+			if (ability.getItem() == null) {
+				this.handleIdAllocator.letGo(ability);
+			}
+		}
 		// Measured on 1.29: a dying unit keeps its pool numbers until it is gone.
 		unit.freePoolIds(this.handleIdAllocator);
 	}
@@ -2394,10 +2567,28 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	public float getGameTimeOfDay() {
 		SimThreadGuard.assertSim();
 		if ((this.falseTimeOfDay != null) && this.falseTimeOfDay.isInitialized()) {
-			return this.falseTimeOfDay.getTimeOfDay();
+			return hourOfTheDay(this.falseTimeOfDay.getTimeOfDay());
 		}
-		return (this.currentGameDayTimeElapsed / this.gameplayConstants.getGameDayLength())
-				* this.gameplayConstants.getGameDayHours();
+		return hourOfTheDay((this.currentGameDayTimeElapsed / this.gameplayConstants.getGameDayLength())
+				* this.gameplayConstants.getGameDayHours());
+	}
+
+	/** A script may set the clock to an hour of another day, where a stopped one stays. */
+	private float hourOfTheDay(final float hours) {
+		final float dayHours = this.gameplayConstants.getGameDayHours();
+		if ((hours >= 0) && (hours < dayHours)) {
+			return hours;
+		}
+		final float rest = hours % dayHours;
+		final float hour = rest < 0 ? rest + dayHours : rest;
+		return hour < dayHours ? hour : 0;
+	}
+
+	/** The game day second for one the clock ran to, past either end of the day. */
+	private float secondOfTheDay(final float elapsed) {
+		final float dayLength = this.gameplayConstants.getGameDayLength();
+		final float rest = elapsed % dayLength;
+		return rest < 0 ? rest + dayLength : rest;
 	}
 
 	/**
@@ -2412,6 +2603,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		float elapsed = getScriptDayTimeElapsed();
 		if (elapsed < 0) {
 			elapsed += dayLength;
+		}
+		else if (elapsed >= dayLength) {
+			elapsed -= dayLength;
 		}
 		return (elapsed / dayLength) * this.gameplayConstants.getGameDayHours();
 	}
@@ -2450,7 +2644,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	private void continueDayTime(final float elapsed) {
 		final float elapsedAtStepEnd = elapsed + timeOfDayAheadOfScript();
 		this.currentGameDayTimeElapsed = (elapsedAtStepEnd == elapsed) ? elapsed
-				: elapsedAtStepEnd % this.gameplayConstants.getGameDayLength();
+				: secondOfTheDay(elapsedAtStepEnd);
 		scheduleTimeOfDayEvents(elapsed, elapsedAtStepEnd, this.timerFiringExactTime);
 	}
 
@@ -2458,7 +2652,8 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return (hours / this.gameplayConstants.getGameDayHours()) * this.gameplayConstants.getGameDayLength();
 	}
 
-	public void setGameTimeOfDay(final float value) {
+	public void setGameTimeOfDay(final float hours) {
+		final float value = hourOfTheDay(hours);
 		final float timeOfDayBefore = getGameTimeOfDay();
 		final float scriptTimeOfDayBefore = getScriptTimeOfDay();
 		final float elapsedBefore = isFalseTimeOfDay() ? dayTimeElapsedAt(timeOfDayBefore) : getScriptDayTimeElapsed();
@@ -2475,8 +2670,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			continueDayTime(elapsedAfter);
 		}
 		final float timeOfDayAfter = getGameTimeOfDay();
-		setDaytime((timeOfDayAfter >= this.gameplayConstants.getDawnTimeGameHours())
-				&& (timeOfDayAfter < this.gameplayConstants.getDuskTimeGameHours()));
+		updateDaytime(timeOfDayAfter);
 		checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
 		fireTimeOfDayJump(elapsedBefore, elapsedAfter);
 	}
@@ -2607,9 +2801,17 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	public void addFalseTimeOfDay(final int hour, final int minute, final float duration) {
 		final float timeOfDayBefore = getGameTimeOfDay();
+		final boolean goesOn = isFalseTimeOfDay();
 		this.falseTimeOfDay = new FalseTimeOfDay(hour, minute,
 				CTimer.wholeSteps(duration));
-		checkTimeOfDayEvents(timeOfDayBefore, getGameTimeOfDay());
+		if (goesOn) {
+			// The real time does not come back for the rest of the step.
+			this.falseTimeOfDay.begin();
+			final float timeOfDayAfter = getGameTimeOfDay();
+			updateDaytime(timeOfDayAfter);
+			checkTimeOfDayEvents(timeOfDayBefore, timeOfDayAfter);
+			fireTimeOfDayJump(dayTimeElapsedAt(timeOfDayBefore), dayTimeElapsedAt(timeOfDayAfter));
+		}
 	}
 
 	public boolean isFalseTimeOfDay() {
@@ -2808,6 +3010,30 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return this.listenerWalk;
 	}
 
+	SteppingAbilities getSteppingAbilities() {
+		if (this.steppingAbilities == null) {
+			this.steppingAbilities = new SteppingAbilities();
+		}
+		return this.steppingAbilities;
+	}
+
+	/** A script made a unit rescuable: from now on every step looks who comes near those units. */
+	void unitMadeRescuable() {
+		this.rescuableUnits = true;
+	}
+
+	private boolean isAnyoneRescuable() {
+		if (this.rescuableUnits) {
+			return true;
+		}
+		for (int i = 0; i < this.players.size(); i++) {
+			if (this.players.get(i).getController() == CMapControl.RESCUABLE) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** The unit ticks of this game, counted as the original game counts them. */
 	public CUnitClock getUnitClock() {
 		if (this.unitClock == null) {
@@ -2872,6 +3098,28 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 
 	public void unitDamageEvent(final CUnit damagedUnit, final String weaponSound, final String armorType) {
 		this.simulationRenderController.spawnDamageSound(damagedUnit, weaponSound, armorType);
+	}
+
+	public void setHitCritical(final boolean hitCritical) {
+		this.hitCritical = hitCritical;
+	}
+
+	/** Whether the hit that is dealt now was announced as a critical one; the next is none again. */
+	boolean takeHitCritical() {
+		final boolean critical = this.hitCritical;
+		this.hitCritical = false;
+		return critical;
+	}
+
+	/** Tells the picture of a hit for more than 0. */
+	void unitHurtEvent(final CUnit target, final CUnit source, final float damage, final boolean critical) {
+		this.simulationRenderController.unitHurt(target, target.getPlayerIndex(),
+				source == null ? -1 : source.getPlayerIndex(), damage, critical);
+	}
+
+	/** Tells the picture of the life a unit really got back by a heal. */
+	public void unitHealedEvent(final CUnit unit, final float life) {
+		this.simulationRenderController.unitHealed(unit, unit.getPlayerIndex(), life);
 	}
 
 	public void destructableDamageEvent(final CDestructable damagedDestructable, final String weaponSound,
@@ -3123,6 +3371,18 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		}
 	}
 
+	/** Mining has taken a mine from one amount of gold to another; only the picture and the sound care. */
+	public void goldMined(final CUnit miner, final int before, final int after) {
+		if (this.commandErrorListener == null) {
+			return;
+		}
+		final GoldMineWarning warning = GoldMineWarning.of(before, after, getGameplayConstants().getLowGoldAmount());
+		if (warning != null) {
+			this.commandErrorListener.goldMineWarning(miner.getPlayerIndex(), miner.getUnitType().getRace(),
+					miner.getX(), miner.getY(), warning == GoldMineWarning.COLLAPSED);
+		}
+	}
+
 	public void unitAttackedEvent(final CUnit unit, final CUnit attacker) {
 		if (this.commandErrorListener != null) {
 			this.commandErrorListener.unitAttacked(unit, attacker);
@@ -3194,6 +3454,16 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	/** By player index; a player that never moved a unit has none. */
 	public CPathfindingProcessor[] getPathfindingProcessors() {
 		return this.pathfindingProcessors;
+	}
+
+	/** Between steps: gives back the memory of path searches that are over, for an app that is not on the screen. */
+	public void releaseSearchPages() {
+		if (this.pathfindingGraph != null) {
+			this.pathfindingGraph.releaseSearchPages();
+		}
+		if (this.humanPathfindingGraph != null) {
+			this.humanPathfindingGraph.releaseSearchPages();
+		}
 	}
 
 	public CPathfindingProcessor.SharedGraph getPathfindingGraph() {
@@ -3278,7 +3548,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		if (drawn != null) {
 			this.simulationRenderController.destroyTextTag(drawn);
 		}
-		this.handleIdAllocator.freeTextTagId(textTag.getHandleId());
+		this.handleIdAllocator.releaseTextTag(textTag);
 	}
 
 	/** The text tags scripts made that are not destroyed yet. */
@@ -3338,6 +3608,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final TextTag textTag = this.scriptTextTags.get(i);
 			if (textTag.advanceGameAge(WarsmashConstants.SIMULATION_STEP_TIME)) {
 				destroyTextTag(textTag);
+				this.handleIdAllocator.tellDestroyed(textTag);
 			}
 		}
 	}
@@ -3450,7 +3721,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	}
 
 	public void unregisterOnTickEvent(final Trigger trigger) {
-		this.removedOnTickTriggers.add(trigger);
+		if (!this.onTickTriggers.remove(trigger)) {
+			this.addedOnTickTriggers.remove(trigger);
+		}
 	}
 
 	public RemovableTriggerEvent registerTimeOfDayEvent(final GlobalScope globalScope, final Trigger trigger,
@@ -3597,9 +3870,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit spellAbilityUnit) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CGlobalEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias()));
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId,
+							event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -3608,10 +3886,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit spellAbilityUnit, final AbilityPointTarget abilityPointTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CGlobalEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit,
-						CommonTriggerExecutionScope.unitSpellPointScope(eventId, event.getTrigger(), spellAbility,
-								spellAbilityUnit, abilityPointTarget, spellAbility.getAlias()));
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellPointScope(eventId, event.getTrigger(), spellAbility,
+							spellAbilityUnit, abilityPointTarget, spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -3620,9 +3902,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit spellAbilityUnit, final CUnit unitTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CGlobalEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetUnitScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, unitTarget, spellAbility.getAlias()));
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetUnitScope(eventId,
+							event.getTrigger(), spellAbility, spellAbilityUnit, unitTarget, spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -3631,9 +3918,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit spellAbilityUnit, final CItem itemTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CGlobalEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetItemScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, itemTarget, spellAbility.getAlias()));
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetItemScope(eventId,
+							event.getTrigger(), spellAbility, spellAbilityUnit, itemTarget, spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -3642,9 +3934,14 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 			final CUnit spellAbilityUnit, final CDestructable destTarget) {
 		final List<CGlobalEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CGlobalEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetDestructableScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, destTarget, spellAbility.getAlias()));
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetDestructableScope(eventId,
+							event.getTrigger(), spellAbility, spellAbilityUnit, destTarget, spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -3689,6 +3986,7 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		this.worldCollision.removeItem(cItem);
 		// Measured on 1.29: the id of a removed item is given again.
 		if (this.handleIdToItem.remove(cItem.getHandleId(), cItem)) {
+			forgetScriptId(cItem);
 			cItem.dropEvents();
 			this.handleIdAllocator.release(cItem);
 			cItem.freePoolIds(this.handleIdAllocator);
@@ -4071,6 +4369,11 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		return this.timeOfDaySuspended;
 	}
 
+	private void updateDaytime(final float timeOfDay) {
+		setDaytime((timeOfDay >= this.gameplayConstants.getDawnTimeGameHours())
+				&& (timeOfDay < this.gameplayConstants.getDuskTimeGameHours()));
+	}
+
 	private void setDaytime(final boolean daytime) {
 		if (daytime == this.daytime) {
 			return;
@@ -4140,7 +4443,11 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 		final int speed = unitTypeInstance.getSpeed();
 		this.unitData.addDefaultAbilitiesToUnit(this, this.handleIdAllocator, unitTypeInstance, true, manaInitial,
 				speed, unit);
+		final boolean change = unit.beginUpgradeChange();
 		this.unitData.applyPlayerUpgradesToUnit(this, unit.getPlayerIndex(), unitTypeInstance, unit);
+		if (change) {
+			unit.endUpgradeChange(this);
+		}
 		if (unitTypeInstance.isHero()) {
 			// A new hero also starts with the mana its intelligence gives, as in the original game.
 			unit.setMana(Math.min(unit.getMaximumMana(),
@@ -4155,6 +4462,13 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	}
 
 	public void changeUnitScale(final CUnit unit, final float scale, boolean multiplier) {
+		// A size of nothing, which the data of a map can name, could not be taken back again when the spell ends.
+		if (multiplier && !((scale > 0) && (scale < Float.POSITIVE_INFINITY))) {
+			return;
+		}
+		if (multiplier) {
+			unit.multiplySpellScale(scale);
+		}
 		this.simulationRenderController.changeUnitScale(unit, scale, multiplier);
 	}
 
@@ -4269,8 +4583,9 @@ public class CSimulation implements CPlayerAPI, CFogMaskSettings, HandleIdSource
 	}
 
 	public void adjustTerrain(float x, float y, float i) {
-		this.terrainData.adjustGround(x, y, i);
-		this.simulationRenderController.adjustTerrain(x, y, i);
+		if (this.terrainData.adjustGround(x, y, i)) {
+			this.simulationRenderController.adjustTerrain(x, y, i);
+		}
 	}
 
 	public float getTerrainSpaceX(final float x) {

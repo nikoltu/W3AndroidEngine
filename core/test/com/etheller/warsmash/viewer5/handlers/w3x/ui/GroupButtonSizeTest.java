@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -189,16 +190,12 @@ class GroupButtonSizeTest {
 	}
 
 	@Test
-	void withMouseAndKeyboardTheTimersHaveTheCornerAndTheButtonsStartBelowThem() throws IOException {
+	void withMouseAndKeyboardThereAreNoGroupButtonsAndTheTimersHaveTheCorner() throws IOException {
 		try (HudStage hud = new HudStage(1280, 720, 100, HudStage.Data.WIDE, false, 3, WindowFrames.all(0.4f));
 				GameFingers fingers = new GameFingers(new GameWindows(hud, 4, this.saves), TouchLayout.SMART)) {
 			TouchInputRouter.installedRouter().setScheme(ControlScheme.MOUSE_KEYBOARD);
-			fingers.useGroups();
 			final InterfaceStage stage = hud.stage;
-			final ControlGroupBar bar = stage.ui.groups.getControlGroupBar();
-			final float usualTop = topButton(bar);
-			stage.frame();
-			assertEquals(usualTop, topButton(bar));
+			assertNull(stage.ui.groups.getControlGroupBar());
 			final CTimerDialog first = timer(stage);
 			final CTimerDialog second = timer(stage);
 			stage.frame();
@@ -207,12 +204,6 @@ class GroupButtonSizeTest {
 			// 1280 pixels are 1.0667 of the interface's units wide: 7 pixels to the edge.
 			assertEquals(7, ((screen.x + screen.width) - (right.x + right.width)) * 1280 / screen.width, 0.5f);
 			assertTrue((bounds(second).x + bounds(second).width) < right.x);
-			assertTrue(topButton(bar) < right.y, topButton(bar) + " " + right);
-			assertTrue(topButton(bar) > (right.y - (0.1f * screen.height)), topButton(bar) + " " + right);
-			first.setVisible(false, Runnable::run);
-			second.setVisible(false, Runnable::run);
-			stage.frame();
-			assertEquals(usualTop, topButton(bar));
 		}
 	}
 
@@ -244,18 +235,12 @@ class GroupButtonSizeTest {
 			final float corner = board.x + board.width;
 			final float top = board.y + board.height;
 			assertEquals(7, ((screen.x + screen.width) - corner) / pixel, 0.5f);
-			assertTrue(topButton(bar) < board.y, topButton(bar) + " " + board);
 			final CTimerDialog dialog = timer(stage);
 			stage.frame();
 			assertEquals(corner, bounds(dialog).x + bounds(dialog).width, 0.1f);
 			assertEquals(top, bounds(dialog).y + bounds(dialog).height, 0.1f);
 			assertEquals(corner, board.x + board.width, 0.1f);
 			assertEquals(38, (top - (board.y + board.height)) / pixel, 0.5f);
-			assertTrue(topButton(bar) < board.y, topButton(bar) + " " + board);
-			leaderboard(stage, 24);
-			stage.frame();
-			stage.frame();
-			assertEquals(bar.columnLeft(), board.x + board.width, 0.1f, "a long one leaves the buttons no room");
 		}
 	}
 

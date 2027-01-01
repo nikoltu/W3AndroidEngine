@@ -9,6 +9,11 @@ public interface ViewerTextureRenderable {
 
 	int getGlHandle();
 
+	/** Whether the picture is still on its way, so that nothing can be drawn with it. */
+	default boolean isPending() {
+		return false;
+	}
+
 	class GdxViewerTextureRenderable implements ViewerTextureRenderable {
 		private final com.badlogic.gdx.graphics.Texture gdxTexture;
 

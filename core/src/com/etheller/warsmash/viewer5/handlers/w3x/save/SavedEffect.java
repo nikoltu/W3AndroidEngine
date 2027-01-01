@@ -180,6 +180,10 @@ public final class SavedEffect extends AllocatedHandle implements SimulationRend
 			effect.setScriptState(this);
 			effect.holdUntilDestroyed();
 			effect.setAnimations(RenderSpellEffect.STAND_THEN_DEATH, false);
+			if (effect.getModelInstance() == null) {
+				// The model of its widget has no such point, or it is on an item: it is not drawn.
+				return;
+			}
 			if (this.widget == null) {
 				if (this.place == null) {
 					effect.setHeight(this.z);

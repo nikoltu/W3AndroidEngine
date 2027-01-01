@@ -11,6 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -24,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABCondition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderSpecialDisplayFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorVisitor;
@@ -61,6 +63,9 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 	private boolean instant = false;
 	private boolean waitsForCastTime = false;
 	private boolean effectAtCastStart = false;
+	/** Of the spell, null where the caster's own counts. */
+	@SavedDefault("null")
+	private Float castBackswing;
 	private CBehaviorCategory behaviorCategory = null;
 	private int castId = 0;
 	private EnumSet<SecondaryTag> channelTags;
@@ -93,6 +98,26 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 	/** The effect comes at once, with no cast point; the cast backswing still follows it. */
 	public void setEffectAtCastStart(final boolean effectAtCastStart) {
 		this.effectAtCastStart = effectAtCastStart;
+	}
+
+	public void setCastBackswing(final Float castBackswing) {
+		this.castBackswing = castBackswing;
+	}
+
+	private void fireSpellEvents(final CSimulation game, final JassGameEventsWar3 event) {
+		if (!firesNoSpellEvents()) {
+			this.unit.fireSpellEvents(game, event, this.ability, null);
+		}
+	}
+
+	private boolean firesNoSpellEvents() {
+		final AbilityBuilderSpecialDisplayFields fields = this.ability.getConfig().getDisplayFields();
+		return (fields != null) && (fields.getNoSpellEvents() != null)
+				&& fields.getNoSpellEvents().callback(null, this.unit, this.localStore, this.castId);
+	}
+
+	private float castBackswingSeconds() {
+		return this.castBackswing != null ? this.castBackswing : this.unit.getCastBackswingPoint();
 	}
 
 	public void setBehaviorCategory(CBehaviorCategory behaviorCategory) {
@@ -159,7 +184,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getCastBackswingPoint());
+				+ CTimer.wholeSteps(castBackswingSeconds());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = this.unit.getPlayerIndex();
 		this.orderId = this.ability.getBaseOrderId();
@@ -182,7 +207,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 		this.castPointTicks = this.castTimeEndTick
 				+ CTimer.wholeSteps(getCastPoint());
 		this.backswingTicks = this.castPointTicks
-				+ CTimer.wholeSteps(this.unit.getCastBackswingPoint());
+				+ CTimer.wholeSteps(castBackswingSeconds());
 		this.localStore.put(ABLocalStoreKeys.CHANNELING, false);
 		this.issuingPlayerIndex = issuingPlayerIndex;
 		this.orderId = orderId;
@@ -204,9 +229,11 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 			}
 			final CBehavior castingBehavior = this.unit.getCurrentBehavior();
 			this.castEventsFired = true;
-			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL, this.ability, null);
+			fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CHANNEL);
 			if ((this.unit.getCurrentBehavior() != castingBehavior) && !this.unit.isDead()) {
-				CUnitScriptPlacement.finishCastStoppedInChannelEvent(this.unit, game, this.ability);
+				if (!firesNoSpellEvents()) {
+					CUnitScriptPlacement.finishCastStoppedInChannelEvent(this.unit, game, this.ability);
+				}
 				return leaveCastEndedInEvent(game);
 			}
 			// In war3, non-targeted spells cannot be interrupted by pausing on spell events
@@ -236,7 +263,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 
 				beginCasting(game);
 				final CBehavior castingBehavior = this.unit.getCurrentBehavior();
-				this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this.ability, null);
+				fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST);
 				if ((this.unit.getCurrentBehavior() != castingBehavior) && !this.unit.isDead()) {
 					return leaveCastEndedInEvent(game);
 				}
@@ -276,7 +303,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 				}
 
 				final CBehavior castingBehavior = this.unit.getCurrentBehavior();
-				this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST, this.ability, null);
+				fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_CAST);
 				if ((this.unit.getCurrentBehavior() != castingBehavior) && !this.unit.isDead()) {
 					return leaveCastEndedInEvent(game);
 				}
@@ -319,7 +346,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 		if (this.backswing == null) {
 			this.backswing = new CExactExpiry();
 		}
-		this.backswing.start(game, getCastPoint() + this.unit.getCastBackswingPoint());
+		this.backswing.start(game, getCastPoint() + castBackswingSeconds());
 	}
 
 	private float getCastPoint() {
@@ -484,7 +511,7 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 			// the cost is paid after it, and the cooldown starts after the effect.
 			// Taken before the event: an order given in it may use another item.
 			final CItem item = CAbilityInventory.takeItemToCharge(this.unit, this.ability);
-			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this.ability, null);
+			fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT);
 			this.unit.setMana(Math.max(0, this.unit.getMana() - manaCost));
 			if (!this.unit.isDead()
 					&& ((this.unit.getCurrentBehavior() != castingBehavior) || !this.doneEffect)) {
@@ -592,9 +619,9 @@ public class CBehaviorAbilityBuilderNoTarget implements ABBehavior, SavedAddedFi
 		Boolean preventEndEvents = (Boolean) this.localStore.get(ABLocalStoreKeys.PREVENTENDEVENTS + this.castId);
 		if (preventEndEvents == null || !preventEndEvents) {
 			if (!interrupted) {
-				this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this.ability, null);
+				fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH);
 			}
-			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this.ability, null);
+			fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST);
 		}
 	}
 

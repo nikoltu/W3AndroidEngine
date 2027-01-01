@@ -2,7 +2,6 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -26,6 +25,12 @@ public final class CStackedSounds {
 	private final Map<CSoundFilename, Stack> stacks = new IdentityHashMap<>();
 
 	public void register(final CSound sound, final boolean byPosition, final float width, final float height) {
+		if (sound instanceof CSoundFilename) {
+			register(sound, CStackedArea.of(((CSoundFilename) sound).getParameters(), byPosition, width, height));
+		}
+	}
+
+	public void register(final CSound sound, final CStackedArea area) {
 		if (!(sound instanceof CSoundFilename)) {
 			return;
 		}
@@ -35,7 +40,7 @@ public final class CStackedSounds {
 			stack = new Stack(filename);
 			this.stacks.put(filename, stack);
 		}
-		stack.areas.add(area(filename, byPosition, width, height));
+		stack.areas.add(area);
 	}
 
 	public void unregister(final CSound sound, final boolean byPosition, final float width, final float height) {
@@ -43,27 +48,11 @@ public final class CStackedSounds {
 		if (stack == null) {
 			return;
 		}
-		final Area removed = area(stack.sound, byPosition, width, height);
-		final Iterator<Area> iterator = stack.areas.iterator();
-		while (iterator.hasNext()) {
-			if (iterator.next().sameAs(removed)) {
-				iterator.remove();
-				break;
-			}
-		}
+		CStackedArea.remove(stack.areas, CStackedArea.of(stack.sound.getParameters(), byPosition, width, height));
 		if (stack.areas.isEmpty()) {
 			stack.stop();
 			this.stacks.remove(sound);
 		}
-	}
-
-	private static Area area(final CSoundFilename sound, final boolean byPosition, final float width,
-			final float height) {
-		final CSoundParameters parameters = sound.getParameters();
-		if (!byPosition) {
-			return new Area(false, 0, 0, 0, 0);
-		}
-		return new Area(true, parameters.x, parameters.y, width / 2, height / 2);
 	}
 
 	/**
@@ -71,6 +60,8 @@ public final class CStackedSounds {
 	 */
 	public void update(final float targetX, final float targetY, final float rightX, final float rightY,
 			final float deltaTime, final UnitLookup units) {
+		CSoundMixer.audible().updateFades(System.nanoTime());
+		CSoundMixer.audible().updateWaitingLoops();
 		final float rightLength = (float) Math.sqrt((rightX * rightX) + (rightY * rightY));
 		for (final Stack stack : this.stacks.values()) {
 			if (stack.sound.getParameters().distanceCutoff >= CSoundParameters.NO_DISTANCE) {
@@ -80,7 +71,7 @@ public final class CStackedSounds {
 			float nearest = Float.MAX_VALUE;
 			float nearestDX = 0;
 			float nearestDY = 0;
-			for (final Area area : stack.areas) {
+			for (final CStackedArea area : stack.areas) {
 				if (!area.positioned) {
 					nearest = 0;
 					nearestDX = 0;
@@ -123,7 +114,7 @@ public final class CStackedSounds {
 	private static void updateSong(final Stack stack, final float targetX, final float targetY, final float deltaTime,
 			final UnitLookup units) {
 		boolean heard = false;
-		for (final Area area : stack.areas) {
+		for (final CStackedArea area : stack.areas) {
 			if (!area.positioned) {
 				heard = true;
 				break;
@@ -162,7 +153,7 @@ public final class CStackedSounds {
 
 	private static final class Stack {
 		private final CSoundFilename sound;
-		private final List<Area> areas = new ArrayList<>();
+		private final List<CStackedArea> areas = new ArrayList<>();
 		private long id = -1;
 		private float gain;
 
@@ -175,28 +166,6 @@ public final class CStackedSounds {
 				this.sound.stopStacked(this.id);
 				this.id = -1;
 			}
-		}
-	}
-
-	private static final class Area {
-		private final boolean positioned;
-		private final float x;
-		private final float y;
-		private final float halfWidth;
-		private final float halfHeight;
-
-		private Area(final boolean positioned, final float x, final float y, final float halfWidth,
-				final float halfHeight) {
-			this.positioned = positioned;
-			this.x = x;
-			this.y = y;
-			this.halfWidth = halfWidth;
-			this.halfHeight = halfHeight;
-		}
-
-		private boolean sameAs(final Area other) {
-			return (this.positioned == other.positioned) && (this.x == other.x) && (this.y == other.y)
-					&& (this.halfWidth == other.halfWidth) && (this.halfHeight == other.halfHeight);
 		}
 	}
 }

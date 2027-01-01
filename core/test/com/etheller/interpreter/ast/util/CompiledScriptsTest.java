@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -143,6 +144,34 @@ class CompiledScriptsTest {
 		JassParseCache.putCompiled("a", scripts);
 		assertNull(JassParseCache.takeCompiled("b"));
 		assertNull(JassParseCache.takeCompiled("a"));
+	}
+
+	private static CompiledScripts compiledElsewhere(final List<WeakReference<GlobalScope>> lefts) throws Exception {
+		final JassProgram first = program(3);
+		final GlobalScope scope = first.getGlobalScope();
+		// as what the natives of a game give its types, which leads to the game
+		scope.registerHandleType("unit").setEnumValue(value -> scope.hashCode());
+		lefts.add(new WeakReference<>(scope));
+		final CompiledScripts scripts = compile(first,
+				SCRIPT + "function Many takes nothing returns unit\nlocal unit array units\nreturn units[1]\nendfunction\n");
+		assertNotNull(scripts);
+		return scripts;
+	}
+
+	@Test
+	void whatIsKeptHoldsNothingOfTheProgramItWasCompiledIn() throws Exception {
+		final List<WeakReference<GlobalScope>> lefts = new ArrayList<>();
+		final CompiledScripts scripts = compiledElsewhere(lefts);
+		final WeakReference<GlobalScope> left = lefts.get(0);
+		for (int i = 0; (i < 20) && (left.get() != null); i++) {
+			System.gc();
+			Thread.sleep(20);
+		}
+		assertNull(left.get());
+		final JassProgram next = program(5);
+		next.useCompiledScripts(scripts);
+		next.initialize();
+		assertEquals(71, next(next, 2));
 	}
 
 	@Test

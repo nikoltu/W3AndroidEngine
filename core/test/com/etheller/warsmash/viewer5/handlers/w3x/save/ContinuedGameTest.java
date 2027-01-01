@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -815,7 +816,9 @@ class ContinuedGameTest {
 	void computerPlayerKeepsItsSecondSearch() throws IOException {
 		final ContinuedGame game = new ContinuedGame(new Shore());
 		game.playTo(30);
+		game.computerAsksTheWayFrom(700);
 		final Object asked = game.computerKeeps("walkingElsewhere");
+		assertNotNull(asked);
 		final ContinuedGame loaded = game.savedAndLoaded();
 		final Object kept = loaded.computerKeeps("walkingElsewhere");
 		assertArrayEquals((float[]) TestObjects.get(asked, "distances"), (float[]) TestObjects.get(kept, "distances"));

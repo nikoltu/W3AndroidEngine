@@ -9,8 +9,8 @@ import java.io.File;
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 
+import android.text.InputFilter;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
@@ -29,7 +29,6 @@ import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.LauncherDates;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 
 /** View Replay: the replays, the facts and players of the one chosen, renaming and deleting them. */
 final class ReplayPage extends LauncherViews {
@@ -37,6 +36,7 @@ final class ReplayPage extends LauncherViews {
 	private FrameLayout replayInfo;
 	private LauncherKit.GlueButton viewReplayButton;
 	private static final float EDIT_SIZE = 56;
+	private static final int NAME_LETTERS = 64;
 
 	ReplayPage(final LauncherActivity activity) {
 		super(activity);
@@ -104,9 +104,9 @@ final class ReplayPage extends LauncherViews {
 			return raceName(entry.players.get(0));
 		}
 		if (entry.players.size() == 2) {
-			return raceName(entry.players.get(0)) + " vs " + raceName(entry.players.get(1));
+			return getString(R.string.replay_versus, raceName(entry.players.get(0)), raceName(entry.players.get(1)));
 		}
-		return entry.players.size() + " " + glue("PLAYERS").toLowerCase(Locale.ROOT);
+		return getString(R.string.replay_players, entry.players.size());
 	}
 
 	private void fillReplays(final FrameLayout listPanel, final float rowW) {
@@ -134,7 +134,10 @@ final class ReplayPage extends LauncherViews {
 		for (final FileFolders.Row<GameCatalog.ReplayEntry> line : folders.view(open)) {
 			if (line.folder != null) {
 				addFolderRow(rows, line.folder, open, KEY_REPLAY_FOLDER, rowH,
-						() -> fillReplays(rows, folders, rowH, format));
+						() -> {
+							fillReplays(rows, folders, rowH, format);
+							rows.revealWayBack(open);
+						});
 				continue;
 			}
 			final int place = rows.count();
@@ -177,8 +180,8 @@ final class ReplayPage extends LauncherViews {
 		// The version at the end stays, the map's name before it is cut.
 		detail.setEllipsize(TextUtils.TruncateAt.MIDDLE);
 		texts.addView(detail);
-		if (entry.unsupported) {
-			texts.addView(fitWidth(text(getString(R.string.replay_not_supported, entry.version), t ? 26 : 17,
+		if (entry.isKindUnsupported()) {
+			texts.addView(fitWidth(text(entry.kindProblem(), t ? 26 : 17,
 					ERROR), 0.6f));
 		}
 		final LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,
@@ -197,9 +200,8 @@ final class ReplayPage extends LauncherViews {
 		deleteParams.leftMargin = px(20);
 		row.addView(rowDelete(deleteSize, glue("DELETE") + " " + entry.name, v -> askDeleteReplay(entry)),
 				deleteParams);
-		row.setContentDescription(entry.unsupported
-				? entry.name + ", " + getString(R.string.replay_not_supported, entry.version)
-				: entry.name);
+		row.setContentDescription(Spoken.words(entry.name, second,
+				entry.isKindUnsupported() ? entry.kindProblem() : "", when.getText()));
 		onTap(row, false, v -> {
 			mark.run();
 			this.activity.preferences.edit().putString(KEY_REPLAY, entry.choice(entry.file.getName())).apply();
@@ -345,7 +347,7 @@ final class ReplayPage extends LauncherViews {
 					glueLabel("YES", getString(R.string.game_yes)) },
 				new Runnable[] { null, () -> {
 					LauncherDisk.WORK.run(() -> {
-						if (!entry.file.delete()) {
+						if (!GameCatalog.deleteReplay(entry)) {
 							Log.w(LauncherActivity.TAG, "Unable to delete " + entry.file);
 						}
 						return null;
@@ -435,8 +437,10 @@ final class ReplayPage extends LauncherViews {
 		place(box, fitWidth(text(getString(R.string.replay_rename_title), b.title, this.activity.art.gold()), 0.6f), inset,
 				t ? 70 : 12 + ((rowH - (b.title * 1.2f)) / 2), t ? inner : titleW, -1);
 		final EditText field = nameField(t ? 36 : 26);
+		// A replay is a file: its name is longer than a player's may be.
+		field.setFilters(new InputFilter[] { new InputFilter.LengthFilter(NAME_LETTERS) });
 		field.setText(entry.name);
-		field.setSelection(entry.name.length());
+		field.setSelection(field.length());
 		if (t) {
 			place(box, field, inset, 180, inner, 120);
 		}
@@ -490,7 +494,7 @@ final class ReplayPage extends LauncherViews {
 		place(box, ok, w - inset - buttonW, buttonY, buttonW, b.buttonH);
 		final Runnable check = () -> {
 			final String typed = field.getText().toString().trim();
-			final boolean usable = !CSaveStorage.safeName(typed).isEmpty() && (typed.length() <= 64);
+			final boolean usable = GameCatalog.canRename(entry, typed) && (typed.length() <= 64);
 			ok.setEnabled(usable);
 			path.setText(usable ? GameReplays.FOLDER + "/"
 					+ entry.choice(GameCatalog.replayFile(entry, typed).getName()) : "");

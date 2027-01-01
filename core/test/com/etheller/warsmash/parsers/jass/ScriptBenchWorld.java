@@ -13,6 +13,7 @@ import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.HandleJassType;
+import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.warsmash.lua.LuaRandomSource;
 import com.etheller.warsmash.lua.LuaState;
@@ -41,7 +42,7 @@ public final class ScriptBenchWorld {
 			"stringlist", "abilitytarget", "abilitytargetvisitor", "primarytag", "primarytags", "secondarytag",
 			"secondarytags", "rangedbehavior", "abstractrangedbehavior" };
 	/** The types of the constants, in the order the engine is handed them. */
-	private static final String[] VALUE_TYPES = { "race", "alliancetype", "racepreference", "igamestate", "fgamestate",
+	static final String[] VALUE_TYPES = { "race", "alliancetype", "racepreference", "igamestate", "fgamestate",
 			"playerstate", "playerscore", "playergameresult", "unitstate", "aidifficulty", "gameevent", "playerevent",
 			"playerunitevent", "unitevent", "limitop", "widgetevent", "dialogevent", "unittype", "gamespeed",
 			"gamedifficulty", "gametype", "mapflag", "mapvisibility", "mapsetting", "mapdensity", "mapcontrol",
@@ -71,6 +72,9 @@ public final class ScriptBenchWorld {
 			"native GetFilterUnit takes nothing returns unit", //
 			"native GetEventDamage takes nothing returns real", //
 			"native GetEventDamageSource takes nothing returns unit", //
+			"native ConvertPlayerUnitEvent takes integer i returns playerunitevent", //
+			"native TriggerRegisterPlayerUnitEvent takes trigger t, player p, playerunitevent e, boolexpr f returns event", //
+			"native Owner takes integer number returns player", //
 			"native CreateTimer takes nothing returns timer", //
 			"native TimerStart takes timer t, real s, boolean p, code c returns nothing", //
 			"native GetExpiredTimer takes nothing returns timer", //
@@ -398,6 +402,56 @@ public final class ScriptBenchWorld {
 			"endfunction", //
 			"");
 
+	/** Hears what the units of the first players do, and keeps a sum in which the order of the events counts. */
+	private static final String LISTENING = String.join("\n", //
+			"globals", //
+			"    integer gHits = 0", //
+			"    integer gFound = 0", //
+			"endglobals", //
+			"function Heard takes integer what, unit who returns nothing", //
+			"    set gHits = gHits + 1", //
+			"    set gFound = gFound * 31 + what + GetHandleId(who)", //
+			"endfunction", //
+			"function Damaged takes nothing returns boolean", //
+			"    call Heard(1 + R2I(GetEventDamage() * 100), GetEventDamageSource())", //
+			"    call Heard(1, GetTriggerUnit())", //
+			"    return false", //
+			"endfunction", //
+			"function Attacked takes nothing returns boolean", //
+			"    call Heard(2, GetTriggerUnit())", //
+			"    return false", //
+			"endfunction", //
+			"function Died takes nothing returns boolean", //
+			"    call Heard(3, GetTriggerUnit())", //
+			"    return false", //
+			"endfunction", //
+			"function Cast takes nothing returns boolean", //
+			"    call Heard(4, GetTriggerUnit())", //
+			"    return false", //
+			"endfunction", //
+			"function Listen takes integer event, code what returns nothing", //
+			"    local trigger t = CreateTrigger()", //
+			"    local integer i = 0", //
+			"    loop", //
+			"        exitwhen i == 12", //
+			"        call TriggerRegisterPlayerUnitEvent(t, Owner(i), ConvertPlayerUnitEvent(event), null)", //
+			"        set i = i + 1", //
+			"    endloop", //
+			"    call TriggerAddCondition(t, Condition(what))", //
+			"endfunction", //
+			"function main takes nothing returns nothing", //
+			"    call Listen(308, function Damaged)", //
+			"    call Listen(18, function Attacked)", //
+			"    call Listen(20, function Died)", //
+			"    call Listen(274, function Cast)", //
+			"endfunction", //
+			"");
+
+	/** Puts a script into the world that hears of every hit, attack, death and spell. */
+	public static void listen(final StepBenchWorld world) throws IOException {
+		run(world, LISTENING, false);
+	}
+
 	private ScriptBenchWorld() {
 	}
 
@@ -508,6 +562,9 @@ public final class ScriptBenchWorld {
 		new TriggerNatives(environment).register();
 		new HashtableNatives(environment).register();
 		new UnitNatives(environment).register();
+		program.getJassNativeManager().createNative("Owner",
+				(arguments, scope, trigger) -> new HandleJassValue(scope.getHandleType("player"),
+						world.game.getPlayer(arguments.get(0).visit(IntegerJassValueVisitor.getInstance()))));
 		world.game.setGlobalScope(globals);
 		new SmashJassParser(new StringReader(source + NATIVES + (lua ? "" : script))).scanAndParse("bench.j", program);
 		program.initialize();

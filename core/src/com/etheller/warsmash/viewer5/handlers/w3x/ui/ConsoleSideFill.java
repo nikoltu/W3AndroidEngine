@@ -27,7 +27,8 @@ import com.etheller.warsmash.util.ImageUtils.RgbaImage;
  * the console (the left one ends the bottom and top bars at the left, the right one at the right) are repeated
  * outwards, cropped at the screen edge and never stretched. A brick wall is laid in courses, so every course of a piece
  * repeats by its own length: the one whose ends meet best (the same brick joint and the same surroundings), found from
- * the picture itself, so that every race's tiles and any skin's tiles join without a visible seam. It is drawn only:
+ * the picture itself, so that every race's tiles and any skin's tiles join without a visible seam. A top bar whose art
+ * ends before the edge of its piece ends there, with its own bracket, and the world is seen beside it. It is drawn only:
  * it takes no touches and changes no clip of the world.
  */
 final class ConsoleSideFill extends AbstractUIFrame {
@@ -40,6 +41,8 @@ final class ConsoleSideFill extends AbstractUIFrame {
 	/** A repeated part is at least this share of its piece, so that it does not show as a fine stripe. */
 	private static final float MIN_REPEAT = 0.3f;
 	private static final int WINDOW = 2;
+	/** Art that ends within this part of the picture from its edge counts as going on to the edge. */
+	private static final int EDGE_REACH = 64;
 	/** A row darker than its surroundings by this share of their brightness is a joint between two courses. */
 	private static final float JOINT_DARKNESS = 0.12f;
 	private static final int MIN_COURSE_ROWS = 6;
@@ -283,6 +286,12 @@ final class ConsoleSideFill extends AbstractUIFrame {
 		return from < to ? new int[] { from, to } : new int[] { 0, width };
 	}
 
+	/** Whether the art of the top bar goes on to the outer edge of its piece; else it ends with a bracket of its own. */
+	static boolean reachesOuterEdge(final boolean leftEdge, final int from, final int to, final int width) {
+		final int reach = Math.max(1, width / EDGE_REACH);
+		return leftEdge ? from <= reach : to >= (width - reach);
+	}
+
 	/** The courses of the part [from, to) of the columns, given in the columns of the whole picture. */
 	static List<Course> coursesWithin(final byte[][] columns, final int rowFrom, final int rowTo,
 			final boolean leftEdge, final int from, final int to) {
@@ -436,7 +445,7 @@ final class ConsoleSideFill extends AbstractUIFrame {
 						this.left.bottom, pieceWidth);
 			}
 			final float topLeft = leftEdge + ((pieceWidth * this.left.topFrom) / this.left.width);
-			if (screenLeft < topLeft) {
+			if ((screenLeft < topLeft) && reachesOuterEdge(true, this.left.topFrom, this.left.topTo, this.left.width)) {
 				fill(batch, this.left, true, screenLeft, topLeft, shownTop - topHeight, topHeight, 0, TOP_BOTTOM_V,
 						this.left.top, pieceWidth);
 			}
@@ -447,7 +456,8 @@ final class ConsoleSideFill extends AbstractUIFrame {
 						this.right.bottom, pieceWidth);
 			}
 			final float topRight = designWidth + ((pieceWidth * this.right.topTo) / this.right.width);
-			if (screenRight > topRight) {
+			if ((screenRight > topRight)
+					&& reachesOuterEdge(false, this.right.topFrom, this.right.topTo, this.right.width)) {
 				fill(batch, this.right, false, topRight, screenRight, shownTop - topHeight, topHeight, 0, TOP_BOTTOM_V,
 						this.right.top, pieceWidth);
 			}

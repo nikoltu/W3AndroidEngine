@@ -6,6 +6,7 @@ import java.util.List;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
@@ -27,9 +28,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  * Healing Spray: a bottle flies to the target point and sprays waves of healing mist there. Measured (1.29): the first
  * wave falls where the bottle lands and one more every interval; a wave heals each friendly unit in the area by the
  * data's amount, or by the wave's total shared by the units in the area (healed or not) when that is less, and marks
- * them with the spray's buff for one interval, all but the last wave. The caster is busy with it until the last wave.
+ * them with the spray's buff for one interval, all but the last wave. The caster is busy with it until 1.37 s after the
+ * last wave.
  */
 public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
+	private static final float HELD_AFTER_LAST_WAVE = 1.37f;
 	private final Rectangle recycleRect = new Rectangle();
 
 	private float healingPerWave;
@@ -42,6 +45,9 @@ public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 	/** Where the cast that keeps the caster busy goes, and its waves once the bottle has landed. */
 	private AbilityPointTarget castPoint;
 	private Waves castWaves;
+	/** When the caster is free again, 0 until the last wave has fallen. */
+	@SavedDefault("0")
+	private int castEndTick;
 
 	public CAbilityHealingSpray(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -70,9 +76,11 @@ public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final AbilityPointTarget point = new AbilityPointTarget(target.getX(), target.getY());
 		this.castPoint = point;
 		this.castWaves = null;
+		this.castEndTick = 0;
 		simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
 				(float) caster.angleTo(point), null, null, point, new CAbilityProjectileListener() {
 					@Override
@@ -95,7 +103,13 @@ public class CAbilityHealingSpray extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doChannelTick(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
-		return (this.castWaves == null) || (this.castWaves.wavesDone < this.waveCount);
+		if ((this.castWaves == null) || (this.castWaves.wavesDone < this.waveCount)) {
+			return true;
+		}
+		if (this.castEndTick == 0) {
+			this.castEndTick = simulation.getGameTurnTick() + CTimer.wholeSteps(HELD_AFTER_LAST_WAVE);
+		}
+		return simulation.getGameTurnTick() < this.castEndTick;
 	}
 
 	@Override

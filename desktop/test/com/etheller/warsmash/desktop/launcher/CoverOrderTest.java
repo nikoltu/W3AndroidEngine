@@ -20,10 +20,11 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Graphics;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.GL20;
-import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.parsers.fdf.frames.FadingSpriteBatch;
 
 /** The running change of the menu picture covers the tooltip of the logo that was clicked to start it. */
 class CoverOrderTest {
@@ -34,6 +35,7 @@ class CoverOrderTest {
 	private final Graphics graphics = Gdx.graphics;
 	private final GL20 gl = Gdx.gl;
 	private final GL20 gl20 = Gdx.gl20;
+	private final GL30 gl30 = Gdx.gl30;
 
 	@SuppressWarnings("unchecked")
 	private static <T> T nothing(final Class<T> type) {
@@ -56,8 +58,9 @@ class CoverOrderTest {
 		Gdx.app = nothing(Application.class);
 		Gdx.files = nothing(com.badlogic.gdx.Files.class);
 		Gdx.graphics = nothing(Graphics.class);
-		Gdx.gl20 = nothing(GL20.class);
-		Gdx.gl = Gdx.gl20;
+		Gdx.gl30 = nothing(GL30.class);
+		Gdx.gl20 = Gdx.gl30;
+		Gdx.gl = Gdx.gl30;
 	}
 
 	@AfterEach
@@ -67,11 +70,12 @@ class CoverOrderTest {
 		Gdx.graphics = this.graphics;
 		Gdx.gl = this.gl;
 		Gdx.gl20 = this.gl20;
+		Gdx.gl30 = this.gl30;
 	}
 
 	private static int drawn(final Gui gui) {
 		try {
-			final Field index = SpriteBatch.class.getDeclaredField("idx");
+			final Field index = FadingSpriteBatch.class.getDeclaredField("idx");
 			index.setAccessible(true);
 			return index.getInt(gui.batch) + gui.batch.totalRenderCalls;
 		}

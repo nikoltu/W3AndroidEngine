@@ -9,6 +9,8 @@ import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.interpreter.ast.value.RealJassValue;
+import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
@@ -158,6 +160,7 @@ abstract class CommonNatives {
 			currentThread.halt();
 		}
 		else if (currentThread != null) {
+			simulation.checkRoomForScriptTimer();
 			currentThread.setSleeping(true);
 			final CTimerSleepAction timer = new CTimerSleepAction(currentThread);
 			timer.setRepeats(false);
@@ -209,6 +212,10 @@ abstract class CommonNatives {
 			return null;
 		}
 		return arg.visit(visitor);
+	}
+
+	static HandleJassValue unitValue(final HandleJassType unitType, final CUnit unit) {
+		return unit == null ? unitType.getNullValue() : unit.asScriptValue(unitType);
 	}
 
 	/** The element of a list a script asks for by its index; null when there is no such list or place in it. */
@@ -327,10 +334,15 @@ abstract class CommonNatives {
 	}
 
 	static float realArg(final List<JassValue> arguments, final int index) {
-		return arguments.get(index).visit(RealJassValueVisitor.getInstance()).floatValue();
+		final JassValue value = arguments.get(index);
+		// a visitor answers with a boxed number: garbage wherever the compiler no longer leaves the box out
+		return value instanceof RealJassValue ? (float) ((RealJassValue) value).getValue()
+				: value.visit(RealJassValueVisitor.getInstance()).floatValue();
 	}
 
 	static int intArg(final List<JassValue> arguments, final int index) {
-		return arguments.get(index).visit(IntegerJassValueVisitor.getInstance());
+		final JassValue value = arguments.get(index);
+		return value instanceof IntegerJassValue ? ((IntegerJassValue) value).getValue()
+				: value.visit(IntegerJassValueVisitor.getInstance());
 	}
 }

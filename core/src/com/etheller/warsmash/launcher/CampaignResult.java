@@ -344,6 +344,15 @@ public final class CampaignResult {
 		return shownEntry && (shown == null);
 	}
 
+	/**
+	 * The difficulty Continue goes on with: that of the game just played, which a loaded save or a reduced difficulty
+	 * can have made another than the one chosen for new missions.
+	 */
+	public static String continueDifficulty(final GameResult result, final String chosen) {
+		final String played = result.difficulty;
+		return (played == null) || played.isEmpty() ? chosen : "insane".equals(played) ? "hard" : played;
+	}
+
 	/** The row's two numbers, as the Reforged result counts them: the score and the killed or razed. */
 	public static int[] numbers(final GameResult.Score score, final int row) {
 		switch (row) {
@@ -430,7 +439,9 @@ public final class CampaignResult {
 			final CCampaignProgress.Snapshot won = entry.progress(progress).real();
 			int lowest = Integer.MAX_VALUE;
 			for (int i = 0; i < entry.getMissions(reforged).size(); i++) {
-				lowest = Math.min(lowest, won.getMissionWonDifficulty(entry.getNumber(), i));
+				if (!entry.isCustom() || entry.getMissions(reforged).get(i).hasMap()) {
+					lowest = Math.min(lowest, won.getMissionWonDifficulty(entry.getNumber(), i));
+				}
 			}
 			return chapterIcon(true, lowest);
 		}
@@ -554,15 +565,22 @@ public final class CampaignResult {
 				return named;
 			}
 		}
-		return continueMission(entry, entry.progress(progress), playedMission(catalog, entry, result.map), victory,
-				reforged);
+		final int played = playedMission(catalog, entry, result.map);
+		if (entry.isCustom() && (played < 0)) {
+			// A map without a button: no order of the buttons tells what comes before or after it.
+			return -1;
+		}
+		return continueMission(entry, entry.progress(progress), played, victory, reforged);
 	}
 
 	public static int continueMission(final CampaignCatalog.Entry entry, final CCampaignProgress.Snapshot progress,
 			final int played, final boolean victory, final boolean reforged) {
 		final int count = entry.getMissions(reforged).size();
 		if (played >= 0) {
-			final int next = victory ? played + 1 : played;
+			int next = victory ? played + 1 : played;
+			while (entry.isCustom() && (next < count) && !entry.getMissions(reforged).get(next).hasMap()) {
+				next++;
+			}
 			return (next < count) && CampaignCatalog.isMissionOpen(entry, next, progress) ? next : -1;
 		}
 		return CampaignChoice.furthestMission(entry, progress, reforged);

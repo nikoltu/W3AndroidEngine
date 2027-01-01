@@ -16,6 +16,9 @@ final class UpkeepNotice {
 	private static final int UNKNOWN = -1;
 	private static final float WIDTH = 0.4f;
 	private static final float SHADOW = 0.001f;
+	/** Measured on 1.29: the letters are this much smaller than the file's height, and begin this far under the clock. */
+	private static final float LETTER_SCALE = 0.89f;
+	private static final float DROP = 0.005f;
 
 	private final MeleeUI ui;
 	private StringFrame text;
@@ -33,7 +36,7 @@ final class UpkeepNotice {
 		final float height = fontHeights.getFieldFloatValue("WorldFrameTopMessage");
 		this.text = this.ui.rootFrame.createStringFrame("SmashUpkeepNotice", this.ui.rootFrame, Color.WHITE,
 				TextJustify.CENTER, TextJustify.TOP,
-				height > 0 ? height : fontHeights.getFieldFloatValue("WorldFrameMessage"));
+				(height > 0 ? height : fontHeights.getFieldFloatValue("WorldFrameMessage")) * LETTER_SCALE);
 		this.text.setWidth(GameUI.convertX(this.ui.uiViewport, WIDTH));
 		this.text.setFontShadowColor(new Color(0f, 0f, 0f, 0.9f));
 		this.text.setFontShadowOffsetX(GameUI.convertX(this.ui.uiViewport, SHADOW));
@@ -58,6 +61,12 @@ final class UpkeepNotice {
 		}
 	}
 
+	/** The game stood still behind another app: the notice has the time it had left. */
+	void screenWasAway(final long millis) {
+		this.fadeTime += millis;
+		this.expireTime += millis;
+	}
+
 	private void follow(final int shownPlayer, final int shownLevel, final long now) {
 		if ((shownLevel == this.level) && (shownPlayer == this.playerIndex)) {
 			return;
@@ -72,7 +81,7 @@ final class UpkeepNotice {
 	}
 
 	private void show(final long now) {
-		float top = GameUI.convertY(this.ui.uiViewport, -MeleeUI.CLOCK_HEIGHT);
+		float top = GameUI.convertY(this.ui.uiViewport, -(MeleeUI.CLOCK_HEIGHT + DROP));
 		final float arenaBar = this.ui.arenaBarBottom();
 		if (!Float.isNaN(arenaBar)) {
 			top = Math.min(top, arenaBar - this.ui.consoleUI.getFramePointY(FramePoint.TOP));

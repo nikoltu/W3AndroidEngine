@@ -2,6 +2,8 @@ package com.etheller.warsmash.input.touch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -10,6 +12,9 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
+import com.etheller.warsmash.testing.TestObjects;
 
 /** Fingers that are down while another screen or the layout editor opens belong to what was there before. */
 class TouchScreenChangeTest {
@@ -58,6 +63,15 @@ class TouchScreenChangeTest {
 	}
 
 	@Test
+	void theRouterThatStaysDoesNotKeepTheScreenOfAnActivityThatClosed() {
+		finger(0, PointerEvent.Action.DOWN, 500, 300);
+		assertSame(this.stage, TestObjects.get(this.stage.router, "touched"));
+		TestObjects.allocate(WarsmashGdxMultiScreenGame.class).dispose();
+		assertNull(TestObjects.get(this.stage.router, "touched"));
+		assertFalse(this.stage.router.isTouched());
+	}
+
+	@Test
 	void aHeldFingerGivesNoOrderOnTheNextScreen() {
 		finger(0, PointerEvent.Action.DOWN, 500, 300);
 		this.stage.owner = this.next;
@@ -99,6 +113,43 @@ class TouchScreenChangeTest {
 		this.stage.owner = this.next;
 		wait(400);
 		assertEquals(List.of(), this.next.clicks);
+	}
+
+	/** Turned or folded with fingers on it, the screen has everything elsewhere: no jump of the camera and no order. */
+	@Test
+	void fingersAreLetGoWhenTheScreenGetsAnotherSize() {
+		for (final TouchLayout layout : TouchLayout.values()) {
+			this.stage.router.setTouchLayout(layout);
+			TouchInputRouter.screenResized(1920, 1080);
+			this.stage.clicks.clear();
+			finger(0, PointerEvent.Action.DOWN, 500, 300);
+			finger(1, PointerEvent.Action.DOWN, 700, 300);
+			finger(0, PointerEvent.Action.MOVE, 540, 340);
+			finger(1, PointerEvent.Action.MOVE, 740, 340);
+			finger(0, PointerEvent.Action.MOVE, 560, 360);
+			finger(1, PointerEvent.Action.MOVE, 760, 360);
+			// the same size again, as after a break of the app, takes nothing away
+			TouchInputRouter.screenResized(1920, 1080);
+			assertTrue(this.stage.router.isTouched());
+			this.stage.finger(0, PointerEvent.Action.MOVE, 580, 380, this.time);
+			TouchInputRouter.screenResized(1080, 1920);
+			assertFalse(this.stage.router.isTouched());
+			final float x = this.stage.cameraX;
+			final float y = this.stage.cameraY;
+			finger(0, PointerEvent.Action.MOVE, 100, 900);
+			finger(1, PointerEvent.Action.MOVE, 300, 900);
+			finger(0, PointerEvent.Action.UP, 100, 900);
+			finger(1, PointerEvent.Action.UP, 300, 900);
+			wait(800);
+			assertEquals(x, this.stage.cameraX, layout.toString());
+			assertEquals(y, this.stage.cameraY, layout.toString());
+			assertEquals(-1, this.stage.dragButton, layout.toString());
+			assertEquals(List.of(), this.stage.clicks, layout.toString());
+			finger(0, PointerEvent.Action.DOWN, 1250, 850);
+			finger(0, PointerEvent.Action.UP, 1250, 850);
+			wait(800);
+			assertFalse(this.stage.clicks.isEmpty(), layout.toString());
+		}
 	}
 
 	@Test

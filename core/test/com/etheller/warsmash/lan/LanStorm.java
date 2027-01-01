@@ -21,6 +21,7 @@ import java.util.function.BooleanSupplier;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
 
+import net.warsmash.lan.HandClock;
 import net.warsmash.lan.LanGameSetup;
 import net.warsmash.lan.RejoinKey;
 import net.warsmash.lan.client.LanClient;
@@ -46,7 +47,7 @@ import net.warsmash.lan.transport.LanNetwork;
 final class LanStorm implements AutoCloseable {
 	static final int SPEED = Integer.getInteger("lan.storm.speed", 10);
 	/** The time between two frames of a game played at its own pace. */
-	private static final int FRAME_MILLIS = SPEED == 1 ? 16 : 1;
+	private static final long FRAME_NANOS = 16_000_000L / SPEED;
 	private static final long STEP_NANOS = 50_000_000L / SPEED;
 
 	static LanTimings timings() {
@@ -220,7 +221,7 @@ final class LanStorm implements AutoCloseable {
 					this.gaps.add(new int[] { slot, this.lastOrder[slot] + 1, number - 1 });
 					// the player's own game says when it was, unless it plays the past through
 					if (!excused(slot, number - 1)) {
-						LanStorm.this.log.add(((System.nanoTime() - LanStorm.this.begun) / 1_000_000L)
+						LanStorm.this.log.add(((LanStorm.this.clock.nanos() - LanStorm.this.begun) / 1_000_000L)
 								+ " step " + this.tick + ": player " + slot + " lacks the orders "
 								+ (this.lastOrder[slot] + 1) + " to " + (number - 1));
 					}
@@ -262,7 +263,7 @@ final class LanStorm implements AutoCloseable {
 		private long launchedAt;
 		private long loadedAt;
 		private long time;
-		private long lastFrame = System.nanoTime();
+		private long lastFrame = LanStorm.this.clock.nanos();
 		private long nextOrder;
 		private int ordersGiven;
 		private boolean corrupt;
@@ -270,7 +271,7 @@ final class LanStorm implements AutoCloseable {
 		/** What this machine's thread told last: the others read it. */
 		volatile int tick;
 		volatile int ticksMade;
-		volatile long steppedAt = System.nanoTime();
+		volatile long steppedAt = LanStorm.this.clock.nanos();
 		volatile boolean inGame;
 		volatile boolean paused;
 		volatile boolean loading;
@@ -332,7 +333,7 @@ final class LanStorm implements AutoCloseable {
 		}
 
 		private void log(final String text) {
-			LanStorm.this.log.add(((System.nanoTime() - LanStorm.this.begun) / 1_000_000L) + " " + this.name + "@"
+			LanStorm.this.log.add(((LanStorm.this.clock.nanos() - LanStorm.this.begun) / 1_000_000L) + " " + this.name + "@"
 					+ this.tick + " order " + this.ordersGiven + ": " + text);
 		}
 
@@ -368,6 +369,7 @@ final class LanStorm implements AutoCloseable {
 				}
 			}
 			this.session.connect(c, address);
+			LanStorm.this.clock.expect(this.thread);
 			this.thread.start();
 		}
 
@@ -393,19 +395,19 @@ final class LanStorm implements AutoCloseable {
 			try {
 				while (this.end == null) {
 					if (this.awayUntil != 0) {
-						Thread.sleep(1);
+						LanStorm.this.clock.sleep(1);
 						continue;
 					}
 					Runnable task;
 					while ((task = this.posted.poll()) != null) {
 						task.run();
 					}
-					final long asleep = this.sleepsUntil - System.nanoTime();
+					final long asleep = this.sleepsUntil - LanStorm.this.clock.nanos();
 					if ((this.sleepsUntil != 0) && (asleep > 0)) {
-						Thread.sleep(asleep / 1_000_000L);
+						LanStorm.this.clock.sleep(asleep / 1_000_000L);
 					}
 					frame();
-					Thread.sleep(FRAME_MILLIS);
+					LanStorm.this.clock.sleepNanos(FRAME_NANOS);
 				}
 			}
 			catch (final Throwable t) {
@@ -419,7 +421,7 @@ final class LanStorm implements AutoCloseable {
 		// ---------------------------------------------------------------- frames
 
 		private void frame() {
-			final long now = System.nanoTime();
+			final long now = LanStorm.this.clock.nanos();
 			final long passed = now - this.lastFrame;
 			this.lastFrame = now;
 			if ((this.leavesAt != 0) && (now >= this.leavesAt)) {
@@ -498,7 +500,7 @@ final class LanStorm implements AutoCloseable {
 			for (int number = this.applied + 1; number <= this.ownOrders; number++) {
 				final Long at = this.givenAt.remove(number);
 				if (at != null) {
-					this.orderDelays.add(System.nanoTime() - at);
+					this.orderDelays.add(LanStorm.this.clock.nanos() - at);
 				}
 			}
 			this.applied = this.ownOrders;
@@ -515,9 +517,9 @@ final class LanStorm implements AutoCloseable {
 
 		private void step(final LockstepTurnManager m) {
 			if ((this.stepNanos > 0) && !this.session.client().isCatchingUp()) {
-				java.util.concurrent.locks.LockSupport.parkNanos(this.stepNanos);
+				LanStorm.this.clock.sleepNanos(this.stepNanos);
 			}
-			final long pause = System.nanoTime() - this.steppedAt;
+			final long pause = LanStorm.this.clock.nanos() - this.steppedAt;
 			if ((this.steppedAt != 0) && !this.session.client().isCatchingUp() && (pause > (3 * STEP_NANOS))) {
 				this.stoodStillNanos += pause - STEP_NANOS;
 			}
@@ -536,7 +538,7 @@ final class LanStorm implements AutoCloseable {
 				}
 			}
 			this.ticksMade++;
-			this.steppedAt = System.nanoTime();
+			this.steppedAt = LanStorm.this.clock.nanos();
 			m.turnCompleted(this.world.tick);
 		}
 
@@ -576,7 +578,7 @@ final class LanStorm implements AutoCloseable {
 			if (this.world.ended()) {
 				log("the game is over");
 				this.won = true;
-				this.leavesAt = System.nanoTime() + (this.looksOnMillis * 1_000_000L);
+				this.leavesAt = LanStorm.this.clock.nanos() + (this.looksOnMillis * 1_000_000L);
 				return;
 			}
 			if ((w != null) && (w.hostLost || w.cannotSync)) {
@@ -610,13 +612,13 @@ final class LanStorm implements AutoCloseable {
 		private void enterGame() {
 			this.world = new World(this.start.setup());
 			this.manager = this.start.prepare(new LockstepTurnManager(turnsOf(this.session.client()), this.world,
-					this.start.checksumInterval() / 10, () -> System.nanoTime() * SPEED));
+					this.start.checksumInterval() / 10, () -> LanStorm.this.clock.nanos() * SPEED));
 			this.play = this.start.play();
 			this.orders = this.start.commandSender();
 			this.time = 0;
 			this.inGame = true;
 			this.loading = false;
-			this.steppedAt = System.nanoTime();
+			this.steppedAt = LanStorm.this.clock.nanos();
 		}
 
 		private void load() {
@@ -635,7 +637,7 @@ final class LanStorm implements AutoCloseable {
 				load();
 			});
 			this.session.setGameListener(this.start.listener());
-			this.loadedAt = System.nanoTime() + (this.loadMillis * 1_000_000L);
+			this.loadedAt = LanStorm.this.clock.nanos() + (this.loadMillis * 1_000_000L);
 		}
 
 		// ---------------------------------------------------------------- the player
@@ -646,7 +648,7 @@ final class LanStorm implements AutoCloseable {
 		 */
 		void background(final long ms, final boolean frozen) {
 			log("goes to the background" + (frozen ? " and is frozen" : ""));
-			this.awayUntil = System.nanoTime() + (ms * 1_000_000L);
+			this.awayUntil = LanStorm.this.clock.nanos() + (ms * 1_000_000L);
 			this.session.appState(true);
 			final Thread clock = new Thread(() -> {
 				final Random waits = new Random(this.number + LanStorm.this.seed);
@@ -654,18 +656,18 @@ final class LanStorm implements AutoCloseable {
 					// the word that it goes is on its way
 					LanStorm.this.sleep(20);
 				}
-				while ((System.nanoTime() < this.awayUntil) && (this.end == null)) {
+				while ((LanStorm.this.clock.nanos() < this.awayUntil) && (this.end == null)) {
 					for (final String name : new String[] { "hostLoop", "clientLoop" }) {
-						hold(name, frozen ? this.awayUntil - System.nanoTime() : (waits.nextInt(8) == 0 ? 100 : 20) * 1_000_000L);
+						hold(name, frozen ? this.awayUntil - LanStorm.this.clock.nanos() : (waits.nextInt(8) == 0 ? 100 : 20) * 1_000_000L);
 					}
-					LanStorm.this.sleep(frozen ? Math.max(1, (this.awayUntil - System.nanoTime()) / 1_000_000L) : 5 + waits.nextInt(40));
+					LanStorm.this.sleep(frozen ? Math.max(1, (this.awayUntil - LanStorm.this.clock.nanos()) / 1_000_000L) : 5 + waits.nextInt(40));
 				}
 				this.session.appState(false);
 				log("is back from the background");
 				this.awayUntil = 0;
 			}, "sim-background-" + this.number);
 			clock.setDaemon(true);
-			clock.start();
+			LanStorm.this.clock.start(clock);
 		}
 
 		/** The thread of that loop does nothing for so long, or until the test is over. */
@@ -677,17 +679,19 @@ final class LanStorm implements AutoCloseable {
 				if (l != null) {
 					final java.util.concurrent.CountDownLatch over = new java.util.concurrent.CountDownLatch(1);
 					l.execute(() -> {
-						for (final long until = System.nanoTime() + nanos; (System.nanoTime() < until) && (this.end == null);) {
+						for (final long until = LanStorm.this.clock.nanos() + nanos; (LanStorm.this.clock.nanos() < until) && (this.end == null);) {
 							LanStorm.this.sleep(1);
 						}
 						over.countDown();
 					});
 					if (nanos < 1_000_000_000L) {
-						over.await(1, java.util.concurrent.TimeUnit.SECONDS);
+						for (int waited = 0; (over.getCount() > 0) && (waited < 1000); waited++) {
+							LanStorm.this.sleep(1);
+						}
 					}
 				}
 			}
-			catch (final ReflectiveOperationException | InterruptedException e) {
+			catch (final ReflectiveOperationException e) {
 				throw new IllegalStateException(e);
 			}
 		}
@@ -708,7 +712,7 @@ final class LanStorm implements AutoCloseable {
 			if (this.orders != null) {
 				this.orders.leaveGame();
 			}
-			this.leavesAt = System.nanoTime() + 5_000_000L;
+			this.leavesAt = LanStorm.this.clock.nanos() + 5_000_000L;
 		}
 
 		/** The engine's end of a session (see {@link LanSessions#end}). */
@@ -740,7 +744,7 @@ final class LanStorm implements AutoCloseable {
 		/** The device sleeps: its threads stand still, the network keeps what comes. */
 		void sleep(final long ms) {
 			log("sleeps for " + ms + " ms");
-			this.sleepsUntil = System.nanoTime() + (ms * 1_000_000L);
+			this.sleepsUntil = LanStorm.this.clock.nanos() + (ms * 1_000_000L);
 			for (final String name : new String[] { "clientLoop", "hostLoop" }) {
 				final LanLoop loop = (LanLoop) field(this.session, name);
 				if (loop != null) {
@@ -923,7 +927,7 @@ final class LanStorm implements AutoCloseable {
 				log(how);
 				if ((Machine.this.start == null) && !Machine.this.loading) {
 					Machine.this.loading = true;
-					Machine.this.launchedAt = System.nanoTime() + (Machine.this.launchMillis * 1_000_000L);
+					Machine.this.launchedAt = LanStorm.this.clock.nanos() + (Machine.this.launchMillis * 1_000_000L);
 				}
 			}
 
@@ -1003,6 +1007,7 @@ final class LanStorm implements AutoCloseable {
 
 	// ------------------------------------------------------------------ the game
 
+	private final HandClock clock = HandClock.take();
 	final long seed;
 	final Random random;
 	final SimulatedNetwork net;
@@ -1013,7 +1018,7 @@ final class LanStorm implements AutoCloseable {
 	/** Who made the sum of a step last, by the step. */
 	private final Map<Integer, Machine> sumsBy = new java.util.HashMap<Integer, Machine>();
 
-	private final long begun = System.nanoTime();
+	private final long begun = LanStorm.this.clock.nanos();
 	volatile int hostPort;
 	int delayMs;
 	int jitterMs;
@@ -1037,7 +1042,7 @@ final class LanStorm implements AutoCloseable {
 	LanStorm(final long seed) throws Exception {
 		this.seed = seed;
 		this.random = new Random(seed);
-		this.net = new SimulatedNetwork(seed);
+		this.net = new SimulatedNetwork(seed, this.clock);
 	}
 
 	/** Machine 0 hosts. All links have this quality. */
@@ -1072,7 +1077,7 @@ final class LanStorm implements AutoCloseable {
 		final Machine m = new Machine(this.machines.size());
 		this.net.quality(m.number, this.delayMs / 2, this.jitterMs / 2, this.loss / 2);
 		if (former != null) {
-			former.thread.join(2000);
+			awaitThread(former, 2000);
 			former.session.close();
 			m.downloads = former.downloads;
 		}
@@ -1086,7 +1091,7 @@ final class LanStorm implements AutoCloseable {
 
 	/** The player starts the program again, with the key it kept, and looks for the game where it is now. */
 	Machine startAgain(final Machine former) throws Exception {
-		former.thread.join(5000);
+		awaitThread(former, 5000);
 		former.session.close();
 		former.ordersEnd();
 		final Machine m = new Machine(former.number);
@@ -1209,7 +1214,7 @@ final class LanStorm implements AutoCloseable {
 
 	/** Somebody new comes to the lobby at the machine of one that is gone. */
 	Machine comesInPlaceOf(final Machine former) throws Exception {
-		former.thread.join(5000);
+		awaitThread(former, 5000);
 		former.session.close();
 		final Machine m = new Machine(former.number);
 		this.machines.set(former.number, m);
@@ -1402,19 +1407,26 @@ final class LanStorm implements AutoCloseable {
 		return this.machines.get(1 + this.random.nextInt(this.machines.size() - 1));
 	}
 
+	/** The time of the storm, see {@link HandClock}. */
+	long nanos() {
+		return this.clock.nanos();
+	}
+
 	void sleep(final long ms) {
-		try {
-			Thread.sleep(ms);
-		}
-		catch (final InterruptedException e) {
-			throw new IllegalStateException(e);
+		this.clock.sleep(ms);
+	}
+
+	/** Until the machine's own thread is through, or that long. */
+	private void awaitThread(final Machine m, final long ms) {
+		for (long waited = 0; m.thread.isAlive() && (waited < ms); waited++) {
+			sleep(1);
 		}
 	}
 
 	boolean await(final String what, final long ms, final BooleanSupplier done) {
-		final long end = System.nanoTime() + (ms * 1_000_000L);
+		final long end = LanStorm.this.clock.nanos() + (ms * 1_000_000L);
 		while (!done.getAsBoolean()) {
-			if (System.nanoTime() > end) {
+			if (LanStorm.this.clock.nanos() > end) {
 				final StringBuilder at = new StringBuilder();
 				for (final Machine m : this.machines) {
 					at.append(' ').append(m.name).append(m.end != null ? ":" + m.end
@@ -1493,7 +1505,7 @@ final class LanStorm implements AutoCloseable {
 			}
 		}
 		for (final Machine m : this.machines) {
-			m.thread.join(2000);
+			awaitThread(m, 2000);
 			if (m.end.equals("left") && (m.session.host() != null)) {
 				// a host that hands its game over closes by itself
 				m.session.awaitClosed(3000);
@@ -1504,6 +1516,7 @@ final class LanStorm implements AutoCloseable {
 			}
 		}
 		this.net.close();
+		this.clock.giveBack();
 		if (this.map != null) {
 			try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files
 					.walk(this.map.getParentFile().toPath())) {

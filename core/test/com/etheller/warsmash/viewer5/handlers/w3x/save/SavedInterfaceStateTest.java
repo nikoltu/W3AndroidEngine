@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,6 +17,7 @@ import java.util.Arrays;
 
 import org.junit.jupiter.api.Test;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.ScriptIconChange;
 import com.etheller.warsmash.viewer5.handlers.w3x.ScriptSwitches;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
@@ -72,6 +74,23 @@ class SavedInterfaceStateTest {
 		try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bodies))) {
 			return (SavedInterfaceState) new SavedObjectGraph.Reader(new Rules(), table, in).readRoot();
 		}
+	}
+
+	@Test
+	void theCameraBlockersComeBackAndStillBelongToTheirRects() throws IOException {
+		final Rectangle rect = new Rectangle(0, 0, 512, 512);
+		final SavedInterfaceState state = new SavedInterfaceState();
+		state.scriptSwitches = new ScriptSwitches();
+		state.scriptSwitches.setCameraBlocker(rect, true);
+		final byte[] table = table(new Object[] { state, rect });
+		final Object[] loaded;
+		try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bodies))) {
+			loaded = (Object[]) new SavedObjectGraph.Reader(new Rules(), table, in).readRoot();
+		}
+		final ScriptSwitches switches = ((SavedInterfaceState) loaded[0]).scriptSwitches;
+		assertNotNull(switches.copyCameraBlockers());
+		switches.setCameraBlocker((Rectangle) loaded[1], false);
+		assertNull(switches.copyCameraBlockers(), "the loaded rect names its blocker");
 	}
 
 	@Test
@@ -151,6 +170,8 @@ class SavedInterfaceStateTest {
 		state.scriptSwitches.cameraAllowsHotkeyTargetLock = false;
 		state.scriptSwitches.selectionEnabled = false;
 		state.scriptSwitches.hudScale = 80;
+		state.scriptSwitches.cameraFocalDistance = 1200;
+		state.scriptSwitches.depthOfFieldScale = 500;
 		state.commandButtonEffects = Arrays.asList(CommandButtonEffect.ability(5, 6), CommandButtonEffect.upgrade(7));
 		state.minimapIcons = Arrays.asList(new ScriptMinimapIcon(10, 20, null, 255, 0, 0, "icon.blp", 7));
 		state.minimapIcons.get(0).setVisible(false);
@@ -163,6 +184,8 @@ class SavedInterfaceStateTest {
 		state.minimapPings = Arrays.asList(ping);
 		final SavedInterfaceState loaded = read(table(state));
 		assertFalse(loaded.scriptSwitches.cameraAllowsHotkeyTargetLock);
+		assertEquals(1200, loaded.scriptSwitches.cameraFocalDistance);
+		assertEquals(500, loaded.scriptSwitches.depthOfFieldScale);
 		assertFalse(loaded.scriptSwitches.selectionEnabled);
 		assertEquals(80, loaded.scriptSwitches.hudScale);
 		assertTrue(loaded.scriptSwitches.targetIndicatorEnabled);

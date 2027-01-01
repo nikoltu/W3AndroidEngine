@@ -85,6 +85,7 @@ class UnseenTargetTest extends BuildingTestWorld {
 		TestObjects.set(flat, "columns", 1);
 		TestObjects.set(flat, "rows", 1);
 		TestObjects.set(flat, "corners", new CTerrainCorner[][] { { TestObjects.allocate(CTerrainCorner.class) } });
+		TestObjects.set(flat, "waterHeights", new float[1]);
 		TestObjects.set(this.game, "terrainData", flat);
 		TestObjects.set(this.game, "fogEnabled", true);
 		TestObjects.set(this.game, "fogMaskEnabled", true);

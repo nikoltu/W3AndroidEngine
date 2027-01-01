@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -49,7 +50,7 @@ public class CAbilityFeralSpirit extends CAbilityNoTargetSpellBase {
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit unit, final AbilityTarget target) {
 		final float facing = unit.getFacing();
-		final float facingRad = (float) StrictMath.toRadians(facing);
+		final float facingRad = (float) Angles.toRadians(facing);
 		final float x = unit.getX() + ((float) StrictMath.cos(facingRad) * this.areaOfEffect);
 		final float y = unit.getY() + ((float) StrictMath.sin(facingRad) * this.areaOfEffect);
 		for (final CUnit lastSummon : this.lastSummonUnits) {

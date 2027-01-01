@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.IntConsumer;
 import java.util.function.LongSupplier;
 
@@ -538,7 +539,7 @@ final class HeroPanels {
 		}
 		if (this.infoNumber != model.talentPoints) {
 			this.infoNumber = model.talentPoints;
-			this.info.setText(String.format(
+			this.info.setText(String.format(Locale.ROOT,
 					this.ui.rootFrame.smashString("SMASH_HERO_TALENT_POINTS", "Points: %d"), model.talentPoints));
 		}
 		for (int row = 0; row < rows; row++) {
@@ -587,7 +588,7 @@ final class HeroPanels {
 		}
 		if (this.infoNumber != model.equipmentLockedUntil) {
 			this.infoNumber = model.equipmentLockedUntil;
-			this.lockedText = String.format(
+			this.lockedText = String.format(Locale.ROOT,
 					this.ui.rootFrame.smashString("SMASH_HERO_LOCKED", "Locked until level %d"), this.infoNumber);
 			this.info.setText(this.infoNumber == 0 ? "" : this.lockedText);
 		}

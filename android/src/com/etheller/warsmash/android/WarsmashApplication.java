@@ -1,6 +1,7 @@
 package com.etheller.warsmash.android;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.security.MessageDigest;
 import java.util.Locale;
 
@@ -21,6 +22,7 @@ import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.BuildOrigin;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.LauncherLanguage;
+import com.etheller.warsmash.launcher.LauncherStarts;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapDownloads;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.BugShot;
@@ -29,12 +31,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.replay.BugShot;
 public class WarsmashApplication extends Application {
 	private static volatile String signer = "";
 	private final LanguageResources languageResources = new LanguageResources();
+	private LauncherStarts launcherStarts;
 
 	@Override
 	public void onCreate() {
 		super.onCreate();
+		// First, so that a crash of anything after it, and of any screen or service later, leaves a log.
+		this.launcherStarts = new LauncherStarts(new File(getFilesDir(), "launcher-crashes"));
+		CrashLogs.watch(this, this.launcherStarts);
 		PrefsRepair.run(this);
-		MapDownloads.discard(MapsPage.downloadFile(this));
+		MapDownloads.sweepDownloads(MapsPage.downloadFile(this));
 		AndroidSessionLog.start(this);
 		JassLog.setFolder(CrashLogs.scriptLogFolder(this));
 		BugShot.setEncoder(WarsmashApplication::jpeg);
@@ -54,6 +60,10 @@ public class WarsmashApplication extends Application {
 			final Resources words = createConfigurationContext(configuration).getResources();
 			return (name, arguments) -> text(words, name, arguments);
 		});
+	}
+
+	static LauncherStarts launcherStarts(final Context context) {
+		return ((WarsmashApplication) context.getApplicationContext()).launcherStarts;
 	}
 
 	/** The text by its resource name, the name itself for one that is not there. */

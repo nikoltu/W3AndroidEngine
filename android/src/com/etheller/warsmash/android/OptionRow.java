@@ -13,7 +13,9 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.etheller.warsmash.launcher.FactLines;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.QuestionLayout;
 
 /**
  * One group of the Options: the gold label in its column, then cells that flow from left to right and wrap onto more
@@ -73,6 +75,8 @@ final class OptionRow {
 		name.setSingleLine(true);
 		name.setEllipsize(null);
 		name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size * this.activity.scale);
+		// The row says its name, and the tip with it.
+		Spoken.silent(name);
 		page.place(this.row, name, left, (this.header - this.lineH) / 2, textW, this.lineH);
 		final float ruleY = (this.header / 2) - 1;
 		final int ruleColor = android.graphics.Color.argb(0x2E, 0xFF, 0xFF, 0xFF);
@@ -91,7 +95,7 @@ final class OptionRow {
 			ring.setShape(GradientDrawable.OVAL);
 			ring.setStroke(Math.max(1, page.px(2)), this.activity.art.text2());
 			mark.setBackground(ring);
-			mark.setContentDescription(tip);
+			Spoken.silent(mark);
 			LauncherViews.onTap(mark, false, v -> page.showHint(mark, tip));
 			page.place(this.row, mark, left + textW + markGap, (this.header - markSize) / 2, markSize, markSize);
 			this.row.setOnLongClickListener(v -> {
@@ -110,36 +114,36 @@ final class OptionRow {
 		return widest > room ? room / widest : 1;
 	}
 
-	/** The text broken at its spaces into lines no wider than the room. */
-	private List<String> wrap(final String text, final float size, final float room) {
-		final List<String> lines = new ArrayList<>();
-		String current = "";
-		for (final String word : text.split(" ")) {
-			final String next = current.isEmpty() ? word : current + " " + word;
-			if (!current.isEmpty() && (measure(next, size) > room)) {
-				lines.add(current);
-				current = word;
-			}
-			else {
-				current = next;
-			}
-		}
-		lines.add(current);
-		return lines;
-	}
-
 	/** A name beside a mark that is wider than its room takes more lines of its cell, whose height is the line's. */
 	private void wrapName(final TextView name, final String text, final float room) {
-		final float size = this.b.body * shrink(text, this.b.body, room);
-		final List<String> lines = wrap(text, size, room);
+		wrapText(name, text, this.b.body, room);
+	}
+
+	private void wrapText(final TextView name, final String text, final float full, final float room) {
+		showBroken(name, new FactLines.Broken(this.measured, text, full, room));
+	}
+
+	private void showBroken(final TextView name, final FactLines.Broken broken) {
 		name.setEllipsize(null);
-		name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size * this.activity.scale);
-		if (lines.size() > 1) {
-			name.setText(String.join("\n", lines));
+		name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, broken.size * this.activity.scale);
+		if (broken.lines.size() > 1) {
+			name.setText(String.join("\n", broken.lines));
 			name.setSingleLine(false);
-			name.setMaxLines(lines.size());
+			name.setMaxLines(broken.lines.size());
 		}
 	}
+
+	private final QuestionLayout.Measure measured = new QuestionLayout.Measure() {
+		@Override
+		public float width(final String text, final float size) {
+			return measure(text, size);
+		}
+
+		@Override
+		public float height(final String text, final float width, final float size) {
+			throw new UnsupportedOperationException();
+		}
+	};
 
 	/** A further line of cells; the first line is the row's own height. */
 	static float lineHeight(final LauncherBoard b) {
@@ -196,6 +200,7 @@ final class OptionRow {
 			cell.setAlpha(0.45f);
 		}
 		cell.setContentDescription(name);
+		Spoken.check(cell, () -> on[0], open);
 		add(cell, control() + nameGap() + measure(name, this.b.body) + 8, this.lineH);
 		this.checks.add(this.cells.size() - 1);
 		return this;
@@ -239,25 +244,26 @@ final class OptionRow {
 	 */
 	OptionRow slider(final String caption, final int value, final String low, final String high, final TextView shown,
 			final LauncherKit.Slider.Listener changed, final boolean open) {
-		return slider(caption, value, low, high, shown, 0, changed, open);
+		return slider(caption, value, low, high, shown, 0, 0, changed, open);
 	}
 
 	private OptionRow slider(final String caption, final int value, final String low, final String high,
-			final TextView shown, final int stops, final LauncherKit.Slider.Listener changed, final boolean open) {
+			final TextView shown, final int stops, final int places, final LauncherKit.Slider.Listener changed, final boolean open) {
 		final FrameLayout cell = new FrameLayout(this.activity);
 		final LauncherKit.Slider slider = new LauncherKit.Slider(this.activity, this.activity.art,
 				this.page.px(control() * 0.5f), this.page.px(control()));
 		slider.setStops(stops);
+		slider.setPlaces(places);
 		slider.setValue(value);
 		slider.setListener(changed);
 		slider.setEnabled(open);
-		slider.setContentDescription(caption);
 		final TextView after = shown != null ? shown : high != null ? this.page.text(high, this.b.small, this.activity.art.text()) : null;
 		if (!open) {
 			cell.setAlpha(0.45f);
 		}
 		final int lead = (caption == null) && !this.cells.isEmpty() && this.glued.contains(this.cells.size() - 1)
 				? this.cells.size() - 1 : -1;
+		slider.setSpoken(lead >= 0 ? this.cells.get(lead).getContentDescription() : caption, shown);
 		add(cell, room(), this.lineH);
 		this.sliderLines.put(this.cells.size() - 1, new SliderLine(cell, caption, low, after, slider, lead));
 		return this;
@@ -300,6 +306,7 @@ final class OptionRow {
 			else if (line.caption != null) {
 				final TextView text = this.page.text(line.caption, this.b.body, this.activity.art.text());
 				text.setGravity(Gravity.CENTER_VERTICAL);
+				Spoken.silent(text);
 				this.page.place(line.cell, text, 0, 0, nameCol, this.lineH);
 				x = nameCol + nameGap();
 			}
@@ -368,6 +375,8 @@ final class OptionRow {
 		for (final FormLine line : this.formLines.values()) {
 			final TextView text = this.page.text(line.caption, this.b.body, this.activity.art.text());
 			text.setGravity(Gravity.CENTER_VERTICAL);
+			Spoken.silent(text);
+			Spoken.menu(line.menu, line.caption);
 			this.page.place(line.cell, text, 0, 0, nameCol, this.lineH);
 			this.page.place(line.cell, line.menu, x, (this.lineH - h) / 2, Math.min(menuCol, room() - x), h);
 		}
@@ -386,8 +395,8 @@ final class OptionRow {
 		final int clamped = Math.max(min, Math.min(max, current));
 		final TextView shown = this.page.text(this.page.getString(unit, told.applyAsInt(clamped)), this.b.small, this.activity.art.text());
 		final int count = Math.max(1, (max - min) / step);
-		return slider(caption, Math.round(((clamped - min) * 100f) / (max - min)), null, null, shown,
-				(value, done) -> {
+		return slider(caption, Math.round(((clamped - min) * 100f) / (max - min)), null, null, shown, 0,
+				count + 1, (value, done) -> {
 					final int next = min + (Math.round((count * value) / 100f) * step);
 					shown.setText(this.page.getString(unit, told.applyAsInt(next)));
 					if (done) {
@@ -406,7 +415,7 @@ final class OptionRow {
 		final int last = Math.max(1, names.length - 1);
 		final TextView shown = this.page.text(names[selected], this.b.small, this.activity.art.text());
 		final int[] current = { selected };
-		return slider(caption, Math.round((selected * 100f) / last), null, null, shown, names.length, (value, done) -> {
+		return slider(caption, Math.round((selected * 100f) / last), null, null, shown, names.length, names.length, (value, done) -> {
 			final int next = Math.round((value * last) / 100f);
 			shown.setText(names[next]);
 			if (done && (next != current[0])) {
@@ -438,7 +447,8 @@ final class OptionRow {
 			nameParams.leftMargin = this.page.px(LauncherBoard.RADIO_NAME_GAP);
 			item.addView(name, nameParams);
 			wrapName(name, choices[i], room() - control() - LauncherBoard.RADIO_NAME_GAP - 8);
-			item.setContentDescription(choices[i]);
+			item.setContentDescription(active || (lockedNote == null) ? choices[i] : choices[i] + "\n" + lockedNote);
+			Spoken.radio(item, () -> current[0] == choice, active);
 			if (!active && (lockedNote != null)) {
 				LauncherViews.onTap(item, false, v -> this.page.showHint(item, lockedNote));
 				item.setOnLongClickListener(v -> {
@@ -493,8 +503,14 @@ final class OptionRow {
 
 	OptionRow dropdown(final String[] items, final int selected, final boolean enabled, final float w,
 			final IntConsumer chosen) {
+		return dropdown(null, items, selected, enabled, w, chosen);
+	}
+
+	private OptionRow dropdown(final String caption, final String[] items, final int selected, final boolean enabled,
+			final float w, final IntConsumer chosen) {
 		final float h = this.b.tablet ? 88 : 72;
 		final View menu = this.page.dropdown(items, selected, enabled, h, this.b.body, chosen);
+		Spoken.menu(menu, caption);
 		final FrameLayout cell = new FrameLayout(this.activity);
 		this.page.place(cell, menu, 0, (this.lineH - h) / 2, w, h);
 		return add(cell, w, this.lineH);
@@ -511,8 +527,9 @@ final class OptionRow {
 		}
 		if (caption != null) {
 			caption(caption);
+			Spoken.silent(this.cells.get(this.cells.size() - 1));
 		}
-		return dropdown(items, selected, true, Math.max(this.b.tablet ? 220 : 170, widest + (this.b.tablet ? 130 : 100)),
+		return dropdown(caption, items, selected, true, Math.max(this.b.tablet ? 220 : 170, widest + (this.b.tablet ? 130 : 100)),
 				chosen);
 	}
 
@@ -525,11 +542,14 @@ final class OptionRow {
 		return add(cell, w, this.lineH);
 	}
 
-	/** A text; a path is cut at its start so that its last parts stay readable. */
+	/** A text, on more lines when it is wider than the row; a path is cut at its start so that its last parts stay readable. */
 	TextView info(final String text, final boolean path, final int color) {
 		final TextView shown = this.page.text(text, this.b.body, color);
 		shown.setGravity(Gravity.CENTER_VERTICAL);
 		shown.setEllipsize(path ? TextUtils.TruncateAt.START : TextUtils.TruncateAt.END);
+		if (!path && (measure(text, this.b.body) > (room() - 8))) {
+			wrapText(shown, text, this.b.body, room() - 8);
+		}
 		add(shown, measure(text, this.b.body) + 8, this.lineH);
 		return shown;
 	}
@@ -538,28 +558,80 @@ final class OptionRow {
 		return info(text, path, this.activity.art.text());
 	}
 
-	/** Lines of facts in two columns, a name and its value; returns the value views in order. */
+	/** The lines of facts of the row, or null; see {@link #facts}. */
+	private FactLines factLines;
+	private final List<TextView> factNames = new ArrayList<>();
+	private final List<TextView> factValues = new ArrayList<>();
+	private int factCell;
+	/** The row was laid out, and is again when a fact becomes another. */
+	private boolean laidOut;
+
+	/**
+	 * Lines of facts in two columns, a name and its value; returns the value views in order. A value in words that is
+	 * wider than its column makes its line higher, a path stays on one.
+	 */
 	List<TextView> facts(final String[][] pairs) {
-		final float factH = this.b.tablet ? 68 : 56;
 		float nameW = 0;
 		for (final String[] pair : pairs) {
 			nameW = Math.max(nameW, measure(pair[0], this.b.small));
 		}
 		nameW += this.b.tablet ? 40 : 24;
 		final FrameLayout cell = new FrameLayout(this.activity);
-		final List<TextView> values = new ArrayList<>();
 		final float valueW = room() - nameW;
+		final String[] texts = new String[pairs.length];
+		for (int i = 0; i < pairs.length; i++) {
+			texts[i] = pairs[i][1];
+		}
+		this.factLines = new FactLines(this.measured, texts, this.b.small, valueW, this.b.tablet ? 68 : 56);
 		for (int i = 0; i < pairs.length; i++) {
 			final TextView name = this.page.text(pairs[i][0], this.b.small, this.activity.art.text2());
 			name.setGravity(Gravity.CENTER_VERTICAL);
-			this.page.place(cell, name, 0, i * factH, nameW, factH);
-			final TextView value = this.page.text(pairs[i][1], this.b.small, this.activity.art.text());
+			this.page.place(cell, name, 0, 0, nameW, 0);
+			final TextView value = this.page.text(texts[i], this.b.small, this.activity.art.text());
 			value.setGravity(Gravity.CENTER_VERTICAL);
-			this.page.place(cell, value, nameW, i * factH, valueW, factH);
-			values.add(value);
+			if (this.factLines.broken(i) != null) {
+				showBroken(value, this.factLines.broken(i));
+			}
+			this.page.place(cell, value, nameW, 0, valueW, 0);
+			this.factNames.add(name);
+			this.factValues.add(value);
 		}
-		add(cell, room(), Math.max(this.lineH, (pairs.length * factH) + (this.b.tablet ? 24 : 12)));
-		return values;
+		add(cell, room(), 0);
+		this.factCell = this.cells.size() - 1;
+		layoutFacts();
+		return this.factValues;
+	}
+
+	/** Another text for a fact of the row, which gets the lines it needs. */
+	void setFact(final TextView value, final String text) {
+		final int index = this.factValues.indexOf(value);
+		this.factLines.set(index, text);
+		value.setSingleLine(true);
+		value.setText(text);
+		value.setEllipsize(TextUtils.TruncateAt.END);
+		value.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, this.b.small * this.activity.scale);
+		if (this.factLines.broken(index) != null) {
+			showBroken(value, this.factLines.broken(index));
+		}
+		layoutFacts();
+		if (this.laidOut) {
+			arrange();
+			this.row.requestLayout();
+		}
+	}
+
+	private void layoutFacts() {
+		final int count = this.factValues.size();
+		for (int i = 0; i < count; i++) {
+			for (final TextView view : new TextView[] { this.factNames.get(i), this.factValues.get(i) }) {
+				final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) view.getLayoutParams();
+				params.topMargin = this.page.px(this.factLines.top(i));
+				params.height = this.page.px(this.factLines.height(i));
+				view.setLayoutParams(params);
+			}
+		}
+		this.sizes.get(this.factCell)[1] = Math.max(this.lineH,
+				this.factLines.top(count) + (this.b.tablet ? 24 : 12));
 	}
 
 	/** The cell added last starts a line of its own, and so does the next one. */
@@ -600,6 +672,12 @@ final class OptionRow {
 	FrameLayout done() {
 		layoutSliders();
 		layoutForms();
+		arrange();
+		this.laidOut = true;
+		return this.row;
+	}
+
+	private void arrange() {
 		final float start = this.labelW;
 		final float end = this.labelW + room();
 		float x = start;
@@ -638,9 +716,10 @@ final class OptionRow {
 		final float height = this.header + (this.cells.isEmpty() ? 0 : (y + lineTall) - this.header) + bottom;
 		for (int i = 0; i < this.cells.size(); i++) {
 			final float[] at = places.get(i);
+			// Cells that stand already are only moved.
+			this.row.removeView(this.cells.get(i));
 			this.page.place(this.row, this.cells.get(i), at[0], at[1], this.sizes.get(i)[0], this.sizes.get(i)[1]);
 		}
 		this.row.getLayoutParams().height = this.page.px(height);
-		return this.row;
 	}
 }

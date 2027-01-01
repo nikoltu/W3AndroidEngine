@@ -11,11 +11,15 @@ import net.warsmash.lan.transport.LanNetwork;
 /** The search for games on the network while the Join Game page is shown: its own thread and socket, closed after. */
 public final class LanBrowser {
 	private static final int SEARCH_MS = 2500;
+	/** By then a host that broadcasts reach has answered, and announced itself as well. */
+	private static final int SEARCH_EACH_AFTER_MS = 3000;
+	private static final int SEARCH_EACH_MS = 6000;
 
 	private final LanLoop loop;
 	private final LanDiscovery discovery;
 	private final LanNetwork network;
 	private long lastSearch;
+	private long nextSearchEach;
 
 	public LanBrowser(final LanNetwork network, final LanTimings timings) throws IOException {
 		this(network, timings, network.discoveryPort(), network.discoveryPort());
@@ -25,6 +29,7 @@ public final class LanBrowser {
 			throws IOException {
 		this.network = network;
 		this.loop = new LanLoop("lan-browse", timings);
+		this.loop.setNetwork(network);
 		this.discovery = new LanDiscovery(this.loop, network, bindPort, targetPort);
 	}
 
@@ -40,6 +45,7 @@ public final class LanBrowser {
 		}
 		this.discovery.search();
 		this.lastSearch = LanLoop.nowMs();
+		this.nextSearchEach = this.lastSearch + SEARCH_EACH_AFTER_MS;
 	}
 
 	/** Asks these hosts directly (the games this device can rejoin were last played there). */
@@ -54,6 +60,12 @@ public final class LanBrowser {
 		if ((now - this.lastSearch) >= SEARCH_MS) {
 			this.lastSearch = now;
 			this.discovery.search();
+		}
+		if (now >= this.nextSearchEach) {
+			this.nextSearchEach = now + SEARCH_EACH_MS;
+			if (this.discovery.games().isEmpty()) {
+				this.discovery.searchEach();
+			}
 		}
 	}
 

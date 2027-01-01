@@ -136,7 +136,7 @@ public class CAbilityDashStrike extends CAbilityChargedPointSpell {
 		final float stunDuration = getDurationForTarget(enemy);
 		if ((stunDuration > 0) && !enemy.isDead()) {
 			enemy.add(simulation,
-					new CBuffStun(simulation.getHandleIdAllocator().createId(), STUN_BUFF, stunDuration));
+					new CBuffStun(simulation.getHandleIdAllocator().createId(), STUN_BUFF, stunDuration, caster));
 		}
 	}
 }

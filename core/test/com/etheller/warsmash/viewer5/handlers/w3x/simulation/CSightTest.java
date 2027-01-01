@@ -274,6 +274,44 @@ class CSightTest {
 		shop.remove();
 	}
 
+	/**
+	 * Measured on 1.29: what a Footman 400 from the middle of a Goblin Merchant sees of 7 x 7 points 64 apart round it, from
+	 * the south row to the north one and from west to east; he stands in the east and then an eighth of the circle on.
+	 */
+	@Test
+	void whoLooksPastAStructureSeesTheseCells() throws IOException {
+		final String[][] seenPoints = {
+				{ "0011111", "0011111", "0011111", "0011111", "0011111", "0011111", "1111111" },
+				{ "0000111", "0000111", "0011111", "0011111", "1111111", "1111111", "1111111" },
+				{ "0000001", "0000001", "1111111", "1111111", "1111111", "1111111", "1111111" },
+				{ "1100000", "1100000", "1111000", "1111000", "1111111", "1111111", "1111111" },
+				{ "1111000", "1111000", "1111000", "1111000", "1111000", "1111000", "1111110" },
+				{ "1111111", "1111111", "1111000", "1111000", "1100000", "1100000", "1100000" },
+				{ "1111111", "1111111", "1111111", "1111111", "0000001", "0000001", "0000000" } };
+		final int[] pixels = new int[144];
+		Arrays.fill(pixels, 0xFFFF0000);
+		final RemovablePathingMapInstance shop = this.grid.createRemovablePathingOverlayTexture(middle(AT), middle(AT),
+				0, new ArgbImage(12, 12, pixels));
+		shop.setStructure(true);
+		shop.setOccluderHeight(200);
+		shop.add();
+		for (int side = 0; side < seenPoints.length; side++) {
+			final double angle = (side * Math.PI) / 4;
+			final CPlayerFogOfWar fog = new CPlayerFogOfWar(this.grid);
+			look(fog, middle(AT) + (float) (400 * Math.cos(angle)), middle(AT) + (float) (400 * Math.sin(angle)), 11, false,
+					false);
+			final boolean[][] seen = seen(fog);
+			for (int row = 0; row < 7; row++) {
+				final StringBuilder points = new StringBuilder();
+				for (int column = 0; column < 7; column++) {
+					points.append(seen[this.grid.getFogOfWarIndexY(middle(AT) + ((row - 3) * 64))][this.grid
+							.getFogOfWarIndexX(middle(AT) + ((column - 3) * 64))] ? '1' : '0');
+				}
+				assertEquals(seenPoints[side][row], points.toString(), "side " + side + ", row " + row);
+			}
+		}
+	}
+
 	@Test
 	void aTreeOnTheBorderOfTwoCellsStandsInTheWayInTheOneOfItsMiddle() throws IOException {
 		final CDestructableType type = TestObjects.allocate(CDestructableType.class);

@@ -1,11 +1,13 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorReturnResources;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
@@ -60,7 +62,7 @@ final class CUnitFlight {
 
 	/** The angle to run at, in radians: straight away from the source, or ahead when both stand on one spot. */
 	static double angleAwayFrom(final CUnit unit, final CUnit source) {
-		return isSamePlace(unit, source) ? StrictMath.toRadians(unit.getFacing()) : source.angleTo(unit);
+		return isSamePlace(unit, source) ? Angles.toRadians(unit.getFacing()) : source.angleTo(unit);
 	}
 
 	private static boolean isSamePlace(final CUnit unit, final CUnit source) {
@@ -121,7 +123,9 @@ final class CUnitFlight {
 		final CBehavior behavior = self.getCurrentBehavior();
 		return self.getUnitType().isCanFlee() && !self.isMovementDisabled()
 				&& (self.orders.defaultBehavior != self.holdPositionBehavior) && !isMoving(self, behavior)
-				&& ((behavior == null) || (behavior.getHighlightOrderId() != OrderIds.stunned));
+				&& ((behavior == null) || ((behavior.getHighlightOrderId() != OrderIds.stunned)
+						// The spell is often the very answer to this hit.
+						&& (behavior.getBehaviorCategory() != CBehaviorCategory.SPELL)));
 	}
 
 	private static boolean isMoving(final CUnit self, final CBehavior behavior) {

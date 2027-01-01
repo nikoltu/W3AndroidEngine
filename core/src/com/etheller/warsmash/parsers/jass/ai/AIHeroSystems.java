@@ -18,7 +18,7 @@ final class AIHeroSystems {
 
 	/** Takes the first talent of every tier there is a point for. */
 	static void chooseTalents(final AIController ai) {
-		for (final CUnit hero : ai.simulation.getUnits()) {
+		for (final CUnit hero : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (!ai.isOurs(hero) || (hero.getHeroData() == null)) {
 				continue;
 			}
@@ -33,7 +33,7 @@ final class AIHeroSystems {
 
 	/** Heroes wear what they carry, take things out of the backpack into empty slots and read the tomes for talents. */
 	static void useCarriedItems(final AIController ai) {
-		for (final CUnit hero : ai.simulation.getUnits()) {
+		for (final CUnit hero : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (!ai.isOurs(hero) || hero.isHidden() || (hero.getHeroData() == null) || ai.ignoredHeroes.contains(hero)) {
 				continue;
 			}

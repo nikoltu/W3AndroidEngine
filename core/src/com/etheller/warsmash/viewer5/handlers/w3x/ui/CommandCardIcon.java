@@ -4,29 +4,41 @@ import java.util.Locale;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.LayeredFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SingleStringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.util.KeyMarks;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableActionFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandCardCommandListener;
 
-public class CommandCardIcon extends AbstractRenderableFrame implements ClickableActionFrame {
+public class CommandCardIcon extends AbstractRenderableFrame implements ClickableActionFrame, LayeredFrame {
 	/** Seconds the sweep may be off the game: frames and steps do not fall together. */
 	private static final float COOLDOWN_DRIFT = 0.15f;
+	/** The size of the number in the corner, as a part of the button's. */
+	static final float NUMBER_OVERLAY_RATIO = 0.4f;
 
+	private static final int LAYER_ICON = 0;
+	private static final int LAYER_NUMBER_BOX = 1;
+	private static final int LAYER_NUMBER = 2;
+	private static final int LAYER_MODELS = 3;
+	private static final int LAYER_HOTKEY = 4;
+	private static final int LAYER_COUNT = 5;
+
+	private int drawnLayer = ALL_LAYERS;
 	private TextureFrame iconFrame;
 	private TextureFrame activeHighlightFrame;
 	private SpriteFrame cooldownFrame;
@@ -42,6 +54,8 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private final CooldownNumber cooldownNumber = new CooldownNumber();
 	private float defaultWidth;
 	private float defaultHeight;
+	private boolean sizedByScript;
+	private boolean pressedShown;
 	private int abilityHandleId;
 	private int orderId;
 	private int autoCastOrderId;
@@ -62,6 +76,8 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	private boolean leftClickPlacesItem;
 	private Texture texture;
 	private boolean active;
+	/** The skill is a switch and is on, which only the Hero Arena console shows. */
+	private boolean toggledOn;
 	private boolean notEnoughMana;
 	private float cooldownRemaining;
 	private float cooldownMax;
@@ -227,7 +243,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 				this.autoCastActive = autoCastActive;
 			}
 		}
-		showCooldown(cooldownRemaining, cooldownMax, TimeUtils.millis());
+		showCooldown(cooldownRemaining, cooldownMax, SteadyClock.millis());
 		this.iconFrame.setTexture(texture);
 		this.texture = texture;
 		this.active = active;
@@ -326,6 +342,9 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
+		if (this.sizedByScript) {
+			sizeFrames(this.renderBounds.width, this.renderBounds.height);
+		}
 		this.iconFrame.positionBounds(gameUI, viewport);
 		if (this.numberOverlayFrame != null) {
 			this.numberOverlayFrame.positionBounds(gameUI, viewport);
@@ -353,13 +372,43 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
-		this.iconFrame.render(batch, baseFont, glyphLayout);
-		if (this.numberOverlayFrame != null) {
+		if (draws(LAYER_ICON)) {
+			this.iconFrame.render(batch, baseFont, glyphLayout);
+		}
+		if ((this.numberOverlayFrame != null) && draws(LAYER_NUMBER_BOX)) {
 			this.numberOverlayFrame.render(batch, baseFont, glyphLayout);
 		}
-		if (this.numberOverlayStringFrame != null) {
+		if ((this.numberOverlayStringFrame != null) && draws(LAYER_NUMBER)) {
 			this.numberOverlayStringFrame.render(batch, baseFont, glyphLayout);
 		}
+		if (draws(LAYER_MODELS)) {
+			renderModels(batch, baseFont, glyphLayout);
+		}
+		if (draws(LAYER_HOTKEY)) {
+			renderHotkey(batch, baseFont, glyphLayout);
+		}
+	}
+
+	private boolean draws(final int layer) {
+		return (this.drawnLayer == ALL_LAYERS) || (this.drawnLayer == layer);
+	}
+
+	@Override
+	public int getLayerCount() {
+		return LAYER_COUNT;
+	}
+
+	@Override
+	public void setDrawnLayer(final int layer) {
+		this.drawnLayer = layer;
+	}
+
+	@Override
+	public Rectangle getDrawnBounds() {
+		return this.renderBounds;
+	}
+
+	private void renderModels(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
 		if (this.activeHighlightFrame != null) {
 			this.activeHighlightFrame.render(batch, baseFont, glyphLayout);
 		}
@@ -378,6 +427,9 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		if (this.effectFrame != null) {
 			this.effectFrame.render(batch, baseFont, glyphLayout);
 		}
+	}
+
+	private void renderHotkey(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
 		if ((this.hotkeyStringFrame != null) && !TouchInputRouter.isActive()) {
 			if (this.labelledHotkey != this.hotkey) {
 				this.labelledHotkey = this.hotkey;
@@ -446,6 +498,15 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 		this.command = command;
 		this.commandMenu = menu;
 		this.missingRequirement = false;
+		this.toggledOn = false;
+	}
+
+	void setToggledOn(final boolean toggledOn) {
+		this.toggledOn = toggledOn;
+	}
+
+	boolean isToggledOn() {
+		return this.toggledOn;
 	}
 
 	/** The button is grey because the player has not met what its command requires. */
@@ -522,6 +583,7 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 	public void mouseDown(final GameUI gameUI, final Viewport uiViewport) {
 		this.pressedCommand = this.command;
 		this.pressedMenu = this.commandMenu;
+		this.pressedShown = true;
 		this.iconFrame.setWidth(this.defaultWidth * 0.95f);
 		this.iconFrame.setHeight(this.defaultHeight * 0.95f);
 		positionBounds(gameUI, uiViewport);
@@ -529,9 +591,37 @@ public class CommandCardIcon extends AbstractRenderableFrame implements Clickabl
 
 	@Override
 	public void mouseUp(final GameUI gameUI, final Viewport uiViewport) {
+		this.pressedShown = false;
 		this.iconFrame.setWidth(this.defaultWidth);
 		this.iconFrame.setHeight(this.defaultHeight);
 		positionBounds(gameUI, uiViewport);
+	}
+
+	@Override
+	public void sizedByScript() {
+		this.sizedByScript = true;
+	}
+
+	/** What the button is made of stands beside it in the interface with sizes of its own. */
+	private void sizeFrames(final float width, final float height) {
+		final float iconRatio = this.pressedShown ? 0.95f : 1f;
+		this.iconFrame.setWidth(width * iconRatio);
+		this.iconFrame.setHeight(height * iconRatio);
+		if (this.activeHighlightFrame != null) {
+			this.activeHighlightFrame.setWidth(width);
+			this.activeHighlightFrame.setHeight(height);
+		}
+		if (this.numberOverlayFrame != null) {
+			this.numberOverlayFrame.setWidth(width * NUMBER_OVERLAY_RATIO);
+			this.numberOverlayFrame.setHeight(height * NUMBER_OVERLAY_RATIO);
+		}
+		this.cooldownFrame.fit(width, height);
+		if (this.autocastFrame != null) {
+			this.autocastFrame.fit(width, height);
+		}
+		if (this.effectFrame != null) {
+			this.effectFrame.fit(width, height);
+		}
 	}
 
 	@Override

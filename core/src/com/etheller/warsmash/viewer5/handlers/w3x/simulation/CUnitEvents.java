@@ -175,9 +175,17 @@ final class CUnitEvents {
 			final CAbility ability) {
 		final List<CWidgetEvent> eventList = self.getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId, event.getTrigger(),
-						ability, self, ability.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId, event.getTrigger(),
+							ability, self, ability.getAlias());
+				}
+				event.fire(self, scope);
 			}
 		}
 		game.getPlayer(self.playerIndex).fireSpellEventsNoTarget(unitSpellEventToPlayerEvent(self, eventId), ability, self);
@@ -188,9 +196,17 @@ final class CUnitEvents {
 			final CAbility ability, final AbilityPointTarget target) {
 		final List<CWidgetEvent> eventList = self.getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitSpellPointScope(eventId, event.getTrigger(), ability,
-						self, target, ability.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellPointScope(eventId, event.getTrigger(), ability,
+							self, target, ability.getAlias());
+				}
+				event.fire(self, scope);
 			}
 		}
 		game.getPlayer(self.playerIndex).fireSpellEventsPointTarget(unitSpellEventToPlayerEvent(self, eventId), ability, self,
@@ -202,9 +218,17 @@ final class CUnitEvents {
 			final CAbility ability, final CUnit target) {
 		final List<CWidgetEvent> eventList = self.getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitSpellTargetUnitScope(eventId, event.getTrigger(),
-						ability, self, target, ability.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetUnitScope(eventId, event.getTrigger(),
+							ability, self, target, ability.getAlias());
+				}
+				event.fire(self, scope);
 			}
 		}
 		game.getPlayer(self.playerIndex).fireSpellEventsUnitTarget(unitSpellEventToPlayerEvent(self, eventId), ability, self,
@@ -216,9 +240,17 @@ final class CUnitEvents {
 			final CAbility ability, final CItem target) {
 		final List<CWidgetEvent> eventList = self.getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitSpellTargetItemScope(eventId, event.getTrigger(),
-						ability, self, target, ability.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetItemScope(eventId, event.getTrigger(),
+							ability, self, target, ability.getAlias());
+				}
+				event.fire(self, scope);
 			}
 		}
 		game.getPlayer(self.playerIndex).fireSpellEventsItemTarget(unitSpellEventToPlayerEvent(self, eventId), ability, self,
@@ -230,9 +262,17 @@ final class CUnitEvents {
 			final CAbility ability, final CDestructable target) {
 		final List<CWidgetEvent> eventList = self.getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitSpellTargetDestructableScope(eventId,
-						event.getTrigger(), ability, self, target, ability.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetDestructableScope(eventId,
+							event.getTrigger(), ability, self, target, ability.getAlias());
+				}
+				event.fire(self, scope);
 			}
 		}
 		game.getPlayer(self.playerIndex).fireSpellEventsDestructableTarget(unitSpellEventToPlayerEvent(self, eventId),

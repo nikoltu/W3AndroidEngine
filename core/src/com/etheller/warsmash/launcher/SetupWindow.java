@@ -205,6 +205,16 @@ public final class SetupWindow {
 		return Collections.unmodifiableList(this.buttons);
 	}
 
+	/** What Back and Esc press in this window, or null where none of its buttons leads back. */
+	public Act backAct() {
+		for (final Act act : new Act[] { Act.KEEP_ORIGINALS, Act.CANCEL, Act.CLOSE }) {
+			if (has(act)) {
+				return act;
+			}
+		}
+		return null;
+	}
+
 	public boolean has(final Act act) {
 		for (final Button button : this.buttons) {
 			if (button.act == act) {

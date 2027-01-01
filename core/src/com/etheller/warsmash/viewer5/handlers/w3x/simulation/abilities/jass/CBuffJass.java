@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.jass;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,9 +56,17 @@ public class CBuffJass extends AbstractCBuff implements CBuff {
 		this.isTimedLifeBarIdxVtable = type.getMethodTableIndex("isTimedLifeBar");
 	}
 
+	/** One that its native made without a struct, or whose struct has no such method, has nothing to run. */
+	private boolean isMethod(final Integer idxVtable) {
+		return (getStructValue() != null) && (idxVtable != null);
+	}
+
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		this.jassAbilityBasicScope = CommonTriggerExecutionScope.jassAbilityBasicScope(this, unit, getAlias());
+		if (!isMethod(this.onAddIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -70,6 +79,9 @@ public class CBuffJass extends AbstractCBuff implements CBuff {
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		if (!isMethod(this.onRemoveIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -82,6 +94,9 @@ public class CBuffJass extends AbstractCBuff implements CBuff {
 
 	@Override
 	public float getDurationRemaining(final CSimulation game, final CUnit unit) {
+		if (!isMethod(this.getDurationRemainingIdxVtable)) {
+			return 0;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -96,6 +111,9 @@ public class CBuffJass extends AbstractCBuff implements CBuff {
 
 	@Override
 	public float getDurationMax() {
+		if (!isMethod(this.getDurationMaxIdxVtable)) {
+			return 0;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -109,6 +127,9 @@ public class CBuffJass extends AbstractCBuff implements CBuff {
 
 	@Override
 	public boolean isTimedLifeBar() {
+		if (!isMethod(this.isTimedLifeBarIdxVtable)) {
+			return false;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -121,11 +142,15 @@ public class CBuffJass extends AbstractCBuff implements CBuff {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
 	@Override
 	public void onDeath(final CSimulation game, final CUnit unit) {
+		if (!isMethod(this.onDeathIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);

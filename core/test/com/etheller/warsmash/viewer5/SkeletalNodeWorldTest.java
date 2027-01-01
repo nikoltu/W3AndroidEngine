@@ -86,4 +86,42 @@ class SkeletalNodeWorldTest {
 			assertSameBits(scales[i].z, node.worldScaleZ(), "scale z " + i);
 		}
 	}
+
+	/** The short way for a node that takes all from its parent, and the general one, also below a mirrored or flat one. */
+	@Test
+	void mirroredAndFlatNodesStandAsTheGeneralWayPutsThem() {
+		final Random random = new Random(8);
+		for (int round = 0; round < 3000; round++) {
+			final float[] matrices = new float[2 * SkeletalNode.MATRIX_STRIDE];
+			final float[] extras = new float[2 * SkeletalNode.EXTRA_STRIDE];
+			final MdxNode parent = new MdxNode(matrices, 0, extras, 0);
+			parent.parent = new MdxNode(new float[16], 0, new float[7], 0);
+			final MdxNode node = new MdxNode(matrices, SkeletalNode.MATRIX_STRIDE, extras, SkeletalNode.EXTRA_STRIDE);
+			node.parent = parent;
+			for (final MdxNode one : new MdxNode[] { parent, node }) {
+				one.pivot = new Vector3(random.nextFloat() * 20, random.nextFloat() * 20, 0);
+				one.localLocation = new Vector3(random.nextFloat() * 50, 0, random.nextFloat() * -50);
+				one.localRotation = new Quaternion(random.nextFloat() - 0.5f, random.nextFloat() - 0.5f,
+						random.nextFloat() - 0.5f, random.nextFloat() - 0.5f).nor();
+				one.localScale = new Vector3(random.nextInt(3) - 1, (random.nextFloat() * 2) - 1, 1);
+				one.recalculateTransformation(null, 0, SceneUpdateWorkers.heaps());
+			}
+			final Matrix4 local = new Matrix4();
+			RenderMathUtils.fromRotationTranslationScaleOrigin(node.localRotation, node.localLocation, node.localScale,
+					local, node.pivot);
+			final Matrix4 world = parent.getWorldMatrix(new Matrix4()).mul(local);
+			for (int k = 0; k < 16; k++) {
+				assertEquals(world.val[k], matrices[SkeletalNode.MATRIX_STRIDE + k], 0f, "matrix " + k);
+			}
+			final Quaternion rotation = parent.getWorldRotation(new Quaternion()).mul(node.localRotation);
+			assertSameBits(rotation.x, node.worldRotationX(), "x");
+			assertSameBits(rotation.y, node.worldRotationY(), "y");
+			assertSameBits(rotation.z, node.worldRotationZ(), "z");
+			assertSameBits(rotation.w, node.worldRotationW(), "w");
+			final Vector3 scale = parent.getWorldScale(new Vector3());
+			assertEquals(scale.x * node.localScale.x, node.worldScaleX(), 0f);
+			assertEquals(scale.y * node.localScale.y, node.worldScaleY(), 0f);
+			assertEquals(scale.z * node.localScale.z, node.worldScaleZ(), 0f);
+		}
+	}
 }

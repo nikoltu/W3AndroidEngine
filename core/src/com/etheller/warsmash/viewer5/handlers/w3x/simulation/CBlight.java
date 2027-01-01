@@ -3,7 +3,6 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import java.util.Arrays;
 
 import com.badlogic.gdx.math.Rectangle;
-import com.etheller.warsmash.parsers.w3x.w3e.Corner;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.blight.CAbilityBlight;
 
@@ -202,17 +201,13 @@ public final class CBlight {
 						groundCornerCount++;
 					}
 					// The last corner line of the map has the ground of its tiles, but shows no blight.
-					final Corner corner = terrainData.getCorner(cornerX, cornerY);
-					if (corner == null) {
-						continue;
-					}
-					if ((corner.getBlight() != 0) == blighted) {
+					if (!terrainData.canChangeBlight(cornerX, cornerY, blighted)) {
 						continue;
 					}
 					if (blighted && !isCornerSurrounded(pathingGrid, cornerX, cornerY)) {
 						continue;
 					}
-					corner.setBlight(blighted);
+					terrainData.setBlighted(cornerX, cornerY, blighted);
 					if (changedCorners.length < ((changedCornerCount + 1) * 2)) {
 						changedCorners = Arrays.copyOf(changedCorners, changedCorners.length * 2);
 					}
@@ -230,8 +225,9 @@ public final class CBlight {
 			simulation.getSimulationRenderController()
 					.blightChanged(Arrays.copyOf(changedCorners, changedCornerCount * 2), blighted);
 		}
-		final Rectangle changedRectangle = new Rectangle(centerX + (minI * TILE), centerY + (minJ * TILE),
-				((maxI - minI) + 1) * TILE, ((maxJ - minJ) + 1) * TILE);
+		// Trees are found by a rectangle smaller than the ground they cover, so one beside the tiles may reach into them.
+		final Rectangle changedRectangle = new Rectangle(centerX + ((minI - 1) * TILE), centerY + ((minJ - 1) * TILE),
+				((maxI - minI) + 3) * TILE, ((maxJ - minJ) + 3) * TILE);
 		simulation.getWorldCollision().enumDestructablesInRect(changedRectangle,
 				new TreeBlighting(simulation, blighted));
 	}
@@ -350,7 +346,8 @@ public final class CBlight {
 		final float reach = (tileReach + 2) * TILE;
 		for (final CUnit unit : simulation.viewUnitsIncludingNew()) {
 			final CAbilityBlight blight = unit.getFirstAbilityOfType(CAbilityBlight.class);
-			if ((blight == null) || !blight.isCreatesBlight() || blight.isDisabled() || unit.isDead()) {
+			// An upgrade disables what the building does, but it stands all the same.
+			if ((blight == null) || !blight.isCreatesBlight() || (blight.isDisabled() && !unit.isUpgrading()) || unit.isDead()) {
 				continue;
 			}
 			final int sourceRadius = getBlightCornerRadius(blight.getCurrentRadius());
@@ -402,7 +399,8 @@ public final class CBlight {
 
 		@Override
 		public boolean call(final CDestructable destructable) {
-			if (destructable.checkIsOnBlight(this.simulation) == this.blighted) {
+			if ((destructable.isBlighted() != this.blighted)
+					&& (destructable.checkIsOnBlight(this.simulation) == this.blighted)) {
 				destructable.setBlighted(this.simulation, this.blighted);
 			}
 			return false;

@@ -30,6 +30,10 @@ public class CAbilityBlight extends AbstractCAbilityPassiveNoOrders {
 
 	public void setGameSecondsPerBlightExpansion(final float gameSecondsPerBlightExpansion) {
 		this.secondsPerBlightExpansion = Math.min(gameSecondsPerBlightExpansion, LONGEST_EXPANSION_INTERVAL);
+		if (this.growth != null) {
+			// from the next expansion on
+			this.growth.setTimeoutTime(this.secondsPerBlightExpansion);
+		}
 	}
 
 	@Override

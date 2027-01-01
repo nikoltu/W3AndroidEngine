@@ -6,12 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Proxy;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.junit.jupiter.api.Test;
 
@@ -68,15 +66,12 @@ class SelectionLeadTest {
 		TestObjects.set(thread, "free", TestObjects.allocate(SimThread.class));
 		TestObjects.set(viewer, "simThread", thread);
 
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "war3MapViewer", viewer);
 		TestObjects.set(ui, "renderThread", Thread.currentThread());
 		TestObjects.set(ui, "panelSetGate", new PanelSetGate());
-		TestObjects.set(ui, "simulationCalls", new ConcurrentLinkedQueue<>());
-		TestObjects.set(ui, "shownStepCalls", new ArrayDeque<>());
 		TestObjects.set(ui, "unitView", new UnitFrameView(viewer));
 		TestObjects.set(ui, "subMenuOrderIdStack", new ArrayList<>(Collections.singletonList(BUILD)));
-		TestObjects.set(ui, "controlGroups", new ArrayList<>());
 		TestObjects.set(ui, "inventoryIcons", new CommandCardIcon[0][0]);
 		TestObjects.set(ui, "groups", TestObjects.allocate(MeleeUIControlGroups.class));
 		final UiFrameSource source = new UiFrameSource(new UiFrameWriter(null, null, null, null, 0));

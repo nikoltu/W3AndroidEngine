@@ -1,6 +1,6 @@
 package com.etheller.warsmash.desktop.launcher;
 
-import java.text.SimpleDateFormat;
+import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -26,6 +26,8 @@ import com.etheller.warsmash.launcher.GameCatalog;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherDates;
+import com.etheller.warsmash.launcher.LauncherLanguage;
 import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.PlayerIcons;
@@ -54,8 +56,6 @@ final class ProfilePages {
 	private static final int TABS = 5;
 	private static final String KEY_MASTERY_CHOSEN = "profile.mastery.chosen";
 	private static final String KEY_CATEGORY = "profile.achievements.category";
-	/** The games the Matches list shows, the newest first. */
-	private static final int LISTED = 200;
 	private static final int SELECTION = 0xFF3C8CFF;
 	/** The rows of the Icons grid: the races in the order of the Summary's table, then the tournament icons. */
 	private static final int[] ORDER = { 1, 2, 3, 4, 0, PlayerIcons.TOURNEY };
@@ -108,8 +108,12 @@ final class ProfilePages {
 		this.listMode = false;
 	}
 
-	/** The data is read again the next time the page shows. */
+	/** What was shown last, which is shown again while its files are the same. */
+	private ProfileData last;
+
+	/** The files are looked at again the next time the page shows. */
 	void forget() {
+		this.last = this.data != null ? this.data : this.last;
 		this.data = null;
 		this.listData = null;
 		this.reads++;
@@ -200,11 +204,12 @@ final class ProfilePages {
 		final Profiles profiles = this.s.profiles;
 		final GameCatalog catalog = this.s.catalog;
 		final int number = ++this.reads;
+		final ProfileData last = this.last;
 		final Thread reader = new Thread(() -> {
 			ProfileData loaded = null;
 			try {
 				this.s.disk.finish();
-				loaded = ProfileData.load(profiles, name, known, catalog.achievementDefs());
+				loaded = ProfileData.refreshed(last, profiles, name, known, catalog.achievementDefs());
 			}
 			catch (final RuntimeException e) {
 				com.etheller.warsmash.launcher.LauncherLog.w("Unable to read the profile", e);
@@ -388,7 +393,7 @@ final class ProfilePages {
 		for (int i = 0; i < count; i++) {
 			final ProfileGame game = games.get(i);
 			final float mark = d(64, 30);
-			this.u.resultMark(game.result, x + d(10, 6), cy - (mark / 2), mark);
+			this.u.resultMark(game.shownResult(), x + d(10, 6), cy - (mark / 2), mark);
 			final float raceIcon = d(70, 33);
 			if ((game.race >= 0) && (game.race < CustomGame.RACES.length)) {
 				this.u.raceMark(game.race, x + d(100, 50), cy - (raceIcon / 2), raceIcon);
@@ -402,8 +407,8 @@ final class ProfilePages {
 			final int kept = FittedLine.kept(this.u.g, name, kind, nameW, d(36, 19));
 			this.u.label((kept < name.length() ? name.substring(0, kept) + FittedLine.ELLIPSIS : name) + kind, d(36, 19),
 					text, nameX, cy, nameW, ProfileUi.LEFT);
-			this.u.label(xpText(game), d(36, 19), game.xp > 0 ? gold : text2, (x + w) - xpW, cy, xpW, ProfileUi.RIGHT);
-			if ((this.u.hit("srecent" + i, x, cy - (rowH / 2), w, rowH, xpTip(game)) & Gui.CLICK) != 0) {
+			this.u.fitLabel(xpText(game), d(36, 19), game.xp > 0 ? gold : text2, (x + w) - xpW, cy, xpW, ProfileUi.RIGHT);
+			if ((this.u.hitWithTip("srecent" + i, x, cy - (rowH / 2), w, rowH, () -> xpTip(game)) & Gui.CLICK) != 0) {
 				this.s.playClick();
 				this.tab = TAB_MATCHES;
 			}
@@ -418,18 +423,8 @@ final class ProfilePages {
 					w - d(24, 10), ProfileUi.LEFT);
 			return headY + headH + d(100, 40);
 		}
-		final List<AchievementDefs.Def> unlocked = new ArrayList<>();
-		final List<AchievementDefs.Def> locked = new ArrayList<>();
-		for (int c = 0; c < ProfileLogic.CATEGORIES; c++) {
-			for (final AchievementDefs.Def def : ProfileLogic.inCategory(this.data, c)) {
-				(this.data.progress.isUnlocked(def.id) ? unlocked : locked).add(def);
-			}
-		}
-		unlocked.sort((a, c) -> Long.compare(this.data.progress.unlockTime(c.id), this.data.progress.unlockTime(a.id)));
-		locked.sort((a, c) -> Double.compare(closeness(c), closeness(a)));
-		final List<AchievementDefs.Def> newest = new ArrayList<>(unlocked);
-		newest.addAll(locked);
-		this.u.label(unlocked.size() + " / " + newest.size(), d(36, 19), text2, (x + w) - d(220, 100) - d(16, 8),
+		final List<AchievementDefs.Def> newest = newestAchievements();
+		this.u.label(this.unlockedCount + " / " + newest.size(), d(36, 19), text2, (x + w) - d(220, 100) - d(16, 8),
 				headY + (headH / 2), d(220, 100), ProfileUi.RIGHT);
 		final int columns = this.s.board.tablet ? 3 : 4;
 		final int slots = this.s.board.tablet ? 9 : 8;
@@ -452,14 +447,39 @@ final class ProfilePages {
 						size + (2 * pad));
 			}
 			placeChip(def, cx - (size / 2), y - (size / 2), size, open);
-			if ((this.u.hit("srecentach" + def.id, cx - (size / 2), y - (size / 2), size, size,
-					achievementTip(this.data, def)) & Gui.CLICK) != 0) {
+			if ((this.u.hitWithTip("srecentach" + def.id, cx - (size / 2), y - (size / 2), size, size,
+					() -> achievementTip(this.data, def)) & Gui.CLICK) != 0) {
 				this.s.playClick();
 				this.tab = TAB_ACHIEVEMENTS;
 			}
 			lastY = y + Math.max(size / 2, (size * (reach[0] - 0.5f)) + reach[1]);
 		}
 		return lastY + d(6, 3);
+	}
+
+	/** The achievements of the Summary, sorted once for the profile that was read, and how many of them it has. */
+	private List<AchievementDefs.Def> newest;
+	private ProfileData newestOf;
+	private int unlockedCount;
+
+	/** The unlocked ones, the latest first, then the others, the nearest first. */
+	private List<AchievementDefs.Def> newestAchievements() {
+		if (this.newestOf != this.data) {
+			final List<AchievementDefs.Def> unlocked = new ArrayList<>();
+			final List<AchievementDefs.Def> locked = new ArrayList<>();
+			for (int c = 0; c < ProfileLogic.CATEGORIES; c++) {
+				for (final AchievementDefs.Def def : ProfileLogic.inCategory(this.data, c)) {
+					(this.data.progress.isUnlocked(def.id) ? unlocked : locked).add(def);
+				}
+			}
+			this.unlockedCount = unlocked.size();
+			unlocked.sort((a, c) -> Long.compare(this.data.progress.unlockTime(c.id), this.data.progress.unlockTime(a.id)));
+			locked.sort((a, c) -> Double.compare(closeness(c), closeness(a)));
+			unlocked.addAll(locked);
+			this.newest = unlocked;
+			this.newestOf = this.data;
+		}
+		return this.newest;
 	}
 
 	private double closeness(final AchievementDefs.Def def) {
@@ -503,42 +523,42 @@ final class ProfilePages {
 		final float levelSize = d(86, 40);
 		this.u.playerIcon(this.data, nameX + d(20, 0), d(171, 80) - (levelSize / 2), levelSize);
 		final float levelX = nameX + d(130, 50);
-		this.u.label(this.s.glue("LEVEL") + " " + level, d(46, 24), gold, levelX, d(171, 80), columnEnd - levelX,
+		this.u.fitLabel(this.s.glue("LEVEL") + " " + level, d(46, 24), gold, levelX, d(171, 80), columnEnd - levelX,
 				ProfileUi.LEFT);
 		this.u.tipArea(nameX + d(20, 0), d(171, 80) - (levelSize / 2), columnEnd - nameX, levelSize,
-				fmt("profile_tip_xp", this.data.progress.xp));
+				fmt("profile_tip_xp", LauncherNumbers.whole(this.data.progress.xp)));
 		if (this.data.created > 0) {
-			this.u.label(fmt("profile_created_on", new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(this.data.created))),
+			this.u.fitLabel(fmt("profile_created_on", LauncherDates.day().format(new Date(this.data.created))),
 					d(30, 18), text2, nameX + d(20, 0), d(261, 121), columnEnd - nameX, ProfileUi.LEFT);
 		}
 
 		final float left = d(18, 18);
-		this.u.label(this.s.s("profile_experience"), d(32, 18), text2, left, d(372, 168), d(300, 160), ProfileUi.LEFT);
+		this.u.fitLabel(this.s.s("profile_experience"), d(32, 18), text2, left, d(372, 168), d(300, 160), ProfileUi.LEFT);
 		final AccountXp.Level xp = this.data.progress.level;
 		final String amounts = xp.needed > 0 ? LauncherNumbers.whole(xp.into) + " / " + LauncherNumbers.whole(xp.needed)
 				: LauncherNumbers.whole(this.data.progress.xp);
 		this.u.label(amounts, d(32, 18), text, columnEnd - d(320, 170), d(372, 168), d(320, 170), ProfileUi.RIGHT);
 		final float barH = d(46, 20);
 		this.u.bar(left, d(429, 195) - (barH / 2), columnEnd - left - d(3, 0), barH, xp.needed > 0 ? (float) xp.into / xp.needed : 1);
-		this.u.tipArea(left, d(429, 195) - (barH / 2), columnEnd - left, barH, fmt("profile_tip_xp", this.data.progress.xp));
+		this.u.tipArea(left, d(429, 195) - (barH / 2), columnEnd - left, barH, fmt("profile_tip_xp", LauncherNumbers.whole(this.data.progress.xp)));
 
 		final float valueX = d(350, 192);
 		final int games = this.data.wins + this.data.losses;
 		final String[] names = { this.s.glue("COLON_WINS"), this.s.glue("COLON_LOSSES"),
 			this.s.glue("COLON_WIN_PERCENTAGE"), this.s.s("profile_played") };
 		final String[] values = { Integer.toString(this.data.wins), Integer.toString(this.data.losses),
-			games > 0 ? Math.round((this.data.wins * 100f) / games) + " %" : "–",
+			games > 0 ? LauncherNumbers.percent(Math.round((this.data.wins * 100f) / games)) : "–",
 			fmt("profile_hours", Math.round(this.data.seconds / 3600f)) };
 		final float rows = d(72, 32);
 		for (int i = 0; i < names.length; i++) {
 			final float cy = d(511, 233) + (i * rows);
-			this.u.label(names[i], d(36, 20), text2, left, cy, valueX - left, ProfileUi.LEFT);
+			this.u.fitLabel(names[i], d(36, 20), text2, left, cy, valueX - left, ProfileUi.LEFT);
 			this.u.label(values[i], d(36, 20), text, valueX, cy, columnEnd - valueX, ProfileUi.LEFT);
 		}
 
 		final float gamesX = d(348, 191);
 		final float winsX = d(519, 285);
-		this.u.label(this.s.s("profile_games"), d(30, 18), text2, gamesX, d(831, 369), d(160, 90), ProfileUi.LEFT);
+		this.u.fitLabel(this.s.s("profile_games"), d(30, 18), text2, gamesX, d(831, 369), d(160, 90), ProfileUi.LEFT);
 		this.u.fitLabel(this.s.s("profile_wins"), d(30, 18), text2, winsX, d(831, 369), d(140, 80), ProfileUi.LEFT);
 		final String[] races = this.u.races();
 		final int[] order = { 1, 2, 3, 4, 0 };
@@ -549,10 +569,10 @@ final class ProfilePages {
 			cy = d(910, 399) + (i * d(112, 31.5f));
 			final int decided = this.data.races[race][0] - this.data.raceTies[race];
 			final int percent = decided > 0 ? Math.round((this.data.races[race][1] * 100f) / decided) : 0;
-			this.u.tipArea(0, cy - d(50, 16), columnEnd, d(100, 33), this.s.glue("COLON_WIN_PERCENTAGE") + " " + percent + " %");
+			this.u.tipArea(0, cy - d(50, 16), columnEnd, d(100, 33), this.s.glue("COLON_WIN_PERCENTAGE") + " " + LauncherNumbers.percent(percent));
 			this.u.raceMark(race, d(20, 18), cy - (raceIcon / 2), raceIcon);
 			final float nameAt = d(112, 57);
-			this.u.label(races[race], d(38, 20), text, nameAt, cy, gamesX - nameAt - 8, ProfileUi.LEFT);
+			this.u.fitLabel(races[race], d(38, 20), text, nameAt, cy, gamesX - nameAt - 8, ProfileUi.LEFT);
 			this.u.label(Integer.toString(this.data.races[race][0]), d(38, 20), text, gamesX, cy, d(140, 80), ProfileUi.LEFT);
 			this.u.label(Integer.toString(this.data.races[race][1]), d(38, 20), gold, winsX, cy, d(140, 80), ProfileUi.LEFT);
 		}
@@ -641,7 +661,7 @@ final class ProfilePages {
 				this.s.glue("HIGHEST_RANK_LABEL") + ": " + this.u.tierName(this.data.tier));
 		final float textX = x + d(272, 146);
 		final float barW = d(337, 194);
-		this.u.label(this.u.tierName(this.data.tier), d(62, 28), gold, textX, d(161, 82), (x + w) - textX, ProfileUi.LEFT);
+		this.u.fitLabel(this.u.tierName(this.data.tier), d(62, 28), gold, textX, d(161, 82), (x + w) - textX, ProfileUi.LEFT);
 		final boolean ranked = this.data.progress.missions.size() > 0;
 		this.u.tipLabel(ranked ? ProfileUi.rating(this.data.rating) : "–", d(40, 20), text, textX, d(234, 117), barW,
 				ProfileUi.LEFT, fmt(LauncherText.counted("profile_tip_points", this.data.missionTotal),
@@ -678,6 +698,9 @@ final class ProfilePages {
 		return cy + d(60, 24);
 	}
 
+	/** The part of its size the name of a tier gets down to beside its bar. */
+	private static final float TIER_LEAST = 0.45f;
+
 	/** One campaign of the Summary: its emblem, name, bar to the next tier and tier. */
 	private void campaignLine(final CampaignRow row, final float x, final float w, final float cy) {
 		final int tier = row.tier();
@@ -693,7 +716,7 @@ final class ProfilePages {
 		this.u.bar(barX, cy - (barH / 2), barW, barH, played ? ProfileUi.tierProgress(row.view.rating, tier) : 0);
 		final float tierX = barX + barW + d(12, 2);
 		this.u.fitLabel(this.u.tierName(tier), d(36, 19), played ? this.u.gold() : this.u.text2(), tierX, cy,
-				(x + w) - tierX, ProfileUi.RIGHT);
+				(x + w) - tierX, ProfileUi.RIGHT, TIER_LEAST);
 		final String tip = played ? this.s.glue("HIGHEST_RANK_LABEL") + ": " + this.u.tierName(tier) + "\n"
 				+ fmt("profile_tip_rating", ProfileUi.rating(row.view.rating)) : null;
 		if ((this.u.hit("camp" + row.key, x, cy - d(46, 17), w, d(92, 34), tip) & Gui.CLICK) != 0) {
@@ -800,7 +823,7 @@ final class ProfilePages {
 		final String header = row.entry.getData().getHeader();
 		this.u.label(GlueText.plain(this.s.glue(header, header)), d(52, 24), text, textX, d(55, 21), w - textX,
 				ProfileUi.LEFT);
-		this.u.label(this.u.tierName(tier), d(62, 30), gold, textX, d(134, 59), w - textX, ProfileUi.LEFT);
+		this.u.fitLabel(this.u.tierName(tier), d(62, 30), gold, textX, d(134, 59), w - textX, ProfileUi.LEFT);
 		final CampaignCatalog.Entry entry = row.entry;
 		this.u.tipLabel(played ? ProfileUi.rating(row.view.rating) : "–", d(40, 20), text, textX, d(209, 99),
 				d(110, 60), ProfileUi.LEFT,
@@ -820,16 +843,16 @@ final class ProfilePages {
 		}
 		final float headY = d(563, 149);
 		final float size = d(32, 18);
-		this.u.label(this.s.s("profile_mission"), size, text2, d(23, 10), headY, d(500, 200), ProfileUi.LEFT);
+		this.u.fitLabel(this.s.s("profile_mission"), size, text2, d(23, 10), headY, d(500, 200), ProfileUi.LEFT);
 		final float[] columns = { d(710, 431), d(869, 511), d(1028, 591) };
 		final String[] difficulties = { "EASY", "NORMAL", "HARD" };
 		final float columnW = d(150, 76);
 		for (int i = 0; i < columns.length; i++) {
-			this.u.label(this.s.glue(difficulties[i]), size, text2, columns[i] - (columnW / 2), headY, columnW,
+			this.u.fitLabel(this.s.glue(difficulties[i]), size, text2, columns[i] - (columnW / 2), headY, columnW,
 					ProfileUi.CENTRE);
 		}
 		final float scoreRight = d(1259, 704);
-		this.u.label(this.s.glue("SCORE"), size, text2, scoreRight - d(150, 76), headY, d(150, 76), ProfileUi.RIGHT);
+		this.u.fitLabel(this.s.glue("SCORE"), size, text2, scoreRight - d(150, 76), headY, d(150, 76), ProfileUi.RIGHT);
 		final float rowH = d(78, 38);
 		final float pitch = d(96, 45.3f);
 		float cy = d(652, 187);
@@ -844,7 +867,7 @@ final class ProfilePages {
 			for (int difficulty = 0; difficulty < columns.length; difficulty++) {
 				final boolean at = won && state.state.wonAt(difficulty);
 				final long percent = at ? Math.round(state.state.best[difficulty] * 100) : 0;
-				this.u.label(at ? percent + " %" : "-", d(34, 18), !at ? text2 : percent >= 100 ? ProfileUi.GREEN : text,
+				this.u.label(at ? LauncherNumbers.percent(percent) : "-", d(34, 18), !at ? text2 : percent >= 100 ? ProfileUi.GREEN : text,
 						columns[difficulty] - (columnW / 2), cy, columnW, ProfileUi.CENTRE);
 			}
 			this.u.label(won ? Long.toString(Math.round(state.state.points)) : "-", d(36, 19), won ? gold : text2,
@@ -860,8 +883,16 @@ final class ProfilePages {
 
 	// ---------------------------------------------------------------- Matches
 
-	private static String hhmm(final long time) {
-		return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date(time));
+	private DateFormat dates;
+	private String datesLanguage;
+
+	private String written(final long time) {
+		final String language = LauncherLanguage.current();
+		if (!language.equals(this.datesLanguage)) {
+			this.dates = LauncherDates.brief();
+			this.datesLanguage = language;
+		}
+		return this.dates.format(new Date(time));
 	}
 
 	private void matches(final float top) {
@@ -889,7 +920,7 @@ final class ProfilePages {
 		final float listTop = headH + d(24, 10);
 		final float rowH = d(100, 44);
 		final float pitch = d(112, 49);
-		final int shownCount = Math.min(LISTED, shown.size());
+		final int shownCount = shown.size();
 		final float contentH = (Math.max(1, shownCount) * pitch) + d(20, 8);
 		scrollBegin("pmatches", 0, top, listW, panelH, listTop, contentH);
 		final float inner = listW - (2 * inset);
@@ -899,11 +930,18 @@ final class ProfilePages {
 			this.u.label("–", d(44, 22), text2, d(24, 10), cy, inner, ProfileUi.LEFT);
 		}
 		for (int i = 0; i < shownCount; i++) {
+			if (!this.u.inView(cy - (rowH / 2), rowH)) {
+				if (this.g.keysUsed()) {
+					this.u.outOfView("mrowg" + i, 0, cy - (rowH / 2), inner, rowH);
+				}
+				cy += pitch;
+				continue;
+			}
 			final ProfileGame game = shown.get(i);
 			// The newest game, the first row, has the gold frame.
 			this.u.rowBack(0, cy - (rowH / 2), inner, rowH, i == 0);
 			final float mark = d(68, 32);
-			this.u.resultMark(game.result, d(20, 8), cy - (mark / 2), mark);
+			this.u.resultMark(game.shownResult(), d(20, 8), cy - (mark / 2), mark);
 			final float raceIcon = d(64, 30);
 			if ((game.race >= 0) && (game.race < CustomGame.RACES.length)) {
 				this.u.raceMark(game.race, d(112, 50), cy - (raceIcon / 2), raceIcon);
@@ -914,12 +952,12 @@ final class ProfilePages {
 			this.u.fitLabel(matchName(game), d(40, 20), text, nameX, cy, modeX - nameX - d(12, 4), ProfileUi.LEFT);
 			this.u.fitLabel(modeName(game), d(36, 19), text2, modeX, cy, d(200, 90), ProfileUi.LEFT);
 			final float dateX = d(880, 352);
-			this.u.label(game.time > 0 ? hhmm(game.time) : "–", d(34, 18), text2, dateX, cy, d(330, 190),
-					ProfileUi.LEFT);
+			this.u.fitLabel(game.time > 0 ? written(game.time) : "–", d(34, 18), text2, dateX, cy,
+					Math.min(d(330, 190), inner - d(32, 13) - this.g.width(xpText(game), d(36, 19)) - dateX), ProfileUi.LEFT);
 			final float xpW = d(180, 86);
 			this.u.label(xpText(game), d(36, 19), game.xp > 0 ? gold : text2, inner - xpW - d(20, 8), cy, xpW,
 					ProfileUi.RIGHT);
-			if ((this.u.hit("mrowg" + i, 0, cy - (rowH / 2), inner, rowH, xpTip(game)) & Gui.CLICK) != 0) {
+			if ((this.u.hitWithTip("mrowg" + i, 0, cy - (rowH / 2), inner, rowH, () -> xpTip(game)) & Gui.CLICK) != 0) {
 				this.s.playClick();
 				openMatchCard(game);
 			}
@@ -943,10 +981,15 @@ final class ProfilePages {
 		final String[] titles = { this.s.s("profile_games"), this.s.s("profile_wins"), this.s.s("profile_win_percent") };
 		final float pctW = colW * 1.5f;
 		final float[] ends = { w - pctW - colW, w - pctW, w };
-		final float[] widths = { colW, colW, pctW };
-		for (int c = 0; c < titles.length; c++) {
-			// The heading may reach over the empty room to its left, so that it is never cut.
-			this.u.fitLabel(titles[c], size, text2, ends[c] - (widths[c] * 1.5f), headY, widths[c] * 1.5f, ProfileUi.RIGHT);
+		final float between = size * 0.5f;
+		final float titleSize = FittedLine.size(this.g, titles[0] + titles[1] + titles[2], w - (2 * between), size, 0.6f);
+		float end = w;
+		for (int c = titles.length - 1; c >= 0; c--) {
+			// A heading may reach over the empty room to its left, and the next one makes room for it.
+			end = Math.min(end, ends[c]);
+			final float titleW = Math.min(end, this.g.width(titles[c], titleSize) + 2);
+			this.u.label(titles[c], titleSize, text2, end - titleW, headY, titleW, ProfileUi.RIGHT);
+			end -= titleW + between;
 		}
 		final String[] modes = { this.s.s("profile_mode_melee_ai"), this.s.s("profile_mode_lan"),
 			this.s.s("profile_mode_custom"), this.s.s("profile_mode_campaign") };
@@ -992,7 +1035,7 @@ final class ProfilePages {
 		this.u.label(Integer.toString(count[0]), size, text, w - pctW - (2 * colW), cy, colW, ProfileUi.RIGHT);
 		this.u.label(Integer.toString(count[1]), size, gold, w - pctW - colW, cy, colW, ProfileUi.RIGHT);
 		final int decided = count[0] - count[2];
-		this.u.label(decided > 0 ? Math.round((count[1] * 100f) / decided) + " %" : "–", size, text, w - pctW, cy,
+		this.u.label(decided > 0 ? LauncherNumbers.percent(Math.round((count[1] * 100f) / decided)) : "–", size, text, w - pctW, cy,
 				pctW, ProfileUi.RIGHT);
 	}
 
@@ -1055,7 +1098,7 @@ final class ProfilePages {
 	}
 
 	private String resultName(final ProfileGame game) {
-		switch (game.result) {
+		switch (game.shownResult()) {
 		case "victory":
 			return GlueText.plain(this.s.glue("VICTORY"));
 		case "defeat":
@@ -1064,6 +1107,8 @@ final class ProfilePages {
 			return this.s.s("profile_match_tie");
 		case "quit":
 			return GlueText.plain(this.s.glue("KEY_QUIT"));
+		case GameResult.BROKEN_OFF:
+			return this.s.s("profile_match_broken_off");
 		default:
 			return "–";
 		}
@@ -1139,13 +1184,13 @@ final class ProfilePages {
 		final float inner = w - (2 * inset);
 		this.u.origin(x, y);
 		final float mark = d(130, 64);
-		this.u.resultMark(game.result, inset, inset, mark);
+		this.u.resultMark(game.shownResult(), inset, inset, mark);
 		final float headX = inset + mark + d(34, 16);
 		this.u.label(resultName(game), d(80, 38), gold, headX, inset + d(36, 18), inner - mark - d(300, 160),
 				ProfileUi.LEFT);
 		final StringBuilder facts = new StringBuilder(matchName(game)).append(" · ").append(modeName(game));
 		if (game.time > 0) {
-			facts.append(" · ").append(hhmm(game.time));
+			facts.append(" · ").append(written(game.time));
 		}
 		this.u.fitLabel(facts.toString(), d(38, 19), text2, headX, inset + d(100, 48), w - headX - inset, ProfileUi.LEFT);
 		if (game.seconds >= 0) {
@@ -1396,7 +1441,7 @@ final class ProfilePages {
 		this.u.label(categoryName(this.category), d(64, 30), gold, d(14, 6), d(50, 24), w * 0.7f, ProfileUi.LEFT);
 		this.u.label(ProfileLogic.reached(this.data, entries) + " / " + entries.size(), d(46, 24), this.u.text2(),
 				w - d(300, 130), d(50, 24), d(300, 130), ProfileUi.RIGHT);
-		final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+		final DateFormat dateFormat = LauncherDates.day();
 		float y = d(150, 70) + (size / 2);
 		for (int i = 0; i < entries.size(); i++) {
 			final AchievementDefs.Def def = entries.get(i);
@@ -1429,7 +1474,8 @@ final class ProfilePages {
 				this.u.label(ProfileUi.number(counter[0]) + " / " + ProfileUi.number(counter[1]), d(30, 15), text,
 						x - ((pitchX - size) / 2), underY + d(28, 14), pitchX, ProfileUi.CENTRE);
 			}
-			if ((this.u.hit("ach" + def.id, x, y - (size / 2), size, size, achievementTip(this.data, def)) & Gui.CLICK) != 0) {
+			if ((this.u.hitWithTip("ach" + def.id, x, y - (size / 2), size, size,
+					() -> achievementTip(this.data, def)) & Gui.CLICK) != 0) {
 				this.s.playClick();
 				this.achievementCard = def;
 				this.matchCard = null;
@@ -1544,7 +1590,7 @@ final class ProfilePages {
 		facts.append(ProfileLogic.hardOnly(def) ? GlueText.plain(this.s.glue("HARD")) : this.s.s("profile_ach_any_difficulty"));
 		final long time = open ? this.data.progress.unlockTime(def.id) : 0;
 		if (time > 0) {
-			facts.append(" · ").append(new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(time)));
+			facts.append(" · ").append(LauncherDates.day().format(new Date(time)));
 		}
 		this.u.label(facts.toString(), d(40, 20), text2, headX, inset + d(118, 56), w - headX - inset, ProfileUi.LEFT);
 
@@ -1706,7 +1752,7 @@ final class ProfilePages {
 							size + (2 * pad), Math.max(3, size * 0.03f), SELECTION);
 				}
 				this.u.iconTile(this.u.iconFile(icon), x, cy - (size / 2), size, !open, inUse);
-				if ((this.u.hit("icon" + icon.key, x, cy - (size / 2), size, size, iconTip(icon)) & Gui.CLICK) != 0) {
+				if ((this.u.hitWithTip("icon" + icon.key, x, cy - (size / 2), size, size, () -> iconTip(icon)) & Gui.CLICK) != 0) {
 					this.s.playClick();
 					this.selected = icon;
 				}
@@ -1925,7 +1971,7 @@ final class ProfilePages {
 		}
 		else {
 			final long created = this.s.profiles.created(name);
-			final String date = created > 0 ? new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(created)) : "-";
+			final String date = created > 0 ? LauncherDates.day().format(new Date(created)) : "-";
 			this.u.label(date, d(32, 20), this.u.text2(), w - d(300, 150) - d(30, 14), y + (h / 2), d(300, 150), ProfileUi.RIGHT);
 		}
 		if ((this.u.hit("prow" + name, 0, y, w, h, null) & (Gui.CLICK | Gui.RIGHT)) != 0) {

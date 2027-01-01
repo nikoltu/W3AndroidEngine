@@ -28,11 +28,12 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.parsers.lua.LuaEnvironment;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 
 /**
- * Walks the classes a save can reach from the simulation and lists the fields a save stores although they are
- * {@code transient} or look like caches or hold what belongs to rendering. The graph stores a field that is
+ * Walks the classes a save can reach from the simulation, the scripts and the interface state and lists the fields a
+ * save stores although they are {@code transient} or look like caches or hold what belongs to rendering. The graph stores a field that is
  * {@code transient} in the Java sense and leaves out only {@link SavedTransient} ones, so each such field needs a
  * verdict here: it is state and stays in the save, or it is worked out again after a load and then carries the
  * annotation. A new field of this kind fails the test until it has been judged.
@@ -46,10 +47,20 @@ class SavedFieldAuditTest {
 	private static final Pattern CACHE_NAME = Pattern.compile("(?i)cache|scratch|memo");
 	private static final Pattern CACHE_TYPE = Pattern.compile("Cache$|^java[.]nio[.][A-Za-z]+Buffer$");
 
+	/** The rules put these in the place of render objects, and they are written themselves. */
+	private static final List<Class<?>> WRITTEN_FORMS = Arrays.asList(SavedEffect.class, SavedEffectModel.class,
+			SavedLightning.class, SavedWeather.class, SavedUbersplat.class, SavedTextTag.class);
+
 	private static final String[] SIMULATION_PREFIXES = { "com.etheller.warsmash.viewer5.handlers.w3x.simulation.",
 			"com.etheller.interpreter.", "com.etheller.warsmash.parsers.jass.",
 			"com.etheller.warsmash.parsers.w3x.objectdata.",
-			"com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid", "com.etheller.warsmash.util." };
+			"com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid",
+			"com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorners", "com.etheller.warsmash.util.",
+			"com.etheller.warsmash.parsers.lua.", "com.etheller.warsmash.viewer5.handlers.w3x.save.",
+			"com.etheller.warsmash.viewer5.handlers.w3x.camera.",
+			"com.etheller.warsmash.viewer5.handlers.w3x.ui.",
+			"com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace",
+			"com.etheller.warsmash.viewer5.handlers.w3x.Script" };
 
 	/** Fields that are {@code transient} and stored on purpose: they are state, or nothing rebuilds them. */
 	private static final Set<String> STORED_TRANSIENT = new TreeSet<>(Arrays.asList(
@@ -81,12 +92,16 @@ class SavedFieldAuditTest {
 			// Set and cleared again inside one CreateUnit call.
 			"CUnit#regionEventsSnapshot",
 			// set and put back within the moment an item is taken
-			"CUnit#powerUpAbility"));
+			"CUnit#powerUpAbility",
+			// When a sleeping script thread goes on.
+			"com.etheller.interpreter.ast.execution.JassThread#wakeTime"));
 
 	/** Fields of a render, UI or cache type that are stored on purpose. */
 	private static final Set<String> STORED_RENDER_TYPED = new TreeSet<>(Arrays.asList(
 			// A snapshot a script takes (CachePlayerHeroData) for the score screen, not worked out again.
-			"players.CPlayer#cachedHeroLevels : java.util.List", "players.CPlayer#cachedHeroes : java.util.List"));
+			"players.CPlayer#cachedHeroLevels : java.util.List", "players.CPlayer#cachedHeroes : java.util.List",
+			// The stores of InitGameCache as bytes, which scripts read back.
+			"com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame$Root#gameCaches : [B"));
 
 	@Test
 	void everyStoredTransientOrRenderTypedFieldHasAVerdict() throws Exception {
@@ -119,13 +134,16 @@ class SavedFieldAuditTest {
 		audit(transientFields, renderTyped, droppedTyped, new HashSet<>());
 	}
 
-	/** Also gives the classes a save of the simulation reaches, as the graph walks them. */
+	/** Also gives the classes a save reaches, as the graph walks them. */
 	static void audit(final Set<String> transientFields, final Set<String> renderTyped, final Set<String> droppedTyped,
 			final Set<Class<?>> reachable) throws Exception {
 		final List<Class<?>> scanned = scanClasses();
 		final Deque<Class<?>> queue = new ArrayDeque<>();
-		queue.add(CSimulation.class);
-		reachable.add(CSimulation.class);
+		for (final Class<?> start : starts()) {
+			if (reachable.add(start)) {
+				queue.add(start);
+			}
+		}
 		while (!queue.isEmpty()) {
 			final Class<?> type = queue.poll();
 			final List<Class<?>> next = new ArrayList<>();
@@ -139,8 +157,8 @@ class SavedFieldAuditTest {
 						continue;
 					}
 					for (final Class<?> candidate : scanned) {
-						if ((candidate != fieldType) && walkedByTheGraph(candidate)
-								&& fieldType.isAssignableFrom(candidate)) {
+						if ((candidate != fieldType) && fieldType.isAssignableFrom(candidate)
+								&& walkedByTheGraph(candidate)) {
 							next.add(candidate);
 						}
 					}
@@ -164,14 +182,39 @@ class SavedFieldAuditTest {
 		}
 	}
 
+	/**
+	 * What a save is written from, and the classes in it that no declared type leads to: those in lists of any object,
+	 * the forms that stand for what is drawn, and threads and code, which the rules may replace but do not. The frames
+	 * of a script are not among them, SavedFrames writes them as steps.
+	 */
+	private static List<Class<?>> starts() throws ClassNotFoundException {
+		final List<Class<?>> starts = new ArrayList<>(WRITTEN_FORMS);
+		starts.add(CSimulation.class);
+		for (final String name : new String[] { "com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame$Root",
+				"com.etheller.warsmash.parsers.jass.FrameNatives$Registration",
+				"com.etheller.interpreter.ast.execution.JassThread",
+				"com.etheller.interpreter.ast.value.InstructionCodeJassValue",
+				"com.etheller.warsmash.parsers.lua.LuaCodeJassValue" }) {
+			starts.add(Class.forName(name, false, CSimulation.class.getClassLoader()));
+		}
+		return starts;
+	}
+
 	/** Dropped, replaced and named objects are not written field by field. */
 	private static boolean walkedByTheGraph(final Class<?> type) {
 		return inSimulation(type) && !SavedGameRules.isDroppedClass(type) && !SavedGameRules.isReplaceable(type)
 				&& !SavedGameRules.isNameable(type);
 	}
 
-	/** Interface and abstract types name many implementations; only the simulation's own are state. */
+	/**
+	 * Interface and abstract types name many implementations; only those of the simulation, the scripts and the save are
+	 * state.
+	 */
 	private static boolean inSimulation(final Class<?> type) {
+		if (type == LuaEnvironment.class) {
+			// A save only names it; what it holds is in its snapshot.
+			return false;
+		}
 		final String name = type.getName();
 		for (final String prefix : SIMULATION_PREFIXES) {
 			if (name.startsWith(prefix)) {

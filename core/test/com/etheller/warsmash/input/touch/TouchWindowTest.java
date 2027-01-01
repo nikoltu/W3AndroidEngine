@@ -92,6 +92,31 @@ class TouchWindowTest {
 		assertEquals(List.of(), this.stage.clicks);
 	}
 
+	private void twoFingers(final PointerEvent.Action action) {
+		this.time += 20;
+		this.stage.finger(0, action, 700, 300, this.time);
+		this.stage.finger(1, action, 760, 300, this.time);
+		this.stage.frame(this.time);
+	}
+
+	@Test
+	void twoFingersOnTheGroundTouchNothingOfAWindowThatOpensUnderThem() {
+		for (final TouchLayout layout : TouchLayout.values()) {
+			start(layout);
+			this.stage.clicks.clear();
+			this.stage.command = true;
+			twoFingers(PointerEvent.Action.DOWN);
+			this.stage.window = true;
+			twoFingers(PointerEvent.Action.UP);
+			assertEquals(List.of(), this.stage.clicks, layout.name());
+			this.stage.window = false;
+			twoFingers(PointerEvent.Action.DOWN);
+			twoFingers(PointerEvent.Action.UP);
+			assertEquals(1, this.stage.clicks.size(), layout.name());
+			this.stage.end();
+		}
+	}
+
 	@Test
 	void aFingerOnTheBareConsolePushesNoButtonThatAppearsThere() {
 		start(TouchLayout.DOUBLE_TAP);

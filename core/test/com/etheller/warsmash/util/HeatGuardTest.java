@@ -36,6 +36,26 @@ class HeatGuardTest {
 		assertTrue(this.guard.report(3, 263 * SECOND));
 	}
 
+	/** The seconds of a cool device after which more is drawn. */
+	private int coolsFor(final int from) {
+		assertTrue(this.guard.report(3, from * SECOND));
+		for (int second = 1;; second++) {
+			if (!this.guard.report(1, (from + second) * SECOND)) {
+				return second - 1;
+			}
+		}
+	}
+
+	@Test
+	void aDeviceThatIsSoonHotAgainCoolsLonger() {
+		assertEquals(30, coolsFor(0));
+		assertEquals(120, coolsFor(100));
+		assertEquals(480, coolsFor(300));
+		assertEquals(480, coolsFor(1000));
+		// a quarter of an hour without
+		assertEquals(30, coolsFor(2400));
+	}
+
 	@Test
 	void aHotDeviceDrawsOneStepSmallerAndAtMostThirtyFrames() {
 		assertEquals(85, HeatGuard.renderScale(100));

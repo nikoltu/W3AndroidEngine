@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,6 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.ShortBuffer;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -38,6 +40,9 @@ class SplatDrawingTest {
 	private int drawn;
 
 	private int uploads;
+	/** Those that change a part of a buffer. */
+	private int parts;
+	private int made;
 	/** What is in the buffers, while they are kept. */
 	private Map<Integer, ByteBuffer> kept;
 	/** The corners of what was drawn that has an area: place, texture coordinates and height. */
@@ -50,6 +55,12 @@ class SplatDrawingTest {
 			private final int[] pointers = new int[3];
 
 			@Override
+			public int glGenBuffer() {
+				SplatDrawingTest.this.made++;
+				return super.glGenBuffer();
+			}
+
+			@Override
 			public void glBindBuffer(final int target, final int buffer) {
 				if (SplatDrawingTest.this.kept != null) {
 					this.bound.put(target, buffer);
@@ -58,6 +69,7 @@ class SplatDrawingTest {
 
 			@Override
 			public void glBufferData(final int target, final int size, final Buffer data, final int usage) {
+				SplatDrawingTest.this.uploads++;
 				if (SplatDrawingTest.this.kept != null) {
 					SplatDrawingTest.this.kept.put(this.bound.get(target), ByteBuffer.allocate(size));
 					if (data != null) {
@@ -69,6 +81,7 @@ class SplatDrawingTest {
 			@Override
 			public void glBufferSubData(final int target, final int offset, final int size, final Buffer data) {
 				SplatDrawingTest.this.uploads++;
+				SplatDrawingTest.this.parts++;
 				if (SplatDrawingTest.this.kept != null) {
 					put(target, offset, size, data);
 				}
@@ -170,6 +183,51 @@ class SplatDrawingTest {
 		});
 	}
 
+	/** The size of a shadow or an image is whatever the map maker wrote, also nothing or less. */
+	@Test
+	void aMarkWithoutAnAreaIsLeftOutUntilItHasOne() {
+		final float[] centerOffset = { -4096, -4096 };
+		final Camera camera = new Camera();
+		camera.viewport(new Rectangle(0, 0, 800, 600));
+		camera.perspective(0.9f, 800f / 600f, 100, 12000);
+		camera.moveToAndFace(new Vector3(1000, 200, 800), new Vector3(1000, 1000, 0), new Vector3(0, 0, 1));
+		camera.update();
+		final MarkView view = new MarkView().set(camera.planes, 0, 200);
+		for (final float size : new float[] { 0, 0.00001f, -5000 }) {
+			for (int side = 0; side < 2; side++) {
+				this.kept = new HashMap<>();
+				final SplatModel model = new SplatModel(Gdx.gl30, TestObjects.allocate(BlpTexture.class), new ArrayList<>(),
+						centerOffset, new ArrayList<>(), true, false, false, false);
+				final SplatModel.SplatMover mover = model.add(1000, 1000, side == 0 ? 1000 + size : 1200,
+						side == 0 ? 1200 : 1000 + size, 3, centerOffset);
+				model.prepare(Gdx.gl30, view);
+				mover.move(5, 5, centerOffset);
+				assertTrue(draw(model, view).isEmpty());
+				mover.place(1000, 1000, 1200, 1200, centerOffset);
+				mover.place(1000, 1000, 1200 + size, 1200, centerOffset);
+				mover.place(1000, 1000, 1200, 1200, centerOffset);
+				final List<Float> drawnAgain = draw(model, view);
+				assertFalse(drawnAgain.isEmpty());
+				for (final float number : drawnAgain) {
+					assertTrue(Float.isFinite(number));
+				}
+			}
+		}
+	}
+
+	@Test
+	void aMarkWhosePictureIsStillOnItsWayIsNotDrawn() {
+		final float[] centerOffset = { -4096, -4096 };
+		final BlpTexture picture = TestObjects.allocate(BlpTexture.class);
+		TestObjects.set(picture, "pending", true);
+		final SplatModel model = new SplatModel(Gdx.gl30, picture, new ArrayList<>(), centerOffset, new ArrayList<>(), true,
+				false, false, false);
+		model.add(0, 0, 200, 200, 3, centerOffset);
+		assertFalse(model.prepare(Gdx.gl30));
+		TestObjects.set(picture, "pending", false);
+		assertTrue(model.prepare(Gdx.gl30));
+	}
+
 	private List<Float> draw(final SplatModel model) {
 		return draw(model, null);
 	}
@@ -207,7 +265,7 @@ class SplatDrawingTest {
 			mover.move(-7, 5, centerOffset);
 		}
 		model.prepare(Gdx.gl30);
-		assertTrue(this.uploads <= 40, () -> this.uploads + " uploads");
+		assertTrue(this.uploads <= 2, () -> this.uploads + " uploads");
 		this.uploads = 0;
 		model.prepare(Gdx.gl30);
 		assertEquals(0, this.uploads);
@@ -263,10 +321,39 @@ class SplatDrawingTest {
 		assertEquals(0, this.uploads);
 		movers[7].move(-3000, -3000, centerOffset);
 		model.prepare(Gdx.gl30, view);
-		assertEquals(4, this.uploads);
+		assertEquals(2, this.uploads);
 		movers[7].move(3000, 3000, centerOffset);
 		model.prepare(Gdx.gl30, view);
-		assertTrue(this.uploads > 4);
+		assertTrue(this.uploads > 2);
+	}
+
+	/** A phone waits for the draws that read a buffer, or copies all of it, before a part of it changes. */
+	@Test
+	void aBufferThatWasDrawnFromIsNotChangedInPart() {
+		final float[] centerOffset = { -4096, -4096 };
+		final SplatModel model = marks(centerOffset);
+		final SplatModel.SplatMover[] movers = new SplatModel.SplatMover[100];
+		for (int i = 0; i < movers.length; i++) {
+			movers[i] = model.add(i * 40, i * 30, (i * 40) + 150, (i * 30) + 150, 3, centerOffset);
+		}
+		draw(model);
+		this.parts = 0;
+		for (int frame = 0; frame < 20; frame++) {
+			this.uploads = 0;
+			for (int i = 0; i < movers.length; i += 20) {
+				movers[i].move(-7, 5, centerOffset);
+				movers[i + 1].setHeightAbsolute(true, frame);
+				if ((frame & 1) == 0) {
+					movers[i + 2].hide();
+				}
+				else {
+					movers[i + 2].show(centerOffset);
+				}
+			}
+			draw(model);
+			assertTrue((this.uploads == 1) || (this.uploads == 2), () -> this.uploads + " uploads");
+		}
+		assertEquals(0, this.parts);
 	}
 
 	/** Whatever was done to the marks since the last draw, they are drawn as marks that were made like that. */
@@ -388,5 +475,48 @@ class SplatDrawingTest {
 		for (int i = 0; i < expected.size(); i++) {
 			assertEquals(expected.get(i), drawn.get(i), 0.001f);
 		}
+	}
+
+	/** In a battle units are made and die in every other picture; the marks of all others stay as they are. */
+	@Test
+	void aUnitMadeOrGoneDoesNotMakeAllMarksAnew() {
+		final float[] centerOffset = { -4096, -4096 };
+		final SplatModel model = marks(centerOffset);
+		final ArrayDeque<SplatModel.SplatMover> movers = new ArrayDeque<>();
+		for (int i = 0; i < 200; i++) {
+			movers.add(model.add(i * 20, i * 19, (i * 20) + 150, (i * 19) + 150, 3, centerOffset));
+		}
+		model.prepare(Gdx.gl30);
+		final long bytes = AllocatedBytes.perRun(() -> {
+			movers.poll().destroy(Gdx.gl30, centerOffset);
+			model.prepare(Gdx.gl30);
+			movers.add(model.add(5, 7, 155, 157, 3, centerOffset));
+			model.prepare(Gdx.gl30);
+		});
+		assertTrue(bytes < 4096, () -> bytes + " bytes");
+	}
+
+	/** More units than there is room for come at once: the marks of the others are not worked out again. */
+	@Test
+	void aWaveOfUnitsDoesNotMakeAllMarksAnew() {
+		this.kept = new HashMap<>();
+		final float[] centerOffset = { -4096, -4096 };
+		final SplatModel model = marks(centerOffset);
+		for (int i = 0; i < 1000; i++) {
+			model.add(i * 2, i * 3, (i * 2) + 150, (i * 3) + 150, 3, centerOffset);
+		}
+		draw(model);
+		final SplatModel all = marks(centerOffset);
+		for (int i = 0; i < 1000; i++) {
+			all.add(i * 2, i * 3, (i * 2) + 150, (i * 3) + 150, 3, centerOffset);
+		}
+		this.made = 0;
+		for (int i = 0; i < 200; i++) {
+			model.add(i * 5, i * 4, (i * 5) + 150, (i * 4) + 150, 3, centerOffset);
+			all.add(i * 5, i * 4, (i * 5) + 150, (i * 4) + 150, 3, centerOffset);
+		}
+		final List<Float> drawn = draw(model);
+		assertEquals(0, this.made);
+		assertEquals(draw(all), drawn);
 	}
 }

@@ -1,9 +1,15 @@
 package com.etheller.warsmash.fdfparser;
 
+import org.antlr.v4.runtime.ParserRuleContext;
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.tree.ErrorNode;
+import org.antlr.v4.runtime.tree.ParseTree;
+
 import com.etheller.warsmash.fdfparser.FDFParser.AnchorElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.FlagElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.FloatElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.FontElementContext;
+import com.etheller.warsmash.fdfparser.FDFParser.FrameContext;
 import com.etheller.warsmash.fdfparser.FDFParser.FrameFrameElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.MenuItemElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.SetPointElementContext;
@@ -13,6 +19,7 @@ import com.etheller.warsmash.fdfparser.FDFParser.StringPairElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.TextJustifyElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.Vector2CommaElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.Vector2ElementContext;
+import com.etheller.warsmash.fdfparser.FDFParser.Vector3CommaElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.Vector3ElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.Vector4CommaElementContext;
 import com.etheller.warsmash.fdfparser.FDFParser.Vector4ElementContext;
@@ -43,6 +50,41 @@ public class FrameDefinitionFieldVisitor extends FDFBaseVisitor<Void> {
 			final FrameDefinitionVisitor frameDefinitionVisitor) {
 		this.frameDefinition = frameDefinition;
 		this.frameDefinitionVisitor = frameDefinitionVisitor;
+	}
+
+	@Override
+	public Void visit(final ParseTree tree) {
+		if (hasHole((ParserRuleContext) tree)) {
+			System.err.println("FDF: a field of \"" + this.frameDefinition.getName() + "\" in line "
+					+ ((ParserRuleContext) tree).getStart().getLine() + " does not read and is passed over");
+			return null;
+		}
+		return super.visit(tree);
+	}
+
+	/** Whether the text lacks something the grammar asks for, a comma aside; not asked of the fields of a frame in it. */
+	static boolean hasHole(final ParserRuleContext context) {
+		if (context instanceof FrameFrameElementContext) {
+			final FrameContext frame = ((FrameFrameElementContext) context).frame();
+			// a frame of none of the forms there are has the class that stands for all of them
+			return (frame == null) || (frame.getClass() == FrameContext.class);
+		}
+		if (context.exception != null) {
+			return true;
+		}
+		for (int i = 0; i < context.getChildCount(); i++) {
+			final ParseTree child = context.getChild(i);
+			if (child instanceof ErrorNode) {
+				final Token token = ((ErrorNode) child).getSymbol();
+				if ((token.getTokenIndex() < 0) && (token.getType() != FDFParser.COMMA)) {
+					return true;
+				}
+			}
+			else if ((child instanceof ParserRuleContext) && hasHole((ParserRuleContext) child)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override
@@ -94,6 +136,14 @@ public class FrameDefinitionFieldVisitor extends FDFBaseVisitor<Void> {
 
 	@Override
 	public Void visitVector3Element(final Vector3ElementContext ctx) {
+		this.frameDefinition.set(ctx.ID().getText(),
+				new Vector4FrameDefinitionField(new Vector4Definition(Float.parseFloat(ctx.FLOAT(0).getText()),
+						Float.parseFloat(ctx.FLOAT(1).getText()), Float.parseFloat(ctx.FLOAT(2).getText()), 1.0f)));
+		return null;
+	}
+
+	@Override
+	public Void visitVector3CommaElement(final Vector3CommaElementContext ctx) {
 		this.frameDefinition.set(ctx.ID().getText(),
 				new Vector4FrameDefinitionField(new Vector4Definition(Float.parseFloat(ctx.FLOAT(0).getText()),
 						Float.parseFloat(ctx.FLOAT(1).getText()), Float.parseFloat(ctx.FLOAT(2).getText()), 1.0f)));

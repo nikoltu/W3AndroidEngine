@@ -232,10 +232,10 @@ final class PlayerNatives extends CommonNatives {
 						return null;
 					}
 					try {
+						final EnumAction action = new EnumAction(null, callback, globalScope, triggerScope);
 						// The callback may add or remove players of the same force, as with ForGroup.
 						for (final CPlayerJass player : new ArrayList<>(force)) {
-							globalScope.runThreadUntilCompletion(globalScope.createThread(callback,
-									CommonTriggerExecutionScope.enumScope(triggerScope, player)));
+							action.run(player);
 						}
 					}
 					catch (final Exception e) {

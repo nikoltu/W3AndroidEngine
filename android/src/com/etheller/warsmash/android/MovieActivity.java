@@ -24,6 +24,7 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -39,23 +40,32 @@ import com.etheller.warsmash.movie.AviReader;
 import com.etheller.warsmash.movie.CaptionFonts;
 import com.etheller.warsmash.movie.Movie;
 import com.etheller.warsmash.movie.MovieCaptions;
+import com.etheller.warsmash.util.TemporaryCopy;
 
 /**
  * Plays the game's movies full screen, one after another: the picture (VP9, or the MPEG-4 of the old games) read out of
  * its AVI file into the device's decoder, the sound beside it, and the captions under the picture. A tap or Back skips
- * the movie playing; leaving the screen stops it, and coming back goes on from where it stopped.
+ * the movie playing; leaving the screen stops it, and coming back goes on from where it stopped. A call, another app's
+ * sound or headphones pulled out hold it with its picture, and a tap then goes on.
  */
 public final class MovieActivity extends Activity implements SurfaceHolder.Callback {
 	private static final String TAG = "Warsmash";
 	private static final String EXTRA_VIDEOS = "videos";
 	private static final String EXTRA_AUDIOS = "audios";
 	private static final String EXTRA_CAPTIONS = "captions";
+	private static final String EXTRA_INTROS = "intros";
+	private static final String STATE_NEXT = "next";
+	private static final String STATE_MOVIE = "movie";
+	private static final String STATE_MICROS = "micros";
 	private static final String VP9 = MediaFormat.MIMETYPE_VIDEO_VP9;
 	private static final String MPEG4 = MediaFormat.MIMETYPE_VIDEO_MPEG4;
 	private static final int MAX_FRAME_BYTES = 2 << 20;
 	/** How long the old video may give no picture before it counts as one the device cannot play. */
 	private static final long NO_PICTURE_MILLIS = 5000;
 	private static final long CAPTION_MILLIS = 100;
+	/** A picture this far behind the sound is caught up with by passing frames over, looked for this often. */
+	private static final long BEHIND_MICROS = 500_000;
+	private static final long LOOK_AGAIN_MICROS = 1_000_000;
 
 	/** Whether the device has a decoder for the old games' movies, at their size. */
 	static boolean decodesOldVideo() {
@@ -79,6 +89,11 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		return intent;
 	}
 
+	/** The films the launcher opens with: any key skips one, and one that does not play is only told in the log. */
+	static Intent intros(final Context context, final List<Movie> movies) {
+		return intent(context, movies).putExtra(EXTRA_INTROS, true);
+	}
+
 	private List<String> videos;
 	private List<String> audios;
 	private List<String> captionFiles;
@@ -87,6 +102,9 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	private Surface surface;
 	private int next;
 	private Playback playing;
+	private GameAudioFocus audioFocus;
+	/** Held where it is for a call, another app or the headphones. */
+	private boolean held;
 	/** Where the movie stopped when the screen was left, to go on from there; -1 when none did. */
 	private int resumeMovie = -1;
 	private long resumeMicros;
@@ -103,9 +121,16 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		super.onCreate(savedInstanceState);
 		BackCallbacks.register(this, this::skip);
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+		this.audioFocus = new GameAudioFocus(this, this::hold);
 		this.videos = list(EXTRA_VIDEOS);
 		this.audios = list(EXTRA_AUDIOS);
 		this.captionFiles = list(EXTRA_CAPTIONS);
+		if (savedInstanceState != null) {
+			// the system ended the app while it was away: the movies seen are not shown again
+			this.next = savedInstanceState.getInt(STATE_NEXT);
+			this.resumeMovie = savedInstanceState.getInt(STATE_MOVIE, -1);
+			this.resumeMicros = savedInstanceState.getLong(STATE_MICROS);
+		}
 		final EngineSettings settings = new EngineSettings(this);
 		this.volume = settings.flag("sound", true)
 				? Math.max(0, Math.min(100, settings.number("soundVolume", 100))) / 100f
@@ -126,7 +151,11 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 				Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
 		root.addView(this.captionView, captionLayout);
 		placeCaptions(getResources().getDisplayMetrics().heightPixels);
-		root.setOnClickListener(v -> skip());
+		root.setOnClickListener(v -> {
+			if (!goOn()) {
+				skip();
+			}
+		});
 		root.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
 			if (((right - left) != (oldRight - oldLeft)) || ((bottom - top) != (oldBottom - oldTop))) {
 				// The window was folded, split or resized; its parts cannot be placed anew while it is laid out.
@@ -143,6 +172,15 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		}
 	}
 
+	@Override
+	protected void onSaveInstanceState(final Bundle outState) {
+		super.onSaveInstanceState(outState);
+		final Playback playback = this.playing;
+		outState.putInt(STATE_NEXT, this.next);
+		outState.putInt(STATE_MOVIE, playback == null ? this.resumeMovie : this.next - 1);
+		outState.putLong(STATE_MICROS, playback == null ? this.resumeMicros : playback.positionMicros());
+	}
+
 	private List<String> list(final String extra) {
 		final List<String> values = getIntent().getStringArrayListExtra(extra);
 		return values != null ? values : new ArrayList<>();
@@ -155,7 +193,7 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	@Override
 	public void surfaceCreated(final SurfaceHolder holder) {
 		this.surface = holder.getSurface();
-		if (this.playing == null) {
+		if ((this.playing == null) && !this.held) {
 			playNext();
 		}
 	}
@@ -166,13 +204,21 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 
 	@Override
 	public void surfaceDestroyed(final SurfaceHolder holder) {
-		final Playback playback = this.playing;
-		stopPlaying();
-		if (playback != null) {
-			// The decoder must let go of the surface before it is gone.
-			playback.join();
-		}
+		// The decoder must let go of the surface before it is gone, and goes on from there on the next one.
+		keepPlace();
 		this.surface = null;
+	}
+
+	@Override
+	public boolean onKeyDown(final int keyCode, final KeyEvent event) {
+		// The system's own keys (volume, Back) keep their meaning.
+		if (getIntent().getBooleanExtra(EXTRA_INTROS, false) && !event.isSystem()) {
+			if (event.getRepeatCount() == 0) {
+				skip();
+			}
+			return true;
+		}
+		return super.onKeyDown(keyCode, event);
 	}
 
 	@Override
@@ -184,29 +230,73 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 	protected void onPause() {
 		super.onPause();
 		if (!isChangingConfigurations()) {
-			final Playback playback = this.playing;
-			if (playback != null) {
-				this.resumeMovie = this.next - 1;
-				this.resumeMicros = playback.positionMicros();
-				stopPlaying();
-				// The decoder must let go of the surface before the movie starts on it again.
-				playback.join();
+			this.audioFocus.release();
+			this.held = false;
+			keepPlace();
+		}
+	}
+
+	/** Stops the movie, to go on from where it is. */
+	private void keepPlace() {
+		final Playback playback = this.playing;
+		if (playback != null) {
+			this.resumeMovie = this.next - 1;
+			this.resumeMicros = playback.positionMicros();
+			stopPlaying();
+			// The decoder must let go of the surface before the movie starts on it again.
+			playback.join();
+		}
+	}
+
+	private void hold(final boolean silent) {
+		if (silent) {
+			if (this.playing != null) {
+				keepPlace();
+				this.held = true;
 			}
 		}
+		else if (this.held) {
+			this.held = false;
+			playNext();
+		}
+	}
+
+	/** @return whether a movie held went on */
+	private boolean goOn() {
+		if (!this.held) {
+			return false;
+		}
+		this.audioFocus.allowSpeaker();
+		if (this.held) {
+			this.audioFocus.regain();
+		}
+		return !this.held;
+	}
+
+	@Override
+	public boolean dispatchKeyEvent(final KeyEvent event) {
+		if ((event.getAction() == KeyEvent.ACTION_DOWN) && GameAudioFocus.isVolumeKey(event)) {
+			this.audioFocus.allowSpeaker();
+		}
+		return super.dispatchKeyEvent(event);
 	}
 
 	@Override
 	protected void onResume() {
 		super.onResume();
 		hideSystemBars();
+		// A movie started in a call plays beside it.
+		this.audioFocus.acquire();
 		// A surface kept while the screen was away is not created again.
-		if ((this.surface != null) && (this.playing == null)) {
+		if ((this.surface != null) && (this.playing == null) && !this.held) {
 			playNext();
 		}
 	}
 
 	@Override
 	protected void onDestroy() {
+		this.held = false;
+		this.audioFocus.release();
 		stopPlaying();
 		if (this.notice != null) {
 			this.notice.setOnDismissListener(null);
@@ -222,6 +312,11 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 			stopPlaying();
 			// The decoder must let go of the surface before the next movie's takes it, or that one could not be played.
 			skipped.join();
+			playNext();
+		}
+		else if (this.held) {
+			this.held = false;
+			this.resumeMovie = -1;
 			playNext();
 		}
 	}
@@ -319,6 +414,11 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		if (this.playing != playback) {
 			return;
 		}
+		if (getIntent().getBooleanExtra(EXTRA_INTROS, false)) {
+			Log.w(TAG, "The intro film " + playback.video.getName() + " does not play here, skipped");
+			movieEnded(playback);
+			return;
+		}
 		final SharedPreferences preferences = getSharedPreferences(LauncherKeys.PREFERENCES, MODE_PRIVATE);
 		if (preferences.getBoolean(LauncherKeys.KEY_OLD_MOVIES_TOLD, false) || isFinishing()) {
 			movieEnded(playback);
@@ -346,20 +446,6 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		setResult(RESULT_OK);
 		finish();
 		overridePendingTransition(0, 0);
-	}
-
-	/**
-	 * Whether a VP9 frame starts with a key frame, from the first byte of its header: the frame marker, the profile,
-	 * show_existing_frame and frame_type (0 for a key frame).
-	 */
-	private static boolean isVp9KeyFrame(final int firstByte) {
-		if ((firstByte >>> 6) != 2) {
-			return false;
-		}
-		final int profile = ((firstByte >>> 5) & 1) | (((firstByte >>> 4) & 1) << 1);
-		final int shift = profile == 3 ? 1 : 0;
-		final boolean showExisting = ((firstByte >>> (3 - shift)) & 1) != 0;
-		return !showExisting && (((firstByte >>> (2 - shift)) & 1) == 0);
 	}
 
 	/** One movie: the decoding thread, the sound and the captions on the screen's thread. */
@@ -406,7 +492,7 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 		private MediaPlayer prepareOwnSound() {
 			File copy = null;
 			try {
-				copy = File.createTempFile("movie", ".mp3", getCacheDir());
+				copy = TemporaryCopy.make(getCacheDir(), "movie", ".mp3");
 				try (FileOutputStream out = new FileOutputStream(copy)) {
 					if (this.reader.writeSound(out.getChannel()) == 0) {
 						return null;
@@ -574,12 +660,13 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 					this.reader.seekMpeg4KeyFrame(this.startMicros / frameMicros);
 				}
 				else {
-					this.reader.seekKeyFrame(this.startMicros / frameMicros, MovieActivity::isVp9KeyFrame);
+					this.reader.seekKeyFrame(this.startMicros / frameMicros, AviReader::isVp9KeyFrame);
 				}
 			}
 			final long asked = SystemClock.elapsedRealtime();
 			boolean inputDone = false;
 			long dropped = 0;
+			long lookAgainMicros = 0;
 			while (!this.cancelled) {
 				if (!inputDone) {
 					final int in = codec.dequeueInputBuffer(5000);
@@ -593,6 +680,13 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 						}
 						else {
 							codec.queueInputBuffer(in, 0, buffer.position(), this.reader.frameTimeMicros(frame), 0);
+							// Slower than the movie, the decoder goes on from the last key frame that is due.
+							final long due = positionMicros();
+							if ((this.startedAt >= 0) && (due >= lookAgainMicros)
+									&& ((due - this.reader.frameTimeMicros(frame)) >= BEHIND_MICROS)) {
+								lookAgainMicros = due + LOOK_AGAIN_MICROS;
+								this.reader.skipToKeyFrame(due / frameMicros);
+							}
 						}
 					}
 				}
@@ -635,9 +729,9 @@ public final class MovieActivity extends Activity implements SurfaceHolder.Callb
 			if (dropped > 0) {
 				Log.i(TAG, "Movie " + this.video.getName() + ": " + dropped + " late frames not shown");
 			}
-			// The picture is done; the sound may run on for a moment.
+			// The picture is done; the sound may run on for a moment, but not without a picture that broke off.
 			final MediaPlayer player = this.sound;
-			while (!this.cancelled && (player != null) && player.isPlaying()) {
+			while (!this.cancelled && (player != null) && !this.reader.isCutShort() && player.isPlaying()) {
 				Thread.sleep(50);
 			}
 		}

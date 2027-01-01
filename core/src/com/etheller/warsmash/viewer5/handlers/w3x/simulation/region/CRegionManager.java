@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.interpreter.ast.util.EventLists;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.Quadtree;
 import com.etheller.warsmash.util.QuadtreeIntersector;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
@@ -154,6 +156,8 @@ public class CRegionManager {
 	public void checkRegionsAt(final float x, final float y, final CRegionEnumFunction enumFunction) {
 		this.pointChecker.reset(enumFunction, x, y);
 		this.regionTree.intersect(this.pointQuery.set(x - 1f, y - 1f, 2f, 2f), this.pointChecker);
+		// It is saved with the game, and what it asks is one for all games of the program.
+		this.pointChecker.delegate = null;
 		if (this.pointChecker.includesComplex) {
 			if (!isPointInMap(x, y)) {
 				return;
@@ -380,19 +384,19 @@ public class CRegionManager {
 			// Measured on 1.29: events registered by a running trigger wait for the next unit, destroyed ones stop firing.
 			final List<CRegionTriggerEnter> triggers = region.getEnterTriggers();
 			if (!triggers.isEmpty()) {
-				for (final CRegionTriggerEnter enterTrigger : new ArrayList<>(queued != null ? queued : triggers)) {
-					if (triggers.contains(enterTrigger)) {
-						// A unit made by a running enter trigger does not start that same trigger again; the others see it enter.
-						if ((unit == this.silentEnterUnit) && this.firingEnterTriggers.contains(enterTrigger.getTrigger())) {
-							continue;
-						}
-						this.firingEnterTriggers.add(enterTrigger.getTrigger());
-						try {
-							enterTrigger.fire(unit, region);
-						}
-						finally {
-							this.firingEnterTriggers.remove(this.firingEnterTriggers.size() - 1);
-						}
+				CommonTriggerExecutionScope scope = null;
+				for (final CRegionTriggerEnter enterTrigger : EventLists.firing(queued != null ? queued : triggers,
+						triggers)) {
+					// A unit made by a running enter trigger does not start that same trigger again; the others see it enter.
+					if ((unit == this.silentEnterUnit) && this.firingEnterTriggers.contains(enterTrigger.getTrigger())) {
+						continue;
+					}
+					this.firingEnterTriggers.add(enterTrigger.getTrigger());
+					try {
+						scope = enterTrigger.fire(unit, region, scope);
+					}
+					finally {
+						this.firingEnterTriggers.remove(this.firingEnterTriggers.size() - 1);
 					}
 				}
 			}
@@ -442,10 +446,9 @@ public class CRegionManager {
 		}
 		final List<CRegionTriggerLeave> triggers = region.getLeaveTriggers();
 		if (!triggers.isEmpty()) {
-			for (final CRegionTriggerLeave leaveTrigger : new ArrayList<>(triggers)) {
-				if (triggers.contains(leaveTrigger)) {
-					leaveTrigger.fire(unit, region);
-				}
+			CommonTriggerExecutionScope scope = null;
+			for (final CRegionTriggerLeave leaveTrigger : EventLists.firing(triggers)) {
+				scope = leaveTrigger.fire(unit, region, scope);
 			}
 		}
 	}

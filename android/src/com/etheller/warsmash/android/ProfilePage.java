@@ -1,6 +1,5 @@
 package com.etheller.warsmash.android;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -29,6 +28,7 @@ import com.etheller.warsmash.launcher.FrameGeometry;
 import com.etheller.warsmash.launcher.GameCatalog;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherDates;
 import com.etheller.warsmash.launcher.PortraitLocks;
 import com.etheller.warsmash.launcher.SkinArt;
 
@@ -226,20 +226,22 @@ final class ProfilePage extends ProfileViews {
 		place(row, badge(data.tier, badge, false), badgeX, (h - badge) / 2, badge, badge);
 		label(row, tierName(data.tier), d(40, 22), data.tier > 0 ? gold : this.activity.art.text2(),
 				badgeX + badge + d(20, 10), h / 2, w * 0.2f, LEFT);
+		final View hit = new View(this.activity);
+		Spoken.over(row, 0, hit, name, current ? getString(R.string.profile_current) : "",
+				glue("LEVEL") + " " + data.progress.level.level, tierName(data.tier));
+		Spoken.choice(hit, () -> chosen);
 		if (chosen) {
 			rowActions(row, name, current, w, h);
 		}
 		else {
 			final String date = this.activity.profiles.created(name) > 0
-					? new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(this.activity.profiles.created(name)))
+					? LauncherDates.day().format(new Date(this.activity.profiles.created(name)))
 					: "-";
 			label(row, date, d(32, 20), this.activity.art.text2(), w - d(300, 150) - d(30, 14), h / 2, d(300, 150),
 					RIGHT);
 		}
-		final View hit = new View(this.activity);
 		onTap(hit, false, v -> showProfileList(name));
 		row.addView(hit, 0, new FrameLayout.LayoutParams(MATCH, MATCH));
-		row.setContentDescription(name);
 		return row;
 	}
 
@@ -247,8 +249,8 @@ final class ProfilePage extends ProfileViews {
 	private void rowActions(final FrameLayout row, final String name, final boolean current, final float w,
 			final float h) {
 		final float size = h * 0.6f;
-		final float gap = d(20, 10);
-		float x = w - d(30, 14) - size;
+		final float cell = Math.max(size + d(20, 10), markTouch(size, h));
+		float x = w - d(20, 9) - cell;
 		if (!current) {
 			final LauncherKit.GlueButton select = button("", size, 20, v -> {
 				this.activity.profiles.select(name);
@@ -261,18 +263,27 @@ final class ProfilePage extends ProfileViews {
 			final String tip = LauncherKit.glueText(glue("KEY_SELECT")).toString();
 			select.setContentDescription(tip);
 			hint(select, tip);
-			place(row, select, x, (h - size) / 2, size, size);
-			x -= size + gap;
+			fingerRoom(select);
+			rowAction(row, select, x, cell, size, h);
+			x -= cell;
 		}
 		final LauncherKit.GlueButton delete = rowDelete(size, glueLabel("KEY_DELETE"), v -> askDeleteProfile(name));
 		delete.setEnabled(this.activity.profiles.names().size() > 1);
 		hint(delete, LauncherKit.glueText(glue("KEY_DELETE")).toString());
-		place(row, delete, x, (h - size) / 2, size, size);
-		x -= size + gap;
+		rowAction(row, delete, x, cell, size, h);
+		x -= cell;
 		final String rename = getString(R.string.profile_rename).replace("…", "");
 		final LauncherKit.GlueButton edit = editButton(size, rename, v -> showRename(name));
 		hint(edit, rename);
-		place(row, edit, x, (h - size) / 2, size, size);
+		rowAction(row, edit, x, cell, size, h);
+	}
+
+	/** Each button has a cell of its own, whose taps are the button's: the row under it would take them. */
+	private void rowAction(final FrameLayout row, final View button, final float x, final float cellW, final float size,
+			final float h) {
+		final FrameLayout cell = new FrameLayout(this.activity);
+		place(cell, button, (cellW - size) / 2, (h - size) / 2, size, size);
+		place(row, cell, x, 0, cellW, h);
 	}
 
 	/** The campaign list follows the edition, so the progress read for the other one no longer fits. */
@@ -409,6 +420,7 @@ final class ProfilePage extends ProfileViews {
 					hint(item, tips.apply(lockedBy));
 				}
 				else {
+					Spoken.choice(item, () -> chosen[0] == portrait);
 					onTap(item, false, v -> {
 						chosen[0] = portrait;
 						for (final ImageView other : glows) {
@@ -681,7 +693,7 @@ final class ProfilePage extends ProfileViews {
 		}
 		final EditText field = nameField(t ? 36 : 26);
 		field.setText(name);
-		field.setSelection(name.length());
+		field.setSelection(field.length());
 		if (t) {
 			place(box, field, inset, 180, inner, 120);
 		}

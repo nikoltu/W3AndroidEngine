@@ -39,12 +39,12 @@ class ReusedDestructableIdSavedTest {
 	@Test
 	void theSecondTreeHasTheNumberAfterALoad() throws IOException {
 		final ContinuedGame game = new ContinuedGame(new SwappedTree());
-		final int number = game.game.getDestructables().get(0).getHandleId();
+		final int number = game.game.getDestructables().get(0).getScriptHandleId();
 		game.playTo(10);
 		final ContinuedGame loaded = game.savedAndLoaded();
 		assertEquals(1, loaded.game.getDestructables().size());
 		final CDestructable tree = loaded.game.getDestructables().get(0);
-		assertEquals(number, tree.getHandleId());
+		assertEquals(number, tree.getScriptHandleId());
 		assertEquals(false, tree.isRemovedFromGame());
 		assertEquals(33, tree.getLife());
 		assertSame(tree, loaded.game.getDestructable(tree.getHandleId()));

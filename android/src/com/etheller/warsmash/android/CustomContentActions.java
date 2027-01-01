@@ -21,8 +21,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.OpenableColumns;
-import android.provider.Settings;
-import android.text.format.Formatter;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -31,6 +29,7 @@ import android.util.Log;
 
 import com.etheller.warsmash.launcher.CustomCampaigns;
 import com.etheller.warsmash.launcher.CustomContent;
+import com.etheller.warsmash.launcher.LauncherStrings;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.StorageTree;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
@@ -66,7 +65,7 @@ final class CustomContentActions {
 		// Pickers of Android 8 to 10 keep the internal storage out of the list unless asked.
 		intent.putExtra("android.content.extra.SHOW_ADVANCED", true);
 		intent.putExtra("android.provider.extra.SHOW_ADVANCED", true);
-		this.activity.startActivityForResult(intent, REQUEST_FOLDER);
+		pick(intent, REQUEST_FOLDER);
 	}
 
 	/** The folder picker answered. */
@@ -104,9 +103,7 @@ final class CustomContentActions {
 			new EngineSettings(this.activity).setCustomFolder(folder);
 			this.activity.dialogs.showMessage(getString(R.string.options_custom_choose),
 					getString(R.string.custom_folder_access));
-			final Intent settings = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-					Uri.parse("package:" + this.activity.getPackageName()));
-			this.activity.startActivity(settings);
+			SystemScreens.allFilesAccess(this.activity);
 			return;
 		}
 		if ((!folder.isDirectory() && !folder.mkdirs()) || !CustomContent.ensureStructure(folder)) {
@@ -145,11 +142,6 @@ final class CustomContentActions {
 		this.activity.optionsPage.showOptions(OptionsPage.TAB_DEV);
 	}
 
-	/** How many maps the player has imported into the content folder. */
-	int importedCount() {
-		return CustomContent.importedMaps(folder()).size();
-	}
-
 	/** The result line with the count in bold red, the only part of it that tells anything new. */
 	private CharSequence deletedLine(final int deleted) {
 		final String text = getString(deleted == 1 ? R.string.game_delete_imported_done_one
@@ -167,7 +159,14 @@ final class CustomContentActions {
 
 	/** Asks, then deletes every imported map; game data, built-in maps and the folder's other files stay. */
 	void askDeleteImported() {
-		final int count = importedCount();
+		final File folder = folder();
+		LauncherDisk.WORK.run(() -> CustomContent.importedMaps(folder).size(), count -> askDeleteImported(folder, count));
+	}
+
+	private void askDeleteImported(final File folder, final Integer count) {
+		if (this.activity.isDestroyed() || (count == null)) {
+			return;
+		}
 		if (count == 0) {
 			this.activity.dialogs.showMessage(getString(R.string.game_delete_imported_none), null);
 			return;
@@ -177,15 +176,17 @@ final class CustomContentActions {
 				: R.string.game_delete_imported_question, count), null,
 				new CharSequence[] { this.activity.customPage.glueLabel("NO", getString(R.string.game_no)),
 					this.activity.customPage.glueLabel("YES", getString(R.string.game_yes)) },
-				new Runnable[] { null, () -> {
-					final int deleted = CustomContent.deleteImportedMaps(folder());
+				new Runnable[] { null, () -> LauncherDisk.WORK.run(() -> CustomContent.deleteImportedMaps(folder), deleted -> {
+					if (this.activity.isDestroyed() || (deleted == null)) {
+						return;
+					}
 					final String chosen = this.activity.preferences.getString(KEY_MAP, null);
 					if ((chosen != null) && chosen.startsWith("Maps\\Custom\\")) {
 						this.activity.preferences.edit().remove(KEY_MAP).apply();
 					}
 					this.activity.reloadContent();
 					this.activity.dialogs.showMessage(deletedLine(deleted), null);
-				} });
+				}) });
 	}
 
 	void chooseMap() {
@@ -193,7 +194,14 @@ final class CustomContentActions {
 		intent.addCategory(Intent.CATEGORY_OPENABLE);
 		// Maps have no media type of their own; file managers call them anything.
 		intent.setType("*/*");
-		this.activity.startActivityForResult(intent, REQUEST_MAP);
+		pick(intent, REQUEST_MAP);
+	}
+
+	private void pick(final Intent picker, final int request) {
+		if (!SystemScreens.pick(this.activity, picker, request)) {
+			this.activity.dialogs.showMessage(getString(R.string.picker_missing),
+					getString(R.string.picker_missing_detail));
+		}
 	}
 
 	/**
@@ -370,10 +378,10 @@ final class CustomContentActions {
 	private String noSpaceText(final String name, final CustomContent.ImportException e) {
 		if (e.needed <= 0) {
 			return getString(R.string.game_import_no_space_unknown, name,
-					Formatter.formatShortFileSize(this.activity, e.free));
+					LauncherStrings.size(e.free));
 		}
-		return getString(R.string.game_import_no_space, name, Formatter.formatShortFileSize(this.activity, e.needed),
-				Formatter.formatShortFileSize(this.activity, e.free));
+		return getString(R.string.game_import_no_space, name, LauncherStrings.size(e.needed),
+				LauncherStrings.size(e.free));
 	}
 
 	/** The size of the picked file, or -1 when the provider does not tell it. */
@@ -401,7 +409,8 @@ final class CustomContentActions {
 		catch (final RuntimeException e) {
 			Log.w(TAG, "No name for " + uri, e);
 		}
-		return uri.getLastPathSegment();
+		final String last = uri.getLastPathSegment();
+		return last == null ? "" : last;
 	}
 
 	private String getString(final int id, final Object... arguments) {

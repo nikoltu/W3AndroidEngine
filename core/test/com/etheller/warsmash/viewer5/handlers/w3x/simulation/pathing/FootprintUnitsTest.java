@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
@@ -51,6 +52,72 @@ class FootprintUnitsTest {
 		TestObjects.set(unit, "x", x);
 		TestObjects.set(unit, "y", y);
 		return unit;
+	}
+
+	@Test
+	void aStepOnTheCellsAUnitHoldsAlreadyAsksNobody() throws Exception {
+		final int size = 32;
+		final PathingGrid grid = CPathfindingEquivalenceTest.grid(size, size, new short[size * size]);
+		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, size * CELL, size * CELL), 64f);
+		final CUnit other = unit(10 * CELL, 12 * CELL);
+		collision.addUnit(other);
+		final int cells = PathingGrid.getFootprintCells(16f);
+		final float x = other.getX() - 2;
+		final float y = other.getY() - 2;
+		// without its type the other one cannot be asked
+		final Object type = TestObjects.get(other, "unitType");
+		TestObjects.set(other, "unitType", null);
+		assertFalse(collision.intersectsFootprintFrom(grid, x + 1, y + 1, x, y, cells, null, MovementType.FOOT));
+		TestObjects.set(other, "unitType", type);
+		assertNull(collision.getFootprintBlocker());
+		assertTrue(collision.intersectsFootprintOtherThan(grid, x, y, cells, null, MovementType.FOOT));
+	}
+
+	/** Blocked is a step onto more of the other one's cells that does not lead away from it. */
+	@Test
+	void aStepIsBlockedByTheUnitItComesOnto() throws Exception {
+		final int size = 32;
+		final PathingGrid grid = CPathfindingEquivalenceTest.grid(size, size, new short[size * size]);
+		final Random random = new Random(3);
+		int blocked = 0;
+		for (int i = 0; i < 20000; i++) {
+			final float half = 16f * (1 + random.nextInt(3));
+			final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, size * CELL, size * CELL), 64f);
+			final CUnit other = unit(500 + (random.nextFloat() * 60), 500 + (random.nextFloat() * 60), half);
+			collision.addUnit(other);
+			final int cells = PathingGrid.getFootprintCells(half);
+			final int own = PathingGrid.getFootprintCells(16f);
+			final float fromX = 400 + (random.nextFloat() * 260);
+			final float fromY = 400 + (random.nextFloat() * 260);
+			final float toX = fromX + (random.nextFloat() * 40) - 20;
+			final float toY = fromY + (random.nextFloat() * 40) - 20;
+			boolean more = false;
+			boolean before = false;
+			for (int cx = 0; cx < cells; cx++) {
+				for (int cy = 0; cy < cells; cy++) {
+					final int atX = grid.getFootprintCellX(other.getX(), cells) + cx;
+					final int atY = grid.getFootprintCellY(other.getY(), cells) + cy;
+					final boolean held = holds(grid, fromX, fromY, own, atX, atY);
+					before |= held;
+					more |= !held && holds(grid, toX, toY, own, atX, atY);
+				}
+			}
+			final boolean away = Math.hypot(toX - other.getX(), toY - other.getY()) >= Math
+					.hypot(fromX - other.getX(), fromY - other.getY());
+			final boolean expected = more && !(before && away);
+			assertEquals(expected, collision.intersectsFootprintFrom(grid, fromX, fromY, toX, toY, own, null,
+					MovementType.FOOT), "step " + i);
+			assertEquals(expected ? other : null, collision.getFootprintBlocker(), "step " + i);
+			blocked += expected ? 1 : 0;
+		}
+		assertTrue(blocked > 500, blocked + " blocked");
+	}
+
+	private static boolean holds(final PathingGrid grid, final float x, final float y, final int cells, final int atX,
+			final int atY) {
+		final int firstX = grid.getFootprintCellX(x, cells);
+		final int firstY = grid.getFootprintCellY(y, cells);
+		return (atX >= firstX) && (atX < (firstX + cells)) && (atY >= firstY) && (atY < (firstY + cells));
 	}
 
 	@Test
@@ -107,6 +174,38 @@ class FootprintUnitsTest {
 		assertFalse(footprints.intersects(5 * CELL, 5 * CELL, null, null));
 		footprints.prepare(grid, collision, 1, 1, 1, MovementType.FOOT);
 		assertFalse(footprints.intersects(5 * CELL, 5 * CELL, null, null));
+	}
+
+	@Test
+	void searchesInOtherPartsOfTheMapUseTheSquaresOfEarlierOnes() throws Exception {
+		final int size = 256;
+		final PathingGrid grid = CPathfindingEquivalenceTest.grid(size, size, new short[size * size]);
+		final CWorldCollision collision = new CWorldCollision(new Rectangle(0, 0, size * CELL, size * CELL), 64f);
+		for (int cell = 4; cell < size; cell += 8) {
+			collision.addUnit(unit(cell * CELL, cell * CELL));
+		}
+		final int cells = PathingGrid.getFootprintCells(16f);
+		final FootprintUnits footprints = new FootprintUnits();
+		for (int search = 0; search < 30; search++) {
+			footprints.prepare(grid, collision, search, 100 + search, cells, MovementType.FOOT);
+			for (int i = 0; i < 2; i++) {
+				final float at = (((search + i) * 8) + 4) * CELL;
+				assertTrue(footprints.intersects(at, at, null, null));
+				assertFalse(footprints.intersects(at, at + (4 * CELL), null, null));
+			}
+		}
+		assertTrue(squares(footprints, "buckets") <= 4);
+		assertTrue((squares(footprints, "buckets") + squares(footprints, "spare")) <= 6);
+	}
+
+	private static int squares(final FootprintUnits footprints, final String name) throws Exception {
+		final Field field = FootprintUnits.class.getDeclaredField(name);
+		field.setAccessible(true);
+		int count = 0;
+		for (final Object bucket : (Object[]) field.get(footprints)) {
+			count += bucket == null ? 0 : 1;
+		}
+		return count;
 	}
 
 	@Test

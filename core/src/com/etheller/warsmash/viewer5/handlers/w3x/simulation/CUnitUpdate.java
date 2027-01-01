@@ -8,6 +8,7 @@ import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -116,7 +117,7 @@ final class CUnitUpdate {
 		}
 		int ticks = tick - self.stats.drawnFacingTick;
 		self.stats.drawnFacingTick = tick;
-		final int row = self.unitType.getOrientationInterpolation();
+		final int row = self.getOrientationInterpolation();
 		final OrientationInterpolation turn = OrientationInterpolation.VALUES[(row < 0)
 				|| (row >= OrientationInterpolation.VALUES.length) ? 0 : row];
 		while ((ticks-- > 0) && ((self.stats.drawnFacing != self.facing) || (self.stats.drawnTurnVelocity != 0))) {
@@ -128,7 +129,7 @@ final class CUnitUpdate {
 				delta -= 360;
 			}
 			self.stats.drawnTurnVelocity = turn.nextVelocity(self.stats.drawnTurnVelocity, delta);
-			final float step = (float) StrictMath.toDegrees(self.stats.drawnTurnVelocity);
+			final float step = (float) Angles.toDegrees(self.stats.drawnTurnVelocity);
 			if ((Math.abs(delta) <= Math.abs(step)) || (Math.abs(delta) < DRAWN_FACING_SNAP)) {
 				self.stats.drawnFacing = self.facing;
 				self.stats.drawnTurnVelocity = 0;
@@ -145,14 +146,19 @@ final class CUnitUpdate {
 			return;
 		}
 		final List<PendingRegionEvent> events = self.pendingRegionEvents;
-		self.pendingRegionEvents = null;
-		for (final PendingRegionEvent event : events) {
+		// The ones still to come stay pending: a trigger that moves the unit must not be told of its leaving before its
+		// entering. What is added meanwhile waits for the next step.
+		for (int waiting = events.size(); (waiting > 0) && !events.isEmpty(); waiting--) {
+			final PendingRegionEvent event = events.remove(0);
 			if (event.enter) {
 				game.getRegionManager().onUnitEnterRegion(self, event.region, event.triggers);
 			}
 			else {
 				game.getRegionManager().onUnitLeaveRegion(self, event.region);
 			}
+		}
+		if ((self.pendingRegionEvents == events) && events.isEmpty()) {
+			self.pendingRegionEvents = null;
 		}
 	}
 
@@ -176,7 +182,16 @@ final class CUnitUpdate {
 					break;
 				}
 			}
+			final List<StateListenerUpdate> lost = self.isDead() || self.isHidden()
+					? new ArrayList<>(self.stateListenersUpdates) : null;
 			self.stateListenersUpdates.clear();
+			if (lost != null) {
+				for (final StateListenerUpdate update : lost) {
+					if (update.getUpdateType() == CUnit.StateListenerUpdateType.ADD) {
+						update.listener.lostBeforeListening();
+					}
+				}
+			}
 		}
 		updateDrawnFacing(self, game.getDrawnFacingTick());
 		if (self.attackBehavior != null) {
@@ -429,11 +444,12 @@ final class CUnitUpdate {
 								self.production.constructionProgress = 0;
 								self.production.queueFrontFinished = true;
 								final CPlayer player = game.getPlayer(self.playerIndex);
-								final CUnit trainedUnit = game.createUnit(queuedRawcode, self.playerIndex, self.getX(),
-										self.getY(), game.getGameplayConstants().getBuildingAngle());
+								final CUnit trainedUnit = game.createUntoldUnit(queuedRawcode, self.playerIndex, self.getX(),
+										self.getY(), game.getGameplayConstants().getBuildingAngle(), false);
 								// dont add food cost to player 2x
 								trainedUnit.setFoodUsed(trainedUnitType.getFoodUsed());
 								player.setUnitFoodMade(trainedUnit, trainedUnitType.getFoodMade());
+								trainedUnit.fireOrderEventsOfFirstAutocast(game);
 								player.removeTechtreeInProgress(game, queuedRawcode);
 								player.addTechtreeUnlocked(game, queuedRawcode);
 								player.scoreUnitGained(trainedUnitType);
@@ -442,8 +458,10 @@ final class CUnitUpdate {
 								final AbilityTarget rallyTarget = self.getRallyTarget(game, trainedUnit);
 								if (rallyTarget != null) {
 									final int rallyOrderId = OrderIds.smart;
+									final AbilityTarget rallyPoint = self.getRallyTarget(game);
 									rallyTarget.visit(UseAbilityOnTargetByIdVisitor.INSTANCE.reset(game,
 											trainedUnit, trainedUnit.playerIndex, rallyOrderId));
+									CUnitOrders.noteTreeRally(trainedUnit, game, rallyTarget, rallyPoint);
 								}
 								self.fireTrainFinishEvents(game, trainedUnit);
 								game.unitTrainedEvent(self, trainedUnit);
@@ -455,8 +473,8 @@ final class CUnitUpdate {
 							if (self.production.constructionProgress >= trainedUnitType.getBuildTime()) {
 								self.production.constructionProgress = 0;
 								self.production.queueFrontFinished = true;
-								final CUnit trainedUnit = game.createUnit(queuedRawcode, self.playerIndex, self.getX(),
-										self.getY(), game.getGameplayConstants().getBuildingAngle());
+								final CUnit trainedUnit = game.createUntoldUnit(queuedRawcode, self.playerIndex, self.getX(),
+										self.getY(), game.getGameplayConstants().getBuildingAngle(), false);
 
 								game.removeUnit(CUnitProduction.takeSacrifice(self, 0));
 
@@ -464,6 +482,7 @@ final class CUnitUpdate {
 								final CPlayer player = game.getPlayer(self.playerIndex);
 								player.setUnitFoodUsed(trainedUnit, trainedUnitType.getFoodUsed());
 								player.setUnitFoodMade(trainedUnit, trainedUnitType.getFoodMade());
+								trainedUnit.fireOrderEventsOfFirstAutocast(game);
 								player.removeTechtreeInProgress(game, queuedRawcode);
 								player.addTechtreeUnlocked(game, queuedRawcode);
 								player.scoreUnitGained(trainedUnitType);
@@ -472,8 +491,10 @@ final class CUnitUpdate {
 								final AbilityTarget rallyTarget = self.getRallyTarget(game, trainedUnit);
 								if (rallyTarget != null) {
 									final int rallyOrderId = OrderIds.smart;
+									final AbilityTarget rallyPoint = self.getRallyTarget(game);
 									rallyTarget.visit(UseAbilityOnTargetByIdVisitor.INSTANCE.reset(game,
 											trainedUnit, trainedUnit.playerIndex, rallyOrderId));
+									CUnitOrders.noteTreeRally(trainedUnit, game, rallyTarget, rallyPoint);
 								}
 								self.fireTrainFinishEvents(game, trainedUnit);
 								game.unitTrainedEvent(self, trainedUnit);
@@ -581,6 +602,15 @@ final class CUnitUpdate {
 						final CBehavior updated = updating.update(game);
 						if (!self.walkInterrupted) {
 							self.beginBehavior(game, CUnitOrders.underStun(self, game, updating, updated, false));
+							if ((updating instanceof CBehaviorAttackMove) && game.usesTwoStagePathing()
+									&& (self.orders.currentBehavior == self.getMoveBehavior())) {
+								// Measured: a unit sent to attack sets out as soon as one that is sent to move.
+								final CBehavior walked = self.orders.currentBehavior.update(game);
+								if (!self.walkInterrupted) {
+									self.beginBehavior(game,
+											CUnitOrders.underStun(self, game, self.getMoveBehavior(), walked, false));
+								}
+							}
 						}
 					} else {
 						// check to auto acquire targets
@@ -593,35 +623,18 @@ final class CUnitUpdate {
 					// A timed life running out kills the unit, which can take several off it; so can a script in the
 					// events of what one does. What is left of a dead one no longer ticks: an aura would take the tick
 					// for a revival.
-					final CListenerWalk walk = game.getListenerWalk();
-					final int firstAbility = walk.start(self.abilities);
-					try {
-						for (int i = walk.end() - 1; i >= firstAbility; i--) {
-							final CAbility ability = walk.get(i);
-							if (!self.isDead() && walk.isStillIn(self.abilities, firstAbility, i)
-									&& !(illusion && ability.isSwitchedOff())) {
-								ability.onTick(game, self);
-							}
+					final CAbility[] stepping = self.getSteppingAbilities(game);
+					final int changes = self.getAbilityChanges();
+					for (int i = stepping.length - 1; i >= 0; i--) {
+						final CAbility ability = stepping[i];
+						if (!self.isDead()
+								&& ((self.getAbilityChanges() == changes) || self.abilities.contains(ability))
+								&& !(illusion && ability.isSwitchedOff())) {
+							ability.onTick(game, self);
 						}
 					}
-					finally {
-						walk.finish(firstAbility);
-					}
-					final GlobalScope globalScope = game.getGlobalScope();
-					final int firstTrigger = walk.start(self.onTickTriggers);
-					try {
-						for (int i = walk.end() - 1; i >= firstTrigger; i--) {
-							final Trigger trigger = walk.get(i);
-							if (!trigger.isEnabled() || !walk.isStillIn(self.onTickTriggers, firstTrigger, i)) {
-								continue;
-							}
-							final TriggerExecutionScope triggerExecutionScope = CommonTriggerExecutionScope
-									.unitTriggerScope(null, trigger, self);
-							trigger.fire(globalScope, triggerExecutionScope, triggerExecutionScope);
-						}
-					}
-					finally {
-						walk.finish(firstTrigger);
+					if (!self.onTickTriggers.isEmpty()) {
+						fireOnTickTriggers(self, game);
 					}
 				}
 			} else if (!self.production.constructing) {
@@ -668,6 +681,26 @@ final class CUnitUpdate {
 
 	}
 
+	private static void fireOnTickTriggers(final CUnit self, final CSimulation game) {
+		final GlobalScope globalScope = game.getGlobalScope();
+		final CListenerWalk walk = game.getListenerWalk();
+		final int first = walk.start(self.onTickTriggers);
+		try {
+			for (int i = walk.end() - 1; i >= first; i--) {
+				final Trigger trigger = walk.get(i);
+				if (!trigger.isEnabled() || !walk.isStillIn(self.onTickTriggers, first, i)) {
+					continue;
+				}
+				final TriggerExecutionScope triggerExecutionScope = CommonTriggerExecutionScope
+						.unitTriggerScope(null, trigger, self);
+				trigger.fire(globalScope, triggerExecutionScope, triggerExecutionScope);
+			}
+		}
+		finally {
+			walk.finish(first);
+		}
+	}
+
 	/** One step of life and mana regeneration, noted for scripts that read inside the step. */
 	private static void regenerate(final CUnit self, final CSimulation game) {
 		final float lifeBeforeRegen = self.life;
@@ -693,14 +726,14 @@ final class CUnitUpdate {
 				active = false;
 			}
 			if (active) {
-				float lifePlusRegen = self.life + self.stats.currentLifeRegenPerTick;
+				float lifePlusRegen = self.life + self.wounded(self.stats.currentLifeRegenPerTick);
 				if (lifePlusRegen > self.stats.maximumLife) {
 					lifePlusRegen = self.stats.maximumLife;
 				}
 				self.setLife(game, lifePlusRegen);
 			} else {
-				float lifePlusRegen = (self.life + self.stats.currentLifeRegenPerTick)
-						- self.stats.baseLifeRegenPerTick;
+				float lifePlusRegen = self.life
+						+ self.wounded(self.stats.currentLifeRegenPerTick - self.stats.baseLifeRegenPerTick);
 				if (lifePlusRegen > self.stats.maximumLife) {
 					lifePlusRegen = self.stats.maximumLife;
 				}
@@ -745,8 +778,8 @@ final class CUnitUpdate {
 				active = false;
 			}
 			if (active) {
-				float lifePlusRegen = (self.life + self.stats.currentLifeRegenPerTick)
-						- (self.stats.lifeRegenStrengthBonus * WarsmashConstants.SIMULATION_STEP_TIME);
+				float lifePlusRegen = self.life + self.wounded(self.stats.currentLifeRegenPerTick
+						- (self.stats.lifeRegenStrengthBonus * WarsmashConstants.SIMULATION_STEP_TIME));
 				if (lifePlusRegen > self.stats.maximumLife) {
 					lifePlusRegen = self.stats.maximumLife;
 				}

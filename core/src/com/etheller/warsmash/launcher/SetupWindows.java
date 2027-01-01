@@ -184,7 +184,8 @@ public final class SetupWindows {
 			if (plan.continues()) {
 				return new SetupWindow(texts.get("import_stopped_title"), Art.FOUND)
 						.line(Row.NAME, source(plan, texts))
-						.line(Row.TEXT, texts.get("import_kept_line", plan.doneFiles, plan.files))
+						.line(Row.TEXT, texts.get("import_kept_line", LauncherNumbers.whole(plan.doneFiles),
+								LauncherNumbers.whole(plan.files)))
 						.left(Act.START_OVER, texts.get("import_start_over"))
 						.right(Act.RESUME, texts.get("import_continue"));
 			}
@@ -229,7 +230,7 @@ public final class SetupWindows {
 					flow.pause() == GameImport.Pause.LOW_BATTERY ? "import_paused_battery" : "import_paused_hot"));
 		}
 		window.step(texts.get("import_notification_title"), fraction, percent(fraction, texts));
-		window.notes(texts.get("import_files", files, plan.files, LauncherStrings.size(bytes),
+		window.notes(texts.get("import_files", LauncherNumbers.whole(files), LauncherNumbers.whole(plan.files), LauncherStrings.size(bytes),
 				LauncherStrings.size(plan.bytes)),
 				paused || (progress == null) ? "" : texts.get("import_left", duration(flow.remainingSeconds(), texts)));
 		return window.end(Act.CANCEL, texts.get("data_folder_import_cancel"));
@@ -261,7 +262,7 @@ public final class SetupWindows {
 			final GameSetupText.Texts texts) {
 		if (state.askingDelete && (state.originalsCount > 0)) {
 			return new SetupWindow(texts.get("import_originals_title"), Art.FOUND).icon()
-					.line(Row.TEXT, texts.get("import_originals_question", state.originalsCount,
+					.line(Row.TEXT, texts.get(LauncherText.counted("import_originals_question", state.originalsCount), state.originalsCount,
 							LauncherStrings.size(state.originalsBytes)))
 					.left(Act.KEEP_ORIGINALS, texts.get("import_keep"))
 					.right(Act.DELETE_ORIGINALS, texts.get("import_delete"));

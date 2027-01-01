@@ -13,4 +13,13 @@ public interface RejoinStore {
 	default java.util.List<RejoinKey> all() {
 		return java.util.Collections.emptyList();
 	}
+
+	/** The addresses games were seen at, as {@link #saveHosts} was given them. */
+	default java.util.List<String> hosts() {
+		return java.util.Collections.emptyList();
+	}
+
+	/** Keeps the addresses games were seen at, in the place of those kept before. */
+	default void saveHosts(final java.util.List<String> hosts) {
+	}
 }

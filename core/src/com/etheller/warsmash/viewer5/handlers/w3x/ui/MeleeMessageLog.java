@@ -86,7 +86,8 @@ final class MeleeMessageLog {
 	/** Called every frame: a script can show many messages in one step, and all lines are wrapped again for them. */
 	void update() {
 		if (this.changed && isVisible()) {
-			refresh();
+			this.changed = false;
+			this.area.continueText(text(), this.rootFrame, this.uiViewport);
 		}
 		else if (this.changed) {
 			this.changed = false;

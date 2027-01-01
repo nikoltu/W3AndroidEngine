@@ -20,6 +20,11 @@ public final class PlayedGame {
 		this.world = new OldSaveWorld(moreUnits, moreAbilities);
 	}
 
+	/** A viewer for another game, which can be saved. */
+	public static War3MapViewer viewerOf(final CSimulation game) throws IOException {
+		return SavingViewer.of(game);
+	}
+
 	public CSimulation game() {
 		return this.world.game;
 	}

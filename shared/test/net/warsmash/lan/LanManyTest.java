@@ -121,7 +121,7 @@ class LanManyTest {
 			senders.add(sender(players.get(i), i, 60, i + 1));
 		}
 		for (final Thread t : senders) {
-			t.join();
+			LanTestSupport.join(t);
 		}
 		settle(60, players.toArray(new Node[0]));
 		assertConsistent(60, players.toArray(new Node[0]));
@@ -180,7 +180,7 @@ class LanManyTest {
 			return false;
 		});
 		owner.client.requestStart();
-		Thread.sleep(400);
+		LanTestSupport.sleep(400);
 		assertEquals(LanProtocol.STATE_LOBBY, this.env.host.state(), "the game with a watcher and no free seat waits");
 	}
 
@@ -204,7 +204,7 @@ class LanManyTest {
 		a.client.sendCommand(LanTestSupport.command(0, 1));
 		waitFor("the pause in a turn", () -> pauseTurns(a.rec.turns, refSlot) == 1);
 		observer.client.sendCommand(LanTestSupport.command(2, 1));
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		for (final TurnData t : a.rec.turns) {
 			for (final CmdEntry e : t.cmds) {
 				assertTrue(e.slot == refSlot ? (e.bytes.length == 1 && e.bytes[0] == PAUSE)
@@ -237,7 +237,7 @@ class LanManyTest {
 		final Node watcher = join("Watcher", LanProtocol.ROLE_OBSERVER);
 		// a guest has no say
 		guest.client.hostSlot(watcher.client.participantId(), LanProtocol.ACTION_KICK_WATCHER, 0);
-		Thread.sleep(200);
+		LanTestSupport.sleep(200);
 		assertTrue(watcher.rec.kicks.isEmpty());
 		owner.client.hostSlot(watcher.client.participantId(), LanProtocol.ACTION_KICK_WATCHER, 0);
 		waitFor("kicked", () -> !watcher.rec.kicks.isEmpty());
@@ -245,7 +245,7 @@ class LanManyTest {
 		// a player is not removed this way, and neither is the host
 		owner.client.hostSlot(guest.client.participantId(), LanProtocol.ACTION_KICK_WATCHER, 0);
 		owner.client.hostSlot(owner.client.participantId(), LanProtocol.ACTION_KICK_WATCHER, 0);
-		Thread.sleep(200);
+		LanTestSupport.sleep(200);
 		assertTrue(guest.rec.kicks.isEmpty());
 		assertEquals(2, this.env.host.participantCount());
 	}
@@ -444,7 +444,7 @@ class LanManyTest {
 		// the new host numbers the referee's commands on from the archive: the second is accepted, not repeated
 		referee.client.sendCommand(new byte[] { PAUSE });
 		waitFor("a second pause", 10000, () -> pauseTurns(player.rec.turns, refSlot) == 2);
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		assertEquals(2, pauseTurns(player.rec.turns, refSlot));
 		assertEquals(2, pauseTurns(referee.rec.turns, refSlot));
 	}

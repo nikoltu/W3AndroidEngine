@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign;
 
 import com.badlogic.gdx.files.FileHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayStates;
 
 /**
  * What a game leaves to the one after it, read as it ends: the map ChangeLevel, a restart or a loaded save names, the
@@ -18,6 +19,7 @@ public final class CGameExit {
 	private FileHandle nextReplay;
 	private int nextReplayStartTick;
 	private boolean nextReplayForced;
+	private ReplayStates nextReplayStates;
 
 	public void setNextLevel(final String levelFile, final String computerSlots) {
 		this.nextLevel = levelFile;
@@ -74,8 +76,14 @@ public final class CGameExit {
 		return this.savedGameOfThisGame;
 	}
 
-	/** A replay's Restart: the same replay is played again from its start. */
-	public void setNextReplay(final FileHandle replay, final int startTick, final boolean forced) {
+	/**
+	 * A replay's Restart: the same replay is played again.
+	 *
+	 * @param states where the replay can go on from, or null for its start alone
+	 */
+	public void setNextReplay(final FileHandle replay, final int startTick, final boolean forced,
+			final ReplayStates states) {
+		this.nextReplayStates = states;
 		this.nextReplay = replay;
 		this.nextReplayStartTick = startTick;
 		this.nextReplayForced = forced;
@@ -88,6 +96,10 @@ public final class CGameExit {
 	/** The step the next replay plays on to before it is shown: a seek back restarts the replay there. */
 	public int getNextReplayStartTick() {
 		return this.nextReplayStartTick;
+	}
+
+	public ReplayStates getNextReplayStates() {
+		return this.nextReplayStates;
 	}
 
 	/** Whether the next replay is played although this engine would refuse it. */

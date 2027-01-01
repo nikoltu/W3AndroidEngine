@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
@@ -94,7 +95,7 @@ public final class COrderlessCast {
 		if ((wanted != null) && (wanted != caster)) {
 			return new AbilityPointTarget(wanted.getX(), wanted.getY());
 		}
-		final double facing = StrictMath.toRadians(caster.getFacing());
+		final double facing = Angles.toRadians(caster.getFacing());
 		return new AbilityPointTarget(caster.getX() + ((float) StrictMath.cos(facing) * POINT_AHEAD),
 				caster.getY() + ((float) StrictMath.sin(facing) * POINT_AHEAD));
 	}
@@ -146,7 +147,7 @@ public final class COrderlessCast {
 					((COrderlessEffect) this.ability).doOrderlessEffect(game, caster, wanted);
 				}
 				else {
-					this.channeling = ((CAbilitySpellBase) this.ability).doEffect(game, caster, on);
+					this.channeling = ((CAbilitySpellBase) this.ability).doEffectUnlessShielded(game, caster, on);
 				}
 			}
 			if (built != null) {

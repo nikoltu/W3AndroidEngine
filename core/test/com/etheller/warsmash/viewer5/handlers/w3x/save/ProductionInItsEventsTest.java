@@ -228,7 +228,7 @@ class ProductionInItsEventsTest {
 						name = event.name();
 					}
 				}
-				told = game.game.getUnit(Integer.parseInt(said[3]));
+				told = (CUnit) game.told(Integer.parseInt(said[3]));
 				this.finished.merge(name, 1, Integer::sum);
 				if (name.contains("TRAIN_START") || name.contains("RESEARCH_START")) {
 					if (!this.begun.add(told.getBuildQueue()[0])) {

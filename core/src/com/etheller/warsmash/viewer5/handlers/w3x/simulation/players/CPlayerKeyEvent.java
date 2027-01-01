@@ -22,8 +22,12 @@ public class CPlayerKeyEvent extends CPlayerEvent {
 		this.metaKey = metaKey;
 	}
 
+	boolean isFor(final int pressedKey, final int heldMetaKeys) {
+		return (this.key == pressedKey) && (this.metaKey == heldMetaKeys);
+	}
+
 	public void fireKey(final int pressedKey, final int heldMetaKeys, final boolean down) {
-		if ((this.key == pressedKey) && (this.metaKey == heldMetaKeys)) {
+		if (isFor(pressedKey, heldMetaKeys)) {
 			final CommonTriggerExecutionScope scope = CommonTriggerExecutionScope.playerKeyScope(getTrigger(),
 					this.player, pressedKey, heldMetaKeys, down);
 			this.globalScope.queueTrigger(null, null, getTrigger(), scope, scope);

@@ -46,7 +46,12 @@ public class MdlxCollisionShape extends MdlxGenericObject {
 	public void readMdx(final BinaryReader reader, final int version) {
 		super.readMdx(reader, version);
 
-		this.type = MdlxCollisionShape.Type.from(reader.readInt32());
+		final int type = reader.readInt32();
+		if ((type < 0) || (type >= Type.VALUES.length)) {
+			// What follows cannot be told: a sphere without a size, which nothing meets.
+			return;
+		}
+		this.type = MdlxCollisionShape.Type.from(type);
 		reader.readFloat32Array(this.vertices[0]);
 
 		if (this.type != Type.SPHERE) {

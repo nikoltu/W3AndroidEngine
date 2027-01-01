@@ -6,6 +6,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Mesh;
+import com.badlogic.gdx.graphics.Mesh.VertexDataType;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.VertexAttribute;
 import com.badlogic.gdx.graphics.VertexAttributes.Usage;
@@ -95,18 +96,26 @@ public class FadingSpriteBatch extends SpriteBatch {
 	private int textureCount;
 	private int maxTextures = TEXTURE_UNITS;
 	private int idx;
+	private boolean pictureWatched;
+	private long picture;
 
+	/** For a screen that keeps a vertex array object bound, as the game's do. */
 	public FadingSpriteBatch() {
-		this(createShader());
+		this((overrideVertexType != null) ? overrideVertexType : defaultVertexDataType);
 	}
 
-	private FadingSpriteBatch(final ShaderProgram shader) {
+	/** @param vertices {@link VertexDataType#VertexBufferObjectWithVAO} brings a vertex array object of its own */
+	public FadingSpriteBatch(final VertexDataType vertices) {
+		this(createShader(), vertices);
+	}
+
+	private FadingSpriteBatch(final ShaderProgram shader, final VertexDataType vertices) {
 		super(1, shader);
 		this.multiShader = shader;
 		final IntBuffer units = BufferUtils.newIntBuffer(16);
 		Gdx.gl.glGetIntegerv(GL20.GL_MAX_TEXTURE_IMAGE_UNITS, units);
 		this.maxTextures = Math.max(1, Math.min(TEXTURE_UNITS, units.get(0)));
-		this.mesh = new Mesh((overrideVertexType != null) ? overrideVertexType : defaultVertexDataType, false,
+		this.mesh = new Mesh(vertices, false,
 				MAX_SPRITES * 4, MAX_SPRITES * 6,
 				new VertexAttribute(Usage.Position, 2, ShaderProgram.POSITION_ATTRIBUTE),
 				new VertexAttribute(Usage.ColorPacked, 4, ShaderProgram.COLOR_ATTRIBUTE),
@@ -135,6 +144,29 @@ public class FadingSpriteBatch extends SpriteBatch {
 		}
 	}
 
+	/** Begins a new number of all that is drawn, or none, which costs nothing. */
+	public void startPicture(final boolean watched) {
+		this.pictureWatched = watched;
+		this.picture = 0;
+	}
+
+	/** A number of all that was drawn since {@link #startPicture}: where, in which colours and with which textures. */
+	public long getPicture() {
+		return this.picture;
+	}
+
+	private void addToPicture() {
+		long picture = this.picture;
+		for (int i = 0; i < this.textureCount; i++) {
+			picture = (picture * 31) + this.textures[i].getTextureObjectHandle();
+		}
+		final float[] v = this.vertices;
+		for (int i = 0; i < this.idx; i++) {
+			picture = (picture * 31) + Float.floatToRawIntBits(v[i]);
+		}
+		this.picture = picture;
+	}
+
 	@Override
 	public void end() {
 		flush();
@@ -145,6 +177,9 @@ public class FadingSpriteBatch extends SpriteBatch {
 	public void flush() {
 		if (this.idx == 0) {
 			return;
+		}
+		if (this.pictureWatched) {
+			addToPicture();
 		}
 		this.renderCalls++;
 		this.totalRenderCalls++;
@@ -159,7 +194,6 @@ public class FadingSpriteBatch extends SpriteBatch {
 			Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
 		}
 		this.mesh.setVertices(this.vertices, 0, this.idx);
-		this.mesh.getIndicesBuffer(true).position(0).limit(sprites * 6);
 		if (isBlendingEnabled()) {
 			Gdx.gl.glEnable(GL20.GL_BLEND);
 			if (getBlendSrcFunc() != -1) {

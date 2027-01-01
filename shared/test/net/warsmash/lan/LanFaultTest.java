@@ -64,14 +64,14 @@ class LanFaultTest {
 				this.env.hostLoop, own.loop }) {
 			loop.execute(() -> {
 				try {
-					Thread.sleep(1500);
+					LanTestSupport.sleep(1500);
 				}
 				catch (final InterruptedException e) {
 					Thread.currentThread().interrupt();
 				}
 			});
 		}
-		Thread.sleep(2500);
+		LanTestSupport.sleep(2500);
 		assertTrue(own.client.isConnected());
 		assertTrue(own.rec.disconnects.isEmpty());
 	}
@@ -97,7 +97,7 @@ class LanFaultTest {
 			senders[i] = sender(nodes[i], i, 120, 20 + i);
 		}
 		for (final Thread t : senders) {
-			t.join();
+			LanTestSupport.join(t);
 		}
 		settle(120, a, b, c);
 		assertConsistent(120, a, b, c);
@@ -120,8 +120,8 @@ class LanFaultTest {
 		waitFor("lag notice", () -> a.rec.lagEvents > 0);
 		// the other side runs out of sync limit and stops, it does not run ahead
 		assertTrue(a.client.lastTurn() <= at + 26, "turns ran past the sync limit");
-		sa.join();
-		sb.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
 		settle(100, a, b);
 		waitFor("lag end", () -> a.rec.lagEnds > 0);
 		assertConsistent(100, a, b);
@@ -142,8 +142,8 @@ class LanFaultTest {
 		f.freeze(5000);
 		waitFor("link broken", () -> !b.rec.disconnects.isEmpty() && b.client.pendingCommands() >= 0);
 		f.thaw();
-		sa.join();
-		sb.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
 		b.client.reconnect();
 		waitFor("rejoined", () -> b.rec.caughtUp > 0);
 		settle(80, a, b);
@@ -168,13 +168,13 @@ class LanFaultTest {
 			f.cut();
 			waitFor("cut seen " + round, () -> b.rec.disconnects.size() > round);
 			// the others are held by the sync limit while b is gone, commands keep queueing on b
-			Thread.sleep(60);
+			LanTestSupport.sleep(60);
 			b.client.reconnect();
 			final int expected = round + 1;
 			waitFor("rejoin " + round, () -> b.rec.caughtUp >= expected);
 		}
 		for (final Thread t : senders) {
-			t.join();
+			LanTestSupport.join(t);
 		}
 		settle(150, a, b, c);
 		assertConsistent(150, a, b, c);
@@ -307,7 +307,7 @@ class LanFaultTest {
 		waitFor("absent", () -> this.env.host.presenceOf(b.client.participantId()) == LanProtocol.PRESENCE_ABSENT);
 		a.client.leave(LanProtocol.LEAVE_QUIT);
 		waitFor("a gone", () -> this.env.host.presenceOf(a.client.participantId()) == LanProtocol.PRESENCE_LEFT);
-		Thread.sleep(600);
+		LanTestSupport.sleep(600);
 		assertEquals(LanProtocol.STATE_IN_GAME, this.env.host.state());
 		b.client.reconnect(this.env.address());
 		waitFor("caught up", () -> b.rec.caughtUp > 0);

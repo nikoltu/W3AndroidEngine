@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks;
 import java.util.EnumSet;
 import java.util.List;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -90,7 +91,7 @@ public class CUnitAttackMissile extends CUnitAttack {
 	public void launch(final CSimulation simulation, final CUnit unit, final AbilityTarget target, final float damage,
 			final CUnitAttackListener attackListener) {
 		attackListener.onLaunch();
-		simulation.createProjectile(unit, unit.getX(), unit.getY(), (float) StrictMath.toRadians(unit.getFacing()), this,
+		simulation.createProjectile(unit, unit.getX(), unit.getY(), (float) Angles.toRadians(unit.getFacing()), this,
 				target, damage, 0, attackListener, this.attackModifier);
 	}
 
@@ -104,20 +105,28 @@ public class CUnitAttackMissile extends CUnitAttack {
 					target.visit(AbilityTargetVisitor.POINT) != null ? target.visit(AbilityTargetVisitor.POINT)
 							: new AbilityPointTarget(x, y),
 					damage, settings);
-			float damageDealt = widget.damage(cSimulation, source, damageFlags, getAttackType(),
-					getWeaponType().getDamageType(), getWeaponSound(), modDamage.computeFinalDamage(),
-					modDamage.getBonusDamage());
+			float damageDealt = strike(cSimulation, source, widget, damageFlags, this, getWeaponSound(),
+					modDamage.computeFinalDamage(), modDamage.getBonusDamage(), modDamage.isCritical());
 			runAfterHit(cSimulation, source, target, damageDealt, settings, modDamage);
 			attackListener.onHit(target, damage);
 		}
 	}
 
-	/** A missile's hit; a bounce passes along the targets its chain has already hit (null at its first target). */
+	/**
+	 * A missile's hit; a bounce passes along the targets its chain has already hit (null at its first target). The last
+	 * two are where the attacker stood as it sent the missile.
+	 */
 	public void doDamage(final CSimulation cSimulation, final CUnit source, final AbilityTarget target,
 			final float damage, final float x, final float y, final int bounceIndex,
 			final CUnitAttackListener attackListener, final CUnitAttackSettings settings,
-			final List<CWidget> chainTargets) {
+			final List<CWidget> chainTargets, final float fromX, final float fromY) {
 		doDamage(cSimulation, source, target, damage, x, y, bounceIndex, attackListener, settings);
+	}
+
+	/** The end of a missile that does not follow its target, which left the game or was hidden while it flew. */
+	public void landWithoutTarget(final CSimulation cSimulation, final CUnit source, final CUnit lostTarget,
+			final float damage, final float x, final float y, final CUnitAttackListener attackListener,
+			final CUnitAttackSettings settings, final float fromX, final float fromY) {
 	}
 
 	public CUnitAttackSettings initialSettings() {

@@ -6,6 +6,7 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
@@ -90,6 +91,17 @@ public class CAbilityPrioritize extends CAbilityNoTargetSpellBase {
 		return targets;
 	}
 
+	/** What an item or another ability of the kind still has the unit attack first, or null. */
+	private EnumSet<CTargetType> getPriorityTargetsOfAnother(final CUnit unit) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability != this) && (ability instanceof CAbilityPrioritize) && ((CAbilityPrioritize) ability).active
+					&& !ability.isDisabled()) {
+				return ((CAbilityPrioritize) ability).getPriorityTargets();
+			}
+		}
+		return null;
+	}
+
 	public void setActive(final CSimulation game, final CUnit unit, final boolean active) {
 		this.active = active;
 		if (active) {
@@ -100,7 +112,7 @@ public class CAbilityPrioritize extends CAbilityNoTargetSpellBase {
 			}
 		}
 		else {
-			unit.setPriorityAttackTargets(null);
+			unit.setPriorityAttackTargets(getPriorityTargetsOfAnother(unit));
 			if (this.buff != null) {
 				unit.remove(game, this.buff);
 				this.buff = null;
@@ -142,6 +154,12 @@ public class CAbilityPrioritize extends CAbilityNoTargetSpellBase {
 	@Override
 	public boolean isToggleOn() {
 		return this.active;
+	}
+
+	/** Its order does the work, there is no effect of a cast. */
+	@Override
+	public boolean isActingAtTouch() {
+		return false;
 	}
 
 	@Override

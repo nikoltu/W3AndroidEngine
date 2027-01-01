@@ -45,12 +45,16 @@ public class ConsoleOpeningsTest {
 	@Test
 	public void underTheConsoleNothingIsDrawn() {
 		final float left = screenLeft(3440, 1369);
-		final Rectangle covered = ConsoleOpenings.covered(left, 0.8f - left, 0, 0.8f, 3440, 287,
+		final Rectangle covered = ConsoleOpenings.covered(left, 0.8f - left, 0, 0.8f, 3440, 0, 287,
 				new Rectangle());
 		assertEquals(808, covered.x, 0);
 		assertEquals(1824, covered.width, 0);
 		assertEquals(0, covered.y, 0);
 		assertEquals(287, covered.height, 0);
+		// on a screen narrower than the design the world goes on under the console
+		ConsoleOpenings.covered(0, 0.8f, 0, 0.8f, 1080, 134.4f, 304, covered);
+		assertEquals(135, covered.y, 0);
+		assertEquals(169, covered.height, 0);
 	}
 
 	/** The same pixel of the screen looks at the same place, with and without the view reaching further down. */

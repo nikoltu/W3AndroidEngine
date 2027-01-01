@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 
 final class CUnitStatsState {
 	/**
@@ -52,4 +53,16 @@ final class CUnitStatsState {
 	float baseLifeRegenPerTick;
 	float currentLifeRegenPerTick;
 	float currentManaRegenPerTick;
+	/** Set only while upgrades are taken off and put on, which never lasts to the end of a step. */
+	@SavedTransient
+	boolean changingUpgrades;
+	@SavedTransient
+	int maximumLifeBeforeUpgrades;
+	@SavedTransient
+	int maximumManaBeforeUpgrades;
+	/** The last maximum above 0, which the life is a share of meanwhile. */
+	@SavedTransient
+	int sharedMaximumLife;
+	@SavedTransient
+	int sharedMaximumMana;
 }

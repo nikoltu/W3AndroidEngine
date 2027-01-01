@@ -11,7 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 
 public abstract class ABGenericTimedBuff extends ABBuff {
-	private final float duration;
+	private float duration;
 	/** How long it lasts when the unit has bad buffs for a shorter time, else 0. */
 	private float shortenedDuration;
 	private final CExactExpiry expiry = new CExactExpiry();
@@ -144,7 +144,15 @@ public abstract class ABGenericTimedBuff extends ABBuff {
 		cUnit.remove(game, this);
 	}
 
-	public void updateExpiration(final CSimulation game, final CUnit unit) {
+	/** An equal buff came: the unit has this one for the time of the newer, unless it is to have it for longer anyway. */
+	public void renew(final CSimulation game, final CUnit unit, final ABGenericTimedBuff newer) {
+		if (newer.duration != this.duration) {
+			if ((this.duration == 0) || ((newer.duration != 0)
+					&& (CUnitBonuses.buffTime(unit, isPositive(), newer.duration) < this.expiry.getRemaining(game)))) {
+				return;
+			}
+			this.duration = newer.duration;
+		}
 		shorten(unit);
 		startExpiry(game);
 	}

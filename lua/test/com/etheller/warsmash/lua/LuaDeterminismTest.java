@@ -24,6 +24,29 @@ class LuaDeterminismTest {
 		return value;
 	}
 
+	// --- texts
+
+	@Test
+	void packedTextsHaveTheSizesOfTheOriginalGameOnEveryDevice() {
+		try (LuaState lua = new LuaState()) {
+			assertEquals("4 4 8 9 16 24", eval(lua, "table.concat({string.packsize('l'), string.packsize('L'),"
+					+ " string.packsize('T'), string.packsize('<bl') + string.packsize('<hh'), string.packsize('!bd'),"
+					+ " string.packsize('!bdT')}, ' ')"));
+			assertEquals("11", eval(lua, "#string.pack('s', 'abc')"));
+		}
+	}
+
+	@Test
+	void hexadecimalTextsOfNumbersAreWrittenWithTheShortestDigits() {
+		try (LuaState lua = new LuaState()) {
+			assertEquals("0x0p+0 -0x1.8p+0 0x1.99999ap-4 0x1.16c2p-133 0X1.99999AP-4", eval(lua,
+					"string.format('%a %a %a %a %A', 0.0, -1.5, 0.1, 1e-40, 0.1)"));
+			assertEquals("0x2p-4 0x1.ap-4 0x1.99999a0p-4 [   0x1.9ap-4] [0x1p+0   ] [+0x0001p+0] 0x1.p+0", eval(lua,
+					"string.format('%.0a %.1a %.7a [%12.2a] [%-9a] [%+010a] %#.0a', 0.1, 0.1, 0.1, 0.1, 1.0, 1.0, 1.0)"));
+			assertEquals("0x1.99999ap-4 nan", eval(lua, "string.format('%q %q', 0.1, math.huge * 0.0)"));
+		}
+	}
+
 	// --- libm
 
 	/**
@@ -194,6 +217,24 @@ class LuaDeterminismTest {
 			lua.run("local t = 0 for i = 1, 3e6 do t = t + 1 end total = t", "=free");
 			lua.getGlobal("total");
 			assertEquals(3_000_000, lua.toInteger(-1));
+		}
+	}
+
+	@Test
+	void eachResumeCanHaveTheWholeLimitForItself() {
+		try (LuaState lua = new LuaState()) {
+			lua.setOperationLimitOfEachResume(100_000);
+			lua.register("inner", state -> {
+				state.load("while true do end", "=inner");
+				final LuaCoroutine inner = state.newCoroutine();
+				assertThrows(LuaException.class, () -> state.resume(inner, 0));
+				return 0;
+			});
+			lua.load("inner() inner() for i = 1, 40000 do end done = 1 while true do end", "=outer");
+			final LuaCoroutine outer = lua.newCoroutine();
+			final LuaException error = assertThrows(LuaException.class, () -> lua.resume(outer, 0));
+			assertTrue(error.getMessage().contains("operation limit"), error.getMessage());
+			assertEquals("1", eval(lua, "done"));
 		}
 	}
 

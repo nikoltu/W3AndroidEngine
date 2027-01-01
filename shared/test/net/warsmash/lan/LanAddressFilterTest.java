@@ -27,8 +27,12 @@ class LanAddressFilterTest {
 		assertFalse(LanAddressFilter.isMobileData("tun0"));
 		assertFalse(LanAddressFilter.isMobileData("wlan0"));
 		assertFalse(LanAddressFilter.isMobileData("eth0"));
-		assertFalse(LanAddressFilter.isMobileData("ap0"));
-		for (final String name : new String[] { "rmnet_data1", "ccmni0", "pdp0", "dummy0", "v4-rmnet", "ipsec0" }) {
+		// where the guests of a hotspot are
+		for (final String name : new String[] { "ap0", "swlan0", "wlan1", "softap0", "ap_br_wlan2", "rndis0", "bt-pan" }) {
+			assertFalse(LanAddressFilter.isMobileData(name), name);
+		}
+		for (final String name : new String[] { "rmnet_data1", "ccmni0", "pdp0", "dummy0", "v4-rmnet", "ipsec0",
+				"r_rmnet_data0", "rev_rmnet0", "cc2mni0", "cc3mni1", "seth_lte0", "wwan0", "clat4", "epdg0" }) {
 			assertTrue(LanAddressFilter.isMobileData(name), name);
 		}
 	}

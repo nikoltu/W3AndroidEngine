@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitTypeData;
@@ -59,7 +60,7 @@ class MapViewerSimWorld implements BufferingRenderController.WorldFactory {
 	public CUnit createUnit(final CSimulation simulation, final War3ID typeId, final int playerIndex, final float x,
 			final float y, final float facing) {
 		final WorldPeerData.Unit data = (WorldPeerData.Unit) MapViewerUnits.spawn(this.viewer,
-				this.viewer.allObjectData, typeId, x, y, playerIndex, playerIndex, (float) Math.toRadians(facing), -1,
+				this.viewer.allObjectData, typeId, x, y, playerIndex, playerIndex, (float) Angles.toRadians(facing), -1,
 				-1, true);
 		this.lastUnit = data;
 		if (data == null) {
@@ -84,7 +85,7 @@ class MapViewerSimWorld implements BufferingRenderController.WorldFactory {
 	public CItem createItem(final CSimulation simulation, final War3ID typeId, final float x, final float y) {
 		final WorldPeerData.Item data = (WorldPeerData.Item) MapViewerUnits.spawn(this.viewer,
 				this.viewer.allObjectData, typeId, x, y, -1, -1,
-				(float) Math.toRadians(this.viewer.simulation.getGameplayConstants().getBuildingAngle()), -1, -1,
+				(float) Angles.toRadians(this.viewer.simulation.getGameplayConstants().getBuildingAngle()), -1, -1,
 				false);
 		this.lastItem = data;
 		if (data == null) {
@@ -146,10 +147,9 @@ class MapViewerSimWorld implements BufferingRenderController.WorldFactory {
 	@Override
 	public WorldPeerData.InstantAttack instantAttack(final CUnit source, final CUnitAttackInstant attack,
 			final CWidget target) {
-		final War3ID typeId = source.getTypeId();
-		final float projectileLaunchX = this.viewer.simulation.getUnitData().getProjectileLaunchX(typeId);
-		final float projectileLaunchY = this.viewer.simulation.getUnitData().getProjectileLaunchY(typeId);
-		final float facing = (float) Math.toRadians(source.getFacing());
+		final float projectileLaunchX = this.viewer.simulation.getUnitData().getProjectileLaunchX(source);
+		final float projectileLaunchY = this.viewer.simulation.getUnitData().getProjectileLaunchY(source);
+		final float facing = (float) Angles.toRadians(source.getFacing());
 		final float sinFacing = (float) Math.sin(facing);
 		final float cosFacing = (float) Math.cos(facing);
 		final float x = source.getX() + (projectileLaunchY * cosFacing) + (projectileLaunchX * sinFacing);
@@ -178,11 +178,12 @@ class MapViewerSimWorld implements BufferingRenderController.WorldFactory {
 
 	@Override
 	public WorldPeerData.TypeChange typeChangeData(final CUnit unit) {
-		return new WorldPeerData.TypeChange(unit.getTeamColorOverride() != -1 ? unit.getTeamColorOverride()
-				: this.viewer.simulation.getPlayer(unit.getPlayerIndex()).getColor(), unit.getX(), unit.getY(),
+		return new WorldPeerData.TypeChange(unit.getTypeId(), this.viewer.simulation.getPlayer(unit.getPlayerIndex()).getColor(),
+				unit.getTeamColorOverride(), unit.getX(), unit.getY(),
 				unit.getFlyHeight(), unit.getFacing(), unit.isBuilding(), unit.getScalingOverride(),
 				unit.getAnimationWalkSpeedOverride(),
-				unit.getAnimationRunSpeedOverride());
+				unit.getAnimationRunSpeedOverride(), unit.getScriptFields(), unit.getScriptAnimationProperties(),
+				unit.getScriptBlendTime());
 	}
 
 	/** The tags the render side puts on the listener of every unit of the type; the simulation's mirror starts from them. */

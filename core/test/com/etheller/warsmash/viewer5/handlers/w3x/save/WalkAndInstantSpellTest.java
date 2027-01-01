@@ -79,7 +79,10 @@ class WalkAndInstantSpellTest {
 		step(20);
 		order(unit, "Ahea", OrderIds.healon);
 		step(5);
-		assertSame(unit.getMoveBehavior(), unit.getCurrentBehavior(), "switching an autocast on ends no walk");
+		assertSame(unit.getStopBehavior(), unit.getCurrentBehavior(), "switching an autocast on ends the walk");
+		assertTrue(unit.order(this.story.game, OrderIds.move, new AbilityPointTarget(2500, 1000)));
+		step(20);
+		assertSame(unit.getMoveBehavior(), unit.getCurrentBehavior());
 		order(unit, "AEim", OrderIds.immolation);
 		assertSame(unit.getStopBehavior(), unit.getCurrentBehavior());
 		assertTrue(unit.order(this.story.game, OrderIds.move, new AbilityPointTarget(2500, 1000)));

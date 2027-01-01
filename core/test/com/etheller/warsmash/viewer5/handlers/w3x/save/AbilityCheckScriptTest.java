@@ -148,14 +148,15 @@ class AbilityCheckScriptTest {
 		changes.put("call TriggerSleepAction(0.1)\nset asked = 1", "[]");
 		changes.put("set asked = asked + 1", "[jass]");
 		changes.put("set seen[3] = 5", "[jass]");
-		changes.put("local group g = CreateGroup()", "[handles]");
+		// the ids of handles are each machine's own, so a handle made on one alone makes no difference
+		changes.put("local group g = CreateGroup()", "[]");
 		changes.put("local integer i = GetRandomInt(1, 100)", "[random]");
 		changes.put("call SetUnitState(caster, ConvertUnitState(0), 50)", "[units]");
 		changes.put("call SetUnitUserData(caster, GetUnitUserData(caster) + 1)", "[units]");
 		changes.put("call SetUnitX(caster, 700)", "[units]");
-		changes.put("call SetPlayerState(Player(0), ConvertPlayerState(1), 99)", "[handles, players]");
+		changes.put("call SetPlayerState(Player(0), ConvertPlayerState(1), 99)", "[players]");
 		changes.put("call CreateUnit(Player(0), 'hfoo', 100, 100, 0)", "[handles, order, players, random, units]");
-		changes.put("call TimerStart(CreateTimer(), 0.1, false, function Later)", "[handles, players]");
+		changes.put("call TimerStart(CreateTimer(), 0.1, false, function Later)", "[players]");
 		final Map<String, String> button = new LinkedHashMap<>();
 		final Map<String, String> pointing = new LinkedHashMap<>();
 		for (final String body : changes.keySet()) {

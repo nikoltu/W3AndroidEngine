@@ -16,6 +16,10 @@ import com.etheller.warsmash.util.StreamBytes;
  * given a kept table itself: the readers have rows of their own over its fields, which are copied when one changes.
  */
 final class KeptTables {
+	/** The same bytes read as the one kind of file are another table than as the other. */
+	private static final byte[] SLK = { 1 };
+	private static final byte[] TXT = { 2 };
+
 	private KeptTables() {
 	}
 
@@ -24,17 +28,25 @@ final class KeptTables {
 	 *
 	 * @throws IOException when the file cannot be read or is damaged; nothing is kept of it then
 	 */
-	static DataTable slk(final String path, final InputStream file) throws IOException {
-		final byte[] bytes = bytesOf(file);
+	static DataTable slk(final String path, final InputStream stream) throws IOException {
+		final byte[] bytes = bytesOf(stream);
 		final byte[] content = KeptBetweenGames.digest(bytes);
 		final String name = path.toLowerCase(Locale.ROOT);
 		final DataTable known = KeptBetweenGames.find(name, content, DataTable.class);
 		if (known != null) {
 			return known;
 		}
+		final byte[] file = KeptBetweenGames.digest(SLK, content);
+		final DataTable written = ObjectTableFiles.find(file, bytes.length);
+		if (written != null) {
+			KeptBetweenGames.keep(name, content, written);
+			return written;
+		}
 		final DataTable table = new DataTable(null);
 		table.readSLK(new ByteArrayInputStream(bytes));
-		return kept(name, content, table);
+		kept(name, content, table);
+		ObjectTableFiles.keep(file, bytes.length, table);
+		return table;
 	}
 
 	/** The table of text files read one over the other; an element is null for a file that is not there. */
@@ -49,20 +61,31 @@ final class KeptTables {
 		if (known != null) {
 			return known;
 		}
+		long size = 0;
+		for (final byte[] part : bytes) {
+			size += part == null ? 0 : part.length;
+		}
+		final byte[] file = KeptBetweenGames.digest(TXT, content);
+		final DataTable written = ObjectTableFiles.find(file, size);
+		if (written != null) {
+			KeptBetweenGames.keep(name, content, written);
+			return written;
+		}
 		final DataTable table = new DataTable(null);
-		for (final byte[] file : bytes) {
-			if (file != null) {
-				table.readTXT(new ByteArrayInputStream(file), true);
+		for (final byte[] part : bytes) {
+			if (part != null) {
+				table.readTXT(new ByteArrayInputStream(part), true);
 			}
 		}
-		return kept(name, content, table);
+		kept(name, content, table);
+		ObjectTableFiles.keep(file, size, table);
+		return table;
 	}
 
 	/** Packed, so that the rows a game does not change cost it nothing beside the kept ones. */
-	private static DataTable kept(final String name, final byte[] content, final DataTable table) {
+	private static void kept(final String name, final byte[] content, final DataTable table) {
 		table.compactFields(new HashMap<>());
 		KeptBetweenGames.keep(name, content, table);
-		return table;
 	}
 
 	private static byte[] bytesOf(final InputStream file) throws IOException {

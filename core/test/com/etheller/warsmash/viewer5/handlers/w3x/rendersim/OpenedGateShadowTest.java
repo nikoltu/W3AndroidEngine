@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -18,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.BuildingShadow;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxSequence;
 
@@ -65,6 +67,55 @@ class OpenedGateShadowTest {
 		assertEquals(true, shadowRemoved[0]);
 		assertNull(TestObjects.get(this.peer, "destructableShadow"));
 		assertFalse(this.peer.hasPendingChange());
+	}
+
+	@Test
+	void anAnimationIsFoundWithCommasAndBlanksAroundIt() {
+		TestObjects.set(this.peer, "life", 100f);
+		for (final String name : new String[] { "death,alternate", " Death Alternate ", "death, alternate" }) {
+			this.peer.setAnimation("stand", 100);
+			this.peer.setAnimation(name, 100);
+			assertEquals(2, this.instance.sequence, name);
+		}
+	}
+
+	/** Ground that only counts the shadows lying on it. */
+	private static final class Ground extends Terrain {
+		private int shadows;
+
+		private Ground() throws IOException {
+			super(null, null, null, null, null, null, null, null, null);
+		}
+
+		@Override
+		public BuildingShadow addDestructableShadow(final String file, final float shadowX, final float shadowY,
+				final boolean always) {
+			this.shadows++;
+			return (BuildingShadow) Proxy.newProxyInstance(BuildingShadow.class.getClassLoader(),
+					new Class<?>[] { BuildingShadow.class }, (proxy, method, args) -> {
+						this.shadows -= method.getName().equals("remove") ? 1 : 0;
+						return null;
+					});
+		}
+	}
+
+	@Test
+	void theShadowComesBackWithTheLife() {
+		final Ground ground = TestObjects.allocate(Ground.class);
+		TestObjects.set(TestObjects.get(this.peer, "map"), "terrain", ground);
+		TestObjects.set(this.peer, "shadowFile", "Shadow");
+		TestObjects.set(this.peer, "life", 100f);
+		this.peer.notifyLifeRestored(100);
+		assertEquals(1, ground.shadows);
+		this.peer.setAnimation("death", 0);
+		assertEquals(0, ground.shadows);
+		this.peer.notifyLifeRestored(100);
+		assertEquals(1, ground.shadows);
+		this.peer.setAnimation("death alternate", 0);
+		this.peer.setAnimation("stand", 100);
+		assertEquals(1, ground.shadows);
+		this.peer.setAnimation("stand", 50);
+		assertEquals(1, ground.shadows);
 	}
 
 	private static Object shadow(final boolean[] removed) {

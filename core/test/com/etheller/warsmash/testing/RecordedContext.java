@@ -39,12 +39,22 @@ public class RecordedContext extends NoDrawing {
 	public final List<String> faults = new ArrayList<>();
 	/** Is told of every call by its name, or null. */
 	public BiConsumer<String, Object[]> listener;
-	private int firstName;
+	private final int firstName;
 	private boolean lost;
 
 	/** The driver that answers what is not about objects. */
 	public RecordedContext(final NoDrawing drawing) {
+		this(drawing, 0);
+	}
+
+	/** The driver of a backend that is there already, whose application is not taken over. */
+	public RecordedContext(final GL30 drawing) {
+		this(drawing, 0);
+	}
+
+	private RecordedContext(final Object drawing, final int firstName) {
 		this.drawing = drawing;
+		this.firstName = firstName;
 	}
 
 	@Override
@@ -54,7 +64,8 @@ public class RecordedContext extends NoDrawing {
 		return restore;
 	}
 
-	private void use() {
+	/** Everything made from here on is made in this context. */
+	public void use() {
 		final GL30 gl = (GL30) Proxy.newProxyInstance(GL30.class.getClassLoader(), new Class<?>[] { GL30.class },
 				(proxy, method, args) -> method.getDeclaringClass() == Object.class ? ofObject(proxy, method, args)
 						: call(method, args));
@@ -65,9 +76,8 @@ public class RecordedContext extends NoDrawing {
 
 	/** The context goes and another one comes, into which libGDX makes its own objects again. */
 	public RecordedContext lose() {
-		final RecordedContext next = new RecordedContext((NoDrawing) this.drawing);
+		final RecordedContext next = new RecordedContext(this.drawing, this.firstName + 1000000);
 		this.lost = true;
-		next.firstName = this.firstName + 1000000;
 		next.use();
 		if (Gdx.app != null) {
 			Mesh.invalidateAllMeshes(Gdx.app);

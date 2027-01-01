@@ -31,6 +31,5 @@
 -dontwarn javax.sound.**
 -dontwarn org.lwjgl.**
 -dontwarn sun.misc.**
-# Optional compression codecs of commons-compress that the game never uses.
+# An optional compression codec of commons-compress that the game never uses.
 -dontwarn com.github.luben.zstd.**
--dontwarn org.tukaani.xz.**

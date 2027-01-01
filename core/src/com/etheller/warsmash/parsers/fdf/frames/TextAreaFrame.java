@@ -17,6 +17,10 @@ import com.etheller.warsmash.util.LineBreaks;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
 public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.ScrollBarChangeListener {
+	private static final int MAX_PREPARED = 512;
+	/** A script can give an area any height; more lines than this are off every screen. */
+	private static final int MOST_LINES_SHOWN = 1000;
+
 	// TODO where are these colors in the UI definition files?
 	/** The lines as they are shown: those of the text, then those of what was added. */
 	private final List<String> listItems = new ArrayList<>();
@@ -41,6 +45,7 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 	private Viewport viewport;
 	private ScrollBarFrame scrollBarFrame;
 	private boolean autoScroll;
+	private boolean endShownWithoutBar;
 	/** The first line shown, which stays where it is while lines are added; -1 while the scroll bar tells it. */
 	private int firstLine = -1;
 
@@ -173,12 +178,23 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		return true;
 	}
 
+	/** How many lines are shown of a text that has more of them, or 0 when nothing can be scrolled. */
+	public int getScrolledLines() {
+		return (this.scrollBarFrame != null) && (this.listItems.size() > this.stringFrames.size())
+				? this.stringFrames.size() : 0;
+	}
+
 	private int barValue(final int hidden) {
 		return 100 - Math.round((Math.min(this.firstLine, hidden) * 100f) / hidden);
 	}
 
 	public void setAutoScroll(final boolean autoScroll) {
 		this.autoScroll = autoScroll;
+	}
+
+	/** For an area that shows its last lines, not its first ones, while it has no scroll bar. */
+	public void setEndShownWithoutBar(final boolean endShownWithoutBar) {
+		this.endShownWithoutBar = endShownWithoutBar;
 	}
 
 	public void setItems(final List<String> items, final GameUI gameUI, final Viewport viewport) {
@@ -202,6 +218,38 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		breakLines(gameUI);
 		updateUI(gameUI, viewport);
 		notifyValues();
+	}
+
+	/**
+	 * The text went on at its end, and may have lost its beginning. An area that shows the end shows the new one; a
+	 * reader who went back keeps the lines in sight.
+	 */
+	public void continueText(final String text, final GameUI gameUI, final Viewport viewport) {
+		final boolean reading = (getScrolledLines() > 0) && (this.scrollBarFrame.getValue() > 0);
+		if (!reading) {
+			if ((this.scrollBarFrame != null) && (this.scrollBarFrame.getValue() != 0)) {
+				this.scrollBarFrame.setValue(gameUI, viewport, 0);
+			}
+			setText(text, gameUI, viewport);
+			return;
+		}
+		final List<String> before = new ArrayList<>(this.listItems);
+		// What follows a line break at the end is where the text goes on.
+		while (!before.isEmpty() && before.get(before.size() - 1).isEmpty()) {
+			before.remove(before.size() - 1);
+		}
+		final int first = computeScrollOffset(this.stringFrames.size());
+		setText(text, gameUI, viewport);
+		int lost = 0;
+		while ((lost < before.size()) && !goesOn(before.subList(lost, before.size()))) {
+			lost++;
+		}
+		scrollLines(gameUI, viewport,
+				Math.max(0, first - lost) - computeScrollOffset(this.stringFrames.size()));
+	}
+
+	private boolean goesOn(final List<String> before) {
+		return (before.size() <= this.listItems.size()) && this.listItems.subList(0, before.size()).equals(before);
 	}
 
 	/** The text the area was given, and the lines added to it. */
@@ -316,6 +364,32 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		}
 	}
 
+	/** The same for one line that is added to the text prepared before, which can be of any length. */
+	public void prepareLine(final String line, final GameUI gameUI) {
+		SimThreadGuard.assertGl();
+		final float width = lineWidth();
+		if (width <= 0) {
+			return;
+		}
+		// Lines the text has dropped since then would stay in it for the rest of the game.
+		if ((width != this.wrappedWidth) || (this.wrapped.size() >= MAX_PREPARED)) {
+			this.wrapped = new HashMap<>();
+			this.wrappedWidth = width;
+		}
+		final LineBreaks.Measure measure = measure(gameUI);
+		String color = "";
+		for (final String paragraphText : paragraphs(line.replace("\t", "    "))) {
+			final String key = color + '\n' + paragraphText;
+			Paragraph paragraph = this.wrapped.get(key);
+			if (paragraph == null) {
+				paragraph = new Paragraph();
+				paragraph.endColor = wrapParagraph(paragraphText, color, paragraph.lines, width, measure);
+				this.wrapped.put(key, paragraph);
+			}
+			color = paragraph.endColor;
+		}
+	}
+
 	/** {@link #wrap}, with the paragraphs of the text before this one taken as they were broken then. */
 	private List<String> wrapText(final String text, final GameUI gameUI) {
 		final float width = lineWidth();
@@ -419,9 +493,11 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		for (int i = 0; i < text.length(); i++) {
 			final char c = text.charAt(i);
 			final char code = (c == '|') && ((i + 1) < text.length()) ? text.charAt(i + 1) : 0;
-			if ((c == '\n') || (code == 'n') || (code == 'N')) {
+			// A line of the area that kept a carriage return is drawn as two lines over its neighbors.
+			final boolean breakChar = (c == '\n') || (c == '\r');
+			if (breakChar || (code == 'n') || (code == 'N')) {
 				paragraphs.add(text.substring(start, i));
-				start = i + (c == '\n' ? 1 : 2);
+				start = i + (breakChar ? ((c == '\r') && text.startsWith("\n", i + 1) ? 2 : 1) : 2);
 				i = start - 1;
 			}
 			else if (code == '|') {
@@ -497,8 +573,8 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 		StringFrame prev = null;
 		// An area a script makes without a template has no line height of its own.
 		final float lineHeight = this.lineHeight > 0 ? this.lineHeight : this.frameFont.getLineHeight();
-		final int numStringFrames = (int) (Math
-				.floor((this.renderBounds.height - (this.inset * 2)) / (lineHeight + this.lineGap)));
+		final int numStringFrames = (int) Math.min(MOST_LINES_SHOWN,
+				Math.floor((this.renderBounds.height - (this.inset * 2)) / (lineHeight + this.lineGap)));
 		final int scrollOffset = computeScrollOffset(numStringFrames);
 		if (numStringFrames != this.stringFrames.size()) {
 			this.stringFrames.clear();
@@ -548,6 +624,8 @@ public class TextAreaFrame extends ControlFrame implements ScrollBarFrame.Scroll
 			}
 			scrollOffset = (int) Math
 					.ceil(((100 - this.scrollBarFrame.getValue()) / 100f) * (this.listItems.size() - numStringFrames));
+		} else if ((this.scrollBarFrame == null) && this.endShownWithoutBar) {
+			scrollOffset = Math.max(0, this.listItems.size() - numStringFrames);
 		} else {
 			scrollOffset = 0;
 		}

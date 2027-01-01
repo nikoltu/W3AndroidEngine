@@ -2,9 +2,12 @@ package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -20,6 +23,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.util.Vector4;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.LayeredDataSource;
@@ -33,17 +37,24 @@ import com.etheller.warsmash.viewer5.WorldScene;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
+import com.etheller.warsmash.viewer5.handlers.w3x.PointShadowManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.W3xSceneWorldLightManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
 /** Classic water takes the light and the fog colour of units; the graphics packages keep the ground's. */
 class WaterLightTest {
 	private static final int UNIT_LIGHTS = 71;
 	private static final int TERRAIN_LIGHTS = 72;
+	private static final int WAVES = 73;
 
 	private GL30 before;
+	private Object optionsBefore;
 	private final Map<Integer, Integer> boundTextures = new HashMap<>();
 	private int activeUnit;
+	private float night;
+	/** Kept from picture to picture, as the terrain of a game keeps it. */
+	private final WaterDetail waterDetail = new WaterDetail();
 
 	/** A program that only keeps what it is given. */
 	private static final class Uniforms extends ShaderProgram {
@@ -66,6 +77,11 @@ class WaterLightTest {
 		@Override
 		public void setUniformf(final String name, final float x, final float y, final float z, final float w) {
 			this.values.put(name, new float[] { x, y, z, w });
+		}
+
+		@Override
+		public void setUniformf(final String name, final float x, final float y, final float z) {
+			this.values.put(name, new float[] { x, y, z });
 		}
 
 		@Override
@@ -97,7 +113,11 @@ class WaterLightTest {
 	}
 
 	@BeforeEach
-	void recordTextures() {
+	void recordTextures() throws ReflectiveOperationException {
+		this.optionsBefore = currentOptions().get(null);
+		final Constructor<GameOptions> options = GameOptions.class.getDeclaredConstructor();
+		options.setAccessible(true);
+		currentOptions().set(null, options.newInstance());
 		this.before = Gdx.gl30;
 		Gdx.gl30 = (GL30) Proxy.newProxyInstance(GL30.class.getClassLoader(), new Class<?>[] { GL30.class },
 				(proxy, method, args) -> {
@@ -107,13 +127,20 @@ class WaterLightTest {
 					else if ("glBindTexture".equals(method.getName())) {
 						this.boundTextures.put(this.activeUnit, (Integer) args[1]);
 					}
-					return null;
+					return method.getReturnType() == int.class ? (Object) WAVES : null;
 				});
 	}
 
 	@AfterEach
-	void restore() {
+	void restore() throws ReflectiveOperationException {
 		Gdx.gl30 = this.before;
+		currentOptions().set(null, this.optionsBefore);
+	}
+
+	private static Field currentOptions() throws ReflectiveOperationException {
+		final Field current = GameOptions.class.getDeclaredField("current");
+		current.setAccessible(true);
+		return current;
 	}
 
 	private DataTexture lights(final int texture, final int height) {
@@ -130,6 +157,7 @@ class WaterLightTest {
 		TestObjects.set(lightManager, "unitLightCount", 3);
 		TestObjects.set(lightManager, "terrainLightsTexture", lights(TERRAIN_LIGHTS, 9));
 		TestObjects.set(lightManager, "terrainLightCount", 7);
+		TestObjects.set(lightManager, "pointShadows", TestObjects.allocate(PointShadowManager.class));
 		final WorldScene scene = TestObjects.allocate(WorldScene.class);
 		TestObjects.set(scene, "lightManager", lightManager);
 		scene.fogSettings = new FogSettings();
@@ -139,6 +167,7 @@ class WaterLightTest {
 		TestObjects.set(map, "flags", maskShows ? War3MapW3iFlags.MASKED_AREAS_ARE_PARTIALLY_VISIBLE : 0);
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		viewer.worldScene = scene;
+		TestObjects.set(lightManager, "viewer", viewer);
 		viewer.miscData = misc;
 		TestObjects.set(viewer, "gameDataSource", data);
 		TestObjects.set(viewer, "lastLoadedMapInformation", map);
@@ -147,6 +176,7 @@ class WaterLightTest {
 		final Vector4[] planes = new Vector4[6];
 		Arrays.setAll(planes, i -> new Vector4());
 		TestObjects.set(camera, "planes", planes);
+		TestObjects.set(camera, "location", new Vector3(1, 2, 3));
 		final Terrain terrain = TestObjects.allocate(Terrain.class);
 		final Uniforms water = TestObjects.allocate(Uniforms.class);
 		water.values = new HashMap<>();
@@ -157,9 +187,13 @@ class WaterLightTest {
 		TestObjects.set(terrain, "centerOffset", new float[2]);
 		TestObjects.set(terrain, "shownTiles", new int[4]);
 		TestObjects.set(terrain, "groundCornerHeights", new float[0]);
+		TestObjects.set(terrain, "waterDetail", this.waterDetail);
+		TestObjects.set(terrain, "waterSettings", HdWater.defaults());
 		terrain.minShallowColorApplied = new float[4];
 		terrain.maxDeepColorApplied = new float[4];
-		terrain.renderWater(TestObjects.allocate(DynamicShadowManager.class));
+		final DynamicShadowManager shadows = TestObjects.allocate(DynamicShadowManager.class);
+		TestObjects.set(shadows, "night", this.night);
+		terrain.renderWater(shadows);
 		return water.values;
 	}
 
@@ -216,5 +250,32 @@ class WaterLightTest {
 		assertArrayEquals(new float[] { 10 / 255f, 20 / 255f, 30 / 255f },
 				Arrays.copyOf(values.get("u_foggedObject"), 3));
 		assertArrayEquals(color(1, 2, 3, 255), values.get("u_maskedObject"));
+	}
+
+	@Test
+	void theWavesMoveInTheGraphicsPackagesOnceChosen() {
+		for (final GraphicsSet graphics : GraphicsSet.values()) {
+			final Map<String, float[]> values = renderWater(graphics, false, null);
+			assertEquals(0, values.get("u_waterDetail")[0]);
+			assertFalse(values.containsKey("u_waves"));
+			assertFalse(this.boundTextures.containsValue(WAVES));
+		}
+		GameOptions.get().setHdWaterDetail(true);
+		assertEquals(0, renderWater(GraphicsSet.CLASSIC, false, null).get("u_waterDetail")[0]);
+		Map<String, float[]> values = renderWater(GraphicsSet.REFORGED, false, null);
+		assertEquals(0, values.get("u_waterDetail")[0], "the waves are worked out over several pictures");
+		for (int picture = 0; (picture < 100) && (values.get("u_waterDetail")[0] == 0); picture++) {
+			values = renderWater(GraphicsSet.REFORGED, false, null);
+		}
+		assertEquals(1, values.get("u_waterDetail")[0]);
+		assertEquals(WAVES, this.boundTextures.get((int) values.get("u_waves")[0]));
+		assertEquals(0.1f, values.get("u_waterReflection")[0], 1e-6f);
+		assertEquals(1, values.get("u_waveStrength")[0]);
+		assertEquals(0.05f, values.get("u_waterEdge")[0], 1e-6f);
+		assertEquals(0, values.get("u_waterMirror")[0], "no picture of the surroundings: the plain sky colour");
+		assertArrayEquals(new float[] { 1, 2, 3 }, values.get("u_waterEye"));
+		assertEquals(0.1f, values.get("u_waterGlint")[0], 1e-6f);
+		this.night = 1;
+		assertEquals(0, renderWater(GraphicsSet.REFORGED, false, null).get("u_waterGlint")[0]);
 	}
 }

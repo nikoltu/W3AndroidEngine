@@ -30,7 +30,7 @@ final class AIMoonWells {
 	 * without a script leaves it off. Once per well, so that a map that turns it off again keeps it off.
 	 */
 	static void turnOnReplenish(final AIController ai) {
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit) && unit.isBuilding() && AIUnits.isReady(unit) && (wellOf(unit) != null)
 					&& ai.wellsTurnedOn.add(unit)) {
 				wellOf(unit).setAutoCastOn(ai.simulation, unit, true, true);
@@ -47,7 +47,7 @@ final class AIMoonWells {
 		if (wells.isEmpty()) {
 			return;
 		}
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (isHurtAtHome(ai, unit) && !ai.injured.contains(unit) && AIUnits.isIdle(unit)
 					&& AIAttack.canWalkHomeAgain(ai, unit)) {
 				final CUnit well = nearestWellWithEnergy(ai, unit, wells);
@@ -118,7 +118,7 @@ final class AIMoonWells {
 
 	private static List<CUnit> wellsOf(final AIController ai) {
 		final List<CUnit> wells = new ArrayList<>();
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit) && unit.isBuilding() && AIUnits.isReady(unit) && (wellOf(unit) != null)) {
 				wells.add(unit);
 			}

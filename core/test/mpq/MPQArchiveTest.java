@@ -306,6 +306,23 @@ class MPQArchiveTest {
 		assertArrayEquals(bytes("real"), read(builder.build(prefix), "war3map.j"));
 	}
 
+	/** The game looks for a header at every 512 bytes only, so one that lies elsewhere cannot be its own. */
+	@Test
+	void aCopyOfTheHeaderWhereTheGameDoesNotLookIsPassedOver() throws Exception {
+		final Builder builder = new Builder(64);
+		builder.chain("war3map.j", 0, builder.file(bytes("real")));
+		final byte[] archive = builder.build(new byte[1024]);
+		for (final int place : new int[] { 16, 100, 511, 600 }) {
+			final byte[] protectedOne = archive.clone();
+			ByteBuffer.wrap(protectedOne).order(ByteOrder.LITTLE_ENDIAN).put(new byte[] { 'M', 'P', 'Q', 0x1b })
+					.putInt(512).putInt(place).putInt(16);
+			System.arraycopy(archive, 1024, protectedOne, place, 32);
+			assertEquals(1024, new MPQArchive(new SeekableInMemoryByteChannel(protectedOne)).getArchiveOffset(),
+					"copy at " + place);
+			assertArrayEquals(bytes("real"), read(protectedOne, "war3map.j"));
+		}
+	}
+
 	@Test
 	void aFileMarkedSingleUnitThatIsStoredInSectorsIsReadAsSectors() throws Exception {
 		final Builder builder = new Builder(64);

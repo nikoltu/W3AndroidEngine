@@ -149,4 +149,15 @@ class DestroyedBoolExprTest {
 				"call TriggerSleepAction(0.05)", "endif", "endloop", "endfunction", "function main takes nothing returns nothing",
 				"call ExecuteFunc(\"Story\")", "endfunction", "")), 8, 1, 2);
 	}
+
+	/** The two natives give one handle for a function, which is of both types to the natives that take one of them. */
+	@Test
+	void aFilterOfAFunctionThatIsAConditionTooIsDestroyed() throws IOException {
+		for (final String[] both : new String[][] { { "Condition", "DestroyFilter(Filter" }, { "Filter", "DestroyCondition(Condition" } }) {
+			final String script = NATIVES + String.join("\n", "function Ask takes nothing returns boolean", "return true",
+					"endfunction", "function main takes nothing returns nothing", "local boolexpr b = " + both[0] + "(function Ask)",
+					"call " + both[1] + "(function Ask))", "call Say(\"goes on\")", "endfunction", "");
+			SameScriptBothWays.assertAlike(() -> new SameScriptBothWays.Told(script), 2, 1);
+		}
+	}
 }

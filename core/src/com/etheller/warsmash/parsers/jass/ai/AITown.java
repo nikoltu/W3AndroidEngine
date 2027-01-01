@@ -1,5 +1,10 @@
 package com.etheller.warsmash.parsers.jass.ai;
 
+import java.util.List;
+
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
 /**
@@ -13,6 +18,21 @@ public class AITown {
 	private CUnit mine;
 	private CUnit overlay;
 	private CUnit hall;
+	/** The tick a worker was last sent to a tree of this town; the trees are looked up ahead while that is not long ago. */
+	@SavedDefault("0")
+	int treesAskedTick;
+	/** All trees in range when the ways to them were last searched, or null; with the three below only to save that search. */
+	@SavedTransient
+	List<CDestructable> treesInRange;
+	/** The overlay version and the town's place at that search, and whether it ended at enough trees. */
+	@SavedTransient
+	int treesVersion;
+	@SavedTransient
+	float treesX;
+	@SavedTransient
+	float treesY;
+	@SavedTransient
+	boolean treesEnough;
 
 	public AITown(final int id, final float x, final float y, final CUnit mine) {
 		this.id = id;

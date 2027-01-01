@@ -44,7 +44,7 @@ public final class FrameTextFit {
 			final float height) {
 		final BitmapFont own = frame.getOwnFont();
 		frame.setSmallerFont(own);
-		if ((width <= 0) || fits(ui, own, text, width)) {
+		if ((width <= 0) || (fits(ui, own, text, width) && ((height <= 0) || (ownLines(text) <= room(frame, height))))) {
 			return text;
 		}
 		for (int i = 0;; i++) {
@@ -55,7 +55,7 @@ public final class FrameTextFit {
 				continue;
 			}
 			final List<String> rows = TextAreaFrame.wrap(text, width, line -> width(ui, font, line));
-			final int room = Math.max(1, (int) ((height / frame.getLineSpacing()) + 0.01f));
+			final int room = room(frame, height);
 			if (rows.size() <= room) {
 				return String.join("|n", rows);
 			}
@@ -72,6 +72,16 @@ public final class FrameTextFit {
 						line -> width(ui, font, ColorCodedText.withoutCodes(line) + ELLIPSIS) <= width) + ELLIPSIS;
 			}
 		}
+	}
+
+	/** How many lines of the frame's font the height has room for, at least one. */
+	private static int room(final StringFrame frame, final float height) {
+		return Math.max(1, (int) ((height / frame.getLineSpacing()) + 0.01f));
+	}
+
+	/** The lines the text itself asks for. */
+	private static int ownLines(final String text) {
+		return text.split("\\|[nN]|\n", -1).length;
 	}
 
 	private static boolean fits(final GameUI ui, final BitmapFont font, final String text, final float width) {

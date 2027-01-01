@@ -33,14 +33,16 @@ final class ConsoleOpenings {
 	 * be drawn there.
 	 *
 	 * @param solidLeft where the console is solid from, and {@code solidRight} to
+	 * @param above how many pixels of the screen lie under the console
 	 * @param below how many pixels of the screen lie under the framed world
 	 */
 	static Rectangle covered(final float screenLeft, final float screenRight, final float solidLeft,
-			final float solidRight, final int screenWidth, final float below, final Rectangle out) {
+			final float solidRight, final int screenWidth, final float above, final float below, final Rectangle out) {
 		final float perUnit = screenWidth / (screenRight - screenLeft);
 		// Rounded inwards, so that the world has no seam beside the console.
 		final int from = Math.max(0, (int) Math.ceil((solidLeft - screenLeft) * perUnit));
 		final int to = Math.min(screenWidth, (int) Math.floor((solidRight - screenLeft) * perUnit));
-		return out.set(from, 0, Math.max(0, to - from), below);
+		final int bottom = (int) Math.ceil(above);
+		return bottom >= below ? out.set(0, 0, 0, 0) : out.set(from, bottom, Math.max(0, to - from), below - bottom);
 	}
 }

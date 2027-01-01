@@ -66,9 +66,7 @@ public final class TerrainPathing {
 				}
 				final float worldX = centerOffset[0] + ((x + 0.5f) * CELL_SIZE);
 				final float worldY = centerOffset[1] + ((y + 0.5f) * CELL_SIZE);
-				final float depth = layout.isWater(worldX, worldY)
-						? layout.getLocationZ(worldX, worldY) - layout.getGroundZ(worldX, worldY)
-						: 0;
+				final float depth = layout.getWaterDepth(worldX, worldY);
 				if (depth <= 0) {
 					flags |= PathingFlags.UNSWIMABLE;
 				}

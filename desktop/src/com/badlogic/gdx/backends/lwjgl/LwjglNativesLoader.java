@@ -23,6 +23,7 @@ import com.badlogic.gdx.utils.*;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.util.Locale;
 
 /**
  * Local override of libGDX's LWJGL natives loader. On macOS, the engine links LWJGL 2 from
@@ -48,7 +49,7 @@ public final class LwjglNativesLoader {
 
 	/** Architecture name as used in the Legacy Fabric LWJGL natives file names. */
 	static private String lwjglArchName() {
-		final String javaArch = System.getProperty("os.arch", "").toLowerCase();
+		final String javaArch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
 		if (javaArch.contains("aarch64") || javaArch.contains("arm64") || javaArch.contains("armv8")) return "aarch64";
 		if (javaArch.contains("amd64") || javaArch.contains("x86_64") || javaArch.contains("x64")) return "amd64";
 		return "i386";

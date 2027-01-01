@@ -93,6 +93,10 @@ final class ArtPictures {
 		return picture;
 	}
 
+	boolean awaitsAny() {
+		return !this.awaited.isEmpty();
+	}
+
 	boolean awaits(final String key) {
 		return this.awaited.contains(key);
 	}

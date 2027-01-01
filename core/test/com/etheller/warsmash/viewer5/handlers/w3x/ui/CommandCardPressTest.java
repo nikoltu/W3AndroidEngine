@@ -27,6 +27,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandButtonModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UnitDetailsModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GestureEndTest.World;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandCardCommandListener;
@@ -339,6 +340,37 @@ class CommandCardPressTest {
 		this.ui.commands.useActiveCommandOnUnit(false, this.ui.activeCommandUnit);
 		assertNull(this.ui.activeCommand);
 		assertEquals(before, this.world.fingers.windows.commands.size());
+	}
+
+	@Test
+	void aWaitingCommandEndsWhenAnotherPlayerTakesItsUnit() {
+		this.world.aim();
+		final int before = this.world.fingers.windows.commands.size();
+		TestObjects.set(this.ui.activeCommandUnit.getSimulationUnit(), "playerIndex", 1);
+		this.ui.commands.useActiveCommandOnUnit(false, this.ui.activeCommandUnit);
+		assertNull(this.ui.activeCommand);
+		assertEquals(before, this.world.fingers.windows.commands.size());
+	}
+
+	private void carryAnItem() {
+		this.world.aim();
+		this.ui.draggingItem = TestObjects.allocate(CItem.class);
+	}
+
+	@Test
+	void anItemGivenAwayWithShiftHeldLeavesNoAim() {
+		carryAnItem();
+		this.ui.commands.useActiveCommandOnUnit(true, this.ui.activeCommandUnit);
+		assertNull(this.ui.draggingItem);
+		assertNull(this.ui.activeCommand);
+	}
+
+	@Test
+	void anItemPutBackByTabLeavesNoAim() {
+		carryAnItem();
+		this.ui.input.selectUnit(this.ui.selectedUnit);
+		assertNull(this.ui.draggingItem);
+		assertNull(this.ui.activeCommand);
 	}
 
 	@Test

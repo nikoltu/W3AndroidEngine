@@ -12,7 +12,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -62,6 +64,7 @@ class AIWalkingTest {
 		wpm.setPathing(pathing);
 		this.grid = new PathingGrid(wpm, new float[] { 0, 0 });
 		TestObjects.set(this.game, "pathingGrid", this.grid);
+		TestObjects.set(this.game, "players", new ArrayList<>());
 		TestObjects.set(this.ai, "simulation", this.game);
 		TestObjects.set(this.ai, "attackCaptain", new AICaptain());
 	}
@@ -312,6 +315,36 @@ class AIWalkingTest {
 		assertEquals(from(2, 2).distanceTo(at(30), at(2)), round, "as a search made now");
 	}
 
+	/** Each question for the farthest place of a large map finds nearly all of the way searched ahead. */
+	@Test
+	void theSearchOfALargeMapIsNotMadeAnewInOneStep() throws IOException {
+		map(800, 800, new short[800 * 800]);
+		this.ai.attackCaptain.setHome(at(20), at(20));
+		int most = 0;
+		for (int step = 1; step <= (8 * REFRESH_TICKS); step++) {
+			TestObjects.set(this.game, "gameTurnTick", step);
+			TestObjects.set(this.ai, "ticks", step);
+			AIWalking.warm(this.ai);
+			if ((step >= (3 * REFRESH_TICKS)) && ((step % 100) == 0)) {
+				final AIWalking walking = from(20, 20);
+				final int before = settled(walking);
+				assertTrue(walking.distanceTo(at(780), at(780)) > 0);
+				most = Math.max(most, settled(walking) - before);
+			}
+		}
+		assertTrue(most < 100000, most + " cells in one step");
+	}
+
+	private static int settled(final AIWalking walking) {
+		int settled = 0;
+		for (final float distance : (float[]) TestObjects.get(walking, "distances")) {
+			if (distance <= 0) {
+				settled++;
+			}
+		}
+		return settled;
+	}
+
 	@Test
 	void aSearchFromElsewhereLeavesTheOneFromTheCaptainsHomeAlone() throws IOException {
 		map(80, 80, new short[6400]);
@@ -467,6 +500,58 @@ class AIWalkingTest {
 	}
 
 	@Test
+	void severalComputerPlayersKeepFewArraysInReserveAndNoneIsUsedTwice() throws Exception {
+		final AIPlayersWorld world = AIPlayersWorld.planned(AIPlayersWorld.Ground.OPEN, 0, new AIPlayersWorld.Plan(6));
+		for (int step = 0; step < 4000; step++) {
+			world.game.update();
+			if ((step % 50) != 0) {
+				continue;
+			}
+			final Set<Object> arrays = Collections.newSetFromMap(new IdentityHashMap<>());
+			int spares = 0;
+			for (final AIPlayersWorld.PlayerEnvironment script : world.ai) {
+				final AIController ai = script.getController();
+				for (final AIWalking search : new AIWalking[] { ai.walking, ai.walkingNext, ai.walkingSpare }) {
+					if (search != null) {
+						assertTrue(arrays.add(TestObjects.get(search, "distances")), "used twice at " + step);
+					}
+				}
+				spares += ai.walkingSpare != null ? 1 : 0;
+			}
+			assertTrue((step > 600) || (spares <= 1), spares + " in reserve at " + step);
+			assertTrue(arrays.size() <= 13, arrays.size() + " at " + step);
+		}
+	}
+
+	@Test
+	void theWayToOnePlaceIsTheSameToTheEdgeOfTheMapAndNotSearchedForAllRound() throws IOException {
+		final Random random = new Random(11);
+		for (int round = 0; round < 12; round++) {
+			final short[] pathing = new short[48 * 48];
+			for (int i = 0; i < pathing.length; i++) {
+				pathing[i] = random.nextInt(12) < round ? (short) PathingFlags.UNWALKABLE : 0;
+			}
+			map(48, 48, pathing);
+			final AIWalking whole = from(24, 24);
+			final AIWalking straight = AIWalking.borrow(this.ai, at(24), at(24));
+			for (int i = 0; i < 300; i++) {
+				final float x = at(random.nextInt(48));
+				final float y = at(random.nextInt(48));
+				assertEquals(whole.distanceTo(x, y), straight.distanceWithin(x, y, 100000));
+			}
+			AIWalking.giveBack(this.ai, straight, 100000);
+		}
+		map(128, 128, new short[128 * 128]);
+		final AIWalking straight = AIWalking.borrow(this.ai, at(64), at(64));
+		assertTrue(straight.distanceWithin(at(104), at(74), 5000) > 1000);
+		int reached = 0;
+		for (final float distance : (float[]) TestObjects.get(straight, "distances")) {
+			reached += Float.floatToRawIntBits(distance) < 0 ? 1 : 0;
+		}
+		assertTrue(reached < 500, reached + " cells");
+	}
+
+	@Test
 	void aSearchWithALimitFindsTheSameWaysAndGoesNoFarther() throws IOException {
 		final Random random = new Random(7);
 		final short[] pathing = new short[128 * 128];
@@ -587,5 +672,63 @@ class AIWalkingTest {
 		assertNull(loaded.walkingNext);
 		assertNull(loaded.land);
 		assertEquals(20 * 32f, AIWalking.of(loaded, at(10), at(10)).distanceTo(at(30), at(10)), 0.01f);
+	}
+
+	/**
+	 * Of cells just as far the heap gives them out in one order for ever: it decides which cells are done when a slice
+	 * of the search ends, and with that the step in which the next one takes over.
+	 */
+	@Test
+	void theHeapGivesCellsAsFarInTheOrderItAlwaysDid() throws ReflectiveOperationException {
+		final Class<?> type = Class.forName(AIWalking.class.getName() + "$Heap");
+		final Constructor<?> make = type.getDeclaredConstructor(int.class);
+		final Method push = type.getDeclaredMethod("push", float.class, int.class);
+		final Method pop = type.getDeclaredMethod("pop");
+		make.setAccessible(true);
+		push.setAccessible(true);
+		pop.setAccessible(true);
+		final Object heap = make.newInstance(16);
+		final long[] plain = new long[4000];
+		int size = 0;
+		final Random random = new Random(5);
+		for (int i = 0; i < 40000; i++) {
+			if ((size == 0) || ((size < plain.length) && (random.nextInt(100) < ((i < 20000) ? 55 : 45)))) {
+				final float cost = 32f * random.nextInt(40);
+				push.invoke(heap, cost, i);
+				int at = size++;
+				plain[at] = ((long) Float.floatToRawIntBits(cost) << 32) | i;
+				while ((at > 0) && (cost(plain, at) < cost(plain, (at - 1) / 2))) {
+					swap(plain, at, (at - 1) / 2);
+					at = (at - 1) / 2;
+				}
+			}
+			else {
+				assertEquals((int) plain[0], pop.invoke(heap), "at " + i);
+				plain[0] = plain[--size];
+				int at = 0;
+				while (true) {
+					// the left one of two as near, and down as long as the one below is nearer
+					int below = (2 * at) + 1;
+					if (((below + 1) < size) && (cost(plain, below + 1) < cost(plain, below))) {
+						below++;
+					}
+					if ((below >= size) || (cost(plain, below) >= cost(plain, at))) {
+						break;
+					}
+					swap(plain, at, below);
+					at = below;
+				}
+			}
+		}
+	}
+
+	private static float cost(final long[] heap, final int at) {
+		return Float.intBitsToFloat((int) (heap[at] >>> 32));
+	}
+
+	private static void swap(final long[] heap, final int one, final int other) {
+		final long kept = heap[one];
+		heap[one] = heap[other];
+		heap[other] = kept;
 	}
 }

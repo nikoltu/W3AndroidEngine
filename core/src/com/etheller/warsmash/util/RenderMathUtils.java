@@ -162,6 +162,73 @@ public enum RenderMathUtils {
 		out[oo + Matrix4.M33] = a30 * b03 + a31 * b13 + a32 * b23 + a33 * b33;
 	}
 
+	/**
+	 * What {@link #fromRotationTranslationScaleOrigin} and {@link #mulMatrices} of the matrix a, whose last row is
+	 * 0 0 0 1, with it give, to the last bit.
+	 */
+	public static void mulAffine(final float[] a, final int ao, final Quaternion q, final Vector3 v, final Vector3 s,
+			final Vector3 pivot, final float[] out, final int oo) {
+		final float x = q.x;
+		final float y = q.y;
+		final float z = q.z;
+		final float w = q.w;
+		final float x2 = x + x;
+		final float y2 = y + y;
+		final float z2 = z + z;
+		final float xx = x * x2;
+		final float xy = x * y2;
+		final float xz = x * z2;
+		final float yy = y * y2;
+		final float yz = y * z2;
+		final float zz = z * z2;
+		final float wx = w * x2;
+		final float wy = w * y2;
+		final float wz = w * z2;
+		final float sx = s.x;
+		final float sy = s.y;
+		final float sz = s.z;
+		final float b00 = (1 - (yy + zz)) * sx;
+		final float b10 = (xy + wz) * sx;
+		final float b20 = (xz - wy) * sx;
+		final float b01 = (xy - wz) * sy;
+		final float b11 = (1 - (xx + zz)) * sy;
+		final float b21 = (yz + wx) * sy;
+		final float b02 = (xz + wy) * sz;
+		final float b12 = (yz - wx) * sz;
+		final float b22 = (1 - (xx + yy)) * sz;
+		final float px = pivot.x;
+		final float py = pivot.y;
+		final float pz = pivot.z;
+		final float b03 = (v.x + px) - ((b00 * px) + (b01 * py) + (b02 * pz));
+		final float b13 = (v.y + py) - ((b10 * px) + (b11 * py) + (b12 * pz));
+		final float b23 = (v.z + pz) - ((b20 * px) + (b21 * py) + (b22 * pz));
+		final float a00 = a[ao + Matrix4.M00], a01 = a[ao + Matrix4.M01], a02 = a[ao + Matrix4.M02];
+		final float a10 = a[ao + Matrix4.M10], a11 = a[ao + Matrix4.M11], a12 = a[ao + Matrix4.M12];
+		final float a20 = a[ao + Matrix4.M20], a21 = a[ao + Matrix4.M21], a22 = a[ao + Matrix4.M22];
+		out[oo + Matrix4.M00] = (a00 * b00) + (a01 * b10) + (a02 * b20);
+		out[oo + Matrix4.M01] = (a00 * b01) + (a01 * b11) + (a02 * b21);
+		out[oo + Matrix4.M02] = (a00 * b02) + (a01 * b12) + (a02 * b22);
+		out[oo + Matrix4.M03] = (a00 * b03) + (a01 * b13) + (a02 * b23) + a[ao + Matrix4.M03];
+		out[oo + Matrix4.M10] = (a10 * b00) + (a11 * b10) + (a12 * b20);
+		out[oo + Matrix4.M11] = (a10 * b01) + (a11 * b11) + (a12 * b21);
+		out[oo + Matrix4.M12] = (a10 * b02) + (a11 * b12) + (a12 * b22);
+		out[oo + Matrix4.M13] = (a10 * b03) + (a11 * b13) + (a12 * b23) + a[ao + Matrix4.M13];
+		out[oo + Matrix4.M20] = (a20 * b00) + (a21 * b10) + (a22 * b20);
+		out[oo + Matrix4.M21] = (a20 * b01) + (a21 * b11) + (a22 * b21);
+		out[oo + Matrix4.M22] = (a20 * b02) + (a21 * b12) + (a22 * b22);
+		out[oo + Matrix4.M23] = (a20 * b03) + (a21 * b13) + (a22 * b23) + a[ao + Matrix4.M23];
+		out[oo + Matrix4.M30] = 0;
+		out[oo + Matrix4.M31] = 0;
+		out[oo + Matrix4.M32] = 0;
+		out[oo + Matrix4.M33] = 1;
+	}
+
+	/** Whether the last row of the matrix is 0 0 0 1. */
+	public static boolean isAffine(final float[] a, final int ao) {
+		return (a[ao + Matrix4.M30] == 0) && (a[ao + Matrix4.M31] == 0) && (a[ao + Matrix4.M32] == 0)
+				&& (a[ao + Matrix4.M33] == 1);
+	}
+
 	public static void mul(final Matrix4 dest, final Matrix4 left, final Matrix4 right) {
 		dest.set(left); // TODO better performance here, remove the extra
 						// copying
@@ -497,6 +564,8 @@ public enum RenderMathUtils {
 
 	/** Size of what {@link #slerpSetup} keeps for a pair of quaternions. */
 	public static final int SLERP_SETUP_SIZE = 3;
+	/** The square of a little over a quarter of a circle. */
+	private static final double MOST_SQUARE = 2.5;
 	private static final float SLERP = 1;
 	private static final float SLERP_FLIPPED = 2;
 	private static final float LERP = 3;
@@ -567,6 +636,24 @@ public enum RenderMathUtils {
 		}
 	}
 
+	/**
+	 * The sine as a series, which is right to 1e-11 for the angles between two keys, a quarter of a circle at most; the
+	 * sine of the library costs several times as much. Farther out it is the library's.
+	 */
+	private static double sin(final double angle) {
+		final double square = angle * angle;
+		if (!(square <= MOST_SQUARE)) {
+			return Math.sin(angle);
+		}
+		double series = (1 / 6227020800.0) - (square / 1307674368000.0);
+		series = (square * series) - (1 / 39916800.0);
+		series = (square * series) + (1 / 362880.0);
+		series = (square * series) - (1 / 5040.0);
+		series = (square * series) + (1 / 120.0);
+		series = (square * series) - (1 / 6.0);
+		return angle + (angle * square * series);
+	}
+
 	/** The weights of a slerp whose angle terms come from {@link #slerpSetup}, packed as {@link #slerpWeights} does. */
 	private static long slerpWeights(final float t, final float[] setup, final int offset) {
 		final float kind = setup[offset + 2];
@@ -574,8 +661,8 @@ public enum RenderMathUtils {
 		if ((kind == SLERP) || (kind == SLERP_FLIPPED)) {
 			final float omega = setup[offset];
 			final float sinom = setup[offset + 1];
-			scale0 = (float) (Math.sin((1.0 - t) * omega) / sinom);
-			scale1 = (float) (Math.sin(t * omega) / sinom);
+			scale0 = (float) (sin((1.0 - t) * omega) / sinom);
+			scale1 = (float) (sin(t * omega) / sinom);
 		}
 		else {
 			scale0 = 1.0f - t;

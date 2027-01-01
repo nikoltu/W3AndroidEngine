@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.commandbuttons.CommandCardActivationReceiverPreviewCallback;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderExecutor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -203,7 +204,7 @@ class ShopsToTheEndTest {
 		String units() {
 			return super.units() + "[x0h9]\n" + OldSaveWorld.FIGHTER + "\nstockMax=1\nstockStart=60\nstockRegen=5\n"
 					+ "Requires=x0s2\n[x0s9]\nisbldg=1\ndefType=fort\ncollision=72\nsight=900\ntargType=structure"
-					+ "\nHP=1500\nabilList=Aneu,Asud,Apit\nSellunits=x0h9\nMakeitems=xs08\n";
+					+ "\nHP=1500\nabilList=Aneu,Asud,Apit\nSellunits=x0h9\nSellitems=xs08\n";
 		}
 
 		@Override
@@ -836,7 +837,7 @@ class ShopsToTheEndTest {
 		final CAbilitySellItems stock = made(shop);
 		assertEquals(true, stock.isMakeItems());
 		assertNull(game.game.getItemStock(shop, false));
-		assertEquals(2850, gold(game));
+		assertEquals(2800, gold(game));
 		assertEquals(1, goods(game, "xs01"));
 		assertEquals(1, goods(game, "xs02"));
 		assertEquals(0, goods(game, "xs10"));
@@ -888,6 +889,40 @@ class ShopsToTheEndTest {
 		loaded.playTo(OPEN + 90);
 		assertNull(building.getPatron(0));
 		loaded.close();
+	}
+
+	/** A shop of another player that can walk; the first of its two shop abilities reaches nobody. */
+	private static final class WalkingShop extends Shop {
+		@Override
+		String units() {
+			return super.units() + "[x0m1]\n" + OldSaveWorld.FIGHTER
+					+ "\nacquire=0\nHP=5000\nabilList=Ane1,Aneu,Apit\nSellitems=xs01\n";
+		}
+
+		@Override
+		String abilities() {
+			return super.abilities() + String.join("\n", "[Ane1]", "code=Aneu", "levels=1", "DataA1=1", "DataB1=1",
+					"DataC1=1", "DataD1=1", "");
+		}
+	}
+
+	@Test
+	void aPatronOfAnotherPlayersShopBuysThereAndOrdersNothingElse() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new WalkingShop());
+		game.playTo(OPEN);
+		final CUnit shop = game.place("x0m1", 1, 2500, 2500);
+		final CUnit hero = game.place("Xh01", 0, 2600, 2500);
+		game.playTo(OPEN + 45);
+		final CPlayerUnitOrderExecutor player = new CPlayerUnitOrderExecutor(game.game, 0);
+		player.issuePointOrder(shop.getHandleId(), 0, OrderIds.move, 2500, 3200, false);
+		game.playTo(OPEN + 80);
+		assertEquals(2500, shop.getY(), 1);
+		final CAbilitySellItems wares = shop.getFirstAbilityOfType(CAbilitySellItems.class);
+		new CPlayerUnitOrderExecutor(game.game, 0).issueImmediateOrder(shop.getHandleId(), wares.getHandleId(),
+				War3ID.fromString("xs01").getValue(), false);
+		game.playTo(OPEN + 90);
+		assertNotNull(hero.getInventoryData().getItemInSlot(0));
+		game.close();
 	}
 
 	@Test

@@ -264,8 +264,8 @@ public final class HeroSystemsModel {
 		this.itemUsable[place] = item.isActivelyUsed();
 		this.itemStowable[place] = inventory.isStowable(item);
 		final ItemUI itemUI = dataUI.getItemUI(item.getTypeId());
-		this.itemIcon[place] = itemUI == null ? ImageUtils.DEFAULT_ICON_PATH : itemUI.getIconUI().getIconPath();
-		this.itemName[place] = itemUI == null ? null : itemUI.getName();
+		this.itemIcon[place] = item.getIconOverride() != null ? item.getIconOverride() : itemUI == null ? ImageUtils.DEFAULT_ICON_PATH : itemUI.getIconUI().getIconPath();
+		this.itemName[place] = item.getNameOverride() != null ? item.getNameOverride() : itemUI == null ? null : itemUI.getName();
 		this.itemTip[place] = itemUI == null ? null : itemUI.getIconUI().getUberTip();
 	}
 

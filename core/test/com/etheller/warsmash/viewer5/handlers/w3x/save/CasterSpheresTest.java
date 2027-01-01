@@ -22,7 +22,9 @@ import org.junit.jupiter.api.Test;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldValues;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -186,6 +188,24 @@ class CasterSpheresTest {
 		this.world.step(35);
 		assertEquals(3, spheres());
 		assertEquals(0, missiles().size());
+	}
+
+	@Test
+	void theTimeAScriptSetsHoldsFromTheNextSphereOn() {
+		place("0.5");
+		cast(this.target);
+		this.world.step(20);
+		assertEquals(2, spheres());
+		final AbstractCAbility ability = (AbstractCAbility) this.caster.getAbilityByRawcode(SPHERES);
+		ability.setScriptField("Cool1#0", "4");
+		ScriptFieldValues.refill(this.world.game, ability);
+		this.world.step(22);
+		assertEquals(3, spheres());
+		cast(this.target);
+		this.world.step(60);
+		assertEquals(2, spheres());
+		this.world.step(25);
+		assertEquals(3, spheres());
 	}
 
 	@Test

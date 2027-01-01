@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.BitmapFont.BitmapFontData;
 import com.badlogic.gdx.graphics.g2d.BitmapFont.Glyph;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout.GlyphRun;
 import com.badlogic.gdx.graphics.g2d.PixmapPacker;
@@ -33,10 +34,28 @@ import com.etheller.warsmash.datasources.GameLanguage;
 public class UnroundedAdvanceFontGenerator extends FreeTypeFontGenerator {
 	/** The original spaces digits by their own width plus this much, not by the font's equal digit advance. */
 	private static final float DIGIT_GAP_PER_SIZE = 0.06f;
+	/**
+	 * Measured on 1.29: a letter of floating text takes its width in whole pixels, rounded up; this is what that adds on
+	 * the average.
+	 */
+	private static final float OUTLINE_GAP_PER_SIZE = 0.02f;
+	private static final int CHECKED_SIZE = 16;
+	private static final char LAST_ALPHABET_LETTER = '\u1FFF';
+
+	/**
+	 * For floating text: 1.29 puts its letters next to each other by their own width, not by the font's advance (ten "i"
+	 * take a quarter less than in a text of the interface), and without kerning.
+	 */
+	static final class OutlineSpacing extends FreeTypeFontParameter {
+	}
+
 	private final Library metricsLibrary;
 	private final Face metricsFace;
 	private int metricsSize;
 	private final boolean fallbackAllowed;
+	private String kernedCharacters = "";
+	/** Each two are one pair of {@link #kernedCharacters}. */
+	private char[] kernedPairs = new char[0];
 
 	public UnroundedAdvanceFontGenerator(final FileHandle fontFile) {
 		this(fontFile, true);
@@ -50,6 +69,18 @@ public class UnroundedAdvanceFontGenerator extends FreeTypeFontGenerator {
 		final ByteBuffer metricsBuffer = fallbackAllowed ? readNative(fontFile) : fontFile.map();
 		this.metricsLibrary = FreeType.initFreeType();
 		this.metricsFace = this.metricsLibrary.newMemoryFace(metricsBuffer, 0);
+	}
+
+	/** Whether a font can be made of the face: one of a file cut short opens although its letters are not there. */
+	boolean hasCapitals() {
+		this.metricsSize = CHECKED_SIZE;
+		this.metricsFace.setPixelSizes(0, CHECKED_SIZE);
+		for (char c = 'A'; c <= 'Z'; c++) {
+			if (this.metricsFace.loadChar(c, FreeType.FT_LOAD_DEFAULT)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -90,17 +121,17 @@ public class UnroundedAdvanceFontGenerator extends FreeTypeFontGenerator {
 			return GlyphFallbackFont.createGlyph(c, data, parameter, stroker, baseLine, packer);
 		}
 		if ((glyph != null) && (parameter.size > 0) && !parameter.mono) {
-			if (this.metricsSize != parameter.size) {
-				this.metricsFace.setPixelSizes(0, parameter.size);
-				this.metricsSize = parameter.size;
-			}
+			setMetricsSize(parameter.size);
 			if (this.metricsFace.loadChar(c, FreeType.FT_LOAD_NO_HINTING)) {
 				final GlyphMetrics metrics = this.metricsFace.getGlyph().getMetrics();
-				if ((c >= '0') && (c <= '9')) {
+				final boolean outlineSpacing = (parameter instanceof OutlineSpacing) && (c <= LAST_ALPHABET_LETTER)
+						&& (metrics.getWidth() > 0);
+				if (outlineSpacing || ((c >= '0') && (c <= '9'))) {
 					// The advance counts from the outline's left edge, so the glyph is drawn from there too: with
 					// the font's own left bearing a "1" ends up against the next character and far from the last.
 					glyph.xoffset -= Math.round(metrics.getHoriBearingX() / 64f);
-					return withAdvance(glyph, (metrics.getWidth() / 64f) + (DIGIT_GAP_PER_SIZE * parameter.size),
+					return withAdvance(glyph, (metrics.getWidth() / 64f)
+							+ ((outlineSpacing ? OUTLINE_GAP_PER_SIZE : DIGIT_GAP_PER_SIZE) * parameter.size),
 							parameter.spaceX);
 				}
 				return withAdvance(glyph, metrics.getHoriAdvance() / 64f, parameter.spaceX);
@@ -131,7 +162,72 @@ public class UnroundedAdvanceFontGenerator extends FreeTypeFontGenerator {
 
 	@Override
 	public BitmapFont generateFont(final FreeTypeFontParameter parameter) {
-		return generateFont(parameter, new FractionFontData());
+		final FractionFontData data = new FractionFontData();
+		if (!parameter.kerning) {
+			return generateFont(parameter, data);
+		}
+		// of the ten thousand pairs of the basic letters, each asked for at every size, few have a kerning
+		parameter.kerning = false;
+		final BitmapFont font = generateFont(parameter, data);
+		// the font keeps the parameter for the letters that come later
+		parameter.kerning = this.metricsFace.hasKerning();
+		if (parameter.kerning) {
+			kern(data, parameter);
+		}
+		return font;
+	}
+
+	private void kern(final BitmapFontData data, final FreeTypeFontParameter parameter) {
+		final String characters = parameter.characters;
+		char[] pairs = this.kernedPairs;
+		if (!characters.equals(this.kernedCharacters)) {
+			pairs = findKernedPairs(characters);
+			// the two letters a large font starts with do not push out the many of the small ones
+			if (characters.length() >= this.kernedCharacters.length()) {
+				this.kernedCharacters = characters;
+				this.kernedPairs = pairs;
+			}
+		}
+		setMetricsSize(parameter.size);
+		final Face face = this.metricsFace;
+		for (int i = 0; i < pairs.length; i += 2) {
+			final char first = pairs[i];
+			final char second = pairs[i + 1];
+			final Glyph glyph = data.getGlyph(first);
+			if ((glyph != null) && (data.getGlyph(second) != null)) {
+				final int kerning = face.getKerning(face.getCharIndex(first), face.getCharIndex(second),
+						FreeType.FT_KERNING_DEFAULT);
+				if (kerning != 0) {
+					glyph.setKerning(second, FreeType.toInt(kerning));
+				}
+			}
+		}
+	}
+
+	/** The pairs the font brings closer or apart at any size, one letter after the other. */
+	private char[] findKernedPairs(final String characters) {
+		final Face face = this.metricsFace;
+		final int count = characters.length();
+		final int[] indices = new int[count];
+		for (int i = 0; i < count; i++) {
+			indices[i] = face.getCharIndex(characters.charAt(i));
+		}
+		final StringBuilder pairs = new StringBuilder();
+		for (int first = 0; first < count; first++) {
+			for (int second = 0; second < count; second++) {
+				if (face.getKerning(indices[first], indices[second], FreeType.FT_KERNING_UNSCALED) != 0) {
+					pairs.append(characters.charAt(first)).append(characters.charAt(second));
+				}
+			}
+		}
+		return pairs.toString().toCharArray();
+	}
+
+	private void setMetricsSize(final int size) {
+		if (this.metricsSize != size) {
+			this.metricsFace.setPixelSizes(0, size);
+			this.metricsSize = size;
+		}
 	}
 
 	/** A glyph with what its whole advance lacks of the font's, or has too much. */

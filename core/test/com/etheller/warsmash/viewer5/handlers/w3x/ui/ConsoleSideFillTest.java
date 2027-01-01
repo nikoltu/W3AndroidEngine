@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
@@ -58,6 +59,15 @@ class ConsoleSideFillTest {
 			}
 		}
 		assertArrayEquals(new int[] { 0, 8 }, ConsoleSideFill.artColumns(ByteBuffer.allocate(8 * 4 * 4), 8, 4));
+	}
+
+	@Test
+	void aBarWithABracketOfItsOwnIsNotContinuedToTheEdgeOfTheScreen() {
+		assertFalse(ConsoleSideFill.reachesOuterEdge(true, 486, 512, 512), "a bracket beside the buttons");
+		assertFalse(ConsoleSideFill.reachesOuterEdge(false, 0, 26, 512), "a bracket beside the resources");
+		assertTrue(ConsoleSideFill.reachesOuterEdge(true, 0, 512, 512));
+		assertTrue(ConsoleSideFill.reachesOuterEdge(true, 2, 512, 512), "an edge faded out");
+		assertTrue(ConsoleSideFill.reachesOuterEdge(false, 0, 510, 512));
 	}
 
 	private static void assertSame(final List<int[]> expected, final List<ConsoleSideFill.Course> actual) {

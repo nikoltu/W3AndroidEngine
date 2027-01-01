@@ -70,6 +70,7 @@ public class CAbilityForkedLightning extends CAbilityTargetSpellBase implements 
 		if (primary == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final float originX = caster.getX();
 		final float originY = caster.getY();
 		final double angle = caster.angleTo(primary);

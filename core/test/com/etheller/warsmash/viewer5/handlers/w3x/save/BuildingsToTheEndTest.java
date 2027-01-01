@@ -277,7 +277,7 @@ class BuildingsToTheEndTest {
 		for (final String line : this.story.said) {
 			final String[] words = line.split(" ");
 			if (words[1].equals("event") && SpellStage.OF_A_CAST.contains(Integer.parseInt(words[2]))
-					&& words[4].equals(String.valueOf(this.yard.worker.getHandleId()))) {
+					&& words[4].equals(String.valueOf(this.yard.worker.getScriptHandleId()))) {
 				events.add(Integer.parseInt(words[2]));
 			}
 		}

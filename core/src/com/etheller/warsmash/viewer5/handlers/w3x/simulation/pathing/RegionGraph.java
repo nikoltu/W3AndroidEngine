@@ -28,7 +28,7 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 	private static final int STRAIGHT_BIT = 1 << 12;
 	private static final int MAX_CHANGES = 32;
 	/** What a search over the regions may settle before it gives up: the fine search then looks at the whole map. */
-	static final int MAX_POPS = 2500;
+	static final int MAX_POPS = 10000;
 	private static final int[] STEP_X = { -1, 0, 1, 1, 1, 0, -1, -1 };
 	private static final int[] STEP_Y = { 1, 1, 1, 0, -1, -1, -1, 0 };
 
@@ -86,6 +86,7 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 	private boolean joined;
 	/** A leg longer than that is not looked for. */
 	private double longest;
+	private double reach;
 	private int joinedId;
 	private int[] joinedStamp;
 	private double[] joinedCost;
@@ -520,9 +521,12 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 	 * number of regions it settled, which is what the fine search is charged for it. Returns -1 when there is nothing
 	 * to gain: a goal point or all start points are in no region, they share a region, or no way was found within what
 	 * a search over the regions may settle.
+	 *
+	 * @param reach how much longer than the shortest way the ways may be whose regions are in the chain too; 1 for none
 	 */
 	int corridor(final PathingGrid grid, final int[] goalXs, final int[] goalYs, final int goals,
-			final int[] startXs, final int[] startYs, final int starts, final double startAtX, final double startAtY) {
+			final int[] startXs, final int[] startYs, final int starts, final double startAtX, final double startAtY,
+			final double reach) {
 		validate(grid);
 		if ((this.regionsUsed > ((this.clustersX * this.clustersY) * 6) + 2048)
 				|| (this.linksUsed > ((this.clustersX * this.clustersY) * 24) + 8192)) {
@@ -531,6 +535,7 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 		}
 		this.joined = false;
 		this.longest = NO_WAY;
+		this.reach = reach;
 		return search(grid, goalXs, goalYs, goals, startXs, startYs, starts, startAtX, startAtY);
 	}
 
@@ -599,15 +604,18 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 		while (this.heapSize > 0) {
 			final int region = pop();
 			this.pops++;
-			if (isStartRegion(region)) {
+			if (isStartRegion(region) && !found) {
 				found = true;
-				break;
+				if (this.reach <= 1) {
+					break;
+				}
+				this.longest = queued(region) * this.reach;
 			}
 			if (queued(region) > this.longest) {
 				break;
 			}
 			if (this.pops >= MAX_POPS) {
-				this.outcome = 4;
+				this.outcome = found ? 0 : 4;
 				break;
 			}
 			final int cluster = this.regionCluster[region];
@@ -678,6 +686,7 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 		}
 		// the middle of a region is up to half a cluster away from the points at either end
 		this.longest = longest + (STRAIGHT * SIZE);
+		this.reach = 1;
 		this.legStartX[0] = startX;
 		this.legStartY[0] = startY;
 		for (int d = 0; (d < 8) && (labelAt(grid, this.legStartX[0], this.legStartY[0]) == 0); d++) {
@@ -690,6 +699,11 @@ final class RegionGraph extends CPathfindingProcessor.PointGrid {
 			return estimate(this.legStartX[0], this.legStartY[0], regionAt(grid, this.legStartX[0], this.legStartY[0]));
 		}
 		return (this.outcome == 3) ? walk(startX, startY, nearX, nearY) : NO_WAY;
+	}
+
+	/** Whether the last search has met all the ground that joins the goal, and the start is not on it. */
+	boolean isGoalApart() {
+		return this.outcome == 5;
 	}
 
 	/** Regions the last search settled. */

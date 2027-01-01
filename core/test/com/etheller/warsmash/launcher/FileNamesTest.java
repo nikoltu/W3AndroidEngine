@@ -216,6 +216,79 @@ class FileNamesTest {
 		assertEquals(1, MapListCache.scan(data).maps.size());
 	}
 
+	@Test
+	void theMarkedMomentsOfAReplayGoWhereItGoes() throws IOException {
+		final File mine = file("Replay/mine.wsr", new byte[] { 1 });
+		final File folder = mine.getParentFile();
+		file("Replay/mine.marks", new byte[] { 11 });
+		file("Replay/other.wsr", new byte[] { 2 });
+		file("Replay/other.marks", new byte[] { 12 });
+		file("Replay/bare.wsr", new byte[] { 3 });
+		file("Replay/warcraft.w3g", new byte[] { 4 });
+		file("Replay/warcraft.marks", new byte[] { 14 });
+
+		final File renamed = GameCatalog.renameReplay(new GameCatalog.ReplayEntry(ManyFiles.Facts.of(mine)), "other");
+		assertFalse(new File(folder, "mine.marks").exists());
+		org.junit.jupiter.api.Assertions.assertArrayEquals(new byte[] { 11 },
+				Files.readAllBytes(new File(folder, "other.marks").toPath()));
+
+		// The name of another replay is taken by one without marks: the old ones were of another game.
+		final File bare = new File(folder, "bare.wsr");
+		GameCatalog.renameReplay(new GameCatalog.ReplayEntry(ManyFiles.Facts.of(bare)), "other");
+		assertFalse(new File(folder, "other.marks").exists());
+
+		file("Replay/other.marks", new byte[] { 15 });
+		assertTrue(GameCatalog.deleteReplay(new GameCatalog.ReplayEntry(ManyFiles.Facts.of(renamed))));
+		assertFalse(new File(folder, "other.marks").exists());
+		final File warcraft = new File(folder, "warcraft.w3g");
+		assertTrue(GameCatalog.deleteReplay(new GameCatalog.ReplayEntry(ManyFiles.Facts.of(warcraft))));
+		assertTrue(new File(folder, "warcraft.marks").exists(), "of a replay of ours with the same name");
+	}
+
+	/** The next game writes over these names without a question. */
+	@Test
+	void aReplayIsNotGivenTheNameTheNextGameRecordsInto() throws IOException {
+		final File file = file("Replay/mine.wsr", new byte[] { 1 });
+		final GameCatalog.ReplayEntry entry = new GameCatalog.ReplayEntry(ManyFiles.Facts.of(file));
+		for (final String name : new String[] { "TempReplay", "tempreplay 2", "LastReplay", "lastreplay", " . ", "" }) {
+			assertFalse(GameCatalog.canRename(entry, name), name);
+			org.junit.jupiter.api.Assertions.assertNull(GameCatalog.renameReplay(entry, name), name);
+			assertTrue(file.exists(), name);
+		}
+		for (final String name : new String[] { "mine", "TempReplays", "My LastReplay", "TempReplay 2 b" }) {
+			assertTrue(GameCatalog.canRename(entry, name), name);
+		}
+		final File kept = file("Replay/Autosaved/mine.wsr", new byte[] { 1 });
+		assertTrue(GameCatalog.canRename(new GameCatalog.ReplayEntry(ManyFiles.Facts.of(kept), "Autosaved"), "LastReplay"));
+		// What a crash left gets a name of its own this way.
+		final File left = file("Replay/TempReplay.wsr", new byte[] { 2 });
+		assertEquals("Before the crash.wsr", GameCatalog
+				.renameReplay(new GameCatalog.ReplayEntry(ManyFiles.Facts.of(left)), "Before the crash").getName());
+	}
+
+	@Test
+	void aGameOfTheMatchesFindsItsReplayUnderItsNewName() {
+		final ProfileGame game = new ProfileGame();
+		game.replayFile = "2026-01-02 10-00-00 Here.wsr";
+		game.seconds = 300;
+		game.time = 1_700_000_400_000L;
+		final GameCatalog.ReplayEntry before = replay("before.wsr", game.time - 500_000, 180);
+		final GameCatalog.ReplayEntry renamed = replay("The great one.wsr", game.time - 310_000, 300.05f);
+		assertEquals(renamed, ProfileLogic.replayOf(game, Arrays.asList(before, renamed)));
+		// Deleted, the game before it is not it.
+		org.junit.jupiter.api.Assertions.assertNull(ProfileLogic.replayOf(game, Arrays.asList(before)));
+		final GameCatalog.ReplayEntry named = replay(game.replayFile, 1, 1);
+		assertEquals(named, ProfileLogic.replayOf(game, Arrays.asList(before, renamed, named)));
+	}
+
+	private GameCatalog.ReplayEntry replay(final String name, final long recorded, final float length) {
+		final GameCatalog.ReplayEntry entry = new GameCatalog.ReplayEntry(
+				ManyFiles.Facts.of(new File(this.temp, name)));
+		entry.recorded = recorded;
+		entry.length = length;
+		return entry;
+	}
+
 	/** On a disk that ignores case the new name is there already: it is the replay's own file. */
 	@Test
 	void aReplayIsRenamedToItsOwnNameInOtherCase() throws IOException {

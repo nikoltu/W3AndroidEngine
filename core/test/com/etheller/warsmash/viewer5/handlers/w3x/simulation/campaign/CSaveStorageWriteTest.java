@@ -12,16 +12,23 @@ import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.files.FileHandle;
+import com.etheller.warsmash.launcher.StorageRoot;
 
 class CSaveStorageWriteTest {
 	/** Refuses one of the things asked of it, after half of the bytes when it is a write, and all that follow. */
@@ -155,6 +162,91 @@ class CSaveStorageWriteTest {
 		}, null, ends::add);
 		CSaveStorage.finishBackgroundWrites();
 		assertEquals(Arrays.asList(true, false), ends);
+	}
+
+	@Test
+	public void theReasonOfAFailedSaveIsKnown() throws IOException {
+		final FileHandle file = new FileHandle(new File(this.folder, "Save/x.w3z"));
+		assertEquals(CSaveStorage.Written.DONE, CSaveStorage.write(file, out -> out.writeInt(1), null, new CSaveStorage.Disk()));
+		assertEquals(CSaveStorage.Written.STORAGE_FULL,
+				CSaveStorage.write(file, out -> out.writeInt(2), null, new FailingDisk(1, null)));
+		assertEquals(CSaveStorage.Written.STORAGE_FULL,
+				CSaveStorage.Written.of(new IOException("write failed: ENOSPC (No space left on device)")));
+		assertEquals(CSaveStorage.Written.FAILED, CSaveStorage.write(file, out -> {
+			throw new IllegalStateException("a fault of the game");
+		}, null, new CSaveStorage.Disk()));
+		// Nobody can write into a folder that is none, whoever runs the test.
+		final FileHandle nowhere = new FileHandle(new File(this.folder, "Save/x.w3z/y.w3z"));
+		assertEquals(CSaveStorage.Written.NOT_WRITABLE,
+				CSaveStorage.write(nowhere, out -> out.writeInt(3), null, new CSaveStorage.Disk()));
+		assertArrayEquals(new byte[] { 0, 0, 0, 1 }, file.readBytes());
+	}
+
+	@Test
+	public void aFolderThatIsGoneIsMadeAgain() {
+		final FileHandle file = new FileHandle(new File(this.folder, "Save/x.w3z"));
+		assertTrue(CSaveStorage.writeAtomically(file, out -> out.writeInt(1)));
+		assertTrue(file.parent().deleteDirectory());
+		assertTrue(CSaveStorage.writeAtomically(file, out -> out.writeInt(2)));
+		assertEquals(4, file.length());
+	}
+
+	@Test
+	public void aNewSaveDoesNotWaitForTheOneBeingWritten() throws Exception {
+		final com.badlogic.gdx.Files files = Gdx.files;
+		Gdx.files = (com.badlogic.gdx.Files) Proxy.newProxyInstance(getClass().getClassLoader(),
+				new Class<?>[] { com.badlogic.gdx.Files.class },
+				(proxy, method, arguments) -> new FileHandle((String) arguments[0]));
+		StorageRoot.set(this.folder);
+		final CountDownLatch open = new CountDownLatch(1);
+		final FileHandle first = CSaveStorage.savedGameToWrite("Quick");
+		CSaveStorage.writeInBackground(first, out -> {
+			try {
+				open.await(20, TimeUnit.SECONDS);
+			}
+			catch (final InterruptedException e) {
+				throw new IOException(e);
+			}
+		});
+		try {
+			final Thread asking = new Thread(() -> {
+				// The file that is to come is the same one in other case.
+				if (CSaveStorage.savedGameToWrite("QUICK").path().equals(first.path())) {
+					CSaveStorage.finishBackgroundWritesWithin(1);
+					open.countDown();
+				}
+			});
+			asking.start();
+			asking.join(10_000);
+			assertEquals(0, open.getCount());
+			CSaveStorage.finishBackgroundWrites();
+			// More than a few are not held in memory: the next one waits until those are written.
+			final AtomicInteger written = new AtomicInteger();
+			for (int i = 0; i < 3; i++) {
+				CSaveStorage.writeInBackground(first, out -> LockSupport.parkNanos(20_000_000L), null,
+						ended -> written.incrementAndGet());
+			}
+			CSaveStorage.savedGameToWrite("Quick");
+			assertEquals(3, written.get());
+		}
+		finally {
+			open.countDown();
+			CSaveStorage.finishBackgroundWrites();
+			StorageRoot.set(null);
+			Gdx.files = files;
+		}
+	}
+
+	@Test
+	public void whoeverAskedIsToldAlsoWhenTheMemoryRanOut() {
+		final List<Boolean> ends = Collections.synchronizedList(new ArrayList<>());
+		CSaveStorage.writeInBackground(new FileHandle(new File(this.folder, "Save/x.w3z")), out -> {
+			throw new OutOfMemoryError("made up");
+		}, null, ends::add);
+		while (ends.isEmpty()) {
+			Thread.yield();
+		}
+		assertEquals(Collections.singletonList(false), ends);
 	}
 
 	@TempDir

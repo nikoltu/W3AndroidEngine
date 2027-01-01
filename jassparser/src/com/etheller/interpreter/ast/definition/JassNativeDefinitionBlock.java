@@ -6,6 +6,7 @@ import com.etheller.interpreter.ast.scope.Scope;
 import com.etheller.interpreter.ast.type.JassTypeToken;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.util.JassSettings;
+import com.etheller.interpreter.ast.util.ScriptCompileException;
 import com.etheller.warsmash.util.Log;
 
 public class JassNativeDefinitionBlock implements JassDefinitionBlock {
@@ -28,6 +29,11 @@ public class JassNativeDefinitionBlock implements JassDefinitionBlock {
 		return this.name;
 	}
 
+	/** The error of this declaration, with its place. */
+	public ScriptCompileException refused(final String reason) {
+		return ScriptCompileException.at(this.currentParsingFilePath, this.lineNo, new IllegalStateException(reason));
+	}
+
 	public JassTypeToken getReturnType() {
 		return this.returnType;
 	}
@@ -37,8 +43,13 @@ public class JassNativeDefinitionBlock implements JassDefinitionBlock {
 		if (JassSettings.LOG_FUNCTION_DEFINITIONS) {
 			Log.info("Registering native: " + this.name);
 		}
-		jassProgram.jassNativeManager.registerNativeCode(this.lineNo, this.currentParsingFilePath, this.name,
-				this.parameters, this.returnType, scope);
+		try {
+			jassProgram.jassNativeManager.registerNativeCode(this.lineNo, this.currentParsingFilePath, this.name,
+					this.parameters, this.returnType, scope);
+		}
+		catch (final RuntimeException exc) {
+			throw ScriptCompileException.at(this.currentParsingFilePath, this.lineNo, exc);
+		}
 	}
 
 }

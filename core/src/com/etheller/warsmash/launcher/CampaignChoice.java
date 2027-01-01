@@ -157,13 +157,27 @@ public final class CampaignChoice {
 				&& (!entry.getData().isDefaultOpen() || CampaignCatalog.isMissionOpen(entry, 1, progress));
 	}
 
+	/** The first open mission not yet won that has a map to play; -1 for none. */
+	public static int firstToWin(final CampaignCatalog.Entry entry, final CCampaignProgress.Snapshot progress,
+			final boolean reforged) {
+		final List<CampaignMission> missions = entry.getMissions(reforged);
+		for (int i = 0; i < missions.size(); i++) {
+			if (missions.get(i).hasMap() && CampaignCatalog.isMissionOpen(entry, i, progress)
+					&& !CampaignCatalog.isMissionWon(entry, i, progress, reforged)) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
 	/** The furthest open mission of a campaign in a version of the campaign maps, -1 for none. */
 	public static int furthestMission(final CampaignCatalog.Entry entry, final CCampaignProgress.Snapshot progress,
 			final boolean reforged) {
 		final List<CampaignMission> missions = entry.getMissions(reforged);
 		int furthest = -1;
 		for (int i = 0; i < missions.size(); i++) {
-			if (CampaignCatalog.isMissionOpen(entry, i, progress)) {
+			if (CampaignCatalog.isMissionOpen(entry, i, progress)
+					&& (missions.get(i).hasMap() || !entry.isCustom())) {
 				furthest = i;
 			}
 		}
@@ -472,6 +486,15 @@ public final class CampaignChoice {
 			folder = folder.substring(Math.min(folder.length(), 5));
 		}
 		return folder;
+	}
+
+	/**
+	 * The difficulty shown in place of the choice for a campaign that is made for one only: as the campaign calls it,
+	 * else the one it is played on.
+	 */
+	public static String fixedDifficulty(final CampaignCatalog.Entry entry, final String normal) {
+		final String named = entry.getDifficultyName();
+		return GlueText.plain(named).trim().isEmpty() ? normal : named;
 	}
 
 	/** The game's own folders as the original list names them; a lower-cased one of the data gets a capital. */

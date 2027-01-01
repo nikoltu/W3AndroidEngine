@@ -9,6 +9,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.DisplayRateHint;
 import com.etheller.warsmash.util.FrameLimiter;
 import com.etheller.warsmash.util.HeatGuard;
+import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.util.SessionResources;
 
 /**
@@ -55,6 +56,7 @@ final class HeatRelief {
 			this.on = true;
 			this.chosenScale = this.world.getRenderScale();
 			this.world.setRenderScale(HeatGuard.renderScale(Math.round(this.chosenScale * 100)) / 100f);
+			PerfStats.relieved(Math.round(this.world.getRenderScale() * 100), HeatGuard.frameCap(options.getFrameCap()));
 		}
 		cap(HeatGuard.frameCap(options.getFrameCap()));
 	}
@@ -71,6 +73,7 @@ final class HeatRelief {
 		this.on = false;
 		this.asked = false;
 		this.world.setRenderScale(this.chosenScale);
+		PerfStats.relieved(0, 0);
 		cap(GameOptions.get().getFrameCap());
 	}
 

@@ -185,7 +185,7 @@ class SkeletonsOutOfViewTest extends WorldFrameRig {
 				frames(1);
 			}
 		};
-		final long bytes = AllocatedBytes.perRun(thereAndBack) / ((2 * way) / step);
+		final long bytes = AllocatedBytes.perRun(thereAndBack, 2, 4) / ((2 * way) / step);
 		System.out.println("BENCH scrolling: " + bytes + " bytes a frame");
 		assertTrue(bytes < 100, bytes + " bytes a frame");
 	}

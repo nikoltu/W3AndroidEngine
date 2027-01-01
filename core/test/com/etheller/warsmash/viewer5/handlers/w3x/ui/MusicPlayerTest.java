@@ -20,8 +20,10 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundMixer;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.viewer5.gl.AudioExtension;
 import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.gl.LateMusic;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 
 /** What the music natives of a map leave playing, with tracks that note what is done to them. */
@@ -31,6 +33,8 @@ class MusicPlayerTest {
 		private boolean playing;
 		private float position;
 		private float volume;
+		private boolean opening;
+		private Runnable ended;
 	}
 
 	private final List<Track> tracks = new ArrayList<>();
@@ -62,9 +66,11 @@ class MusicPlayerTest {
 		final Track track = new Track();
 		track.path = path;
 		this.tracks.add(track);
-		return (Music) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { Music.class },
+		return (Music) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { LateMusic.class },
 				(proxy, method, arguments) -> {
 					switch (method.getName()) {
+					case "isOpening":
+						return track.opening;
 					case "play":
 						track.playing = true;
 						return null;
@@ -86,6 +92,11 @@ class MusicPlayerTest {
 						return track.position;
 					case "isPlaying":
 						return track.playing;
+					case "setOnCompletionListener":
+						track.ended = () -> ((Music.OnCompletionListener) arguments[0]).onCompletion((Music) proxy);
+						return null;
+					case "equals":
+						return proxy == arguments[0];
 					default:
 						throw new UnsupportedOperationException(method.getName());
 					}
@@ -94,6 +105,24 @@ class MusicPlayerTest {
 
 	private Track last() {
 		return this.tracks.get(this.tracks.size() - 1);
+	}
+
+	@Test
+	void aTrackThatIsOverIsNotKeptForTheRestOfTheGame() {
+		final SessionResources.Scope game = SessionResources.begin();
+		try {
+			for (int i = 0; i < 40; i++) {
+				this.player.playMusicEx("track" + i + ".mp3", false, 0, 0, -1);
+				this.player.update();
+			}
+			assertEquals(40, this.tracks.size());
+			assertEquals(1, ((List<?>) TestObjects.get(game, "resources")).size());
+			assertTrue(last().playing);
+		}
+		finally {
+			game.dispose();
+		}
+		assertFalse(last().playing);
 	}
 
 	@Test
@@ -108,6 +137,25 @@ class MusicPlayerTest {
 		assertEquals(1, this.tracks.size());
 		assertTrue(last().playing);
 		assertEquals(30, last().position);
+	}
+
+	@Test
+	void theNextTrackStartsAsSoonAsOneIsOver() {
+		this.player.playMusicEx("a.mp3;b.mp3", false, 0, 0, -1);
+		this.player.update();
+		TestObjects.set(this.player, "nextStartNanos", System.nanoTime());
+		final Track first = last();
+		first.playing = false;
+		this.player.update();
+		assertEquals(1, this.tracks.size(), "a playing track is not asked every frame");
+		first.ended.run();
+		this.player.update();
+		assertTrue(last().path.endsWith("b.mp3"), last().path);
+		assertTrue(last().playing);
+		// a late word of the track before changes nothing
+		first.ended.run();
+		this.player.update();
+		assertEquals(2, this.tracks.size());
 	}
 
 	@Test
@@ -225,6 +273,53 @@ class MusicPlayerTest {
 		assertEquals(40, last().position);
 	}
 
+	/** A frame past the waits between two looks at a track and between two starts. */
+	private void updateLater() {
+		TestObjects.set(this.player, "nextPlayingCheckNanos", System.nanoTime());
+		TestObjects.set(this.player, "nextStartNanos", System.nanoTime());
+		this.player.update();
+	}
+
+	@Test
+	void aListOfFilesThatCannotBeOpenedGoesQuiet() {
+		this.player.playMusicEx("a.mp3;b.mp3", false, 0, 0, -1);
+		for (int i = 0; i < 20; i++) {
+			// asked while its file is being opened, then found not to be readable
+			last().opening = true;
+			updateLater();
+			last().opening = false;
+			last().playing = false;
+			updateLater();
+		}
+		assertEquals(2, this.tracks.size());
+	}
+
+	@Test
+	void anIndexOutsideTheListIsItsNearestTrack() {
+		this.player.playMusicEx("a.mp3;b.mp3", false, -1, 0, -1);
+		assertTrue(last().path.endsWith("a.mp3"), last().path);
+		this.player.playMusicEx("a.mp3;b.mp3", false, 7, 0, -1);
+		assertTrue(last().path.endsWith("b.mp3"), last().path);
+	}
+
+	@Test
+	void aThematicTrackThatCannotBeOpenedGivesTheMusicBack() {
+		this.player.playMusicEx("a.mp3", false, 0, 0, -1);
+		last().position = 40;
+		this.player.playThematicMusic("broken.mp3", 0);
+		for (int i = 0; (i < 10) && last().path.endsWith("broken.mp3"); i++) {
+			final Track broken = last();
+			broken.opening = true;
+			updateLater();
+			broken.opening = false;
+			broken.playing = false;
+			updateLater();
+		}
+		assertTrue(last().path.endsWith("a.mp3"), last().path);
+		assertTrue(last().playing);
+		assertEquals(40, last().position);
+	}
+
 	@Test
 	void endedThematicMusicGivesTheMusicBackAndNothingElseIsEnded() {
 		this.player.playMusicEx("a.mp3", false, 0, 0, -1);
@@ -242,6 +337,60 @@ class MusicPlayerTest {
 		assertTrue(last().path.endsWith("map.mp3"), last().path);
 	}
 
+	@Test
+	void theMusicAndTheThematicMusicAreMovedEachByItsOwnCall() {
+		final MeleeUI ui = ui(this.player);
+		this.player.playMusicEx("a.mp3", false, 0, 0, -1);
+		ui.setThematicMusicPlayPosition(9000);
+		assertEquals(0, last().position);
+		ui.setMusicPlayPosition(20000);
+		assertEquals(20, last().position);
+		this.player.playThematicMusic("boss.mp3", 0);
+		ui.setMusicPlayPosition(50000);
+		assertEquals(0, last().position);
+		ui.setThematicMusicPlayPosition(9000);
+		assertEquals(9, last().position);
+		this.player.endThematicMusic();
+		assertTrue(last().path.endsWith("a.mp3"), last().path);
+		assertEquals(50, last().position);
+	}
+
+	/** The music is as loud as it is this long after its start. */
+	private float volumeAfter(final long millis) {
+		TestObjects.set(this.player, "fadeInStartNanos", System.nanoTime() - (millis * 1_000_000L));
+		this.player.update();
+		return last().volume;
+	}
+
+	@Test
+	void musicFadesInForAsLongAsTheScriptSays() {
+		this.player.playMusicEx("a.mp3", false, 0, 0, 10000);
+		assertEquals(0, last().volume, 0.01f);
+		assertEquals(0.25f, volumeAfter(2500), 0.01f);
+		this.player.setVolume(0);
+		assertEquals(0, volumeAfter(5000));
+		this.player.setVolume(127);
+		assertEquals(0.5f, last().volume, 0.01f);
+		assertEquals(1, volumeAfter(10000));
+		// the same track again, whole or faded
+		this.player.playMusicEx("a.mp3", false, 0, 0, 10000);
+		assertEquals(0, last().volume, 0.01f);
+		for (final int none : new int[] { 0, -1 }) {
+			this.player.playMusicEx("a.mp3", false, 0, 0, none);
+			assertEquals(1, last().volume);
+		}
+		assertEquals(1, this.tracks.size());
+	}
+
+	@Test
+	void thematicMusicAndTheMusicAfterItAreHeardWhole() {
+		this.player.playMusicEx("a.mp3", false, 0, 0, 10000);
+		this.player.playThematicMusic("boss.mp3", 0);
+		assertEquals(1, last().volume);
+		this.player.endThematicMusic();
+		assertEquals(1, last().volume);
+	}
+
 	/** A closed game's music is quiet however often its screen is still drawn. */
 	@Test
 	void stoppedMusicStartsNoOther() {
@@ -256,7 +405,7 @@ class MusicPlayerTest {
 	}
 
 	private MeleeUI ui(final MusicPlayer musicPlayer) {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "musicPlayer", musicPlayer);
 		TestObjects.set(ui, "musicVolume", 127);
 		return ui;
@@ -283,6 +432,27 @@ class MusicPlayerTest {
 			ui.setMusicVolume(0);
 		});
 		assertTrue(last().playing);
+		assertEquals(0, last().volume);
+	}
+
+	@Test
+	void theThematicMusicHasALoudnessOfItsOwn() {
+		final MeleeUI loaded = loadedAfter(ui -> {
+			ui.playMusic("a.mp3", false, 0);
+			ui.setMusicVolume(0);
+			ui.playThematicMusic("boss.mp3", 0);
+			assertEquals(0, last().volume, "as loud as the other music until it is set");
+			ui.setThematicMusicVolume(127);
+			assertEquals(1, last().volume);
+			ui.endThematicMusic();
+			assertEquals(0, last().volume);
+		});
+		assertEquals(0, last().volume);
+		loaded.playThematicMusic("boss.mp3", 0);
+		assertEquals(1, last().volume);
+		loaded.setThematicMusicVolume(-5);
+		assertEquals(0, last().volume);
+		loaded.setMusicVolume(127);
 		assertEquals(0, last().volume);
 	}
 

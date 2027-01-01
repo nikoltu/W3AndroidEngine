@@ -85,11 +85,15 @@ class AndroidStringKeepTest {
 		Assumptions.assumeTrue(root != null, "the android module is not next to core");
 		final String keep = read(root.resolve("android/res/raw/launcher_keep.xml"));
 		final List<String> prefixes = new ArrayList<>();
+		final Set<String> exact = new TreeSet<>();
 		for (final String rule : literals(keep, "tools:keep=\"([^\"]*)\"")) {
 			for (final String part : rule.split(",")) {
 				final String trimmed = part.trim();
 				if (trimmed.startsWith("@string/") && trimmed.endsWith("*")) {
 					prefixes.add(trimmed.substring("@string/".length(), trimmed.length() - 1));
+				}
+				else if (trimmed.startsWith("@string/")) {
+					exact.add(trimmed.substring("@string/".length()));
 				}
 			}
 		}
@@ -156,13 +160,32 @@ class AndroidStringKeepTest {
 				defined.append(read(file));
 			}
 		}
+		// Whatever way a name gets to the lookup: a name of a string that stands in the code as text has to stay.
+		final Set<String> strings = new java.util.HashSet<>(literals(defined.toString(), "<string name=\"([^\"]+)\""));
+		try (java.util.stream.Stream<Path> sources = Files.walk(root.resolve("android/src"))) {
+			for (final Path source : (Iterable<Path>) sources.filter(file -> file.toString().endsWith(".java"))::iterator) {
+				// The shrinker sees these.
+				strings.removeAll(literals(read(source), "\\bR\\.string\\.(\\w+)"));
+			}
+		}
+		try (java.util.stream.Stream<Path> sources = java.util.stream.Stream.concat(
+				Files.walk(root.resolve("core/src/com/etheller/warsmash")),
+				Files.walk(root.resolve("android/src/com/etheller/warsmash/android")))) {
+			for (final Path source : (Iterable<Path>) sources.filter(file -> file.toString().endsWith(".java"))::iterator) {
+				for (final String text : literals(read(source), "\"([a-z][a-z0-9]*_[a-z0-9_]+)\"")) {
+					if (strings.contains(text)) {
+						names.add(text);
+					}
+				}
+			}
+		}
 		final Set<String> missing = new TreeSet<>();
 		final Set<String> dropped = new TreeSet<>();
 		for (final String name : names) {
 			if (!defined.toString().contains("name=\"" + name + "\"")) {
 				missing.add(name);
 			}
-			boolean kept = false;
+			boolean kept = exact.contains(name);
 			for (final String prefix : prefixes) {
 				kept |= name.startsWith(prefix);
 			}

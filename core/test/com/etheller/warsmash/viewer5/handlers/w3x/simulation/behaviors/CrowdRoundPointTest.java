@@ -8,10 +8,12 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.WalkingWorld;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing;
 
 /** Sixty units that are all sent to the same point, which the first of them takes. */
 class CrowdRoundPointTest {
@@ -21,7 +23,10 @@ class CrowdRoundPointTest {
 
 	/** The seconds until the last one stops. */
 	private static float walk(final short[] ground, final float startX, final float startY) throws IOException {
-		final WalkingWorld world = new WalkingWorld(CELLS, ground);
+		return walk(new WalkingWorld(CELLS, ground), startX, startY);
+	}
+
+	private static float walk(final WalkingWorld world, final float startX, final float startY) throws IOException {
 		final List<CUnit> units = new ArrayList<>();
 		for (int i = 0; i < 60; i++) {
 			units.add(world.unit(startX + ((i % 8) * 70f), startY + ((i / 8) * 70f), 0f, 270, 31f, 0.6f, 1.05f));
@@ -49,6 +54,28 @@ class CrowdRoundPointTest {
 	/** One walk more or less round the others is chance, so several are taken together. */
 	@Test
 	void neitherDoTheyInACorner() throws IOException {
+		final short[] ground = corner();
+		float last = 0;
+		for (int i = 0; i < 6; i++) {
+			last += walk(ground, 300f + (i * 13f), Y - 560f - (i * 7f)) / 6;
+		}
+		assertTrue(last < 43, "the last ones stopped after " + last + " s");
+	}
+
+	/** Once the point is taken the units search on cells, and wait for each other by the rules of that search too. */
+	@Test
+	void norWithTheTwoStageSearch() throws IOException {
+		float last = 0;
+		for (int i = 0; i < 6; i++) {
+			final WalkingWorld world = new WalkingWorld(CELLS, corner());
+			TestObjects.set(world.simulation, "twoStagePathing", new TwoStagePathing(world.simulation.getPathingGrid(),
+					world.simulation.getWorldCollision(), 16));
+			last += walk(world, 300f + (i * 13f), Y - 560f - (i * 7f)) / 6;
+		}
+		assertTrue(last < 45, "the last ones stopped after " + last + " s");
+	}
+
+	private static short[] corner() {
 		final short[] ground = new short[CELLS * CELLS];
 		for (int row = 0; row < CELLS; row++) {
 			for (int column = 0; column < CELLS; column++) {
@@ -57,10 +84,6 @@ class CrowdRoundPointTest {
 				}
 			}
 		}
-		float last = 0;
-		for (int i = 0; i < 6; i++) {
-			last += walk(ground, 300f + (i * 13f), Y - 560f - (i * 7f)) / 6;
-		}
-		assertTrue(last < 43, "the last ones stopped after " + last + " s");
+		return ground;
 	}
 }

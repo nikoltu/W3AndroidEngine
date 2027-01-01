@@ -14,7 +14,6 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
-import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -39,7 +38,7 @@ import com.etheller.warsmash.launcher.SkinArt;
  */
 final class HotkeyEditorPage extends LauncherViews {
 	private static final int GOLD_OUTLINE = 0xFFFCD312;
-	private static final int CONFLICT = 0xFFFF6A5A;
+	private static final int CONFLICT = SkinArt.Palette.ERROR;
 	private static final String[] WORDS = { "shared_units", "shared_structures", "card_commands", "card_siege",
 		"card_construction", "card_build", "card_learn" };
 
@@ -472,7 +471,7 @@ final class HotkeyEditorPage extends LauncherViews {
 			this.capturing = target.id().equals(this.capturing) ? null : target.id();
 			build();
 		});
-		key.setContentDescription(getString(R.string.controls_key));
+		key.setContentDescription(getString(R.string.controls_key) + ", " + key.getText());
 		key.setOnLongClickListener(v -> {
 			showHint(key, getString(R.string.controls_tap_hint));
 			return true;
@@ -572,7 +571,8 @@ final class HotkeyEditorPage extends LauncherViews {
 			this.capturing = waiting ? null : item.id();
 			build();
 		});
-		cell.setContentDescription(commandName(item));
+		cell.setContentDescription(commandName(item) + ", " + shown);
+		Spoken.choice(cell, () -> chosen);
 		return cell;
 	}
 
@@ -600,12 +600,7 @@ final class HotkeyEditorPage extends LauncherViews {
 			return false;
 		}
 		final int code = event.getKeyCode();
-		String key = KeyEditor.keyOfAndroidCode(code);
-		if (key == null) {
-			// Punctuation binds by the character the key types without a modifier, so Shift does not change the key.
-			final int typed = event.getUnicodeChar(0) & KeyCharacterMap.COMBINING_ACCENT_MASK;
-			key = (typed > 0) && (typed < 0x80) ? KeyEditor.keyOfChar((char) typed) : null;
-		}
+		final String key = KeyEditor.keyOfAndroidPress(code);
 		if ((key == null) && (!armed || (code != KeyEvent.KEYCODE_ESCAPE))) {
 			return false;
 		}

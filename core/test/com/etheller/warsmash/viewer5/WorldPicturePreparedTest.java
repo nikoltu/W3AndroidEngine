@@ -74,4 +74,35 @@ class WorldPicturePreparedTest {
 	void sharpenedHalfFloatPicture() {
 		check(0.7f, true);
 	}
+
+	@Test
+	void smoothedPicture() {
+		final RenderScaler scaler = new RenderScaler();
+		final WebGL webGL = webGL();
+		scaler.prepareEdgeSmoothing(webGL);
+		final int ahead = this.compiled;
+		assertTrue(ahead > 0);
+		scaler.smoothEdges(webGL, new Rectangle(0, 0, 600, 600), true);
+		assertEquals(ahead, this.compiled, "nothing is compiled with the first picture");
+	}
+
+	@Test
+	void pictureWithDarkenedCorners() {
+		final RenderScaler scaler = new RenderScaler();
+		final WebGL webGL = webGL();
+		scaler.prepareOcclusion(webGL);
+		scaler.prepareFocus(webGL);
+		final int ahead = this.compiled;
+		assertTrue(ahead > 0);
+		final Camera camera = new Camera();
+		camera.viewport(new Rectangle(0, 0, 600, 600));
+		camera.perspective(1f, 1f, 16f, 5000f);
+		camera.update();
+		assertTrue(scaler.begin(600, 600, 1f, false, true, true));
+		scaler.occlude(webGL, camera, new FogSettings(), 1f);
+		scaler.focus(webGL, camera, 1f, 1000f, 500f);
+		assertTrue(scaler.canOcclude());
+		assertTrue(scaler.canFocus());
+		assertEquals(ahead, this.compiled, "nothing is compiled with the first picture");
+	}
 }

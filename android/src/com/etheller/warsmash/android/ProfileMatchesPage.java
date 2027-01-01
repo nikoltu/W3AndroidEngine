@@ -2,11 +2,10 @@ package com.etheller.warsmash.android;
 
 import static com.etheller.warsmash.launcher.CustomGame.RACES;
 
-import java.text.SimpleDateFormat;
+import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,6 +20,7 @@ import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignMastery;
 import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherDates;
 import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.ProfileGame;
 import com.etheller.warsmash.launcher.ProfileLogic;
@@ -35,8 +35,6 @@ final class ProfileMatchesPage extends ProfileViews {
 	private static final int LAN = ProfileLogic.LAN;
 	private static final int CUSTOM = ProfileLogic.CUSTOM;
 	private static final int CAMPAIGN = ProfileLogic.CAMPAIGN;
-	/** The games the list shows, the newest first. */
-	private static final int LISTED = 200;
 
 	private int filter = ALL;
 	private ProfileData data;
@@ -70,7 +68,7 @@ final class ProfileMatchesPage extends ProfileViews {
 		final float panelH = fullH - top;
 		final float inset = b.pageInset;
 
-		final List<ProfileGame> shown = ProfileLogic.filtered(data.games, this.filter);
+		final List<ProfileGame> shown = data.listed(this.filter);
 
 		final FrameLayout listPanel = framed(content, 0, top, listW, panelH);
 		final String[] filters = { getString(R.string.profile_filter_all), getString(R.string.profile_mode_melee),
@@ -89,9 +87,9 @@ final class ProfileMatchesPage extends ProfileViews {
 		final float inner = listW - (2 * inset);
 		final float rowH = d(100, 44);
 		final float pitch = d(112, 49);
-		final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT);
+		final DateFormat dateFormat = LauncherDates.brief();
 		final String[] races = glueList(RACES, 0);
-		final int shownCount = Math.min(LISTED, shown.size());
+		final int shownCount = shown.size();
 		if (shownCount == 0) {
 			label(body, "–", d(44, 22), text2, d(24, 10), rowH / 2, inner, LEFT);
 		}
@@ -134,11 +132,12 @@ final class ProfileMatchesPage extends ProfileViews {
 		final float statPitch = d(100, 44);
 		float sy = headY + d(80, 36);
 		for (int i = 0; i < modes.length; i++) {
+			final int from = stats.getChildCount();
 			final int[] count = count(null, kinds[i]);
 			if (this.filter == kinds[i]) {
 				gold(stats, 0, sy - (statH / 2), w, statH);
 			}
-			final TextView nameView = label(stats, modes[i], d(38, 20), text, d(14, 6), sy,
+			label(stats, modes[i], d(38, 20), text, d(14, 6), sy,
 					w - (3.5f * colW) - d(24, 8), LEFT);
 			statRow(stats, count, w, colW, sy, d(38, 20), text, gold);
 			final int kind = kinds[i];
@@ -151,7 +150,8 @@ final class ProfileMatchesPage extends ProfileViews {
 				hint(hit, getString(R.string.profile_match_tie) + ": " + count[2]);
 			}
 			place(stats, hit, 0, sy - (statH / 2), w, statH);
-			nameView.setContentDescription(modes[i]);
+			Spoken.over(stats, from, hit, modes[i], titles[0] + " " + count[0], titles[1] + " " + count[1]);
+			Spoken.choice(hit, () -> this.filter == kind);
 			sy += statPitch;
 		}
 		final View line = new View(this.activity);
@@ -177,7 +177,7 @@ final class ProfileMatchesPage extends ProfileViews {
 	}
 
 	private View matchRow(final ProfileGame game, final boolean newest, final float inner,
-			final SimpleDateFormat dateFormat, final String[] races) {
+			final DateFormat dateFormat, final String[] races) {
 		final int text2 = this.activity.art.text2();
 		final float rowH = d(100, 44);
 		final float cy = rowH / 2;
@@ -189,7 +189,7 @@ final class ProfileMatchesPage extends ProfileViews {
 		place(row, open, 0, 0, inner, rowH);
 
 		final float mark = d(68, 32);
-		place(row, resultMark(game.result, mark), d(20, 8), cy - (mark / 2), mark, mark);
+		place(row, resultMark(game.shownResult(), mark), d(20, 8), cy - (mark / 2), mark, mark);
 		final float raceIcon = d(64, 30);
 		if ((game.race >= 0) && (game.race < RACES.length)) {
 			final ImageView race = picture(SkinArt.raceIcon(game.race), ImageView.ScaleType.FIT_CENTER);
@@ -198,7 +198,7 @@ final class ProfileMatchesPage extends ProfileViews {
 		}
 		final float nameX = d(204, 88);
 		final float modeX = d(660, 250);
-		final TextView name = label(row, matchName(game), d(40, 20), this.activity.art.text(), nameX, cy,
+		label(row, matchName(game), d(40, 20), this.activity.art.text(), nameX, cy,
 				modeX - nameX - d(12, 4), LEFT);
 		label(row, modeName(game), d(36, 19), text2, modeX, cy, d(200, 90), LEFT);
 		final float dateX = d(880, 352);
@@ -216,7 +216,7 @@ final class ProfileMatchesPage extends ProfileViews {
 		if (why != null) {
 			hint(xp, why);
 		}
-		name.setContentDescription(name.getText());
+		Spoken.over(row, 0, open, spoken(game), modeName(game), date.getText(), why != null ? why : xp.getText());
 		return row;
 	}
 
@@ -227,13 +227,19 @@ final class ProfileMatchesPage extends ProfileViews {
 		label(body, Integer.toString(count[0]), size, text, w - pctW - (2 * colW), cy, colW, RIGHT);
 		label(body, Integer.toString(count[1]), size, gold, w - pctW - colW, cy, colW, RIGHT);
 		final int decided = count[0] - count[2];
-		label(body, decided > 0 ? Math.round((count[1] * 100f) / decided) + " %" : "–", size, text, w - pctW, cy, pctW,
+		label(body, decided > 0 ? LauncherNumbers.percent(Math.round((count[1] * 100f) / decided)) : "–", size, text, w - pctW, cy, pctW,
 				RIGHT);
 	}
 
 	/** Games and wins of the games a filter keeps, or of a race among the games the chosen filter keeps. */
 	private int[] count(final Integer filter, final int kindOrRace) {
-		return ProfileLogic.count(this.data.games, filter == null ? null : kindOrRace, filter == null ? kindOrRace : filter);
+		return this.data.counted(filter == null ? null : kindOrRace, filter == null ? kindOrRace : filter);
+	}
+
+	/** How a game ended, as which race and on which map: what the pictures of its row show. */
+	String spoken(final ProfileGame game) {
+		return Spoken.words(resultName(game), (game.race >= 0) && (game.race < RACES.length)
+				? LauncherKit.glueText(glueList(RACES, 0)[game.race]) : "", matchName(game));
 	}
 
 	String modeName(final ProfileGame game) {
@@ -341,7 +347,7 @@ final class ProfileMatchesPage extends ProfileViews {
 	}
 
 	private CharSequence resultName(final ProfileGame game) {
-		switch (game.result) {
+		switch (game.shownResult()) {
 		case "victory":
 			return glueLabel("VICTORY");
 		case "defeat":
@@ -350,6 +356,8 @@ final class ProfileMatchesPage extends ProfileViews {
 			return getString(R.string.profile_match_tie);
 		case "quit":
 			return glueLabel("KEY_QUIT");
+		case GameResult.BROKEN_OFF:
+			return getString(R.string.profile_match_broken_off);
 		default:
 			return "–";
 		}
@@ -377,10 +385,10 @@ final class ProfileMatchesPage extends ProfileViews {
 		final float edge = d(24, 14);
 		place(box, ground, edge, edge, w - (2 * edge), h - (2 * edge));
 		final float mark = d(130, 64);
-		place(box, resultMark(game.result, mark), inset, inset, mark, mark);
+		place(box, resultMark(game.shownResult(), mark), inset, inset, mark, mark);
 		final float headX = inset + mark + d(34, 16);
 		label(box, resultName(game), d(80, 38), gold, headX, inset + d(36, 18), inner - mark - d(300, 160), LEFT);
-		final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT);
+		final DateFormat dateFormat = LauncherDates.brief();
 		final StringBuilder facts = new StringBuilder(matchName(game)).append(" · ").append(modeName(game));
 		if (game.time > 0) {
 			facts.append(" · ").append(dateFormat.format(new Date(game.time)));

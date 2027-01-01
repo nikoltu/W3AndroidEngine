@@ -41,6 +41,7 @@ import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.datasources.IndependentStream;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.gl.GpuTimes;
 import com.etheller.warsmash.viewer5.handlers.w3x.DialogueLabels;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.util.PerfStats;
@@ -53,6 +54,7 @@ import com.etheller.warsmash.viewer5.handlers.ResourceHandler;
 import com.etheller.warsmash.viewer5.handlers.ResourceHandlerConstructionParams;
 import com.etheller.warsmash.viewer5.handlers.blp.MipLevels;
 import com.etheller.warsmash.viewer5.handlers.mdx.ReplaceableIds;
+import com.etheller.warsmash.viewer5.handlers.mdx.pkb.PkbCache;
 import com.google.common.io.ByteStreams;
 
 public abstract class ModelViewer {
@@ -70,6 +72,8 @@ public abstract class ModelViewer {
 	public int frameTime;
 	public GL20 gl;
 	public WebGL webGL;
+	/** Null unless the run measures what the graphics card spends. */
+	public GpuTimes gpuTimes;
 	public List<Scene> scenes;
 	/** Above zero while the frame walks the scenes, the interface's draw among them. */
 	public int scenePass;
@@ -78,6 +82,13 @@ public abstract class ModelViewer {
 	private int updatedParticles;
 	public int frame;
 	private final ScreenVertexArray screenVertexArray = new ScreenVertexArray();
+	/**
+	 * A rectangle without its corners as six triangles around its first place. Each corner is two places, on the side to
+	 * the next corner (4 more than the corner) and on the one to the corner before (8 more); with nothing cut off the
+	 * triangles that are left are those of the rectangle.
+	 */
+	private static final String CUT_CORNERS = "849" + "895" + "85a" + "8a6" + "86b" + "8b7";
+	/** The corners of a rectangle as two triangles, and from the seventh on those of one without its corners. */
 	public final int rectBuffer;
 	public ClientBuffer buffer;
 	/** The particles of the emitters drawn in a frame. */
@@ -92,6 +103,7 @@ public abstract class ModelViewer {
 	private int textureSizeLimit;
 	private int textureSkippedLevels;
 	private boolean textureCompression;
+	private PkbCache effectFiles;
 	private boolean blockTextures;
 	private boolean textureSizesOnly;
 	private long textureBytes;
@@ -163,13 +175,16 @@ public abstract class ModelViewer {
 		this.emitterStream = new StreamBuffer(Gdx.gl30);
 		this.emitterArrays = new VertexArrays(Gdx.gl30);
 		this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.rectBuffer);
-		final ByteBuffer temp = ByteBuffer.allocateDirect(6).order(ByteOrder.nativeOrder());
+		final ByteBuffer temp = ByteBuffer.allocateDirect(6 + CUT_CORNERS.length()).order(ByteOrder.nativeOrder());
 		temp.put((byte) 0);
 		temp.put((byte) 1);
 		temp.put((byte) 2);
 		temp.put((byte) 0);
 		temp.put((byte) 2);
 		temp.put((byte) 3);
+		for (int i = 0; i < CUT_CORNERS.length(); i++) {
+			temp.put((byte) Character.digit(CUT_CORNERS.charAt(i), 16));
+		}
 		temp.clear();
 		this.gl.glBufferData(GL20.GL_ARRAY_BUFFER, temp.capacity(), temp, GL20.GL_STATIC_DRAW);
 		this.audioEnabled = false;
@@ -584,9 +599,7 @@ public abstract class ModelViewer {
 		model.placeUnmade();
 		final long nanos = model.buildNanos;
 		model.buildNanos = 0;
-		if (PerfStats.ENABLED) {
-			PerfStats.loaded(model.fetchUrl, nanos);
-		}
+		PerfStats.loaded(model.fetchUrl, nanos);
 	}
 
 	/**
@@ -611,6 +624,16 @@ public abstract class ModelViewer {
 	/** Whether the helper that reads a model also makes the coarse mesh its shadow is drawn from. */
 	public boolean isPreparingShadowMeshes() {
 		return false;
+	}
+
+	/** The Reforged particle effects that the models show; null when Classic ones stand for all of them. */
+	public PkbCache getEffectFiles() {
+		return this.effectFiles;
+	}
+
+	/** Holds for the models loaded from then on. */
+	public void setEffectFiles(final PkbCache effectFiles) {
+		this.effectFiles = effectFiles;
 	}
 
 	/** The thread that reads and parses the model files of {@link #setDeferModelLoads}. */
@@ -752,6 +775,29 @@ public abstract class ModelViewer {
 		return before - this.textureBytes;
 	}
 
+	/** Frames after which a texture of a model that is let go was drawn by nothing else either. */
+	private static final int UNDRAWN_FRAMES = 600;
+
+	/**
+	 * Gives back the GPU memory of a model's textures that nothing drew lately, also where the textures have no budget:
+	 * those of units that died out would stay for the rest of the game. Only where a small level of each stays, so that
+	 * one another model shows after all is blurred for a moment and not missing.
+	 */
+	public void evictUndrawnTextures(final Iterable<Texture> textures) {
+		if (!keepsTextureStandIns()) {
+			return;
+		}
+		for (final Texture texture : textures) {
+			if (texture instanceof RawOpenGLTextureResource) {
+				final RawOpenGLTextureResource resource = (RawOpenGLTextureResource) texture;
+				if (resource.isEvictable() && (resource.getLastUsedFrame() < (this.frame - UNDRAWN_FRAMES))) {
+					resource.evict();
+					this.evictedTextures++;
+				}
+			}
+		}
+	}
+
 	/**
 	 * Reads again, now, the let go textures that were drawn in the last {@code frames} frames, so that what was on the
 	 * screen is not drawn empty while it is read; the others are read when they are drawn next.
@@ -842,6 +888,11 @@ public abstract class ModelViewer {
 	/** Counts the texture memory this viewer's textures hold, as uploaded (all mip levels). */
 	public void addTextureBytes(final long bytes) {
 		this.textureBytes += bytes;
+	}
+
+	/** One line on the graphics memory the models and the ground take, and what of the textures nothing shows. */
+	public String describeGraphicsMemory(final long groundBytes) {
+		return GraphicsMemory.of(this.resources, this.frame, UNDRAWN_FRAMES).describe(groundBytes, this.textureBudget);
 	}
 
 	public long getTextureBytes() {
@@ -1154,7 +1205,7 @@ public abstract class ModelViewer {
 				}
 
 				// TODO this is a synchronous hack, skipped some Ghostwolf code
-				final long loadStart = PerfStats.ENABLED ? System.nanoTime() : 0;
+				final long loadStart = System.nanoTime();
 				final boolean deferBefore = this.deferTextureLoads;
 				if (this.deferModelTextures
 						&& (extension.equalsIgnoreCase(".mdx") || extension.equalsIgnoreCase(".mdl"))) {
@@ -1209,9 +1260,7 @@ public abstract class ModelViewer {
 							}
 						}
 					}
-					if (PerfStats.ENABLED) {
-						PerfStats.loaded(finalSrc, System.nanoTime() - loadStart);
-					}
+					PerfStats.loaded(finalSrc, System.nanoTime() - loadStart);
 				}
 				catch (final Exception e) {
 					throw new IllegalStateException("Unable to load data: " + finalSrc, e);
@@ -1485,6 +1534,11 @@ public abstract class ModelViewer {
 
 	public void startFrame() {
 		this.buffer.frame();
+		clearScreen();
+	}
+
+	/** To be called right before the first drawing on the screen, with the screen bound. */
+	public void clearScreen() {
 		Gdx.gl.glScissor(0, 0, (int) this.canvas.getWidth(), (int) this.canvas.getHeight());
 		this.gl.glDepthMask(true);
 		// The scenes set their own clear colours: the bars beside a letterboxed view must not show the last of them.

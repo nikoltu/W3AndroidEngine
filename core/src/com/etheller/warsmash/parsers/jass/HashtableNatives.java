@@ -340,6 +340,9 @@ final class HashtableNatives extends CommonNatives {
 			if ((this.slot == CHashtable.HANDLE) && (isNullValue(value) || isGone(value))) {
 				return BooleanJassValue.FALSE;
 			}
+			if (this.slot == CHashtable.STRING) {
+				globalScope.storeText(value, table);
+			}
 			table.save(this.slot, parentKey, childKey,
 					value == null ? StringJassValue.of(null) : value);
 			return BooleanJassValue.TRUE;

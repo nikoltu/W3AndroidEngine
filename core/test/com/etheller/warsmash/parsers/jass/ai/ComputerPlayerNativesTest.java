@@ -49,7 +49,7 @@ class ComputerPlayerNativesTest {
 	private static final int SECOND = ComputerPlayersEnduranceTest.SECOND;
 
 	/** What the natives of common.ai give back and take. */
-	private static final String[] NATIVES = ("nothing DebugS string,nothing DebugFI string integer,"
+	static final String[] NATIVES = ("nothing DebugS string,nothing DebugFI string integer,"
 			+ "nothing DebugUnitID string integer,nothing DisplayText integer string,"
 			+ "nothing DisplayTextI integer string integer,nothing DisplayTextII integer string integer integer,"
 			+ "nothing DisplayTextIII integer string integer integer integer,boolean DoAiScriptDebug,integer GetAiPlayer,"

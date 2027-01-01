@@ -25,6 +25,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetC
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 public class CItem extends CWidget {
+	private static final Integer ICON_FIELD = War3ID.fromString("iico").getValue();
+	private static final Integer MODEL_FIELD = War3ID.fromString("ifil").getValue();
 	private java.util.Map<War3ID, Integer> carriedCooldownEnds;
 	/** The cooldowns that belong to this item alone, by its ability and not by the group they are part of. */
 	private java.util.Map<War3ID, Integer> carriedOwnCooldownEnds;
@@ -69,7 +71,15 @@ public class CItem extends CWidget {
 	private Boolean activelyUsedOverride;
 	private Boolean useAutomaticallyOverride;
 	private Boolean includeAsRandomChoiceOverride;
-	/** What a script set of the fields that nothing but their getters reads, by field id. */
+	@SavedDefault("null")
+	private Integer levelOverride;
+	@SavedDefault("null")
+	private Integer maxLifeOverride;
+	@SavedDefault("null")
+	private String armorTypeOverride;
+	@SavedDefault("null")
+	private War3ID cooldownGroupOverride;
+	/** What a script set of the fields that nothing in the simulation reads, by field id. */
 	private TreeMap<Integer, Object> scriptFields;
 	// The abilities this one item gives its carrier, after a script added or removed one; null reads what the item
 	// type says. groundAbilities are the abilities of an item lying on the ground, made when a script asks for them.
@@ -110,6 +120,10 @@ public class CItem extends CWidget {
 		this.useAutomaticallyOverride = null;
 		this.includeAsRandomChoiceOverride = null;
 		this.scriptFields = null;
+		this.cooldownGroupOverride = null;
+		this.armorTypeOverride = null;
+		this.maxLifeOverride = null;
+		this.levelOverride = null;
 		this.abilityIds = null;
 		this.groundAbilities = null;
 
@@ -144,7 +158,7 @@ public class CItem extends CWidget {
 		final float damage = finiteDamage(amount);
 		final boolean wasDead = isDead();
 		this.life -= damage;
-		simulation.itemDamageEvent(this, weaponSoundType, this.itemType.getArmorType());
+		simulation.itemDamageEvent(this, weaponSoundType, getArmorType());
 		if (isDead() && !wasDead) {
 			fireDeathEvents(simulation);
 			forceDropIfHeld(simulation);
@@ -225,7 +239,7 @@ public class CItem extends CWidget {
 
 	@Override
 	public float getMaxLife() {
-		return this.itemType.getMaxLife();
+		return (this.maxLifeOverride != null) ? this.maxLifeOverride : this.itemType.getMaxLife();
 	}
 
 	public void setPointAndCheckUnstuck(final float newX, final float newY, final CSimulation game) {
@@ -410,6 +424,16 @@ public class CItem extends CWidget {
 		this.modelScaleOverride = skinType.getModelScale();
 	}
 
+	/** Red, green, blue and alpha a script gave the model, itself or with a skin, or null for those of the type. */
+	public int[] getScriptTint() {
+		return this.tintOverride;
+	}
+
+	/** The size a script gave the model, itself or with a skin, or null for that of the type. */
+	public Float getScriptModelScale() {
+		return this.modelScaleOverride;
+	}
+
 	public float getModelScale() {
 		return this.modelScaleOverride == null ? this.itemType.getModelScale() : this.modelScaleOverride;
 	}
@@ -485,9 +509,62 @@ public class CItem extends CWidget {
 		this.includeAsRandomChoiceOverride = includeAsRandomChoice;
 	}
 
-	/** What a script set of an object field that only its getter reads, or null when it set nothing. */
+	public int getLevel() {
+		return (this.levelOverride != null) ? this.levelOverride : this.itemType.getLevel();
+	}
+
+	public void setLevel(final int level) {
+		this.levelOverride = level;
+	}
+
+	public void setMaxLife(final int maxLife) {
+		this.maxLifeOverride = maxLife;
+	}
+
+	/** What a hit on the item sounds like. */
+	public String getArmorType() {
+		return (this.armorTypeOverride != null) ? this.armorTypeOverride : this.itemType.getArmorType();
+	}
+
+	public void setArmorType(final String armorType) {
+		this.armorTypeOverride = armorType;
+	}
+
+	/** What the item shares its cooldown with others under, or null when it has no group. */
+	public War3ID getCooldownGroup() {
+		if (this.cooldownGroupOverride == null) {
+			return this.itemType.getCooldownGroup();
+		}
+		return this.cooldownGroupOverride.getValue() == 0 ? null : this.cooldownGroupOverride;
+	}
+
+	/** A group of 0 is none. */
+	public void setCooldownGroup(final War3ID cooldownGroup) {
+		this.cooldownGroupOverride = cooldownGroup;
+	}
+
+	/** What a script set of an object field that at most the picture of the item reads, or null when it set nothing. */
 	public Object getScriptField(final int field) {
 		return this.scriptFields == null ? null : this.scriptFields.get(field);
+	}
+
+	/** The icon a script gave the item, or null while it has its type's. */
+	public String getIconOverride() {
+		final String icon = this.scriptFields == null ? null : (String) this.scriptFields.get(ICON_FIELD);
+		return (icon == null) || icon.isEmpty() ? null : icon;
+	}
+
+	/** The model file a script gave the item, or null while it has the one of its skin. */
+	public String getModelOverride() {
+		final String model = this.scriptFields == null ? null : (String) this.scriptFields.get(MODEL_FIELD);
+		return (model == null) || model.isEmpty() ? null : model;
+	}
+
+	/** A skin given later comes with its own model. */
+	public void clearModelOverride() {
+		if (this.scriptFields != null) {
+			this.scriptFields.remove(MODEL_FIELD);
+		}
 	}
 
 	public void setScriptField(final int field, final Object value) {

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.EnumSet;
 
 import com.etheller.warsmash.util.War3ID;
@@ -38,8 +39,7 @@ public abstract class AbstractCAbilityRepair extends AbstractGenericSingleIconAc
 			final EnumSet<CTargetType> targetsAllowed, final float navalRangeBonus, final float repairCostRatio,
 			final float repairTimeRatio, final float castRange) {
 		super(handleId, code, alias);
-		this.targetsAllowed = targetsAllowed;
-		this.targetsAllowed.add(CTargetType.REPAIRABLE);
+		setTargetsAllowed(targetsAllowed);
 		this.navalRangeBonus = navalRangeBonus;
 		this.repairCostRatio = repairCostRatio;
 		this.repairTimeRatio = repairTimeRatio;
@@ -179,6 +179,7 @@ public abstract class AbstractCAbilityRepair extends AbstractGenericSingleIconAc
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 
 	}
@@ -239,8 +240,9 @@ public abstract class AbstractCAbilityRepair extends AbstractGenericSingleIconAc
 		return this.castRange;
 	}
 
-	public void setTargetsAllowed(final EnumSet<CTargetType> targetsAllowed) {
+	public final void setTargetsAllowed(final EnumSet<CTargetType> targetsAllowed) {
 		this.targetsAllowed = targetsAllowed;
+		this.targetsAllowed.add(CTargetType.REPAIRABLE);
 	}
 
 	public void setNavalRangeBonus(final float navalRangeBonus) {

@@ -80,9 +80,9 @@ class LanPresenceTest {
 		a.loop.setFaultInjector(f);
 		f.freeze(60000);
 		waitFor("lag", () -> b.rec.lagEvents > 0 && c.rec.lagEvents > 0);
-		Thread.sleep(400);
+		LanTestSupport.sleep(400);
 		b.client.vote(LanProtocol.VOTE_CONTINUE_WITHOUT);
-		Thread.sleep(500);
+		LanTestSupport.sleep(500);
 		assertEquals(0, b.rec.lagEnds, "one of two players who are not waited for is not a majority");
 		c.client.vote(LanProtocol.VOTE_CONTINUE_WITHOUT);
 		waitFor("lag ended", () -> b.rec.lagEnds > 0);
@@ -101,7 +101,7 @@ class LanPresenceTest {
 		f.freeze(60000);
 		waitFor("lag", () -> a.rec.lagEvents > 0);
 		a.client.vote(LanProtocol.VOTE_CONTINUE_WITHOUT);
-		Thread.sleep(600);
+		LanTestSupport.sleep(600);
 		assertEquals(0, a.rec.lagEnds);
 		assertEquals(LanProtocol.PRESENCE_PLAYING, this.env.host.presenceOf(b.client.participantId()));
 	}
@@ -120,10 +120,10 @@ class LanPresenceTest {
 		f.freeze(60000);
 		waitFor("lag", () -> a.rec.lagEvents > 0);
 		a.client.vote(LanProtocol.VOTE_CLAIM_VICTORY);
-		Thread.sleep(250);
+		LanTestSupport.sleep(250);
 		assertEquals(LanProtocol.PRESENCE_PLAYING, this.env.host.presenceOf(b.client.participantId()),
 				"claimed before the claim time");
-		Thread.sleep(700);
+		LanTestSupport.sleep(700);
 		a.client.vote(LanProtocol.VOTE_CLAIM_VICTORY);
 		waitFor("opponent left", () -> this.env.host.presenceOf(b.client.participantId()) == LanProtocol.PRESENCE_LEFT);
 		waitFor("the game goes on without the opponent", () -> a.rec.lagEnds > 0);
@@ -149,7 +149,7 @@ class LanPresenceTest {
 		b.client.close();
 		waitFor("absent", () -> this.env.host.presenceOf(b.client.participantId()) == LanProtocol.PRESENCE_ABSENT);
 		a.client.vote(LanProtocol.VOTE_CLAIM_VICTORY);
-		Thread.sleep(500);
+		LanTestSupport.sleep(500);
 		assertFalse(this.env.host.presenceOf(b.client.participantId()) == LanProtocol.PRESENCE_LEFT);
 	}
 

@@ -19,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
+import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 
@@ -171,23 +172,29 @@ final class QuestNatives extends CommonNatives {
 					if (dialog == null) {
 						return null;
 					}
-					this.link.onRender("DialogDestroy", () -> {
+					final List<CScriptDialogButton> buttons = this.link.onRender("DialogDestroy", () -> {
 						meleeUI.destroyDialog(dialog);
-						return null;
+						return dialog.takeButtons();
 					});
+					letGo(buttons);
 					release(dialog);
 					return null;
 				});
 		// Lets a dialog run without stopping a single player's game in later versions; dialogs here never stop it.
 		jassProgramVisitor.getJassNativeManager().createNative("DialogSetAsync",
 				(arguments, globalScope, triggerScope) -> null);
-		createRenderNative("DialogClear",
+		jassProgramVisitor.getJassNativeManager().createNative("DialogClear",
 				(arguments, globalScope, triggerScope) -> {
 					final CScriptDialog dialog = live(arguments, 0);
 					if (dialog == null) {
 						return null;
 					}
-					meleeUI.clearDialog(dialog);
+					final List<CScriptDialogButton> buttons = this.link.onRender("DialogClear", () -> {
+						final List<CScriptDialogButton> taken = dialog.takeButtons();
+						meleeUI.clearDialog(dialog);
+						return taken;
+					});
+					letGo(buttons);
 					return null;
 				});
 		createRenderNative("DialogSetMessage",
@@ -255,6 +262,12 @@ final class QuestNatives extends CommonNatives {
 					return newHandle(dialogType,
 							CommonTriggerExecutionScope.of(triggerScope).getClickedDialog());
 				});
+	}
+
+	private void letGo(final List<CScriptDialogButton> buttons) {
+		for (final CScriptDialogButton button : buttons) {
+			this.simulation.getHandleIdAllocator().letGo(button);
+		}
 	}
 
 	/**

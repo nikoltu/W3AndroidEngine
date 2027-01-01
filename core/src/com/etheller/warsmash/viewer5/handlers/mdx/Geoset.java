@@ -13,6 +13,7 @@ import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.BufferUtils;
 import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.gl.ANGLEInstancedArrays;
+import com.etheller.warsmash.viewer5.gl.VertexArrays;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxGeoset;
 
 public class Geoset {
@@ -33,7 +34,11 @@ public class Geoset {
 	private Geoset layout = this;
 	/** The number its first vertex has, counted from the first one of that geoset. */
 	int firstVertex;
+	private static final VertexArrays[] NO_ARRAYS = {};
+	private VertexArrays[] ownArrays = NO_ARRAYS;
 	public int vertices;
+	/** How many sets of texture coordinates it has, one at least. */
+	private final int uvSets;
 	public int elements;
 	public GeosetAnimation geosetAnimation;
 	public Variants variants;
@@ -90,6 +95,7 @@ public class Geoset {
 		this.skinOffset = skinOffset;
 		this.faceOffset = faceOffset;
 		this.vertices = vertices;
+		this.uvSets = mdlxGeoset.getUvSets() == null ? 1 : Math.max(1, mdlxGeoset.getUvSets().length);
 		this.elements = elements;
 		this.openGLSkinType = openGLSkinType;
 		this.skinStride = skinStride;
@@ -352,8 +358,35 @@ public class Geoset {
 		return coordId == 0 ? this.layout : this;
 	}
 
+	/** The vertex array object of the geoset and those that share its layout, for texture coordinates; see {@link SeeThroughRuns}. */
+	VertexArrays ownArrays(final int coordId) {
+		if (coordId >= this.ownArrays.length) {
+			this.ownArrays = Arrays.copyOf(this.ownArrays, coordId + 1);
+		}
+		if (this.ownArrays[coordId] == null) {
+			this.ownArrays[coordId] = new VertexArrays(Gdx.gl30);
+		}
+		return this.ownArrays[coordId];
+	}
+
+	void disposeArrays() {
+		for (final VertexArrays own : this.ownArrays) {
+			if (own != null) {
+				own.dispose();
+			}
+		}
+		this.ownArrays = NO_ARRAYS;
+	}
+
+	/** Where the texture coordinates of this number are in the buffer. */
+	int uvOffset(final int coordId) {
+		return uvs(coordId) + (this.firstVertex * 8);
+	}
+
+	/** The set of this number, or the first for one the geoset does not have: behind the last lie other numbers. */
 	private int uvs(final int coordId) {
-		return (this.uvOffset + (coordId * this.vertices * 8)) - (this.firstVertex * 8);
+		final int set = (coordId >= 0) && (coordId < this.uvSets) ? coordId : 0;
+		return (this.uvOffset + (set * this.vertices * 8)) - (this.firstVertex * 8);
 	}
 
 	public void bind(final ShaderProgram shader, final int coordId) {
@@ -427,6 +460,12 @@ public class Geoset {
 
 		PerfStats.draw();
 		gl.glDrawElements(GL20.GL_TRIANGLES, this.elements, GL20.GL_UNSIGNED_SHORT, this.faceOffset);
+	}
+
+	void render(final int instances) {
+		PerfStats.draw();
+		this.model.viewer.webGL.instancedArrays.glDrawElementsInstancedANGLE(GL20.GL_TRIANGLES, this.elements,
+				GL20.GL_UNSIGNED_SHORT, this.faceOffset, instances);
 	}
 
 	public void bindSimple(final ShaderProgram shader) {

@@ -331,7 +331,7 @@ public final class TooltipModelBuilder {
 
 	private void heroAttributesTip(final CSimulation simulation, final CUnit unit, final TooltipModel out) {
 		final CGameplayConstants constants = simulation.getGameplayConstants();
-		final CPrimaryAttribute primary = unit.getUnitType().getPrimaryAttribute();
+		final CPrimaryAttribute primary = unit.getPrimaryAttribute();
 		final StringBuilder text = new StringBuilder();
 		attribute(text, "COLON_STRENGTH", primary == CPrimaryAttribute.STRENGTH, constants);
 		text.append("|n").append(

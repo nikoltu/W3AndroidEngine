@@ -79,6 +79,18 @@ class GameSetupTest {
 	}
 
 	@Test
+	void aGameTooLargeForTheMemoryDoesNotEndTheApp() throws InterruptedException {
+		final GameSetup setup = inspected(new Fake() {
+			@Override
+			public GameSetup.Found inspect(final File folder) {
+				throw new OutOfMemoryError("the index");
+			}
+		});
+		assertEquals(GameSetup.Phase.FAILED, setup.phase());
+		assertFalse(setup.notAGame());
+	}
+
+	@Test
 	void anMpqGameIsImportedNotPointedAt() throws InterruptedException {
 		final Fake backend = new Fake();
 		backend.found = game("mpq", "1.27.1.7085", "roc+tft");

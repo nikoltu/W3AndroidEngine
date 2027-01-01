@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.n
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimed;
@@ -25,6 +26,9 @@ public class CBuffCyclone extends CBuffTimed {
 	private final boolean dispellable;
 	private final boolean stasis;
 	private float baseFlyHeight;
+	/** The base height is that of a net the unit was pulled down by, and not its own. */
+	@SavedDefault("false")
+	private boolean baseOfNet;
 	private float lift;
 	private SimulationRenderComponentModel whirlwind;
 	private SimulationRenderComponent sound;
@@ -43,6 +47,7 @@ public class CBuffCyclone extends CBuffTimed {
 		unit.addStateModBuff(this.invulnerableBuff);
 		unit.computeUnitState(game, StateModBuffType.INVULNERABLE);
 		this.baseFlyHeight = unit.getFlyHeight();
+		this.baseOfNet = unit.isSnared();
 		this.lift = 0;
 		this.whirlwind = game.spawnSpellEffectOnPoint(unit.getX(), unit.getY(), unit.getFacing(), getAlias(),
 				CEffectType.EFFECT, 0);
@@ -55,8 +60,19 @@ public class CBuffCyclone extends CBuffTimed {
 		unit.computeUnitState(game, StateModBuffType.STUN);
 		unit.removeStateModBuff(this.invulnerableBuff);
 		unit.computeUnitState(game, StateModBuffType.INVULNERABLE);
+		leaveNet(unit);
 		unit.setFlyHeight(this.baseFlyHeight);
 		releaseFx();
+	}
+
+	/** The end of the net gives the unit the height of its type, from which it is lifted now. */
+	private boolean leaveNet(final CUnit unit) {
+		if (!this.baseOfNet || unit.isSnared()) {
+			return false;
+		}
+		this.baseOfNet = false;
+		this.baseFlyHeight = unit.getUnitType().getStartFlyHeight();
+		return true;
 	}
 
 	/** The whirlwind stands on the ground, so it does not go with the unit's model. */
@@ -89,6 +105,9 @@ public class CBuffCyclone extends CBuffTimed {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		if (leaveNet(unit)) {
+			unit.setFlyHeight(this.baseFlyHeight + this.lift);
+		}
 		if (this.lift < LIFT_HEIGHT) {
 			this.lift = Math.min(LIFT_HEIGHT,
 					this.lift + ((LIFT_HEIGHT / LIFT_TIME) * WarsmashConstants.SIMULATION_STEP_TIME));

@@ -204,10 +204,10 @@ public class JassAIEnvironment {
 		natives.createNative("SetIgnoreInjured", setter((value) -> ai.setIgnoreInjured(value)));
 		natives.createNative("SetDefendPlayer", setter((value) -> ai.setDefendPlayer(value)));
 		natives.createNative("SetHeroesTakeItems", setter((value) -> ai.setHeroesTakeItems(value)));
-		// These flags change nothing a script or a unit shows (same routes, claims, fights and purchases whichever way
+		natives.createNative("SetHeroesBuyItems", setter((value) -> ai.setHeroesBuyItems(value)));
+		// These flags change nothing a script or a unit shows (same routes, claims and fights whichever way
 		// they are set), so there is nothing to implement behind them.
-		for (final String ignored : new String[] { "SetRandomPaths", "SetHeroesBuyItems", "SetCaptainChanges",
-				"SetSmartArtillery" }) {
+		for (final String ignored : new String[] { "SetRandomPaths", "SetCaptainChanges", "SetSmartArtillery" }) {
 			natives.createNative(ignored, setter((value) -> {
 			}));
 		}

@@ -176,7 +176,7 @@ public final class LanMessages {
 
 		static Reject read(final ByteReader r) throws LanProtocolException {
 			final Reject m = new Reject();
-			m.reason = r.u8(8);
+			m.reason = r.u8(LanProtocol.REJECT_LEFT);
 			m.text = r.string(80);
 			m.hostVersion = r.name(32);
 			m.redirectHost = r.name(64);
@@ -428,7 +428,7 @@ public final class LanMessages {
 
 	public static final class Chat extends LanMessage {
 		public final int channel;
-		/** Ignored when sent by a client. */
+		/** Who says it; from a client the number of its line, 1 to 255, or 0 for none. */
 		public final int from;
 		public final String text;
 
@@ -451,9 +451,12 @@ public final class LanMessages {
 
 	public static final class MapRequest extends LanMessage {
 		public final int offset;
+		/** The checksum of the map it is asked of: the host may have chosen another one meanwhile. */
+		public final int crc32;
 
-		public MapRequest(final int offset) {
+		public MapRequest(final int offset, final int crc32) {
 			this.offset = offset;
+			this.crc32 = crc32;
 		}
 
 		@Override
@@ -463,7 +466,7 @@ public final class LanMessages {
 
 		@Override
 		public void write(final ByteWriter w) throws LanProtocolException {
-			w.i32(this.offset);
+			w.i32(this.offset).i32(this.crc32);
 		}
 	}
 
@@ -1295,7 +1298,7 @@ public final class LanMessages {
 		case LanProtocol.CHAT:
 			return end(new Chat(r.u8(2), r.u8(), r.string(LanProtocol.MAX_CHAT)), r);
 		case LanProtocol.MAP_REQUEST:
-			return end(new MapRequest(r.i32(0, LanData.MapInfo.MAX_SIZE)), r);
+			return end(new MapRequest(r.i32(0, LanData.MapInfo.MAX_SIZE), r.i32()), r);
 		case LanProtocol.MAP_CHUNK: {
 			final int offset = r.i32(0, LanData.MapInfo.MAX_SIZE);
 			final int total = r.i32(0, LanData.MapInfo.MAX_SIZE);
@@ -1337,7 +1340,7 @@ public final class LanMessages {
 			final int n = r.count(LanProtocol.MAX_PARTICIPANTS, 6);
 			final List<LagEntry> list = new ArrayList<LagEntry>(n);
 			for (int i = 0; i < n; i++) {
-				list.add(new LagEntry(r.u8(), r.u8(3), r.i32(0, Integer.MAX_VALUE)));
+				list.add(new LagEntry(r.u8(), r.u8(LanProtocol.LAG_PACE), r.i32(0, Integer.MAX_VALUE)));
 			}
 			return end(new Lag(list), r);
 		}
@@ -1365,7 +1368,7 @@ public final class LanMessages {
 		case LanProtocol.GAME_END:
 			return end(new GameEnd(r.u8()), r);
 		case LanProtocol.RESYNC:
-			return end(new Resync(r.u8(3), r.i32(-1, Integer.MAX_VALUE)), r);
+			return end(new Resync(r.u8(LanProtocol.RESYNC_LEFT), r.i32(-1, Integer.MAX_VALUE)), r);
 		case LanProtocol.REJOIN: {
 			final LanGameSetup setup = LanGameSetup.read(r);
 			return end(new Rejoin(setup, r.i32(0, Integer.MAX_VALUE), r.i32(0, Integer.MAX_VALUE),

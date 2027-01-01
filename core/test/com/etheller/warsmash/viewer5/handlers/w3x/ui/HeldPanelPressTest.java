@@ -25,6 +25,8 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -85,14 +87,13 @@ class HeldPanelPressTest {
 				return null;
 			}
 		};
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", threadedViewer());
 		TestObjects.set(this.ui, "panelSetGate", this.gate);
 		this.menu.setVisible(false);
 		TestObjects.set(this.ui, "smashEscMenu", this.menu);
 		TestObjects.set(this.ui, "inventoryIcons", new CommandCardIcon[][] { { null, this.item } });
 		TestObjects.set(this.ui, "commandCard", new CommandCardIcon[][] { { this.command } });
-		TestObjects.set(this.ui, "commands", new MeleeUICommands(this.ui));
 		final MeleeUIInfoPanel panel = new MeleeUIInfoPanel(this.ui);
 		((MultiSelectionIcon[]) TestObjects.get(panel, "cargoUnitFrames"))[0] = this.passenger;
 		TestObjects.set(this.ui, "infoPanel", panel);
@@ -135,6 +136,10 @@ class HeldPanelPressTest {
 			TestObjects.set(thread, "thread", free);
 			final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 			TestObjects.set(viewer, "simThread", thread);
+			// a skin that names no pictures
+			final GameUI skinned = TestObjects.allocate(GameUI.class);
+			TestObjects.set(skinned, "skin", new Element("Default", new DataTable(null)));
+			TestObjects.set(viewer, "gameUI", skinned);
 			return viewer;
 		}
 		catch (final ClassNotFoundException exc) {
@@ -249,7 +254,6 @@ class HeldPanelPressTest {
 		TestObjects.set(this.ui, "uiViewport", new ExtendViewport(100, 100));
 		TestObjects.set(this.ui, "inventoryWidth", 2);
 		TestObjects.set(this.ui, "inventoryIcons", new CommandCardIcon[][] { { this.item, null } });
-		TestObjects.set(this.ui, "subMenuOrderIdStack", new ArrayList<Integer>());
 		TestObjects.set(this.ui, "selectedUnits", new ArrayList<>());
 		TestObjects.set(this.item, "autoCastOrderId", 1);
 		this.item.setVisible(true);

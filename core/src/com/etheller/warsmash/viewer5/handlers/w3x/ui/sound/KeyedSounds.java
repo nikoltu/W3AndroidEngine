@@ -54,7 +54,7 @@ public class KeyedSounds {
 	}
 
 	private DataTable tableOf(final String key) {
-		if (this.uiSoundsTable.get(key) == null) {
+		if ((key != null) && (this.uiSoundsTable.get(key) == null)) {
 			for (final DataTable table : this.otherTables) {
 				if ((table != null) && (table.get(key) != null)) {
 					return table;

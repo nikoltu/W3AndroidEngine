@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -218,6 +219,7 @@ public final class CAbilityQueue extends AbstractCAbility {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 

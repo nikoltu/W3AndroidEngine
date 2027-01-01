@@ -127,6 +127,14 @@ public interface GameObject {
 	default GameObject getClassic() {
 		return this;
 	}
+	/**
+	 * This object for reading many of its fields one after another: what every read would look up is looked up once.
+	 * Not to be kept: a row its tables get later is not seen.
+	 */
+	default GameObject forManyReads() {
+		return this;
+	}
+
 
 	public Set<String> keySet();
 

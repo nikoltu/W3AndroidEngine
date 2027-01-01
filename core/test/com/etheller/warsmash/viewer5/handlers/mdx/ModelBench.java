@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -54,6 +55,9 @@ final class ModelBench implements AutoCloseable {
 	private final int[] bound = new int[32];
 	/** For each mesh drawn the textures on the units. */
 	final List<int[]> draws = new ArrayList<>();
+	private final List<String> uniforms = new ArrayList<>();
+	/** What the last program given a uniform of this name was given as floats. */
+	final Map<String, float[]> uniformValues = new HashMap<>();
 	final MdxViewer viewer;
 	final Scene scene;
 
@@ -72,6 +76,16 @@ final class ModelBench implements AutoCloseable {
 					}
 					else if (method.getName().equals("glBindTexture")) {
 						this.bound[this.unit] = (Integer) args[1];
+					}
+					else if (method.getName().equals("glGetUniformLocation")) {
+						if (!this.uniforms.contains(args[1])) {
+							this.uniforms.add((String) args[1]);
+						}
+						return this.uniforms.indexOf(args[1]);
+					}
+					else if (method.getName().equals("glUniform2fv") && (args[2] instanceof float[])) {
+						this.uniformValues.put(this.uniforms.get((Integer) args[0]),
+								Arrays.copyOfRange((float[]) args[2], (Integer) args[3], (Integer) args[3] + 2));
 					}
 					else if (method.getName().equals("glDrawElements")) {
 						this.draws.add(this.bound.clone());

@@ -161,6 +161,12 @@ public class CAbilityGetCorpse extends CAbilityTargetSpellBase implements CAutoc
 		return nearest[0];
 	}
 
+	/** Its order does the work, there is no effect of a cast. */
+	@Override
+	public boolean isActingAtTouch() {
+		return false;
+	}
+
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit corpse = target.visit(AbilityTargetVisitor.UNIT);

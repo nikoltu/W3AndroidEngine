@@ -2,6 +2,7 @@ package com.etheller.warsmash.lan.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.FileInputStream;
@@ -28,7 +29,7 @@ import net.warsmash.lan.protocol.LanTimings;
 
 /** What the waiting window says and when it has to be built again. */
 class LanOverlayTest {
-	private static LanPlay.Window window(final long waited) {
+	private static LanGameSetup setup() {
 		final LanGameSetup setup = new LanGameSetup();
 		for (int i = 0; i < 2; i++) {
 			final SlotInfo slot = new SlotInfo();
@@ -43,7 +44,11 @@ class LanOverlayTest {
 			p.slot = i;
 			setup.participants.add(p);
 		}
-		final LanPlay play = new LanPlay(setup, 1, new LanTimings(), vote -> {
+		return setup;
+	}
+
+	private static LanPlay.Window window(final long waited) {
+		final LanPlay play = new LanPlay(setup(), 1, new LanTimings(), vote -> {
 		}, () -> 0L);
 		play.onLag(Arrays.asList(new LagEntry(2, LanProtocol.LAG_BACKGROUND, (int) waited)));
 		return play.window();
@@ -63,6 +68,20 @@ class LanOverlayTest {
 		assertEquals("Continue without them", LanOverlay.continueLabelOf(window(31000)));
 		assertEquals("Claim victory (48)", LanOverlay.claimLabelOf(window(12000)));
 		assertEquals("Claim victory", LanOverlay.claimLabelOf(window(61000)));
+	}
+
+	@Test
+	void aGameThatOnlyGoesSlowerHasOneLineAndNothingToClick() {
+		final LanPlay play = new LanPlay(setup(), 1, new LanTimings(), vote -> {
+		}, () -> 0L);
+		play.onLag(Arrays.asList(new LagEntry(2, LanProtocol.LAG_PACE, 2500)));
+		final LanPlay.Window window = play.window();
+		assertTrue(window.line);
+		assertEquals("Waiting for |cff0042ffGuest|r (slow device)", LanOverlay.textOf(window));
+		assertEquals(-1, window.continueInSeconds);
+		assertEquals(-1, window.claimInSeconds);
+		play.onLagEnd();
+		assertNull(play.window());
 	}
 
 	@Test

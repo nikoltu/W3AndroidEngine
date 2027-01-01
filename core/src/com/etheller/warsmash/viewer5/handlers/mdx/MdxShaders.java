@@ -6,6 +6,7 @@ public class MdxShaders {
 	/** The ground softens its fog of war this way; a model drawn as part of it has to fade with it. */
 	private static final String GROUND_FOG = "    float groundFog(vec2 uv) {\r\n" + //
 			"      vec2 t = u_fogTexel;\r\n" + //
+			"      uv *= " + Shaders.FOG_CELLS_IN_MAP + ";\r\n" + //
 			"      float m = texture2D(u_groundFogOfWarMap, uv).r * 0.25;\r\n" + //
 			"      m += (texture2D(u_groundFogOfWarMap, uv + vec2(t.x, 0.0)).r + texture2D(u_groundFogOfWarMap, uv - vec2(t.x, 0.0)).r\r\n" + //
 			"          + texture2D(u_groundFogOfWarMap, uv + vec2(0.0, t.y)).r + texture2D(u_groundFogOfWarMap, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
@@ -15,30 +16,26 @@ public class MdxShaders {
 			"    }\r\n";
 
 	/**
-	 * What the fog of war leaves of a model's colour: with u_groundFog 1 as much as of the ground; above it the model
-	 * is multiplied with the colours of objects, white in sight, one for the fog and one for the mask, each with the
-	 * shade of the ground that stands for it as its fourth number. On a boundary tile (3) sight and fog have others.
-	 * With 4 the model loses as much as the ground of a boundary tile, see {@link Shaders#GROUND_SHADE}.
+	 * What the fog of war leaves of a model's colour: the model is multiplied with the colours of objects, white in
+	 * sight, one for the fog and one for the mask, each with the shade of the ground that stands for it as its fourth
+	 * number. On a boundary tile (u_groundFog 2) sight and fog have others. Measured with the Classic graphics too.
 	 */
 	private static final String OBJECT_FOG = "    uniform vec4 u_foggedObject;\r\n" + //
 			"    uniform vec4 u_maskedObject;\r\n" + //
 			"    uniform vec3 u_boundaryObject;\r\n" + //
 			"    uniform vec3 u_foggedBoundaryObject;\r\n" + //
 			"    vec3 objectFog(float shade) {\r\n" + //
-			"      if (u_groundFog > 3.5) {\r\n" + //
-			"        return vec3(1.0 - max(230.0 / 255.0 - shade * (60.0 / 170.0), shade));\r\n" + //
-			"      }\r\n" + //
-			"      if (u_groundFog < 1.5) {\r\n" + //
-			"        return vec3(1.0 - clamp(shade, 0.0, 1.0));\r\n" + //
-			"      }\r\n" + //
-			"      vec3 seen = u_groundFog > 2.5 ? u_boundaryObject : vec3(1.0);\r\n" + //
-			"      vec3 fogged = u_groundFog > 2.5 ? u_foggedBoundaryObject : u_foggedObject.rgb;\r\n" + //
+			"      vec3 seen = u_groundFog > 1.5 ? u_boundaryObject : vec3(1.0);\r\n" + //
+			"      vec3 fogged = u_groundFog > 1.5 ? u_foggedBoundaryObject : u_foggedObject.rgb;\r\n" + //
 			"      return shade <= u_foggedObject.a\r\n" + //
 			"        ? mix(seen, fogged, shade / u_foggedObject.a)\r\n" + //
 			"        : mix(fogged, u_maskedObject.rgb, (shade - u_foggedObject.a) / (u_maskedObject.a - u_foggedObject.a));\r\n" + //
 			"    }\r\n";
 
-	public static final String vsHd = "#version 120\r\n" + Shaders.boneTexture + "\r\n" + //
+	public static final String vsHd = "#version 120\r\n" + Shaders.boneTexture + Shaders.quatTransform + "\r\n" + //
+			"    uniform vec2 u_uvTrans;\r\n" + //
+			"    uniform vec2 u_uvRot;\r\n" + //
+			"    uniform vec2 u_uvScale;\r\n" + //
 			"    uniform mat4 u_VP;\r\n" + //
 			"    uniform mat4 u_MV;\r\n" + //
 			"    uniform vec3 u_eyePos;\r\n" + //
@@ -288,7 +285,8 @@ public class MdxShaders {
 			"          \r\n" + //
 			"      }\r\n" + //
 			"      \r\n" + //
-			"      v_uv = a_uv;\r\n" + //
+			// at each vertex: every step is the same all over a triangle
+			"      v_uv = u_uvScale * quat_transform(u_uvRot, a_uv + u_uvTrans - 0.5) + 0.5;\r\n" + //
 			"      v_layerAlpha = u_layerAlpha;\r\n" + //
 			"      \r\n" + //
 			"      v_normal = normal;\r\n" + //
@@ -335,6 +333,13 @@ public class MdxShaders {
 
 	/** @param receiveShadow whether the model is darkened where the dynamic shadow map of the world covers it */
 	public static final String fsHd(final boolean menu, final boolean groundShaded, final boolean receiveShadow) {
+		return fsHd(menu, groundShaded, receiveShadow, 0);
+	}
+
+	/** @param pointShadows the depth cubes of point lights there is room for, 0 for a model that takes no shadows of them */
+	public static final String fsHd(final boolean menu, final boolean groundShaded, final boolean receiveShadow,
+			final int pointShadows) {
+		final String kept = pointShadows > 0 ? " * kept" : "";
 		return "#version 120\r\n" + //
 				LOOKUP_EXTENSIONS + //
 				(groundShaded ? GROUND_SHADED : "") + //
@@ -426,6 +431,7 @@ public class MdxShaders {
 				// sun, the sky and the fill burnt the white walls out by day and the sums under 1 left some models at
 				// night far brighter than others.
 				Shaders.LINEAR_LIGHT + //
+				(pointShadows > 0 ? Shaders.pointShadows(pointShadows, "textureCube") : "") + //
 				"vec3 decodeNormal() {\r\n" + //
 				"  vec2 xy = texture2D(u_normalsMap, v_uv).yx * 2.0 - 1.0;\r\n" + //
 				"  \r\n" + //
@@ -458,6 +464,22 @@ public class MdxShaders {
 				HIGHLIGHT_ROUGHNESS + //
 				// The rougher the surface, the more blurred is what it takes from around it: roughness 1 is the last level.
 				"uniform float u_environmentLevels;\r\n" + //
+				// The surroundings of the world: the light a surface gets by its direction in the space of the map, whose z
+				// points to the sun, and the turn into that space.
+				"uniform float u_sky;\r\n" + //
+				"uniform vec3 u_skyLight[9];\r\n" + //
+				"uniform mat3 u_skyFrame;\r\n" + //
+				"const float SKY_AMBIENT = 0.5;\r\n" + //
+				"vec3 skyLight(vec3 n) {\r\n" + //
+				"  vec3 d = u_skyFrame * n;\r\n" + //
+				"  return max(u_skyLight[0] + u_skyLight[1] * d.x + u_skyLight[2] * d.y + u_skyLight[3] * d.z\r\n" + //
+				"    + u_skyLight[4] * (d.x * d.y) + u_skyLight[5] * (d.y * d.z) + u_skyLight[6] * (d.x * d.z)\r\n" + //
+				"    + u_skyLight[7] * (3.0 * d.z * d.z - 1.0) + u_skyLight[8] * (d.x * d.x - d.y * d.y), vec3(0.0));\r\n" + //
+				"}\r\n" + //
+				"vec3 skyDirection(vec3 worldDirection) {\r\n" + //
+				"  vec3 d = u_skyFrame * worldDirection;\r\n" + //
+				"  return vec3(d.x, -d.z, d.y);\r\n" + //
+				"}\r\n" + //
 				"vec3 getEnvironmentMapColor(vec3 worldDirection, float roughness) {\r\n" + //
 				"  vec2 uv = sampleEnvironmentMap(worldDirection);\r\n" + //
 				"  float level = roughness * u_environmentLevels;\r\n" + //
@@ -639,8 +661,12 @@ public class MdxShaders {
 				// The shade takes away the light's direct part only, its ambient part stays.
 				"void applyLight(float rowPos, vec4 thisLightColor, vec4 thisLightDir, vec3 normal, vec3 f0, float rough, float shade, inout vec3 specularSum, inout vec3 lambertFactorSum) {\r\n" + //
 				"  vec4 thisLightAmbient = texture2D(u_lightTexture, vec2(0.875, rowPos));\r\n" + //
+				(pointShadows > 0
+						? "  float kept = pointShade(texture2D(u_lightTexture, vec2(0.375, rowPos)).w, v_fogPos);\r\n"
+						: "")
+				+ //
 				"  if (texture2D(u_lightTexture, vec2(0.375, rowPos)).x < 1.5) {\r\n" + //
-				"    lambertFactorSum += thisLightAmbient.rgb * thisLightAmbient.a * thisLightDir.a;\r\n" + //
+				"    lambertFactorSum += thisLightAmbient.rgb * thisLightAmbient.a * thisLightDir.a" + kept + ";\r\n" + //
 				"  }\r\n" + //
 				"  if (thisLightColor.a > 0.0) {\r\n" + //
 				"    float nl = clamp(dot(normal, thisLightDir.xyz), 0.0, 1.0);\r\n" + //
@@ -658,7 +684,7 @@ public class MdxShaders {
 				"    float vh = clamp(dot(viewTs, halfwayDir), 0.0, 1.0);\r\n" + //
 				"    vec3 fresnel = f0 + (vec3(1.0) - f0) * pow(1.0 - vh, 5.0);\r\n" + //
 				"    specularSum += 3.14159265 * distribution * visibility * nl * fresnel * thisLightColor.rgb * thisLightColor.a * thisLightDir.a * shade;\r\n" + //
-				"    lambertFactorSum += lambertFactor * thisLightColor.rgb * thisLightColor.a * thisLightDir.a * shade;\r\n" + //
+				"    lambertFactorSum += lambertFactor * thisLightColor.rgb * thisLightColor.a * thisLightDir.a * shade" + kept + ";\r\n" + //
 				"  }\r\n" + //
 				"}\r\n" + //
 				"void lambert() {\r\n" + //
@@ -744,8 +770,16 @@ public class MdxShaders {
 				"  vec3 viewDir = normalize(v_worldEye);\r\n" + //
 				"  float iblScale = u_iblParams.x * mix(u_iblParams.y, 1.0, dayLevel);\r\n" + //
 				"  float nDotV = clamp(dot(worldNormal, viewDir), 0.0, 1.0);\r\n" + //
-				"  vec3 envDiffuse = toLight(max(getEnvironmentMapColor(worldNormal, roughness), vec3(0.18) * (0.6 + 0.4 * worldNormal.z)));\r\n" + //
-				"  vec3 envSpecular = toLight(getEnvironmentMapColor(reflect(-viewDir, worldNormal), roughness));\r\n" + //
+				"  vec3 mirrored = reflect(-viewDir, worldNormal);\r\n" + //
+				"  vec3 envDiffuse;\r\n" + //
+				"  if (u_sky > 0.5) {\r\n" + //
+				// A part of the light is that of all the surroundings, whichever way the surface looks.
+				"    envDiffuse = mix(skyLight(worldNormal), u_skyLight[0], SKY_AMBIENT);\r\n" + //
+				"    mirrored = skyDirection(mirrored);\r\n" + //
+				"  } else {\r\n" + //
+				"    envDiffuse = toLight(max(getEnvironmentMapColor(worldNormal, roughness), vec3(0.18) * (0.6 + 0.4 * worldNormal.z)));\r\n" + //
+				"  }\r\n" + //
+				"  vec3 envSpecular = toLight(getEnvironmentMapColor(mirrored, roughness));\r\n" + //
 				"  float smoothness = 1.0 - roughness;\r\n" + //
 				"  vec3 fresnel = specTint + (vec3(1.0) - specTint) * pow(1.0 - nDotV, 5.0) * smoothness;\r\n" + //
 				"  vec3 iblDiffuse = envDiffuse * iblScale;\r\n" + //
@@ -869,7 +903,7 @@ public class MdxShaders {
 				"    uniform float u_layerAlpha;\r\n" + //
 				"    uniform vec2 u_uvTrans;\r\n" + //
 				"    uniform vec2 u_uvRot;\r\n" + //
-				"    uniform float u_uvScale;\r\n" + //
+				"    uniform vec2 u_uvScale;\r\n" + //
 				"    uniform bool u_hasBones;\r\n" + //
 				"    uniform bool u_unshaded;\r\n" + //
 				"    uniform vec4 u_groundMapping;\r\n" + //
@@ -898,7 +932,7 @@ public class MdxShaders {
 				"    varying vec2 v_uv;\r\n" + //
 				"    varying vec4 v_color;\r\n" + //
 				"    varying vec4 v_uvTransRot;\r\n" + //
-				"    varying float v_uvScale;\r\n" + //
+				"    varying vec2 v_uvScale;\r\n" + //
 				"    varying vec3 v_fogPos;\r\n" + //
 				"    uniform sampler2D u_lightTexture;\r\n" + //
 				"    uniform float u_lightCount;\r\n" + //
@@ -978,7 +1012,7 @@ public class MdxShaders {
 			"    varying vec2 v_uv;\r\n" + //
 			"    varying vec4 v_color;\r\n" + //
 			"    varying vec4 v_uvTransRot;\r\n" + //
-			"    varying float v_uvScale;\r\n" + //
+			"    varying vec2 v_uvScale;\r\n" + //
 			"    #ifdef RECEIVE_SHADOW\r\n" + //
 			"    uniform bool u_unshaded;\r\n" + //
 			"    varying vec3 v_shadowCoord;\r\n" + //
@@ -1014,6 +1048,9 @@ public class MdxShaders {
 			"      vec2 ground = texture2D(u_groundShadowMap, v_groundUv).rg;\r\n" + //
 			"      float groundFogShade = groundFog(v_groundUv);\r\n" + //
 			"      color.rgb *= 1.0 - groundShade(ground, groundFogShade);\r\n" + //
+			"      if (u_filterMode < 3.0) {\r\n" + //
+			"        color.rgb += shadowTint(ground, groundFogShade) * v_color.rgb;\r\n" + //
+			"      }\r\n" + //
 			"      #endif\r\n" + //
 			"      #ifdef RECEIVE_SHADOW\r\n" + //
 			"      if (!u_unshaded && u_filterMode < 3.0) {\r\n" + //
@@ -1036,7 +1073,7 @@ public class MdxShaders {
 			"    varying vec2 v_uv;\r\n" + //
 			"    varying vec4 v_color;\r\n" + //
 			"    varying vec4 v_uvTransRot;\r\n" + //
-			"    varying float v_uvScale;\r\n" + //
+			"    varying vec2 v_uvScale;\r\n" + //
 			"    varying vec3 v_normal;\r\n" + //
 //			"    layout(location = 0) out float fragmentdepth;\r\n" + //
 			"    void main() {\r\n" + //
@@ -1081,6 +1118,11 @@ public class MdxShaders {
 				"    uniform vec3 u_cameraZ;\r\n" + //
 				"    uniform float u_timeMiddle;\r\n" + //
 				"    uniform bool u_tailKeepsWidth;\r\n" + //
+				"    uniform bool u_headAxes;\r\n" + //
+				"    #ifdef SOFT\r\n" + //
+				"    // how much of each side is cut off at a corner, the pixels a head needs for that, half the pixels of the view\r\n" + //
+				"    uniform vec4 u_cut;\r\n" + //
+				"    #endif\r\n" + //
 				"    uniform bool u_teamColored;\r\n" + //
 				"    uniform bool u_unshaded;\r\n" + //
 				"    uniform sampler2D u_lightTexture;\r\n" + //
@@ -1091,14 +1133,18 @@ public class MdxShaders {
 				"    // Vertices\r\n" + //
 				"    attribute float a_position;\r\n" + //
 				"    // Instances\r\n" + //
-				"    attribute vec3 a_p0;\r\n" + //
-				"    attribute vec3 a_p1;\r\n" + //
-				"    attribute vec3 a_p2;\r\n" + //
-				"    attribute vec3 a_p3;\r\n" + //
+				"    attribute vec4 a_places0;\r\n" + //
+				"    attribute vec4 a_places1;\r\n" + //
+				"    attribute vec4 a_places2;\r\n" + //
+				"    #define a_p0 a_places0.xyz\r\n" + //
+				"    #define a_p1 vec3(a_places0.w, a_places1.xy)\r\n" + //
+				"    #define a_p2 vec3(a_places1.zw, a_places2.x)\r\n" + //
+				"    #define a_p3 a_places2.yzw\r\n" + //
 				"    attribute float a_health;\r\n" + //
 				"    attribute vec4 a_color;\r\n" + //
-				"    attribute float a_tail;\r\n" + //
-				"    attribute vec3 a_leftRightTop;\r\n" + //
+				"    attribute vec4 a_tailAndCell;\r\n" + //
+				"    #define a_tail a_tailAndCell.x\r\n" + //
+				"    #define a_leftRightTop a_tailAndCell.yzw\r\n" + //
 				"    varying vec2 v_texcoord;\r\n" + //
 				"    varying vec4 v_color;\r\n" + //
 				"    varying vec3 v_fogPos;\r\n" + //
@@ -1116,7 +1162,7 @@ public class MdxShaders {
 				"        return min(start + mod(floor(spriteCount * repeat * factor), spriteCount), u_columns * u_rows - 1.0);\r\n"
 				+ //
 				"      }\r\n" + //
-				"      return start;\r\n" + //
+				"      return min(start, u_columns * u_rows - 1.0);\r\n" + //
 				"    }\r\n" + //
 				"    void particle2() {\r\n" + //
 				"      float factor = (u_lifeSpan - a_health) / u_lifeSpan;\r\n" + //
@@ -1131,6 +1177,7 @@ public class MdxShaders {
 				"      factor = min(factor, 1.0);\r\n" + //
 				"      float scale = mix(u_scaling[index], u_scaling[index + 1], factor);\r\n" + //
 				"      vec4 color = mix(u_colors[index], u_colors[index + 1], factor);\r\n" + //
+				"      if (u_headAxes) { color = vec4(a_p3, a_color.r); }\r\n" + //
 				"      float cell = 0.0;\r\n" + //
 				"      if (u_teamColored) {\r\n" + //
 				"        cell = a_leftRightTop[0];\r\n" + //
@@ -1151,13 +1198,29 @@ public class MdxShaders {
 				"      right /= u_columns;\r\n" + //
 				"      top /= u_rows;\r\n" + //
 				"      bottom /= u_rows;\r\n" + //
-				"      if (a_position == 0.0) {\r\n" + //
+				"      // a capsule is a middle, that has the diagonal of the texture across it, and two pointed ends\r\n" + //
+				"      float corner = a_position;\r\n" + //
+				"      #ifdef SOFT\r\n" + //
+				"      // a place on the side to the next corner, or to the one before\r\n" + //
+				"      float other = corner;\r\n" + //
+				"      if (corner > 7.5) { corner -= 8.0; other = corner + 3.0; }\r\n" + //
+				"      else if (corner > 3.5) { corner -= 4.0; other = corner + 1.0; }\r\n" + //
+				"      if (other > 3.5) { other -= 4.0; }\r\n" + //
+				"      #endif\r\n" + //
+				"      float piece = u_headAxes ? a_leftRightTop[0] : 0.0;\r\n" + //
+				"      if (piece == 1.0) {\r\n" + //
+				"        if (corner == 0.0) { top = bottom; }\r\n" + //
+				"        if (corner == 2.0) { bottom = top; }\r\n" + //
+				"      } else if ((piece == 2.0 && corner == 2.0) || (piece == 3.0 && corner == 0.0)) {\r\n" + //
+				"        corner = 1.0;\r\n" + //
+				"      }\r\n" + //
+				"      if (corner == 0.0) {\r\n" + //
 				"        v_texcoord = vec2(right, top);\r\n" + //
-				"      } else if (a_position == 1.0) {\r\n" + //
+				"      } else if (corner == 1.0) {\r\n" + //
 				"        v_texcoord = vec2(left, top);\r\n" + //
-				"      } else if (a_position == 2.0) {\r\n" + //
+				"      } else if (corner == 2.0) {\r\n" + //
 				"        v_texcoord = vec2(left, bottom);\r\n" + //
-				"      } else if (a_position == 3.0) {\r\n" + //
+				"      } else if (corner == 3.0) {\r\n" + //
 				"        v_texcoord = vec2(right, bottom);\r\n" + //
 				"      }\r\n" + //
 				"      v_color = color;\r\n" + //
@@ -1166,7 +1229,15 @@ public class MdxShaders {
 				"      vec3 position;\r\n" + //
 				"      if (a_tail == HEAD) {\r\n" + //
 				"        vec3 vertices[4];\r\n" + //
-				"        if(a_p1[0] != 0.0 || a_p1[1] != 0.0) {\r\n" + //
+				"        if (u_headAxes) {\r\n" + //
+				"          // half the width and half the height, with the size in them\r\n" + //
+				"          lightingNormal = normalize(u_cameraZ);\r\n" + //
+				"          vertices[0] = a_p2 + a_p1;\r\n" + //
+				"          vertices[1] = a_p2 - a_p1;\r\n" + //
+				"          vertices[2] = -vertices[0];\r\n" + //
+				"          vertices[3] = -vertices[1];\r\n" + //
+				"          scale = 1.0;\r\n" + //
+				"        } else if (a_p1[0] != 0.0 || a_p1[1] != 0.0) {\r\n" + //
 				"          lightingNormal = vec3(0.0, 0.0, 1.0);\r\n" + //
 				"          vec3 vx;\r\n" + //
 				"          vx[0] = a_p1[0];\r\n" + //
@@ -1188,7 +1259,27 @@ public class MdxShaders {
 				"          vertices[2] = u_vertices[2];\r\n" + //
 				"          vertices[3] = u_vertices[3];\r\n" + //
 				"        }\r\n" + //
-				"        position =  a_p0 + (vertices[int(a_position)] * scale);\r\n" + //
+				"        vec3 place = vertices[int(corner)];\r\n" + //
+				"        #ifdef SOFT\r\n" + //
+				"        if (a_position > 3.5) {\r\n" + //
+				"          // what is seen small or from the side has levels of the texture that nobody looked at\r\n" + //
+				"          float cut = u_cut.x;\r\n" + //
+				"          vec4 middle = u_mvp * vec4(a_p0, 1.0);\r\n" + //
+				"          vec4 across = u_mvp * vec4(vertices[0] - vertices[1], 0.0);\r\n" + //
+				"          vec4 down = u_mvp * vec4(vertices[3] - vertices[0], 0.0);\r\n" + //
+				"          vec2 wide = (across.xy * middle.w - middle.xy * across.w) * u_cut.zw;\r\n" + //
+				"          vec2 high = (down.xy * middle.w - middle.xy * down.w) * u_cut.zw;\r\n" + //
+				"          float seen = abs(wide.x * high.y - wide.y * high.x);\r\n" + //
+				"          if (abs(across.w) + abs(down.w) > 0.1 * middle.w\r\n" + //
+				"              || seen < u_cut.y * middle.w * middle.w * sqrt(dot(wide, wide) + dot(high, high))) {\r\n" + //
+				"            cut = 0.0;\r\n" + //
+				"          }\r\n" + //
+				"          place += (vertices[int(other)] - place) * cut;\r\n" + //
+				"          vec2 otherCoord = vec2(other == 0.0 || other == 3.0 ? right : left, other < 1.5 ? top : bottom);\r\n" + //
+				"          v_texcoord += (otherCoord - v_texcoord) * cut;\r\n" + //
+				"        }\r\n" + //
+				"        #endif\r\n" + //
+				"        position =  a_p0 + (place * scale);\r\n" + //
 				"        gl_Position = u_mvp * vec4(position, 1.0);\r\n" + //
 				"      v_fogPos = position;\r\n" + //
 				"      } else {\r\n" + //
@@ -1220,9 +1311,10 @@ public class MdxShaders {
 				"    }\r\n" + //
 				"    void ribbon() {\r\n" + //
 				"      vec3 position;\r\n" + //
-				"      float left = a_leftRightTop[0] / 255.0;\r\n" + //
-				"      float right = a_leftRightTop[1] / 255.0;\r\n" + //
-				"      float top = a_leftRightTop[2] / 255.0;\r\n" + //
+				"      float top = floor((a_leftRightTop[2] + 0.5) / u_columns);\r\n" + //
+				"      float column = a_leftRightTop[2] - top * u_columns;\r\n" + //
+				"      float left = column + a_leftRightTop[0] / 255.0;\r\n" + //
+				"      float right = column + a_leftRightTop[1] / 255.0;\r\n" + //
 				"      float bottom = top + 1.0;\r\n" + //
 				"      if (a_position == 0.0) {\r\n" + //
 				"        v_texcoord = vec2(right, top);\r\n" + //
@@ -1314,6 +1406,9 @@ public class MdxShaders {
 				"      gl_Position = u_mvp * vec4(position, 1.0);\r\n" + //
 				"      v_fogPos = position;\r\n" + //
 				"    }\r\n" + //
+				"    #ifdef SOFT\r\n" + //
+				"    varying float v_away;\r\n" + //
+				"    #endif\r\n" + //
 				"    void main() {\r\n" + //
 				"      if (u_emitter == EMITTER_PARTICLE2) {\r\n" + //
 				"        particle2();\r\n" + //
@@ -1324,8 +1419,18 @@ public class MdxShaders {
 				"      } else if (u_emitter == EMITTER_UBERSPLAT) {\r\n" + //
 				"        ubersplat();\r\n" + //
 				"      }\r\n" + //
+				"      #ifdef SOFT\r\n" + //
+				"      v_away = gl_Position.w;\r\n" + //
+				"      #endif\r\n" + //
 				"    }";
 	}
+
+	/** Turns {@link #vsParticles} and {@link #fsParticles} into the ones of particles that fade near the world. */
+	public static final String SOFT = "#define SOFT\r\n";
+	/** Goes before those: the depth is not in a texture, but what the chip holds of the pixel. */
+	public static final String CHIP_READS_DEPTH = "#version 120\r\n#ifdef GL_ES\r\n" + //
+			"#extension GL_ARM_shader_framebuffer_fetch_depth_stencil : require\r\n" + //
+			"#endif\r\n#define CHIP_READS_DEPTH\r\n";
 
 	public static final String fsParticles = "\r\n" + //
 			"    #define EMITTER_RIBBON 1.0\r\n" + //
@@ -1337,9 +1442,27 @@ public class MdxShaders {
 			"    uniform bool u_unfogged;\r\n" + //
 			"    uniform vec4 u_fogColor;\r\n" + //
 			"    uniform vec4 u_fogParams;\r\n    uniform vec4 u_fogHeight;\r\n    uniform vec3 u_fogOrigin;\r\n    varying vec3 v_fogPos;\r\n" + //
+			"    #ifdef SOFT\r\n" + //
+			"    uniform vec2 u_sceneLinear;\r\n" + //
+			"    uniform float u_softness;\r\n" + //
+			"    varying float v_away;\r\n" + //
+			"    #ifdef CHIP_READS_DEPTH\r\n" + //
+			"    #define SCENE_DEPTH gl_LastFragDepthARM\r\n" + //
+			"    #else\r\n" + //
+			"    uniform sampler2D u_sceneDepth;\r\n" + //
+			"    uniform vec2 u_sceneTexel;\r\n" + //
+			"    #define SCENE_DEPTH texture2D(u_sceneDepth, gl_FragCoord.xy * u_sceneTexel).r\r\n" + //
+			"    #endif\r\n" + //
+			"    #endif\r\n" + //
 			"    void main() {\r\n" + //
 			"      vec4 texel = texture2D(u_texture, v_texcoord);\r\n" + //
 			"      vec4 color = texel * v_color;\r\n" + //
+			"      #ifdef SOFT\r\n" + //
+			"      float room = 1.0 / (u_sceneLinear.x + u_sceneLinear.y * (SCENE_DEPTH - 1.0)) - v_away;\r\n" + //
+			"      if (room <= 0.0) {\r\n" + //
+			"        discard;\r\n" + //
+			"      }\r\n" + //
+			"      #endif\r\n" + //
 			"      // 1bit Alpha, used by ribbon emitters.\r\n" + //
 			"      if (u_emitter == EMITTER_RIBBON && u_filterMode == 1.0 && color.a < 0.75) {\r\n" + //
 			"        discard;\r\n" + //
@@ -1347,6 +1470,9 @@ public class MdxShaders {
 			Shaders.fogSystem(true,
 					"(u_filterMode != 1.0 && u_filterMode != 4.0 && u_emitter != EMITTER_RIBBON) || ((u_filterMode < 3.0 || u_filterMode > 4.0) && u_emitter == EMITTER_RIBBON)")
 			+ //
+			"      #ifdef SOFT\r\n" + //
+			"      color.a *= min(room * u_softness, 1.0);\r\n" + //
+			"      #endif\r\n" + //
 			"      gl_FragColor = color;\r\n" + //
 			"    }";
 

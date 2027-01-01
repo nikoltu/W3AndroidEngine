@@ -31,6 +31,7 @@ public final class PlayerPanelWriter {
 	public void write(final CSimulation game, final CPlayer player, final long gameTimeMillis,
 			final PlayerPanelState out) {
 		out.clear();
+		out.written = true;
 		out.playerIndex = player.getId();
 		out.gold = player.getGold();
 		out.lumber = player.getLumber();

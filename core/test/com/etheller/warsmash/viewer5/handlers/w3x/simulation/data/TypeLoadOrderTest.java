@@ -2,9 +2,12 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,7 +18,9 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CItemTypeJass;
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -112,6 +117,16 @@ class TypeLoadOrderTest {
 		}
 	}
 
+	@Test
+	void aTypeMadeAheadIsNotMadeAgainForTheNextWhoAsks() throws IOException {
+		final CUnitData units = units();
+		final CUnitType made = units.getUnitTypeLightweight(id("hfoo"));
+		assertSame(made, units.getUnitTypeLightweight(id("hfoo")));
+		allTypes(units);
+		assertSame(made, units.getUnitTypeLightweight(id("hfoo")));
+		assertSame(units.getUnitType(id("hfoo")), units.getUnitTypeLightweight(id("hfoo")));
+	}
+
 	private static List<String> allTypes(final CUnitData units) {
 		while (!units.scanUnitTypesLightweightFor(0)) {
 			// one type a turn, as a slow loading step makes them
@@ -167,5 +182,37 @@ class TypeLoadOrderTest {
 		assertNull(items.chooseRandomItem(CItemTypeJass.UNKNOWN, 6, new Random(1)));
 		assertNull(items.chooseRandomItem(CItemTypeJass.ANY, 4, new Random(1)));
 		assertNull(items.chooseRandomItem(-1, new Random(1)), "without a class -1 is a level no item has");
+	}
+
+	/** The data makes a set of all ids each time it is asked, which a loading in slices did twice for each slice. */
+	@Test
+	void aScanInSlicesAsksForTheIdsOnceAndMakesTheSameTypes() throws IOException {
+		final CUnitData whole = units();
+		final CUnitData sliced = units();
+		final int[] asked = new int[1];
+		final ObjectData data = data(sliced);
+		TestObjects.set(sliced, "unitData", Proxy.newProxyInstance(ObjectData.class.getClassLoader(),
+				new Class<?>[] { ObjectData.class }, (proxy, method, args) -> {
+					if (method.getName().equals("keySet")) {
+						asked[0]++;
+					}
+					return method.invoke(data, args);
+				}));
+		int slices = 0;
+		while (!sliced.scanUnitTypesLightweightFor(0)) {
+			assertTrue(sliced.unitTypesToScan() > 0);
+			slices++;
+		}
+		assertTrue(slices > 3);
+		assertEquals(1, asked[0]);
+		final List<War3ID> expected = new ArrayList<>();
+		for (final CUnitType type : whole.getAllUnitTypesLightweight()) {
+			expected.add(type.getTypeId());
+		}
+		final List<War3ID> made = new ArrayList<>();
+		for (final CUnitType type : sliced.getAllUnitTypesLightweight()) {
+			made.add(type.getTypeId());
+		}
+		assertEquals(expected, made);
 	}
 }

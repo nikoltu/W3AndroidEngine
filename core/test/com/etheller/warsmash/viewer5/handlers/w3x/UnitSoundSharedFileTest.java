@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
@@ -64,6 +65,11 @@ class UnitSoundSharedFileTest {
 			}
 
 			@Override
+			public long decodedBytes(final Sound sound) {
+				return 1000;
+			}
+
+			@Override
 			public long play(final Sound buffer, final float volume, final float pitch, final float x, final float y,
 					final float z, final boolean is3DSound, final float maxDistance, final float refDistance,
 					final boolean looping) {
@@ -76,6 +82,51 @@ class UnitSoundSharedFileTest {
 	void tearDown() {
 		Extensions.audio = this.saved;
 		this.scope.dispose();
+	}
+
+	@Test
+	void pastTheirBudgetTheSoundsNotPlayedLongestGoAndComeBackOffThisThread() {
+		final List<UnitSound> labels = new ArrayList<>();
+		for (int i = 0; i < 10; i++) {
+			final UnitSound label = label("Sound/" + i + ".wav");
+			label.play(this.context, 0, 0, 0, 0);
+			// the last ones were played last
+			((java.util.Map<Integer, Long>) TestObjects.get(label, "usedUntilMillis")).put(0,
+					System.currentTimeMillis() - ((10 - i) * 100_000L));
+			labels.add(label);
+		}
+		label("Sound/9.wav").play(this.context, 0, 0, 0, 0);
+		assertEquals(10_000, SharedSounds.decodedBytes(), "a file is counted once");
+		final SoundBudget budget = new SoundBudget(5000);
+		final SoundBudget.Release release = idle -> labels.stream().mapToInt(l -> l.releaseUnplayedFor(idle)).sum();
+		assertEquals(6, budget.hold(SharedSounds::decodedBytes, release, 0), "those silent for more than eight minutes");
+		assertEquals(4000, SharedSounds.decodedBytes());
+		assertEquals(6, this.disposed);
+		assertEquals(0, budget.hold(SharedSounds::decodedBytes, release, 1));
+		assertTrue(labels.get(9).isMade(0));
+
+		this.later = true;
+		assertEquals(-1, labels.get(0).play(this.context, 0, 0, 0, 0));
+		assertEquals(1, this.pending.size());
+		this.pending.get(0).accept(sound());
+		assertEquals(5000, SharedSounds.decodedBytes());
+		assertEquals(12, this.plays);
+	}
+
+	@Test
+	void soundsInUseStayWhateverTheirTotal() {
+		final UnitSound label = label("Sound/a.wav");
+		label.play(this.context, 0, 0, 0, 0);
+		final SoundBudget budget = new SoundBudget(10);
+		final int[] looks = new int[1];
+		final SoundBudget.Release release = idle -> {
+			looks[0]++;
+			return label.releaseUnplayedFor(idle);
+		};
+		assertEquals(0, budget.hold(SharedSounds::decodedBytes, release, 0));
+		final int once = looks[0];
+		assertEquals(0, budget.hold(SharedSounds::decodedBytes, release, 1_000_000_000L));
+		assertEquals(once, looks[0], "not looked through again at once");
 	}
 
 	private Sound sound() {

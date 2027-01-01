@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.lang.reflect.Constructor;
@@ -17,7 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor.SearchGrid;
 
 /**
- * The open set of a search takes its scores from the one page of a small map and from the pages of a big one: the
+ * The open set of a search takes its scores from the pages of a small map as from those of a big one: the
  * same additions, changes of a score in place (which the heap does not follow) and removals come out in the same order.
  */
 class CPathfindingSearchHeapTest {
@@ -75,12 +76,41 @@ class CPathfindingSearchHeapTest {
 	}
 
 	@Test
-	void onePageAndManyPagesPollInTheSameOrder() throws Exception {
-		// 150 x 150 points are one page; 1100 x 1100 are more than a page holds
+	void aSmallMapAndABigOnePollInTheSameOrder() throws Exception {
 		final SearchGrid flat = searchGrid(grid(150));
 		final SearchGrid paged = searchGrid(grid(1100));
 		for (long seed = 1; seed <= 6; seed++) {
 			assertEquals(play(paged, seed), play(flat, seed));
 		}
+	}
+
+	private static long bytes(final SearchGrid grid) {
+		long bytes = 0;
+		for (final double[] page : (double[][]) TestObjects.get(grid, "scores")) {
+			bytes += page == null ? 0 : page.length * 8L;
+		}
+		for (final String kind : new String[] { "state", "places" }) {
+			for (final int[] page : (int[][]) TestObjects.get(grid, kind)) {
+				bytes += page == null ? 0 : page.length * 4L;
+			}
+		}
+		return bytes;
+	}
+
+	@Test
+	void onAMapOfUsualSizeOnlyWhatIsSearchedIsHeldAndNotForever() throws Exception {
+		final SearchGrid grid = searchGrid(grid(768));
+		play(grid, 1);
+		// 20000 of 591361 points, of which all take 21 MB
+		assertTrue(bytes(grid) < (1 << 20), "holds " + bytes(grid));
+		for (int index = 0; index < (768 * 768); index++) {
+			call(grid, "touch", new Class<?>[] { int.class, int.class }, index, 8);
+		}
+		call(grid, "trimPages", new Class<?>[0]);
+		assertTrue(bytes(grid) > (10 << 20), "the next search makes them all again, holds " + bytes(grid));
+		for (int search = 0; search < 4096; search++) {
+			call(grid, "trimPages", new Class<?>[0]);
+		}
+		assertEquals(0, bytes(grid));
 	}
 }

@@ -110,6 +110,8 @@ public final class UiFrameWriter {
 	private final List<CUnit> itemTakers = new ArrayList<>();
 	private int itemPickupAge;
 	private final WorkRate workRate = new WorkRate();
+	private final NumberTexts numberTexts;
+	private final int[] heroBarHandles = new int[HERO_BAR_SIZE];
 
 	private long steps;
 	private long totalNanos;
@@ -127,6 +129,7 @@ public final class UiFrameWriter {
 		this.abilityDataUI = abilityDataUI;
 		this.cardBuilder = new CommandCardModelBuilder(abilityDataUI, templates);
 		this.tooltipBuilder = new TooltipModelBuilder(templates, miscData, unitData, abilityDataUI);
+		this.numberTexts = new NumberTexts(this.tooltipBuilder);
 		this.localPlayerIndex = localPlayerIndex;
 	}
 
@@ -365,6 +368,7 @@ public final class UiFrameWriter {
 	private void writeSelection(final CSimulation game, final UiFrameState ui, final long[] selected, final int local) {
 		ui.flags.clear();
 		ui.heroSystems.clear();
+		ui.statDetails.clear();
 		ui.selectionRoles = 0;
 		ui.selectionHarvests = false;
 		int count = 0;
@@ -380,7 +384,7 @@ public final class UiFrameWriter {
 			ui.selected[count] = handle;
 			fillSelected(ui.selectedDetails[count], unit);
 			ui.selectionRoles |= SelectionRoles.of(game, unit, local);
-			ui.selectionHarvests |= SelectionRoles.harvests(unit, local);
+			ui.selectionHarvests |= SelectionRoles.harvests(game, unit, local);
 			count++;
 			// The wanted active unit if it is selected, else the first selected one.
 			if ((active == null) || (handle == wantedActive)) {
@@ -403,6 +407,7 @@ public final class UiFrameWriter {
 		writeFlags(game, active, ui.flags);
 		if (active.isHero() && !active.isDead() && ((active.getPlayerIndex() == local) || ui.active.controlShared)) {
 			ui.heroSystems.write(active, this.abilityDataUI);
+			ui.statDetails.write(game, active);
 		}
 		if (stampLayout(ui, stockVersion(active)) && !this.targeting) {
 			final CUnit cardUnit = active;
@@ -549,7 +554,8 @@ public final class UiFrameWriter {
 			hash = (hash * 31) + button.manaCost;
 			// Mana comes back and a script switches auto casting without an event that redraws the card.
 			hash = (hash * 31) + button.autoCastOrderId;
-			hash = (hash * 31) + ((button.autocastOn ? 1 : 0) | (button.toggledOn ? 2 : 0) | (button.shortOfMana ? 4 : 0));
+			hash = (hash * 31) + ((button.autocastOn ? 1 : 0) | (button.toggledOn ? 2 : 0) | (button.shortOfMana ? 4 : 0)
+					| (button.switchedOn ? 8 : 0));
 			hash = (hash * 31) + button.charges;
 		}
 		return hash;
@@ -629,7 +635,7 @@ public final class UiFrameWriter {
 
 	/** The hero bar: the local player's heroes, then the heroes of players that share their units. */
 	private void writeHeroes(final CSimulation game, final UiFrameState ui, final int local) {
-		final int[] handles = new int[HERO_BAR_SIZE];
+		final int[] handles = this.heroBarHandles;
 		int count = 0;
 		final List<CUnit> heroes = game.getPlayer(local).getHeroes();
 		for (int i = 0; (i < heroes.size()) && (count < HERO_BAR_SIZE); i++) {
@@ -685,7 +691,7 @@ public final class UiFrameWriter {
 			CUnit best = null;
 			for (final long key : keys) {
 				final CUnit unit = unitOf(game, key);
-				if ((unit == null) || unit.isDead()) {
+				if ((unit == null) || unit.isDead() || (unit.getPlayerIndex() != this.localPlayerIndex)) {
 					continue;
 				}
 				if ((best == null) || (compareStrength(unit, best) > 0)) {
@@ -825,7 +831,7 @@ public final class UiFrameWriter {
 		d.iconPath = unitUI == null ? null : unitUI.getIconPath();
 		d.armor = unit.getCurrentDefenseDisplay();
 		d.armorType = unit.getDefenseType().ordinal();
-		d.armorText = this.tooltipBuilder.defenseText(unit);
+		d.armorText = this.numberTexts.armor(unit);
 		final War3ID armorUpgrade = unit.getUnitType().getUpgradeClassToType().get(CUpgradeClass.ARMOR);
 		d.armorUpgradeLevel = armorUpgrade == null ? -1
 				: game.getPlayer(unit.getPlayerIndex()).getTechtreeUnlocked(armorUpgrade);
@@ -840,7 +846,7 @@ public final class UiFrameWriter {
 		for (int i = 0; i < d.attackCount; i++) {
 			final CUnitAttack attack = attacks.get(i);
 			d.attackTypes[i] = attack.getAttackType().ordinal();
-			d.attackTexts[i] = TooltipModelBuilder.damageText(attack);
+			d.attackTexts[i] = this.numberTexts.damage(attack);
 			d.attackShown[i] = attack.isShowUI();
 		}
 		War3ID weaponUpgrade = unit.getUnitType().getUpgradeClassToType().get(CUpgradeClass.MELEE);
@@ -863,11 +869,11 @@ public final class UiFrameWriter {
 			d.strength = heroData.getStrength().getCurrent();
 			d.agility = heroData.getAgility().getCurrent();
 			d.intelligence = heroData.getIntelligence().getCurrent();
-			d.strengthText = heroData.getStrength().getDisplayText();
-			d.agilityText = heroData.getAgility().getDisplayText();
-			d.intelligenceText = heroData.getIntelligence().getDisplayText();
+			d.strengthText = this.numberTexts.attribute(heroData.getStrength());
+			d.agilityText = this.numberTexts.attribute(heroData.getAgility());
+			d.intelligenceText = this.numberTexts.attribute(heroData.getIntelligence());
 			d.skillPoints = heroData.getSkillPoints();
-			final CPrimaryAttribute primary = unit.getUnitType().getPrimaryAttribute();
+			final CPrimaryAttribute primary = unit.getPrimaryAttribute();
 			d.primaryAttribute = primary == CPrimaryAttribute.AGILITY ? UnitDetailsModel.ATTRIBUTE_AGILITY
 					: primary == CPrimaryAttribute.INTELLIGENCE ? UnitDetailsModel.ATTRIBUTE_INTELLIGENCE
 							: UnitDetailsModel.ATTRIBUTE_STRENGTH;
@@ -902,13 +908,10 @@ public final class UiFrameWriter {
 		boolean enabled = (unit.getPlayerIndex() == local)
 				|| game.getPlayer(unit.getPlayerIndex()).hasAlliance(local, CAllianceType.SHARED_CONTROL);
 		if (inventory == null) {
-			final CAbilityNeutralBuilding neutralBuildingData = unit.getNeutralBuildingData();
-			if (neutralBuildingData != null) {
-				final CUnit selectedPlayerUnit = neutralBuildingData.getSelectedPlayerUnit(local);
-				if (selectedPlayerUnit != null) {
-					inventory = selectedPlayerUnit.getInventoryData();
-					enabled = false;
-				}
+			final CUnit patron = CAbilityNeutralBuilding.patronOf(unit, local);
+			if (patron != null) {
+				inventory = patron.getInventoryData();
+				enabled = false;
 			}
 		}
 		if (inventory == null) {
@@ -926,12 +929,14 @@ public final class UiFrameWriter {
 				continue;
 			}
 			d.itemTypeIds[index] = item.getTypeId().getValue();
+			d.itemHandles[index] = item.getHandleId();
 			d.itemCharges[index] = item.getCharges();
 			final ItemUI itemUI = this.abilityDataUI.getItemUI(item.getTypeId());
 			if (itemUI != null) {
 				final IconUI iconUI = itemUI.getIconUI();
-				d.itemIconPaths[index] = iconUI.getIconPath();
-				d.itemNames[index] = itemUI.getName();
+				d.itemIconPaths[index] = item.getIconOverride() != null ? item.getIconOverride()
+						: iconUI.getIconPath();
+				d.itemNames[index] = item.getNameOverride() != null ? item.getNameOverride() : itemUI.getName();
 				d.itemUberTips[index] = iconUI.getUberTip();
 			}
 			d.itemActive[index] = item.isActivelyUsed() && enabled;
@@ -961,7 +966,8 @@ public final class UiFrameWriter {
 			d.cargoIconPaths[i] = unitUI == null ? null : unitUI.getIconPath();
 			if (contained.isHero()) {
 				d.cargoTips[i] = contained.getHeroData().getProperName();
-				d.cargoUberTips[i] = "Level " + contained.getHeroData().getHeroLevel();
+				d.cargoUberTips[i] = this.templates.getDecoratedString("LEVEL") + " "
+						+ contained.getHeroData().getHeroLevel();
 			}
 			else {
 				d.cargoTips[i] = contained.getUnitType().getName();
@@ -975,11 +981,7 @@ public final class UiFrameWriter {
 	}
 
 	private static boolean isControlled(final CUnit unit, final UnitDetailsModel d, final int local) {
-		if ((unit.getPlayerIndex() == local) || d.controlShared) {
-			return true;
-		}
-		final CAbilityNeutralBuilding neutralBuilding = unit.getNeutralBuildingData();
-		return (neutralBuilding != null) && (neutralBuilding.getSelectedPlayerUnit(local) != null);
+		return (unit.getPlayerIndex() == local) || d.controlShared;
 	}
 
 	private void writeQueue(final CSimulation game, final CUnit unit, final UnitDetailsModel d, final int local) {

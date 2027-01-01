@@ -57,14 +57,14 @@ public final class LuaNativeReport {
 			final Integer id = scope.getNativeIds().get(name);
 			final NativeJassFunction function = id == null ? null : scope.getNativeById(id);
 			final boolean isFunction = isLuaFunction(lua, name);
-			if (isFunction) {
+			if ((function != null) && (function.getImplementation() == null)) {
+				report.withoutCode.add(name);
+			}
+			else if (isFunction) {
 				report.callable.add(name);
 			}
 			else if (function == null) {
 				report.notInProgram.add(name);
-			}
-			else if (function.getImplementation() == null) {
-				report.withoutCode.add(name);
 			}
 			else {
 				report.hidden.add(name);
@@ -92,7 +92,7 @@ public final class LuaNativeReport {
 		return Collections.unmodifiableList(this.callable);
 	}
 
-	/** Declared natives the program has but the engine gave no code. */
+	/** Declared natives the program has but the engine gave no code: a call does nothing and reads as nothing. */
 	public List<String> getWithoutCode() {
 		return Collections.unmodifiableList(this.withoutCode);
 	}

@@ -43,12 +43,17 @@ public final class MapNames {
 		return isReadable(name) ? name : MapSections.fileName(path);
 	}
 
+	/** The name without the codes that colour it, for a line in one colour. */
+	public static String withoutColours(final String name) {
+		return name.replaceAll("(?i)\\|c[0-9a-f]{8}|\\|[rn]", "");
+	}
+
 	private static boolean isReadable(final String name) {
 		if (name.startsWith(WTS.KEY_PREFIX)) {
 			// A key the map's string table does not have.
 			return false;
 		}
-		final String text = name.replaceAll("(?i)\\|c[0-9a-f]{8}|\\|[rn]", "");
+		final String text = withoutColours(name);
 		for (int i = 0; i < text.length(); i++) {
 			final char c = text.charAt(i);
 			// U+FFFD stands for bytes that are no text.

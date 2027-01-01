@@ -12,8 +12,12 @@ public class ArrayReferenceInstruction implements JassInstruction {
 
 	@Override
 	public void run(final JassThread thread) {
+		run(thread, thread.stackFrame.pop());
+	}
+
+	/** With the array on top of the stack and the index taken from it, or never put there. */
+	void run(final JassThread thread, final JassValue indexValue) {
 		final JassStackFrame frame = thread.stackFrame;
-		final JassValue indexValue = frame.pop();
 		final JassValue referencedValue = frame.peek();
 		if ((referencedValue instanceof ArrayJassValue) && (indexValue instanceof IntegerJassValue)) {
 			frame.replaceTop(((ArrayJassValue) referencedValue).get(((IntegerJassValue) indexValue).getValue()));

@@ -23,7 +23,8 @@ public class MdlxParticleEmitter2 extends MdlxGenericObject {
 		private static final FilterMode[] VALUES = values();
 
 		public static FilterMode fromId(final int id) {
-			return VALUES[id];
+			// as an unknown mode of a layer, it is the first and does not cost the model
+			return ((id >= 0) && (id < VALUES.length)) ? VALUES[id] : VALUES[0];
 		}
 
 		public static int nameToId(final String name) {
@@ -59,7 +60,7 @@ public class MdlxParticleEmitter2 extends MdlxGenericObject {
 		private static final HeadOrTail[] VALUES = values();
 
 		public static HeadOrTail fromId(final int id) {
-			return VALUES[id & 0x3];
+			return VALUES[Math.min(id & 0x3, VALUES.length - 1)];
 		}
 
 		public static int nameToId(final String name) {
@@ -109,6 +110,10 @@ public class MdlxParticleEmitter2 extends MdlxGenericObject {
 	public long squirt = 0;
 	public int priorityPlane = 0;
 	public long replaceableId = 0;
+	/** Not in model files: the distance over which particles fade that come near to what is behind them; 0 for none. */
+	public float softness = 0;
+	/** Not in the file either: whether it is of a Reforged effect, whose past can be told from its rate. */
+	public boolean ofEffect;
 
 	public MdlxParticleEmitter2() {
 		super(0x1000);

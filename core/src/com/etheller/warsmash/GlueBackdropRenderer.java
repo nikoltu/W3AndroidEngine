@@ -241,7 +241,17 @@ public class GlueBackdropRenderer implements ApplicationListener, CanvasProvider
 			return;
 		}
 		if (this.viewer == null) {
-			this.viewer = new MdxViewer(this.dataSource, this);
+			try {
+				this.viewer = new MdxViewer(this.dataSource, this);
+			}
+			catch (final RuntimeException e) {
+				// The data was there a moment ago: its card or drive was pulled out.
+				Log.warn("The menu scenes cannot be drawn, the game data is not readable any more: " + e);
+				this.dataSource = null;
+				this.dataFailed = true;
+				Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+				return;
+			}
 			this.viewer.addHandler(new MdxHandler());
 			for (int i = 0; i < LAYERS; i++) {
 				this.layers[i].scene = this.viewer.addSimpleScene();

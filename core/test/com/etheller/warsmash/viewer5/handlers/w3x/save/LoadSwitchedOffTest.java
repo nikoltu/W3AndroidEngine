@@ -25,7 +25,7 @@ class LoadSwitchedOffTest {
 			game.playTo(9);
 			final CUnit ship = story.carrier(game, mover);
 			for (final int handle : story.carried.get(mover.ordinal())) {
-				((CUnit) game.game.getWidget(handle)).order(game.game, OrderIds.smart, ship);
+				((CUnit) game.told(handle)).order(game.game, OrderIds.smart, ship);
 			}
 			game.playTo(offAt);
 			game.game.getPlayer(0).setAbilityEnabled(game.game, LOAD, false);

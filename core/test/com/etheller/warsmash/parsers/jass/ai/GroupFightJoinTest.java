@@ -1,17 +1,25 @@
 package com.etheller.warsmash.parsers.jass.ai;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 
@@ -120,5 +128,44 @@ class GroupFightJoinTest {
 		run(8 * 20);
 		assertFalse(this.ai.attackCaptain.isRetreating());
 		assertTrue(this.ai.attackCaptain.getCenterX() > (X + 1000), "went by");
+	}
+
+	private static List<?> marches(final CUnit unit) {
+		assertNotNull(unit.getMoveBehavior().getGroup());
+		return (List<?>) TestObjects.get(unit.getMoveBehavior().getGroup(), "marches");
+	}
+
+	/** With the two-stage search the members go to their places each on its own way, whatever the goal is. */
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	@EnabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true")
+	void aWaveSentAtAUnitWalksAsOneSentToAPoint(final boolean atUnit) {
+		this.enemy.setLife(this.world.game, 0);
+		final List<CUnit> wave = new ArrayList<>();
+		for (int i = 0; i < 5; i++) {
+			wave.add(member(X - 100 - (i * 90)));
+		}
+		run(2);
+		this.ai.attackCaptain.setHome(X - 700, Y);
+		if (atUnit) {
+			final CUnit goal = this.world.game.createUnit(War3ID.fromString("aFoo"), 1, GOAL_X, Y, 0);
+			run(1);
+			this.ai.attackMoveKill(goal);
+		}
+		else {
+			AIAttack.attackMoveXY(this.ai, GOAL_X, Y);
+		}
+		run(3 * 20);
+		for (final CUnit unit : wave) {
+			assertTrue(marches(unit).isEmpty());
+		}
+		assertTrue(this.ai.attackCaptain.getCenterX() > (X + 200), "on its way");
+		// units a player has selected keep together
+		CGroupMove.order(this.world.game, wave, OrderIds.move, GOAL_X, Y, (unit, slotX, slotY) -> unit
+				.order(this.world.game, OrderIds.move, new AbilityPointTarget(slotX, slotY)));
+		run(3);
+		for (final CUnit unit : wave) {
+			assertEquals(1, marches(unit).size());
+		}
 	}
 }

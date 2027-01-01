@@ -12,9 +12,11 @@ public class JassGlobalStatement implements JassStatement {
 	private final String identifier;
 	private final JassTypeToken type;
 	private final EnumSet<JassQualifier> qualifiers;
+	private final int lineNo;
 
-	public JassGlobalStatement(final EnumSet<JassQualifier> qualifiers, final String identifier,
+	public JassGlobalStatement(final int lineNo, final EnumSet<JassQualifier> qualifiers, final String identifier,
 			final JassTypeToken type) {
+		this.lineNo = lineNo;
 		this.qualifiers = qualifiers;
 		this.identifier = identifier;
 		this.type = type;
@@ -43,6 +45,10 @@ public class JassGlobalStatement implements JassStatement {
 
 	public String getIdentifier() {
 		return this.identifier;
+	}
+
+	public int getLineNo() {
+		return this.lineNo;
 	}
 
 	public JassTypeToken getType() {

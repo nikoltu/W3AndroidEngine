@@ -21,6 +21,7 @@ import java.util.concurrent.Callable;
 
 import net.warsmash.lan.Allowance;
 import net.warsmash.lan.LanGameSetup;
+import net.warsmash.lan.OneLine;
 import net.warsmash.lan.RejoinKey;
 import net.warsmash.lan.TurnArchive;
 import net.warsmash.lan.maps.MapRules;
@@ -38,10 +39,14 @@ import net.warsmash.lan.protocol.LanMessage;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.protocol.LanProtocolException;
+import net.warsmash.lan.protocol.TurnDatagram;
+import net.warsmash.lan.transport.LanAddress;
 import net.warsmash.lan.transport.LanConnection;
+import net.warsmash.lan.transport.LanDatagrams;
 import net.warsmash.lan.transport.LanDiscovery;
 import net.warsmash.lan.transport.LanLog;
 import net.warsmash.lan.transport.LanLoop;
+import net.warsmash.lan.transport.LanNetwork;
 
 /**
  * The authority of one game: lobby, START / GO, the turn clock and its sync limit, presence, checksum comparison.
@@ -123,7 +128,7 @@ public final class LanHost {
 		public int portTries = LanProtocol.PORT_TRIES;
 		/** One step a turn: an order waits for the next turn, and a turn is played no sooner than it is whole. */
 		public int turnSteps = 1;
-		/** How many turns the slowest player may be behind: a second of the game. */
+		/** How many turns the slowest player may be behind beside those on their way: a second of the game. */
 		public int syncLimit = 20;
 		/** Wall time of one turn: a step at normal speed. */
 		public int turnIntervalMs = 50;
@@ -186,16 +191,21 @@ public final class LanHost {
 		int mapStatus = -1;
 		int mapPercent;
 		int ackTurn = -1;
+		/** The round trip to it as it was when it last played a turn. */
+		int wayMs;
 		int lastSeq;
 		int queuedCommands;
 		int strikes;
 		long lastPlayerState;
 		final ArrayDeque<Long> chatTimes = new ArrayDeque<Long>();
+		/** Its last lines: one it says again after its link broke may be here already. */
+		final ArrayDeque<LanMessages.Chat> chatsHad = new ArrayDeque<LanMessages.Chat>();
 		/** What it asks and tells of the map, and answers to it alone; its client does so four times a second. */
 		final Allowance requests = new Allowance(40, 20);
 		/** Its coming back to a running game, which its client tries once a second. */
 		final Allowance comingBack = new Allowance(10, 1);
 		LanLoop.Timer absentTimer;
+		LanLoop.Timer leftTimer;
 		/** The next archived turn to send to a participant being brought up to date, or -1 when none is. */
 		int streamNext = -1;
 		LanConnection streamConn;
@@ -230,6 +240,70 @@ public final class LanHost {
 		boolean recovering;
 		int resyncs;
 		int lastResyncTick = -1;
+		Lane lane;
+		/** The fewest turns it was behind in this second, how far it had come when that began, and its pace in the last. */
+		int leastBehind = Integer.MAX_VALUE;
+		int ackedBefore;
+		int turnMsBefore;
+	}
+
+	/** The {@link TurnDatagram}s beside a player's link; made when the player's first one comes. */
+	private static final class Lane {
+		static final int NUMBERS = 64;
+		final byte[] key;
+		InetSocketAddress address;
+		int run;
+		int before;
+		/** The player's newest datagram, and what it says it has. */
+		int heardNumber;
+		long heardAt;
+		int have = -1;
+		/** The player's datagrams carry a checksum, and so do those to it. */
+		boolean sealed;
+		/** The last one sent, when the last ones were, and the newest the player has heard. */
+		int number;
+		final long[] sentAt = new long[NUMBERS];
+		final int[] sentBytes = new int[NUMBERS];
+		int arrived;
+		/** The least time a datagram took to be answered for, and how many in a row took much longer: they queue. */
+		int late;
+		long answeredInLeast = Long.MAX_VALUE;
+		long crowdedAt;
+
+		void arrived(final int newest, final long now) {
+			if (newest > this.arrived && this.number - newest < NUMBERS) {
+				final long answeredIn = now - this.sentAt[newest % NUMBERS];
+				this.answeredInLeast = Math.min(this.answeredInLeast, answeredIn);
+				// a single one is late because the answer before it was lost
+				this.late = answeredIn - this.answeredInLeast > LANE_CROWDED_MS ? this.late + 1 : 0;
+				if (this.late >= LANE_CROWDED_LATE) {
+					this.crowdedAt = now;
+				}
+			}
+			this.arrived = newest;
+		}
+
+		/** Whether what is sent piles up before the player, or it is not known yet. */
+		boolean crowded(final long now) {
+			return this.answeredInLeast == Long.MAX_VALUE
+					|| (this.crowdedAt != 0 && now - this.crowdedAt < LANE_CROWDED_FOR_MS);
+		}
+
+		/** Whether what is under way is much already, and the last datagram too young to be followed by the same again. */
+		boolean full(final long now, final int most) {
+			if (this.number - this.arrived >= NUMBERS) {
+				return now - this.sentAt[this.number % NUMBERS] < LANE_FULL_MS;
+			}
+			int bytes = 0;
+			for (int n = this.arrived + 1; n <= this.number; n++) {
+				bytes += this.sentBytes[n % NUMBERS];
+			}
+			return bytes > most && now - this.sentAt[this.number % NUMBERS] < LANE_FULL_MS;
+		}
+
+		Lane(final byte[] key) {
+			this.key = key;
+		}
 	}
 
 	/** Somebody who was in the lobby and may come back to it, with the seat and what was chosen for it. */
@@ -244,6 +318,8 @@ public final class LanHost {
 		int listenPort;
 		/** Null for one who watches. */
 		SlotInfo seat;
+		/** It was in the lobby when this host took that over, and has not come to it. */
+		boolean withPreviousHost;
 	}
 
 	/**
@@ -272,11 +348,14 @@ public final class LanHost {
 		public List<LanMessages.Desync> desyncs = new ArrayList<LanMessages.Desync>();
 		/** What each participant's presence was in the last turn this participant got. */
 		public Map<Integer, Integer> presence = new HashMap<Integer, Integer>();
+		/** Since when those without a connection are without one, in the loop's time, as far as the client was told. */
+		public Map<Integer, Long> goneSince = new HashMap<Integer, Long>();
 		/** The file the map is served from, or null when it is not served. */
 		public File mapFile;
 	}
 
 	private static final int STREAM_RETRY_MS = 5;
+	/** The least time between two states of the lobby, for each four people in it: each state goes to all of them. */
 	private static final int LOBBY_TOGETHER_MS = 50;
 	/** Sums a participant may have given of steps the others have not reported yet. */
 	private static final int MAX_SUMS_WAITING = 32;
@@ -289,6 +368,51 @@ public final class LanHost {
 	private static final int MAX_DESYNCS_KEPT = 32;
 	/** A participant that differs this many times is not brought back into step any more. */
 	private static final int MAX_RESYNCS = 3;
+
+	/** The last turns a player can be sent beside its link; one further behind, on a very slow way, has the link. */
+	private static final int RECENT_TURNS = 64;
+	private static final int LANE_SILENT_MS = 400;
+	private static final int LANE_LEAST_OFTEN_MS = 100;
+	/**
+	 * What may be under way to all players together beside the links before the datagrams to one with more than its share
+	 * come only so often. Each has every turn the player lacks: the longer a crowded network takes, the more there would
+	 * be of them, and the longer it would take.
+	 */
+	private static final int LANE_BYTES = 4800;
+	private static final int LANE_FULL_MS = 200;
+	/**
+	 * A datagram is answered with the player's next one, up to 50 ms more or less. Later than that it has queued; on a
+	 * long way without a queue each of many players would only get its turns late, and stand for every one that is lost.
+	 */
+	private static final int LANE_CROWDED_MS = 80;
+	private static final int LANE_CROWDED_LATE = 3;
+	/** With less sent the queue is gone at once, and it would be there again with more. */
+	private static final int LANE_CROWDED_FOR_MS = 30000;
+	/** A player not heard for so long gets none either, so that it takes to the link with what it has to say. */
+	private static final int LANE_ONE_WAY_MS = 1000;
+	/** How long a turn waits for the word that it came beside the link before it goes over it. */
+	private static final int LANE_GRACE_MS = 400;
+
+	/** How often the host looks whether a player's device keeps up. */
+	private static final int PACE_MS = 1000;
+	/** Turns a player is behind beside those on their way to it and back: its reserve, and what it does not tell at once. */
+	private static final int USUALLY_BEHIND = 3;
+	/** The turns come this much slower than the slowest player makes them for each turn too many it is behind, in percent. */
+	private static final int CATCHES_UP_PERCENT = 2;
+	private static final int CATCHES_UP_AT_MOST_PERCENT = 20;
+	/**
+	 * How much shorter, in percent, a second in which everybody keeps up makes a turn that was longer than usual. A
+	 * device that had much to do for a moment has its pace again at once; each time it falls behind before the usual
+	 * one is reached it is a slow one, and half as much is tried the next time.
+	 */
+	private static final int RECOVERS_PERCENT = 16;
+	private static final int RECOVERS_AT_LEAST_PERCENT = 3;
+	private static final int SLOWEST_FACTOR = 4;
+	/** How much longer than usual, in percent, the turns are when the players are told whose device it is for. */
+	private static final int PACE_TOLD_PERCENT = 20;
+	private static final int PACE_TOLD_UNTIL_PERCENT = 5;
+	/** The longest round trip whose turns are not counted as a player's delay. */
+	private static final int LONGEST_WAY_MS = 10000;
 
 	/** Wall time of one simulation step at normal speed, which the turns of a start are as long as. */
 	private static final int STEP_MS = 50;
@@ -366,6 +490,24 @@ public final class LanHost {
 		}
 	}
 
+	/** A player who left, as long as the last opponent may have left without knowing it. */
+	private static final class Leaver {
+		final Participant who;
+		final LanConnection conn;
+		/** The turn that tells the others. */
+		final int turn;
+
+		Leaver(final Participant who, final LanConnection conn, final int turn) {
+			this.who = who;
+			this.conn = conn;
+			this.turn = turn;
+		}
+	}
+
+	/** How long the link of a player who left is kept for the word that nobody has won: longer than a turn is on its way. */
+	public static final long SAME_MOMENT_MS = 1000;
+
+	private final List<Leaver> leavers = new ArrayList<Leaver>();
 	private final LanLoop loop;
 	private final Config config;
 	private long gameId;
@@ -383,9 +525,13 @@ public final class LanHost {
 	/** What the players were told of differences: one who was away then is told when it is back. */
 	private final List<LanMessages.Desync> desyncs = new ArrayList<LanMessages.Desync>();
 	private final TreeSet<Integer> reportedDesync = new TreeSet<Integer>();
+	private boolean scriptValuesTold;
 	/** The sum the players reported for each checked step, kept for the whole game to verify a rejoining player. */
 	private final TreeMap<Integer, LanMessages.Checksum> checksumLog = new TreeMap<Integer, LanMessages.Checksum>();
 	private LanLoop.ServerHandle server;
+	private LanDatagrams datagrams;
+	/** The last turns as they are in a datagram, by their number modulo the length. */
+	private final byte[][] recentTurns = new byte[RECENT_TURNS][];
 	private LanDiscovery discovery;
 	private Listener listener;
 	private MapListener mapListener;
@@ -404,11 +550,20 @@ public final class LanHost {
 	private static final int LOAD_HARD_LIMIT_FACTOR = 5;
 	private LanLoop.Timer turnTimer;
 	private boolean countingDown;
-	private final Allowance lobbyBroadcasts = new Allowance(20, 20);
+	private long lobbyToldAt;
 	/** Set while a change of the lobby waits to be told. */
 	private LanLoop.Timer lobbyTimer;
 	private LanLoop.Timer delaysTimer;
 	private long nextTurnDue;
+	/** The wall time of a turn now: longer than the usual one while a player's device cannot keep up with that. */
+	private double turnMs;
+	/** The player the turns are longer for, since when they are so much that the others notice, and whether they know. */
+	private int slowestPlayer;
+	private long slowSince = -1;
+	private boolean slowTold;
+	private boolean recovering;
+	private int recoversPercent = RECOVERS_PERCENT;
+	private long paceLookedAt;
 	private long stalledSince;
 	private long lastLagBroadcast;
 	private boolean lagActive;
@@ -421,8 +576,11 @@ public final class LanHost {
 	/** The number of turns this host had when it began making turns itself; turns beyond it that someone holds are not its. */
 	private int migrationBase = Integer.MAX_VALUE;
 	private int previousHost = LanProtocol.NO_PARTICIPANT;
+	/** This host started the game itself, also one whose lobby it took over. */
+	private boolean startedHere;
 	/** When this host took the game over. */
 	private long tookOverAt;
+	private final Map<Integer, Long> goneSince = new HashMap<Integer, Long>();
 	private final List<Object[]> heldCommands = new ArrayList<Object[]>();
 	private final Set<Integer> fillOutstanding = new HashSet<Integer>();
 	private File takenMapFile;
@@ -435,6 +593,8 @@ public final class LanHost {
 	private LanConnection otherHostConn;
 	private InetSocketAddress seenElsewhere;
 	private long seenElsewhereAt;
+	/** Where the lobby's game has started without those of this lobby. */
+	private InetSocketAddress startedElsewhere;
 	/** The lobby the other host told of, until both agree. */
 	private LanMessages.LobbyState otherLobby;
 	/** Those the lobby lost without a word, and those of its other part who are on their way here, by their number. */
@@ -476,6 +636,41 @@ public final class LanHost {
 			seat(s, config.playerMask, config.seats, true);
 			this.slots.add(s);
 		}
+		markForces(config.seats);
+	}
+
+	/** Says so where the map has more forces than seats and the team of a seat is not a number below their count. */
+	private void markForces(final MapSeats seats) {
+		if (highestForce(seats) < offeredSlots()) {
+			return;
+		}
+		for (final SlotInfo s : this.slots) {
+			if (s.kind != LanProtocol.SLOT_UNUSED) {
+				s.fixed |= SlotInfo.TEAMS_ARE_FORCES;
+			}
+		}
+	}
+
+	private int highestForce(final MapSeats seats) {
+		int highest = -1;
+		for (final SlotInfo s : this.slots) {
+			if (seats != null && s.kind != LanProtocol.SLOT_UNUSED) {
+				highest = Math.max(highest, seats.teamOf(s.index, -1));
+			}
+		}
+		return highest;
+	}
+
+	/** The teams of this lobby are numbered below this. */
+	private int teams(final MapSeats seats) {
+		int teams = Math.max(1, offeredSlots());
+		for (final SlotInfo s : this.slots) {
+			if ((s.fixed & SlotInfo.TEAMS_ARE_FORCES) != 0) {
+				// A host that took the lobby over may not know the map's forces yet.
+				teams = Math.max(teams, seats == null ? LanProtocol.MAX_SLOTS : highestForce(seats) + 1);
+			}
+		}
+		return teams;
 	}
 
 	/**
@@ -507,6 +702,11 @@ public final class LanHost {
 				s.fixed |= SlotInfo.FIXED_CONTROLLER;
 			}
 		}
+	}
+
+	/** Whether the computer in the slot is there because the map says so, not by the host's choice. */
+	private static boolean mapsComputer(final MapSeats seats, final SlotInfo s) {
+		return (seats != null) && (s.kind == LanProtocol.SLOT_COMPUTER) && seats.computer(s.index);
 	}
 
 	private static boolean defined(final int playerMask, final int slot) {
@@ -637,17 +837,25 @@ public final class LanHost {
 				moving++;
 			}
 		}
+		final MapSeats old = this.config.seats;
 		int spare = 0;
 		for (int i = 0; i < count; i++) {
-			final boolean offeredBefore = (i < this.slots.size()) && (this.slots.get(i).kind != LanProtocol.SLOT_UNUSED);
 			if (defined(mask, i) && (i >= this.slots.size() || this.slots.get(i).kind == LanProtocol.SLOT_OPEN
-					|| this.slots.get(i).kind == LanProtocol.SLOT_UNUSED) && !computerKept(mask, seats, i)
-					&& (offeredBefore || (seats == null) || !seats.computer(i))) {
+					|| this.slots.get(i).kind == LanProtocol.SLOT_UNUSED || mapsComputer(old, this.slots.get(i)))
+					&& !computerKept(mask, seats, i)) {
 				spare++;
 			}
 		}
 		if (moving > spare) {
 			return false;
+		}
+		// The computers the old map seated go with it; the new one seats its own below.
+		for (final SlotInfo s : this.slots) {
+			if (mapsComputer(old, s)) {
+				s.kind = LanProtocol.SLOT_OPEN;
+				s.name = "";
+				s.race = 0;
+			}
 		}
 		final int before = this.slots.size();
 		while (this.slots.size() < count) {
@@ -658,6 +866,8 @@ public final class LanHost {
 			this.slots.add(s);
 		}
 		final List<SlotInfo> free = new ArrayList<SlotInfo>();
+		// A seat the new map makes a computer but lets be opened goes to a player only when no other is left.
+		final List<SlotInfo> computers = new ArrayList<SlotInfo>();
 		for (int i = 0; i < count; i++) {
 			final SlotInfo s = this.slots.get(i);
 			if (defined(mask, i) && ((i >= before) || (s.kind == LanProtocol.SLOT_UNUSED))) {
@@ -669,10 +879,15 @@ public final class LanHost {
 					s.kind = LanProtocol.SLOT_OPEN;
 				}
 				if (s.kind == LanProtocol.SLOT_OPEN) {
-					seat(s, mask, seats, true);
+					computers.add(s);
 				}
 			}
-			if (defined(mask, i) && s.kind == LanProtocol.SLOT_OPEN) {
+			else if (defined(mask, i) && s.kind == LanProtocol.SLOT_OPEN) {
+				free.add(s);
+			}
+		}
+		for (final SlotInfo s : computers) {
+			if (!computerKept(mask, seats, s.index)) {
 				free.add(s);
 			}
 		}
@@ -685,6 +900,7 @@ public final class LanHost {
 			final boolean person = gone.kind == LanProtocol.SLOT_HUMAN;
 			if (person) {
 				final SlotInfo to = free.remove(0);
+				gone.kind = LanProtocol.SLOT_OPEN;
 				to.kind = LanProtocol.SLOT_HUMAN;
 				to.participantId = gone.participantId;
 				to.race = gone.race;
@@ -705,8 +921,14 @@ public final class LanHost {
 				gone.name = "";
 				gone.ready = false;
 				if (kept) {
-					seat(gone, mask, seats, true);
+					computers.add(gone);
 				}
+			}
+		}
+		for (final SlotInfo s : computers) {
+			if (s.kind == LanProtocol.SLOT_OPEN) {
+				s.color = colorFree(s.color, s);
+				seat(s, mask, seats, true);
 			}
 		}
 		while (this.slots.size() > count) {
@@ -722,8 +944,9 @@ public final class LanHost {
 				seat(s, mask, seats, false);
 			}
 		}
+		markForces(seats);
 		// A team is named by a number up to the slot count; the computers keep theirs through the change.
-		final int teams = Math.max(1, offeredSlots());
+		final int teams = teams(seats);
 		for (final SlotInfo s : this.slots) {
 			s.team = Math.min(s.team, teams - 1);
 		}
@@ -822,8 +1045,15 @@ public final class LanHost {
 		this.loop.run(new Runnable() {
 			@Override
 			public void run() {
+				if (LanHost.this.state == LanProtocol.STATE_LOBBY && address.equals(LanHost.this.startedElsewhere)) {
+					// It would hide another part of this lobby, which is announced as well.
+					return;
+				}
 				LanHost.this.seenElsewhere = address;
-				LanHost.this.seenElsewhereAt = LanLoop.nowMs();
+				LanHost.this.seenElsewhereAt = LanHost.this.loop.now();
+				if (LanHost.this.state == LanProtocol.STATE_LOBBY) {
+					lookForOtherHost();
+				}
 			}
 		});
 	}
@@ -887,7 +1117,7 @@ public final class LanHost {
 		});
 	}
 
-	/** Whether a player other than the host's own is in the running game, connected. */
+	/** Whether somebody other than the host's own player is in the running game, connected: also one who watches. */
 	public boolean hasOtherPlayersInGame() {
 		return query(new Callable<Boolean>() {
 			@Override
@@ -896,7 +1126,7 @@ public final class LanHost {
 					return false;
 				}
 				for (final Participant p : LanHost.this.participants.values()) {
-					if (p.id != LanHost.this.ownerId && p.role == LanProtocol.ROLE_PLAYER && p.conn != null
+					if (p.id != LanHost.this.ownerId && p.conn != null
 							&& (p.state == LanProtocol.PRESENCE_PLAYING || p.state == LanProtocol.PRESENCE_REJOINING)) {
 						return true;
 					}
@@ -998,10 +1228,14 @@ public final class LanHost {
 			this.rev = l.rev + 1;
 			remember(l, t.previousHost, t.previousAddress);
 			this.away.remove(t.selfId);
+			for (final Away a : this.away.values()) {
+				a.withPreviousHost = true;
+			}
 		}
 		else {
 			this.setup = t.setup;
 			this.archive = t.archive;
+			this.goneSince.putAll(t.goneSince);
 			this.checksumLog.putAll(t.checksums);
 			// Nobody knows whether the old host had compared the last ones: every player brings its own again.
 			for (int i = 0; i < SUMS_COMPARED_AGAIN; i++) {
@@ -1039,7 +1273,7 @@ public final class LanHost {
 					p.listenPort = now.listenPort;
 				}
 				if (pi.id == t.previousHost && t.previousAddress != null) {
-					p.address = t.previousAddress.getAddress().getHostAddress();
+					p.address = LanAddress.text(t.previousAddress.getAddress());
 					p.listenPort = t.previousAddress.getPort();
 				}
 				if (pi.id == t.selfId) {
@@ -1250,7 +1484,7 @@ public final class LanHost {
 					if (e.state == LanProtocol.PRESENCE_LEFT && q.conn != null) {
 						// The old host had let it go, which it has not heard: as for one who comes after this turn.
 						this.fillOutstanding.remove(q.id);
-						reject(q.conn, new LanMessages.Reject(LanProtocol.REJECT_BAD_HELLO, "Unknown participant"));
+						reject(q.conn, new LanMessages.Reject(LanProtocol.REJECT_LEFT, "Has left the game"));
 					}
 				}
 			}
@@ -1280,7 +1514,7 @@ public final class LanHost {
 			return;
 		}
 		this.migrating = false;
-		this.tookOverAt = LanLoop.nowMs();
+		this.tookOverAt = this.loop.now();
 		if (this.migrationTimer != null) {
 			this.migrationTimer.cancel();
 			this.migrationTimer = null;
@@ -1322,6 +1556,10 @@ public final class LanHost {
 				// it was coming back to the old host and did not come to this one: as when its link breaks meanwhile
 				setPresence(p, LanProtocol.PRESENCE_ABSENT);
 			}
+			if (p.conn == null) {
+				final Long since = this.goneSince.get(p.id);
+				startLeftTimer(p, since == null ? this.tookOverAt : since);
+			}
 		}
 		final List<Object[]> held = new ArrayList<Object[]>(this.heldCommands);
 		this.heldCommands.clear();
@@ -1345,7 +1583,8 @@ public final class LanHost {
 		}
 		lookForOtherHost();
 		if (this.state == LanProtocol.STATE_IN_GAME) {
-			this.nextTurnDue = LanLoop.nowMs() + this.config.turnIntervalMs;
+			openDatagrams();
+			this.nextTurnDue = this.loop.now() + this.config.turnIntervalMs;
 			scheduleTurn();
 		}
 		else if (this.state == LanProtocol.STATE_LOADING) {
@@ -1377,19 +1616,22 @@ public final class LanHost {
 					return;
 				}
 				final TreeMap<Integer, InetSocketAddress> outOfReach = outOfReach();
-				if (outOfReach.isEmpty()) {
+				final boolean seen = LanHost.this.seenElsewhere != null && LanHost.this.loop.now()
+						- LanHost.this.seenElsewhereAt <= LanHost.this.loop.timings().gameExpiryMs;
+				// Of a lobby in two parts each can have lost all it knew of the other, and have others in their place.
+				if (outOfReach.isEmpty() && !(seen && LanHost.this.state == LanProtocol.STATE_LOBBY)) {
 					return;
 				}
 				if ((LanHost.this.state == LanProtocol.STATE_IN_GAME || LanHost.this.state == LanProtocol.STATE_LOBBY)
 						&& !LanHost.this.migrating && LanHost.this.askedForHost == LanProtocol.NO_PARTICIPANT) {
 					// by turns with the known addresses: the one announced may be out of this host's reach
-					this.askedElsewhere = !this.askedElsewhere && LanHost.this.seenElsewhere != null && LanLoop.nowMs()
-							- LanHost.this.seenElsewhereAt <= LanHost.this.loop.timings().gameExpiryMs;
+					this.askedElsewhere = seen && (!this.askedElsewhere || outOfReach.isEmpty());
 					if (!this.askedElsewhere) {
 						final Integer next = outOfReach.higherKey(this.last);
 						this.last = next == null ? outOfReach.firstKey() : next;
 					}
-					LanHost.this.askedForHost = this.askedElsewhere ? outOfReach.firstKey() : this.last;
+					LanHost.this.askedForHost = !this.askedElsewhere ? this.last
+							: outOfReach.isEmpty() ? LanHost.this.ownerId : outOfReach.firstKey();
 					askOtherHost(this.askedElsewhere ? LanHost.this.seenElsewhere : outOfReach.get(this.last), true);
 				}
 				LanHost.this.otherHostTimer = LanHost.this.loop.schedule(LanHost.this.loop.timings().hostGoneMs, this);
@@ -1403,16 +1645,19 @@ public final class LanHost {
 		if (this.state == LanProtocol.STATE_LOBBY) {
 			for (final Map.Entry<Integer, Away> e : this.away.entrySet()) {
 				final Away a = e.getValue();
-				if (a.listenPort != 0 && !a.address.isEmpty()) {
-					found.put(e.getKey(), new InetSocketAddress(a.address, a.listenPort));
+				final InetAddress there = a.listenPort == 0 ? null : LanAddress.of(a.address, null, this.loop.network());
+				if (there != null) {
+					found.put(e.getKey(), new InetSocketAddress(there, a.listenPort));
 				}
 			}
 			return found;
 		}
 		for (final Participant p : this.participants.values()) {
-			if (p.conn == null && p.state != LanProtocol.PRESENCE_LEFT && p.listenPort != 0 && p.id != this.ownerId
-					&& p.address != null && !p.address.isEmpty()) {
-				found.put(p.id, new InetSocketAddress(p.address, p.listenPort));
+			if (p.conn == null && p.state != LanProtocol.PRESENCE_LEFT && p.listenPort != 0 && p.id != this.ownerId) {
+				final InetAddress there = LanAddress.of(p.address, null, this.loop.network());
+				if (there != null) {
+					found.put(p.id, new InetSocketAddress(there, p.listenPort));
+				}
 			}
 		}
 		return found;
@@ -1516,8 +1761,11 @@ public final class LanHost {
 				giveWay(address);
 			}
 			else if (follow) {
-				this.askedForHost = this.ownerId;
-				askOtherHost(new InetSocketAddress(r.host, r.port), false);
+				final InetAddress there = LanAddress.of(r.host, address.getAddress(), this.loop.network());
+				if (there != null) {
+					this.askedForHost = this.ownerId;
+					askOtherHost(new InetSocketAddress(there, r.port), false);
+				}
 			}
 		}
 		else if (m instanceof LanMessages.Presence) {
@@ -1541,11 +1789,22 @@ public final class LanHost {
 			c.send(m);
 			c.closeAfterFlush("answered");
 		}
-		else if (m instanceof LanMessages.Resync && ((LanMessages.Resync) m).kind == LanProtocol.RESYNC_GIVE_UP) {
+		else if (m instanceof LanMessages.Resync && (((LanMessages.Resync) m).kind == LanProtocol.RESYNC_GIVE_UP
+				|| ((LanMessages.Resync) m).kind == LanProtocol.RESYNC_LEFT)) {
 			c.close("answered");
-			dropGame();
+			dropGame(((LanMessages.Resync) m).kind);
 		}
 		else {
+			if (m instanceof LanMessages.Reject && ((LanMessages.Reject) m).reason == LanProtocol.REJECT_STARTED) {
+				// The others play without those of this lobby, who may start as well.
+				for (final Away a : this.away.values()) {
+					a.withPreviousHost = false;
+				}
+				this.startedElsewhere = address;
+				if (address.equals(this.seenElsewhere)) {
+					this.seenElsewhere = null;
+				}
+			}
 			c.close("no other host");
 		}
 	}
@@ -1595,13 +1854,14 @@ public final class LanHost {
 		final boolean overThere = here > 0 && hereGone == here;
 		if (overHere || overThere) {
 			if (overHere ? there <= here : there < here) {
-				c.send(new LanMessages.Resync(LanProtocol.RESYNC_GIVE_UP, -1));
+				c.send(new LanMessages.Resync(there > 0 && thereGone == there ? LanProtocol.RESYNC_LEFT
+						: LanProtocol.RESYNC_GIVE_UP, -1));
 				c.closeAfterFlush("the game is over");
 				return;
 			}
 			c.close("the game is over");
 			if (this.state != LanProtocol.STATE_ENDED) {
-				dropGame();
+				dropGame(overThere ? LanProtocol.RESYNC_LEFT : LanProtocol.RESYNC_GIVE_UP);
 			}
 			return;
 		}
@@ -1688,6 +1948,21 @@ public final class LanHost {
 	private void onOtherLobby(final LanConnection c, final LanMessages.MigrateHello hello,
 			final LanMessages.HostChanged from, final LanMessages.Welcome its) {
 		final Participant me = this.participants.get(this.ownerId);
+		final Participant other = this.participants.get(hello.participantId);
+		if ((this.state == LanProtocol.STATE_LOADING || this.state == LanProtocol.STATE_IN_GAME) && !this.migrating
+				&& !this.retired && its.gameId == this.gameId && other != null && other.id != this.ownerId
+				&& other.conn == null && other.state != LanProtocol.PRESENCE_LEFT
+				&& (other.token != null || other.tokenHash != null) && tokenMatches(other, hello.token)) {
+			// It plays in the game that has started: it never heard of the start and took over the lobby it knew.
+			c.send(new LanMessages.Redirect("0.0.0.0", 0));
+			c.closeAfterFlush("the game has started");
+			return;
+		}
+		if ((this.state == LanProtocol.STATE_LOADING || this.state == LanProtocol.STATE_IN_GAME) && !this.migrating
+				&& !this.retired && its.gameId == this.gameId) {
+			reject(c, new LanMessages.Reject(LanProtocol.REJECT_STARTED, "Game has already started"));
+			return;
+		}
 		if (this.state != LanProtocol.STATE_LOBBY || this.migrating || this.retired || its.gameId != this.gameId
 				|| me == null || me.token == null || RejoinKey.tokenEquals(me.token, hello.token)) {
 			c.close("no part of this lobby");
@@ -1751,7 +2026,7 @@ public final class LanHost {
 		}
 		final Away a = this.away.get(host);
 		if (a != null && hostAddress != null) {
-			a.address = hostAddress.getAddress().getHostAddress();
+			a.address = LanAddress.text(hostAddress.getAddress());
 			a.listenPort = hostAddress.getPort();
 		}
 		for (final Participant p : this.participants.values()) {
@@ -1828,7 +2103,7 @@ public final class LanHost {
 		this.rev++;
 		c.send(welcomeFor(p));
 		c.send(new LanMessages.HostChanged(this.ownerId, 0));
-		broadcastLobby();
+		tellArrival();
 	}
 
 	/** These come over from the other part of the game, whose host took it over ({@code from}), or this one did. */
@@ -1844,14 +2119,14 @@ public final class LanHost {
 	private void giveWay(final InetSocketAddress address) {
 		this.wentTo = address;
 		LanLog.info("the game goes on at another host, " + this.ownerId + " gives way");
-		broadcast(new LanMessages.Redirect(address.getAddress().getHostAddress(), address.getPort()));
+		broadcast(new LanMessages.Redirect(LanAddress.text(address.getAddress()), address.getPort()));
 		stopHosting("the game goes on at another host");
 	}
 
 	/** The other part of the game is over: there is nothing left to play for in this one, and it gets no result. */
-	private void dropGame() {
+	private void dropGame(final int kind) {
 		LanLog.info("the game is over at another host, " + this.ownerId + " drops it");
-		broadcast(new LanMessages.Resync(LanProtocol.RESYNC_GIVE_UP, -1));
+		broadcast(new LanMessages.Resync(kind, -1));
 		stopHosting("the game is over");
 	}
 
@@ -1864,6 +2139,7 @@ public final class LanHost {
 		if (this.server != null && !this.borrowedServer) {
 			this.server.close();
 		}
+		closeDatagrams();
 		this.server = null;
 		for (final LanConnection c : new ArrayList<LanConnection>(this.connections)) {
 			c.closeAfterFlush(reason);
@@ -1929,10 +2205,18 @@ public final class LanHost {
 				if (me != null && LanHost.this.state == LanProtocol.STATE_IN_GAME
 						&& me.state != LanProtocol.PRESENCE_LEFT) {
 					setPresence(me, LanProtocol.PRESENCE_LEFT);
+					tellOfLeaving();
 				}
-				retireWhenSent(done, LanLoop.nowMs() + 1500);
+				retireWhenSent(done, LanHost.this.loop.now() + 1500);
 			}
 		});
+	}
+
+	/** Who holds the game up may do so for longer than this host is here: who has left would be absent for good. */
+	private void tellOfLeaving() {
+		if (this.state == LanProtocol.STATE_IN_GAME && !this.migrating && !canRelease(this.nextTurn)) {
+			emitTurn();
+		}
 	}
 
 	private void retireWhenSent(final Runnable done, final long deadline) {
@@ -1942,7 +2226,7 @@ public final class LanHost {
 				busy = true;
 			}
 		}
-		if (busy && LanLoop.nowMs() < deadline) {
+		if (busy && this.loop.now() < deadline) {
 			this.loop.schedule(10, new Runnable() {
 				@Override
 				public void run() {
@@ -1957,6 +2241,7 @@ public final class LanHost {
 			this.server.close();
 			this.server = null;
 		}
+		closeDatagrams();
 		for (final LanConnection c : new ArrayList<LanConnection>(this.connections)) {
 			c.closeAfterFlush("host left");
 		}
@@ -2002,7 +2287,7 @@ public final class LanHost {
 	}
 
 	private static String addressOf(final LanConnection c) {
-		return c.remoteAddress() == null ? "" : c.remoteAddress().getAddress().getHostAddress();
+		return c.remoteAddress() == null ? "" : LanAddress.text(c.remoteAddress().getAddress());
 	}
 
 	private void reject(final LanConnection c, final LanMessages.Reject r) {
@@ -2071,7 +2356,7 @@ public final class LanHost {
 		p.id = newParticipantId();
 		p.token = new byte[LanProtocol.TOKEN_BYTES];
 		this.config.random.nextBytes(p.token);
-		p.name = hello.playerName;
+		p.name = OneLine.of(hello.playerName);
 		p.portrait = hello.portrait;
 		p.role = role;
 		p.controlScheme = hello.controlScheme;
@@ -2100,7 +2385,7 @@ public final class LanHost {
 		w.gameState = this.state;
 		w.lobby = lobbyState();
 		c.send(w);
-		broadcastLobby();
+		tellArrival();
 	}
 
 	/** The game watches from a player seat no one has: there is one unless every seat of the largest game is taken. */
@@ -2170,11 +2455,15 @@ public final class LanHost {
 				}
 			}
 		}
-		if (found == null || found.state == LanProtocol.PRESENCE_LEFT) {
+		if (found == null) {
 			reject(c, new LanMessages.Reject(LanProtocol.REJECT_BAD_HELLO, "Unknown rejoin key"));
 			return;
 		}
-		if (!found.comingBack.take()) {
+		if (found.state == LanProtocol.PRESENCE_LEFT) {
+			reject(c, new LanMessages.Reject(LanProtocol.REJECT_LEFT, "Has left the game"));
+			return;
+		}
+		if (!found.comingBack.take(this.loop.now())) {
 			c.close("comes back too often");
 			return;
 		}
@@ -2212,10 +2501,10 @@ public final class LanHost {
 			return;
 		}
 		if (p.state == LanProtocol.PRESENCE_LEFT) {
-			reject(c, new LanMessages.Reject(LanProtocol.REJECT_BAD_HELLO, "Unknown participant"));
+			reject(c, new LanMessages.Reject(LanProtocol.REJECT_LEFT, "Has left the game"));
 			return;
 		}
-		if (!p.comingBack.take()) {
+		if (!p.comingBack.take(this.loop.now())) {
 			c.close("comes back too often");
 			return;
 		}
@@ -2238,8 +2527,13 @@ public final class LanHost {
 			p.absentTimer.cancel();
 			p.absentTimer = null;
 		}
+		stopLeftTimer(p);
 		p.conn = c;
 		p.awaitAck = false;
+		// it opens another one for this link
+		if (p.lane != null) {
+			p.lane.address = null;
+		}
 		p.address = address;
 		if (listenPort != 0) {
 			p.listenPort = listenPort;
@@ -2343,7 +2637,8 @@ public final class LanHost {
 			// nothing to catch up yet: it just loads again
 			p.loaded = false;
 			p.startedBefore = requestedHave > 0;
-			if (this.previousHost == LanProtocol.NO_PARTICIPANT || (startedAgain && requestedHave == 0)) {
+			// Who comes from the host that started it may have lost its link before the start came, and does not say so.
+			if (this.startedHere || (requestedHave == 0 && (startedAgain || p.id != this.ownerId))) {
 				c.send(new LanMessages.Start(currentSetup()));
 			}
 			maybeFinishTakeover();
@@ -2507,6 +2802,7 @@ public final class LanHost {
 			removeFromLobby(p);
 			return;
 		}
+		startLeftTimer(p, this.loop.now());
 		if (p.state == LanProtocol.PRESENCE_LEFT || p.state == LanProtocol.PRESENCE_ABSENT) {
 			return;
 		}
@@ -2549,6 +2845,108 @@ public final class LanHost {
 				}
 			}
 		});
+	}
+
+	/** Unlike an absent player's wait, this one goes on while the game stands still or is paused. */
+	private void startLeftTimer(final Participant p, final long since) {
+		stopLeftTimer(p);
+		if (p.role != LanProtocol.ROLE_PLAYER || p.state == LanProtocol.PRESENCE_LEFT
+				|| (this.state != LanProtocol.STATE_LOADING && this.state != LanProtocol.STATE_IN_GAME)) {
+			return;
+		}
+		p.leftTimer = this.loop.schedule(Math.max(0, since + this.loop.timings().leftAfterMs - this.loop.now()),
+				new Runnable() {
+					@Override
+					public void run() {
+						p.leftTimer = null;
+						if (LanHost.this.migrating) {
+							startLeftTimer(p, since);
+						}
+						else if (hasCompany()) {
+							countAsLeft(p);
+						}
+						else {
+							askOwnLink(p);
+						}
+					}
+				});
+	}
+
+	private static void stopLeftTimer(final Participant p) {
+		if (p.leftTimer != null) {
+			p.leftTimer.cancel();
+			p.leftTimer = null;
+		}
+	}
+
+	private boolean hasCompany() {
+		for (final Participant p : this.participants.values()) {
+			if (p.conn != null && p.id != this.ownerId) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void countAsLeft(final Participant p) {
+		if (p.conn != null || p.state == LanProtocol.PRESENCE_LEFT || this.retired
+				|| (this.state != LanProtocol.STATE_LOADING && this.state != LanProtocol.STATE_IN_GAME)) {
+			return;
+		}
+		LanLog.info("participant " + p.id + " has been without a connection for too long and counts as having left");
+		setPresence(p, LanProtocol.PRESENCE_LEFT);
+		if (this.state == LanProtocol.STATE_LOADING) {
+			maybeGo();
+		}
+	}
+
+	/**
+	 * Who reaches nobody may be the one whose connection is lost, and the others play on and count it as having left. The
+	 * router tells: with no answer from it, or without a network, this machine's own player is the one who is gone.
+	 */
+	private void askOwnLink(final Participant p) {
+		final LanNetwork network = this.loop.network();
+		if (network != null && !network.isNetworkAvailable()) {
+			ownLinkIsLost();
+			return;
+		}
+		final List<InetSocketAddress> routers = network == null ? Collections.<InetSocketAddress>emptyList()
+				: network.routers();
+		if (routers.isEmpty()) {
+			countAsLeft(p);
+			return;
+		}
+		final int[] silent = new int[1];
+		for (final InetSocketAddress router : routers) {
+			this.loop.connect(router, this.loop.timings().hostProbeMs, new LanLoop.ConnectCallback() {
+				@Override
+				public void onConnected(final LanConnection c) {
+					c.close("only a question");
+					countAsLeft(p);
+				}
+
+				@Override
+				public void onFailed(final IOException error) {
+					if (LanLoop.refused(error)) {
+						countAsLeft(p);
+					}
+					else if (++silent[0] == routers.size()) {
+						if (hasCompany()) {
+							countAsLeft(p);
+						}
+						else if (p.conn == null) {
+							ownLinkIsLost();
+						}
+					}
+				}
+			});
+		}
+	}
+
+	private void ownLinkIsLost() {
+		if (!this.retired && (this.state == LanProtocol.STATE_LOADING || this.state == LanProtocol.STATE_IN_GAME)) {
+			dropGame(LanProtocol.RESYNC_LEFT);
+		}
 	}
 
 	// ------------------------------------------------------------------- lobby
@@ -2623,7 +3021,7 @@ public final class LanHost {
 	}
 
 	private static int delayOf(final Participant p) {
-		return p.conn == null ? 0 : LanDelay.told(p.conn.rttMs());
+		return p.conn == null ? 0 : LanDelay.told(p.conn.delayMs());
 	}
 
 	private void scheduleDelays() {
@@ -2671,11 +3069,13 @@ public final class LanHost {
 		if (this.lobbyTimer != null) {
 			return;
 		}
-		if (this.lobbyBroadcasts.take()) {
+		final long wait = (this.lobbyToldAt + (LOBBY_TOGETHER_MS * Math.max(1, this.participants.size() / 4)))
+				- this.loop.now();
+		if (this.lobbyToldAt == 0 || wait <= 0) {
 			tellLobby();
 			return;
 		}
-		this.lobbyTimer = this.loop.schedule(LOBBY_TOGETHER_MS, new Runnable() {
+		this.lobbyTimer = this.loop.schedule(wait, new Runnable() {
 			@Override
 			public void run() {
 				LanHost.this.lobbyTimer = null;
@@ -2686,14 +3086,24 @@ public final class LanHost {
 		});
 	}
 
+	/** Who has come is told at once: a host that takes this lobby over turns away whom it has not heard of. */
+	private void tellArrival() {
+		if (this.lobbyTimer != null) {
+			this.lobbyTimer.cancel();
+			this.lobbyTimer = null;
+		}
+		tellLobby();
+	}
+
 	private void tellLobby() {
+		this.lobbyToldAt = this.loop.now();
 		broadcast(lobbyState());
 		updateAnnouncement();
 	}
 
 	/** The lobby as it is, for a client that shows a choice this host has not taken. */
 	private void answerWithLobby(final Participant p) {
-		if (p.requests.take()) {
+		if (p.requests.take(this.loop.now())) {
 			p.conn.send(lobbyState());
 		}
 	}
@@ -2710,10 +3120,20 @@ public final class LanHost {
 	/** A turn goes to everyone except those still being sent the archive, who get it from there. */
 	private void broadcastTurn(final LanMessages.Turn turn) {
 		final byte[] frame = LanConnection.encode(turn);
+		final int n = turn.turn.n;
+		final int length = frame.length - LanProtocol.FRAME_HEADER;
+		this.recentTurns[n % RECENT_TURNS] = length > TurnDatagram.MAX_TURN_BYTES ? null
+				: java.util.Arrays.copyOfRange(frame, LanProtocol.FRAME_HEADER, frame.length);
 		for (final Participant p : this.participants.values()) {
-			if (p.conn != null && p.streamNext < 0 && turn.turn.n > p.holdsThrough) {
-				p.conn.sendFrame(frame);
+			if (p.conn != null && p.streamNext < 0 && n > p.holdsThrough) {
+				if (this.recentTurns[n % RECENT_TURNS] != null && laneOpen(p)) {
+					p.conn.sendLater(n, frame, LANE_GRACE_MS + Math.max(0, p.conn.rttMs()));
+				}
+				else {
+					p.conn.sendFrame(frame);
+				}
 			}
+			sendBeside(p);
 		}
 	}
 
@@ -2732,7 +3152,11 @@ public final class LanHost {
 	}
 
 	private void onMapRequest(final Participant p, final LanConnection c, final LanMessages.MapRequest r) {
-		if (!p.requests.take()) {
+		if (!p.requests.take(this.loop.now())) {
+			return;
+		}
+		if (r.crc32 != this.config.map.crc32) {
+			// sent before the change of the map was heard: the new one is asked for next
 			return;
 		}
 		if (r.offset >= this.config.map.size || !this.maps.serve(p.id, c, r.offset)) {
@@ -2741,7 +3165,7 @@ public final class LanHost {
 	}
 
 	private void onMapStatus(final Participant p, final LanConnection c, final LanMessages.MapStatus s) {
-		if (!p.requests.take()) {
+		if (!p.requests.take(this.loop.now())) {
 			return;
 		}
 		p.mapStatus = s.status;
@@ -2778,7 +3202,7 @@ public final class LanHost {
 			throws LanProtocolException {
 		switch (m.type()) {
 		case LanProtocol.PLAYER_STATE: {
-			final long now = LanLoop.nowMs();
+			final long now = this.loop.now();
 			if (now - p.lastPlayerState < 1000 && p.lastPlayerState != 0) {
 				return;
 			}
@@ -2875,7 +3299,7 @@ public final class LanHost {
 			final int role = r.slot == LanProtocol.REQUEST_OBSERVER ? LanProtocol.ROLE_OBSERVER
 					: LanProtocol.ROLE_REFEREE;
 			if (!observerRoleAllowed(role)) {
-				answerRefusedSeat(p);
+				answerSeat(p);
 				return;
 			}
 			freeSlot(p);
@@ -2887,7 +3311,7 @@ public final class LanHost {
 			final boolean own = target.participantId == p.id && target.kind == LanProtocol.SLOT_HUMAN;
 			if (!own) {
 				if (target.kind != LanProtocol.SLOT_OPEN) {
-					answerRefusedSeat(p);
+					answerSeat(p);
 					return;
 				}
 				freeSlot(p);
@@ -2903,24 +3327,28 @@ public final class LanHost {
 			p.ready = false;
 		}
 		else {
-			answerRefusedSeat(p);
+			answerSeat(p);
 			return;
 		}
 		this.rev++;
 		broadcastLobby();
+		if (this.lobbyTimer != null) {
+			answerSeat(p);
+		}
 	}
 
-	/** The lobby as it stands shows the client that its request was heard and refused. */
-	private void answerRefusedSeat(final Participant p) {
+	/** The lobby as it stands shows the client that its request was heard, before anything that is answered after it. */
+	private void answerSeat(final Participant p) {
 		p.conn.send(lobbyState());
 	}
 
 	private void applySetup(final SlotInfo target, final int requestedRace, final int requestedTeam, final int color,
 			final int handicap) {
 		// What the map fixes of a seat is not the player's to choose.
-		final int race = (target.fixed & SlotInfo.FIXED_RACE) != 0 ? target.race : requestedRace;
+		final int race = (target.fixed & SlotInfo.FIXED_RACE) != 0 || requestedRace > LanProtocol.LAST_RACE
+				? target.race : requestedRace;
 		final int team = (target.fixed & SlotInfo.FIXED_TEAM) != 0 ? target.team : requestedTeam;
-		boolean colorTaken = false;
+		boolean colorTaken = color >= LanProtocol.MAX_SLOTS;
 		for (final SlotInfo s : this.slots) {
 			if (s != target && s.kind != LanProtocol.SLOT_OPEN && s.kind != LanProtocol.SLOT_CLOSED
 					&& s.kind != LanProtocol.SLOT_UNUSED && s.color == color) {
@@ -2928,7 +3356,7 @@ public final class LanHost {
 			}
 		}
 		target.race = race;
-		target.team = Math.min(team, Math.max(1, offeredSlots()) - 1);
+		target.team = Math.min(team, teams(this.config.seats) - 1);
 		if (!colorTaken) {
 			target.color = color;
 		}
@@ -2957,7 +3385,7 @@ public final class LanHost {
 		}
 	}
 
-	/** Opens a player's seat as the lobby first had it: the choices go with the player, what the map fixes stays. */
+	/** Opens a taken seat as the lobby first had it: the choices go with who had it, what the map fixes stays. */
 	private void freeSeat(final SlotInfo s) {
 		s.kind = LanProtocol.SLOT_OPEN;
 		s.participantId = LanProtocol.NO_PARTICIPANT;
@@ -2994,13 +3422,19 @@ public final class LanHost {
 		}
 		switch (a.action) {
 		case LanProtocol.ACTION_OPEN:
-			if (s.kind == LanProtocol.SLOT_CLOSED || s.kind == LanProtocol.SLOT_COMPUTER) {
+			if (s.kind == LanProtocol.SLOT_COMPUTER) {
+				freeSeat(s);
+			}
+			else if (s.kind == LanProtocol.SLOT_CLOSED) {
 				s.kind = LanProtocol.SLOT_OPEN;
 				s.name = "";
 			}
 			break;
 		case LanProtocol.ACTION_CLOSE:
-			if (s.kind == LanProtocol.SLOT_OPEN || s.kind == LanProtocol.SLOT_COMPUTER) {
+			if (s.kind == LanProtocol.SLOT_COMPUTER) {
+				freeSeat(s);
+			}
+			if (s.kind == LanProtocol.SLOT_OPEN) {
 				s.kind = LanProtocol.SLOT_CLOSED;
 				s.name = "";
 			}
@@ -3041,7 +3475,19 @@ public final class LanHost {
 	}
 
 	private void onChat(final Participant p, final LanMessages.Chat chat) {
-		final long now = LanLoop.nowMs();
+		if (chat.from != 0) {
+			for (final LanMessages.Chat had : p.chatsHad) {
+				// a program started again may come to a number that has been used
+				if (had.from == chat.from && had.text.equals(chat.text)) {
+					return;
+				}
+			}
+			p.chatsHad.add(chat);
+			if (p.chatsHad.size() > 32) {
+				p.chatsHad.poll();
+			}
+		}
+		final long now = this.loop.now();
 		while (!p.chatTimes.isEmpty() && now - p.chatTimes.peek() > 5000) {
 			p.chatTimes.poll();
 		}
@@ -3074,12 +3520,57 @@ public final class LanHost {
 			return;
 		}
 		if (p.state != LanProtocol.PRESENCE_LEFT) {
+			final int turn = this.nextTurn;
 			setPresence(p, LanProtocol.PRESENCE_LEFT);
+			tellOfLeaving();
+			if (this.state == LanProtocol.STATE_IN_GAME && p.role == LanProtocol.ROLE_PLAYER) {
+				leftPlaying(new Leaver(p, c, turn));
+			}
 		}
 		p.awaited = false;
-		c.close("left");
+		if (this.leavers.stream().noneMatch(l -> l.conn == c)) {
+			c.close("left");
+		}
 		maybeFinishTakeover();
 		maybeGo();
+	}
+
+	/**
+	 * Who leaves has lost, and the map's script tells those who stay. With the last players of all sides gone before one
+	 * knew of the other there is nobody it could tell: they hear that nobody has won.
+	 */
+	private void leftPlaying(final Leaver leaver) {
+		final Participant p = leaver.who;
+		this.leavers.removeIf(l -> l.turn <= p.ackTurn);
+		this.leavers.add(leaver);
+		if (!isAnybodyLeft() && this.leavers.stream().anyMatch(l -> teamOf(l.who) != teamOf(p))) {
+			for (final Leaver l : this.leavers) {
+				l.conn.send(new LanMessages.Resync(LanProtocol.RESYNC_NO_RESULT, -1));
+				l.conn.closeAfterFlush("left");
+			}
+			return;
+		}
+		this.loop.schedule(SAME_MOMENT_MS, new Runnable() {
+			@Override
+			public void run() {
+				LanHost.this.leavers.remove(leaver);
+				leaver.conn.closeAfterFlush("left");
+			}
+		});
+	}
+
+	private int teamOf(final Participant p) {
+		return p.slot == LanProtocol.NO_SLOT ? -1 : this.slots.get(p.slot).team;
+	}
+
+	/** Whether a player, one who may come back among them, or a computer still plays. */
+	private boolean isAnybodyLeft() {
+		for (final Participant p : this.participants.values()) {
+			if (p.role == LanProtocol.ROLE_PLAYER && p.state != LanProtocol.PRESENCE_LEFT) {
+				return true;
+			}
+		}
+		return this.slots.stream().anyMatch(s -> s.kind == LanProtocol.SLOT_COMPUTER);
 	}
 
 	// ------------------------------------------------------------ start and load
@@ -3094,7 +3585,26 @@ public final class LanHost {
 				}
 			}
 		}
-		return anyPlayer && (!hasWatchers() || watchSlotFree());
+		return anyPlayer && (!hasWatchers() || watchSlotFree()) && !mayHaveStartedWithout();
+	}
+
+	/**
+	 * Whether as many of the lobby this host took over are still missing as are here. Theirs may be the start this host
+	 * never heard of: it hears of that, or that their machines have left the lobby, once it reaches them. Two who
+	 * reach each other are not cut off themselves, and wait for the others only so long. One who is alone may be, and
+	 * waits longer than a link is usually down; the others may also be gone for good.
+	 */
+	private boolean mayHaveStartedWithout() {
+		int here = 0;
+		for (final Participant p : this.participants.values()) {
+			here += p.conn != null ? 1 : 0;
+		}
+		int missing = 0;
+		for (final Away a : this.away.values()) {
+			missing += a.withPreviousHost && a.listenPort != 0 && !a.address.isEmpty() ? 1 : 0;
+		}
+		return missing >= here && (this.migrating
+				|| this.loop.now() - this.tookOverAt < this.loop.timings().migrateGiveUpMs * (here < 2 ? 2L : 1L));
 	}
 
 	private void requestStart() {
@@ -3190,6 +3700,7 @@ public final class LanHost {
 			g.participants.add(pi);
 		}
 		this.setup = g;
+		this.startedHere = true;
 		try {
 			this.archive = this.config.archiveFile != null ? TurnArchive.create(this.config.archiveFile)
 					: new TurnArchive();
@@ -3209,7 +3720,7 @@ public final class LanHost {
 	 * (a cold Reforged load takes minutes) is waited for, up to a hard limit, instead of being sent on as absent.
 	 */
 	private void startLoadTimer() {
-		final long now = LanLoop.nowMs();
+		final long now = this.loop.now();
 		this.loadStartedMs = now;
 		for (final Participant p : this.participants.values()) {
 			p.loadProgressMs = now;
@@ -3226,7 +3737,7 @@ public final class LanHost {
 				if (LanHost.this.state != LanProtocol.STATE_LOADING) {
 					return;
 				}
-				final long now = LanLoop.nowMs();
+				final long now = LanHost.this.loop.now();
 				if (now - LanHost.this.loadStartedMs < LOAD_HARD_LIMIT_FACTOR * (long) timeout) {
 					for (final Participant p : LanHost.this.participants.values()) {
 						if (p.conn != null && !p.loaded && p.state == LanProtocol.PRESENCE_PLAYING
@@ -3262,6 +3773,7 @@ public final class LanHost {
 			this.loadTimer.cancel();
 			this.loadTimer = null;
 		}
+		openDatagrams();
 		setState(LanProtocol.STATE_IN_GAME);
 		for (final Participant p : this.participants.values()) {
 			if (!p.loaded && p.state == LanProtocol.PRESENCE_PLAYING) {
@@ -3283,7 +3795,7 @@ public final class LanHost {
 				p.conn.sendFrame(go);
 			}
 		}
-		this.nextTurnDue = LanLoop.nowMs() + this.config.turnIntervalMs;
+		this.nextTurnDue = this.loop.now() + this.config.turnIntervalMs;
 		scheduleTurn();
 	}
 
@@ -3307,7 +3819,7 @@ public final class LanHost {
 		case LanProtocol.LOAD_PROGRESS:
 			final int percent = ((LanMessages.LoadProgress) m).percent;
 			// A loader repeats its percent while it works through a long step, so any report counts as progress.
-			p.loadProgressMs = LanLoop.nowMs();
+			p.loadProgressMs = this.loop.now();
 			if (percent > p.loadPercent) {
 				p.loadPercent = percent;
 				broadcast(new LanMessages.LoadProgress(p.id, percent));
@@ -3360,11 +3872,7 @@ public final class LanHost {
 				}
 				throw new LanProtocolException("ack for a turn that was never sent");
 			}
-			// It plays this host's turns; a greeting alone may be one that was on its way since before the split.
-			p.apartFrom = Integer.MAX_VALUE;
-			if (n > p.ackTurn) {
-				p.ackTurn = n;
-			}
+			hasPlayed(p, n);
 			return;
 		}
 		case LanProtocol.CAUGHT_UP:
@@ -3420,6 +3928,154 @@ public final class LanHost {
 			return;
 		default:
 			c.close("unexpected message " + m.type());
+		}
+	}
+
+	private static void hasPlayed(final Participant p, final int n) {
+		// It plays this host's turns; a greeting alone may be one that was on its way since before the split.
+		p.apartFrom = Integer.MAX_VALUE;
+		if (n > p.ackTurn) {
+			p.ackTurn = n;
+			p.wayMs = p.conn == null ? 0 : Math.min(LONGEST_WAY_MS, p.conn.leastRttMs());
+		}
+	}
+
+	private void openDatagrams() {
+		final int port = TurnDatagram.port(this.server == null ? 0 : this.server.port());
+		if (this.datagrams != null || port == 0) {
+			return;
+		}
+		try {
+			this.datagrams = LanDatagrams.listen(this.loop, port, new LanDatagrams.Listener() {
+				@Override
+				public void onDatagram(final byte[] data, final int length, final InetSocketAddress from) {
+					final TurnDatagram.Up u = TurnDatagram.readUp(data, length);
+					if (u != null) {
+						onTurnDatagram(u, from);
+					}
+				}
+			});
+		}
+		catch (final IOException e) {
+			// the links carry the game
+			LanLog.warn("no datagrams on port " + port, e);
+		}
+	}
+
+	private void onTurnDatagram(final TurnDatagram.Up u, final InetSocketAddress from) {
+		final Participant p = this.participants.get(u.participant);
+		if (p == null || p.conn == null || !p.conn.isOpen() || p.token == null || p.state == LanProtocol.PRESENCE_LEFT
+				|| this.state != LanProtocol.STATE_IN_GAME || this.migrating
+				|| !from.getAddress().equals(p.conn.remoteAddress().getAddress())) {
+			return;
+		}
+		if (p.lane == null) {
+			p.lane = new Lane(TurnDatagram.key(p.token));
+		}
+		final Lane lane = p.lane;
+		if (!u.from(lane.key) || (lane.sealed && !u.sealed && lane.run == u.run) || (lane.address != null && lane.run != u.run && lane.before == u.run)) {
+			return;
+		}
+		if (lane.address == null || lane.run != u.run) {
+			if (lane.address == null && lane.run == u.run && lane.heardNumber > 0) {
+				// of the link before this one
+				return;
+			}
+			lane.address = from;
+			lane.before = lane.run;
+			lane.run = u.run;
+			lane.heardNumber = 0;
+			lane.arrived = 0;
+			lane.answeredInLeast = Long.MAX_VALUE;
+			lane.number = 0;
+		}
+		if (u.number <= lane.heardNumber) {
+			return;
+		}
+		lane.sealed = u.sealed;
+		final boolean again = this.loop.now() - lane.heardAt >= LANE_SILENT_MS;
+		lane.heardNumber = u.number;
+		lane.heardAt = this.loop.now();
+		lane.address = from;
+		lane.arrived(Math.min(lane.number, u.heard), this.loop.now());
+		lane.have = u.have;
+		p.conn.heardBeside();
+		if (p.awaitAck) {
+			return;
+		}
+		p.conn.has(u.have);
+		if (p.state == LanProtocol.PRESENCE_PLAYING && u.done >= 0 && u.done < this.nextTurn) {
+			hasPlayed(p, u.done);
+		}
+		try {
+			for (final LanMessages.Cmd c : u.commands) {
+				if (c.seq == p.lastSeq + 1) {
+					onCommand(p, p.conn, c);
+				}
+			}
+		}
+		catch (final LanProtocolException e) {
+			p.conn.close("protocol violation: " + e.getMessage());
+			return;
+		}
+		if (again) {
+			sendBeside(p);
+		}
+	}
+
+	/** Whether the player's datagrams come here and this host's there. */
+	private boolean laneOpen(final Participant p) {
+		final Lane lane = p.lane;
+		if (lane == null || lane.address == null || lane.arrived == 0 || lane.number - lane.arrived >= Lane.NUMBERS) {
+			return false;
+		}
+		final long now = this.loop.now();
+		return now - lane.heardAt < LANE_SILENT_MS && now - lane.sentAt[lane.arrived % Lane.NUMBERS] < 2 * LANE_SILENT_MS;
+	}
+
+	/** A queue before several players is one in this host's own radio, and all have to send less for it. */
+	private boolean crowded(final Lane lane) {
+		final long now = this.loop.now();
+		int crowded = 0;
+		for (final Participant p : this.participants.values()) {
+			if (p.lane != null && p.lane.crowded(now)) {
+				crowded++;
+			}
+		}
+		return lane.crowded(now) || crowded * 4 >= this.participants.size();
+	}
+
+	/** Every turn the player has not said it has, as far as they fit. */
+	private void sendBeside(final Participant p) {
+		final Lane lane = p.lane;
+		if (lane == null || lane.address == null || p.conn == null || p.awaitAck || this.datagrams == null
+				|| this.loop.now() - lane.heardAt >= LANE_ONE_WAY_MS
+				|| lane.full(this.loop.now(), crowded(lane) ? LANE_BYTES / Math.max(2, this.participants.size()) : LANE_BYTES)) {
+			return;
+		}
+		final List<byte[]> turns = new ArrayList<byte[]>();
+		if (p.streamNext < 0 && this.nextTurn - lane.have <= RECENT_TURNS) {
+			for (int n = lane.have + 1; n < this.nextTurn; n++) {
+				final byte[] turn = this.recentTurns[n % RECENT_TURNS];
+				if (turn == null) {
+					break;
+				}
+				turns.add(turn);
+			}
+		}
+		lane.sentAt[++lane.number % Lane.NUMBERS] = this.loop.now();
+		final byte[] datagram = TurnDatagram.down(lane.sealed, lane.number, p.lastSeq, lane.key, turns);
+		lane.sentBytes[lane.number % Lane.NUMBERS] = datagram.length;
+		this.datagrams.send(datagram, lane.address);
+	}
+
+	/** While no turn is made, who misses some gets them all the same, at the moment its network is back. */
+	private void sendBesideAgain() {
+		final long now = this.loop.now();
+		for (final Participant p : this.participants.values()) {
+			if (p.lane != null && now - p.lane.sentAt[p.lane.number % Lane.NUMBERS] >= LANE_LEAST_OFTEN_MS) {
+				sendBeside(p);
+			}
 		}
 	}
 
@@ -3493,6 +4149,9 @@ public final class LanHost {
 			p.absentTimer.cancel();
 			p.absentTimer = null;
 		}
+		if (newState == LanProtocol.PRESENCE_LEFT) {
+			stopLeftTimer(p);
+		}
 		if (this.state == LanProtocol.STATE_IN_GAME || this.state == LanProtocol.STATE_LOADING) {
 			// A turn tells how somebody is, not every change since the last one: there is room for that however long
 			// the game waited.
@@ -3502,7 +4161,7 @@ public final class LanHost {
 	}
 
 	private void scheduleTurn() {
-		final long delay = Math.max(0, this.nextTurnDue - LanLoop.nowMs());
+		final long delay = Math.max(0, this.nextTurnDue - this.loop.now());
 		this.turnTimer = this.loop.schedule(delay, new Runnable() {
 			@Override
 			public void run() {
@@ -3516,7 +4175,8 @@ public final class LanHost {
 		if (this.state != LanProtocol.STATE_IN_GAME) {
 			return;
 		}
-		final long now = LanLoop.nowMs();
+		final long now = this.loop.now();
+		followTheSlowest(now);
 		if (canRelease(this.nextTurn)) {
 			emitTurn();
 			if (this.lagActive) {
@@ -3527,7 +4187,7 @@ public final class LanHost {
 			this.stalledSince = 0;
 			// A game that stands still needs turns only for the commands that end the stop.
 			this.nextTurnDue += standsStill() ? Math.max(this.config.turnIntervalMs, PAUSED_TURN_MS)
-					: this.config.turnIntervalMs;
+					: Math.round(this.turnMs);
 			if (now - this.nextTurnDue > 4L * this.config.turnIntervalMs) {
 				this.nextTurnDue = now + this.config.turnIntervalMs;
 			}
@@ -3541,6 +4201,7 @@ public final class LanHost {
 				this.lagActive = true;
 				broadcast(new LanMessages.Lag(lagEntries(now)));
 			}
+			sendBesideAgain();
 			this.nextTurnDue = now + Math.min(this.config.turnIntervalMs, 20);
 		}
 		if (this.state == LanProtocol.STATE_IN_GAME) {
@@ -3548,14 +4209,102 @@ public final class LanHost {
 		}
 	}
 
+	/**
+	 * A device too slow for the game's pace falls behind until nobody gets a turn before it has made one: its own
+	 * orders are then the whole sync limit late, and the others' game goes by its fits and starts. The turns come at
+	 * the pace it does make instead, and at the usual one again as soon as it can. One that makes none is not slow
+	 * but away, and has the sync limit to come back in.
+	 */
+	private void followTheSlowest(final long now) {
+		final int usual = this.config.turnIntervalMs;
+		if (this.turnMs < usual) {
+			this.turnMs = usual;
+			this.paceLookedAt = now;
+		}
+		final boolean look = now - this.paceLookedAt >= PACE_MS;
+		double slowest = 0;
+		for (final Participant p : this.participants.values()) {
+			if (p.role != LanProtocol.ROLE_PLAYER || p.state != LanProtocol.PRESENCE_PLAYING || p.conn == null) {
+				p.turnMsBefore = 0;
+				p.ackedBefore = p.ackTurn;
+				continue;
+			}
+			p.leastBehind = Math.min(p.leastBehind, this.nextTurn - 1 - p.ackTurn);
+			if (!look) {
+				continue;
+			}
+			final int made = p.ackTurn - p.ackedBefore;
+			final int tooMany = p.leastBehind - USUALLY_BEHIND - (Math.max(0, p.conn.rttMs()) / usual);
+			final int its = tooMany > 0 && made > 0 ? (int) ((now - this.paceLookedAt) / made) : 0;
+			if (its > 0 && p.turnMsBefore > 0) {
+				// the better of two seconds: a moment's work or a network that stood still is made good by itself
+				final double turn = Math.min(its, p.turnMsBefore)
+						* (1 + (Math.min(CATCHES_UP_AT_MOST_PERCENT, tooMany * CATCHES_UP_PERCENT) / 100.0));
+				if (turn > slowest) {
+					slowest = turn;
+					this.slowestPlayer = p.id;
+				}
+			}
+			p.turnMsBefore = its;
+			p.ackedBefore = p.ackTurn;
+			p.leastBehind = Integer.MAX_VALUE;
+		}
+		if (look) {
+			this.paceLookedAt = now;
+			if (slowest > 0 && this.recovering) {
+				this.recoversPercent = Math.max(RECOVERS_AT_LEAST_PERCENT, this.recoversPercent / 2);
+			}
+			this.recovering = slowest == 0 && this.turnMs > usual;
+			this.turnMs = Math.max(usual, Math.min((double) usual * SLOWEST_FACTOR,
+					slowest > 0 ? slowest : this.turnMs * (1 - (this.recoversPercent / 100.0))));
+			if (this.turnMs <= usual) {
+				this.recoversPercent = RECOVERS_PERCENT;
+			}
+			tellOfThePace(now, usual);
+		}
+	}
+
+	private void tellOfThePace(final long now, final int usual) {
+		final boolean slow = this.turnMs * 100 > usual * (100.0 + (this.slowSince == -1 ? PACE_TOLD_PERCENT
+				: PACE_TOLD_UNTIL_PERCENT)) && !standsStill();
+		if (!slow) {
+			this.slowSince = -1;
+			if (this.slowTold) {
+				this.slowTold = false;
+				if (!this.lagActive) {
+					broadcast(new LanMessages.LagEnd());
+				}
+			}
+			return;
+		}
+		if (this.slowSince == -1) {
+			this.slowSince = now;
+		}
+		if (!this.lagActive && now - this.slowSince >= this.loop.timings().lagAfterMs) {
+			this.slowTold = true;
+			broadcast(new LanMessages.Lag(Collections.singletonList(new LagEntry(this.slowestPlayer,
+					LanProtocol.LAG_PACE, (int) Math.min(Integer.MAX_VALUE, now - this.slowSince)))));
+		}
+	}
+
 	private boolean canRelease(final int n) {
 		for (final Participant p : this.participants.values()) {
 			if (p.role == LanProtocol.ROLE_PLAYER && p.state == LanProtocol.PRESENCE_PLAYING
-					&& p.ackTurn < n - this.setup.syncLimit) {
+					&& p.ackTurn < n - mayBeBehind(p)) {
 				return false;
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * The turns that are on their way to a player and back are no delay of its own. Counted as one they stopped
+	 * everybody's game each second for the rest of the way once it took longer than the sync limit, and no such stop
+	 * was long enough to go on without the player. An app in the background answers later and later, which must not
+	 * let the others go on and begin their wait anew: only a player who plays has its way measured.
+	 */
+	private int mayBeBehind(final Participant p) {
+		return this.setup.syncLimit + (int) (p.wayMs / Math.max(this.config.turnIntervalMs, this.turnMs));
 	}
 
 	/**
@@ -3593,7 +4342,8 @@ public final class LanHost {
 			if (isLaggard(p)) {
 				final int reason = p.conn == null ? LanProtocol.LAG_RECONNECTING
 						: (p.appState == LanProtocol.APP_BACKGROUND ? LanProtocol.LAG_BACKGROUND
-								: LanProtocol.LAG_LAGGING);
+								: p.conn.silentMs() > 2 * this.loop.timings().keepaliveMs ? LanProtocol.LAG_LAGGING
+										: LanProtocol.LAG_SLOW);
 				list.add(new LagEntry(p.id, reason, waited));
 			}
 		}
@@ -3602,7 +4352,7 @@ public final class LanHost {
 
 	private boolean isLaggard(final Participant p) {
 		return p.role == LanProtocol.ROLE_PLAYER && p.state == LanProtocol.PRESENCE_PLAYING
-				&& p.ackTurn < this.nextTurn - this.setup.syncLimit;
+				&& p.ackTurn < this.nextTurn - mayBeBehind(p);
 	}
 
 	private void onVote(final Participant p, final int vote) {
@@ -3612,7 +4362,7 @@ public final class LanHost {
 		}
 		if (vote == LanProtocol.VOTE_CONTINUE_WITHOUT) {
 			if (!this.lagActive || isLaggard(p)
-					|| LanLoop.nowMs() - this.stalledSince < this.loop.timings().continueAfterMs) {
+					|| this.loop.now() - this.stalledSince < this.loop.timings().continueAfterMs) {
 				return;
 			}
 			this.continueVotes.add(p.id);
@@ -3667,10 +4417,10 @@ public final class LanHost {
 		if (opponents.isEmpty()) {
 			return;
 		}
-		final long waited = this.lagActive ? LanLoop.nowMs() - this.stalledSince : 0;
+		final long waited = this.lagActive ? this.loop.now() - this.stalledSince : 0;
 		for (final Participant q : opponents) {
 			final boolean absent = q.state == LanProtocol.PRESENCE_ABSENT && (q.id != this.previousHost
-					|| LanLoop.nowMs() - this.tookOverAt >= this.loop.timings().claimAfterMs);
+					|| this.loop.now() - this.tookOverAt >= this.loop.timings().claimAfterMs);
 			final boolean gone = absent || (this.lagActive && isLaggard(q)
 					&& waited >= this.loop.timings().claimAfterMs);
 			if (!gone) {
@@ -3847,13 +4597,13 @@ public final class LanHost {
 
 	private void awaitAck(final Participant p) {
 		p.awaitAck = true;
-		p.awaitAckSince = LanLoop.nowMs();
+		p.awaitAckSince = this.loop.now();
 	}
 
 	private void onChecksum(final Participant p, final LanMessages.Checksum cs) {
 		if (p.awaitAck) {
 			// A participant that never answers a resync (an older build, a lost message) must not be ignored for good.
-			if (LanLoop.nowMs() - p.awaitAckSince < RESYNC_ACK_MS) {
+			if (this.loop.now() - p.awaitAckSince < RESYNC_ACK_MS) {
 				return;
 			}
 			p.awaitAck = false;
@@ -3939,6 +4689,7 @@ public final class LanHost {
 			g.add(e.getKey());
 		}
 		this.checksums.remove(tick);
+		tellOfScriptValues(tick, byParticipant);
 		final int agreed = groups.size() > 1 ? majority(groups) : groups.keySet().iterator().next();
 		// A rejoining player's run is held against what most of the players had, not against who reported first.
 		if (this.checksumLog.size() < MAX_CHECKSUM_LOG || this.checksumLog.containsKey(tick)) {
@@ -3971,6 +4722,27 @@ public final class LanHost {
 					if (q != null) {
 						resync(q, tick);
 					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Sums that agree though their parts do not: the map script's variables are left out of the sum. A script may well
+	 * keep each player's own there, so nothing is done about it, but it is where a later difference can come from.
+	 */
+	private void tellOfScriptValues(final int tick, final Map<Integer, LanMessages.Checksum> byParticipant) {
+		if (this.scriptValuesTold) {
+			return;
+		}
+		for (final Map.Entry<Integer, LanMessages.Checksum> one : byParticipant.entrySet()) {
+			for (final Map.Entry<Integer, LanMessages.Checksum> other : byParticipant.entrySet()) {
+				if (one.getKey() < other.getKey() && one.getValue().crc == other.getValue().crc
+						&& !Arrays.equals(one.getValue().parts, other.getValue().parts)) {
+					this.scriptValuesTold = true;
+					LanLog.info("the variables of the map's script differ at step " + tick + " between participants "
+							+ one.getKey() + " and " + other.getKey() + ", the games are the same");
+					return;
 				}
 			}
 		}
@@ -4059,6 +4831,11 @@ public final class LanHost {
 			p.conn.send(new LanMessages.Resync(LanProtocol.RESYNC_GIVE_UP, tick));
 			p.conn.closeAfterFlush("cannot stay in sync");
 		}
+		for (final Participant q : this.participants.values()) {
+			if (q != p && q.conn != null) {
+				q.conn.send(new LanMessages.Resync(LanProtocol.RESYNC_OTHER_GIVEN_UP, p.id));
+			}
+		}
 		if (this.listener != null) {
 			this.listener.onResync(p.id, LanProtocol.RESYNC_GIVE_UP, tick);
 		}
@@ -4141,6 +4918,13 @@ public final class LanHost {
 
 	// ----------------------------------------------------------------- closing
 
+	private void closeDatagrams() {
+		if (this.datagrams != null) {
+			this.datagrams.close();
+			this.datagrams = null;
+		}
+	}
+
 	private void cancelTimers() {
 		if (this.otherHostTimer != null) {
 			this.otherHostTimer.cancel();
@@ -4164,6 +4948,7 @@ public final class LanHost {
 			if (p.absentTimer != null) {
 				p.absentTimer.cancel();
 			}
+			stopLeftTimer(p);
 			stopStream(p);
 		}
 	}
@@ -4178,6 +4963,7 @@ public final class LanHost {
 			this.server.close();
 			this.server = null;
 		}
+		closeDatagrams();
 		this.maps.cancelAll();
 		this.reportedDesync.clear();
 		this.checksums.clear();

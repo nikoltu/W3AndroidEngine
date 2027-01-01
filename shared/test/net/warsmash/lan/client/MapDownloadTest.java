@@ -366,7 +366,7 @@ class MapDownloadTest {
 			}
 		};
 		assertEquals(-1, (int) onLoop(create(10000)::begin));
-		assertEquals(MapDownload.FAIL_IO, this.failure);
+		assertEquals(MapDownload.FAIL_STORAGE, this.failure);
 		free[0] = 200000;
 		final MapDownload d = create(10000);
 		assertEquals(0, (int) onLoop(d::begin));

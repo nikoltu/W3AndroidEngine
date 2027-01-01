@@ -127,8 +127,9 @@ public final class SoundFileDuration {
 					dataSize = reader.countToEnd();
 					break;
 				}
-				dataSize = size;
-				if (!reader.skipUpTo(padded)) {
+				// a length past the end of the file, as one that was cut off has, means what is left
+				dataSize = reader.countUpTo(size);
+				if ((dataSize < size) || !reader.skipUpTo(size & 1)) {
 					break;
 				}
 			}
@@ -405,6 +406,24 @@ public final class SoundFileDuration {
 			final byte[] buffer = new byte[8192];
 			long count = 0;
 			for (int read; (read = this.stream.read(buffer)) >= 0;) {
+				count += read;
+			}
+			return count;
+		}
+
+		/** Skips the bytes where the stream knows it has them, and else reads them: skipping may go past the end. */
+		long countUpTo(final long most) throws IOException {
+			if (this.stream.available() >= most) {
+				skipFully(most);
+				return most;
+			}
+			final byte[] buffer = new byte[8192];
+			long count = 0;
+			while (count < most) {
+				final int read = this.stream.read(buffer, 0, (int) Math.min(buffer.length, most - count));
+				if (read < 0) {
+					break;
+				}
 				count += read;
 			}
 			return count;

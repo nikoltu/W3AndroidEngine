@@ -46,6 +46,8 @@ final class StagedNatives {
 			this.players.add(player);
 		}
 		TestObjects.set(stage.simulation, "players", this.players);
+		// past the loading of the map
+		TestObjects.set(stage.simulation, "gameTurnTick", 1);
 		final GameDataConstants gameData = TestObjects.allocate(GameDataConstants.class);
 		TestObjects.set(gameData, "maxPlayers", this.players.size());
 		TestObjects.set(stage.simulation, "gameData", gameData);

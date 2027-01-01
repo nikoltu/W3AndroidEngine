@@ -43,18 +43,19 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 abstract class LifeWorld {
 	/**
 	 * Clocks, places, handles, and what is put right when next used: the list of shown buffs by the next buff of its key,
-	 * the movement kind by the next step of a living unit, the form it changed back from by the next form.
+	 * the movement kind by the next step of a living unit, the form it changed back from by the next form. The lists
+	 * of bonuses an attack looks at are those of its unit, which are compared there.
 	 */
 	private static final Set<String> CLASS_FIELDS_LEFT_OUT = Set.of("abilities", "slot", "disabledAbilities", "handleId",
-			"simulation", "worldCollisionData", "collisionRectangle", "stateNotifier", "stateListenersUpdates",
+			"scriptHandleId", "simulation", "worldCollisionData", "collisionRectangle", "stateNotifier", "stateListenersUpdates",
 			"attackFogMod", "fogModifiers", "containingRegions", "priorContainingRegions", "lastWalkTick",
 			"cooldownEndTime", "enumStamp", "location", "unitType", "appliedUpgrades", "unitAnimationListener",
-			"visionStamp", "attackModifier", "lifeRegenGiven", "castOrderId", "killedTurnTick", "facing", "drawnFacing",
+			"visionStamp", "timesLostToMissiles", "attackModifier", "lifeRegenGiven", "castOrderId", "killedTurnTick", "facing", "drawnFacing",
 			"manaRegenGiven", "aggro", "orders", "lastStepX", "lastStepY", "lastStepTick", "regenTick",
 			"spellRangeAbility", "collisionTrees", "localStore", "fadeTimer", "vertexColor", "seenByPlayers",
-			"lifeAfterRegen", "manaAfterRegen", "acquisition", "cellEntry", "creationOrder", "creationSerial", "guardX",
+			"lifeAfterRegen", "manaAfterRegen", "acquisition", "cellEntry", "creationOrder", "creationSerial", "abilityChanges", "steppingAbilities", "steppingAbilitiesChange", "scriptValue", "guardX",
 			"guardY", "itemAbilityArt", "x", "y", "nonStackingDisplayBuffs", "movement", "food",
-			"formChangingBack", "drawnFacingTick", "sightGlides");
+			"formChangingBack", "drawnFacingTick", "sightGlides", "nonStackingFlatBuffs", "nonStackingPctBuffs");
 
 	/** The same ability that has the numbers of the second level from the first. */
 	static String twin(final String id) {
@@ -159,8 +160,14 @@ abstract class LifeWorld {
 		newWorld(new World(ids, duration));
 	}
 
-	void newWorld(final World story) throws IOException {
+	void newWorld(final ContinuedGame.Story story) throws IOException {
 		close();
+		// What they hold is of the world before, and would keep it.
+		this.shown.clear();
+		this.beams.clear();
+		this.placed.clear();
+		this.scales.clear();
+		this.models.clear();
 		this.world = new ContinuedGame(story);
 		final Object controller = this.world.game.getSimulationRenderController();
 		final Class<?> type = SimulationRenderController.class;
@@ -172,6 +179,7 @@ abstract class LifeWorld {
 					}
 					if (method.getName().equals("unitUpdatedType")) {
 						this.models.put((CUnit) arguments[0], (War3ID) arguments[1]);
+						modelChanged((CUnit) arguments[0]);
 					}
 					if (method.getName().equals("stopAbilitySoundEffect")) {
 						this.shown.remove(Arrays.asList(arguments));
@@ -212,7 +220,7 @@ abstract class LifeWorld {
 		shown.add(token);
 		return Proxy.newProxyInstance(method.getReturnType().getClassLoader(), new Class<?>[] { method.getReturnType() },
 				(proxy, called, arguments) -> {
-					if (called.getName().equals("remove")) {
+					if (called.getName().equals("remove") || called.getName().equals("removeAtOnce")) {
 						shown.remove(token);
 					}
 					if (called.getName().equals("equals")) {
@@ -228,6 +236,10 @@ abstract class LifeWorld {
 	/** The pictures and sounds of one unit. */
 	long shownOn(final CUnit unit) {
 		return this.shown.stream().filter(token -> ((List<?>) token).stream().anyMatch(part -> part == unit)).count();
+	}
+
+	/** The unit was given a new model. */
+	void modelChanged(final CUnit unit) {
 	}
 
 	void steps(final int count) {
@@ -294,16 +306,32 @@ abstract class LifeWorld {
 
 	String look(final CUnit unit) {
 		final float[] color = unit.getShownVertexColor();
-		final String state = state(unit).replaceAll("(?m)^\\.(stats\\.drawnTurnVelocity|finishedSpell).*$\n", "")
-				.replaceAll(unit.isDead() ? "(?m)^\\.(stats\\.)?mana=.*$\n" : "@@", "");
-		return state + "color " + (color == null ? "[1.0, 1.0, 1.0, 1.0]" : Arrays.toString(color)) + "\nscale "
+		final String state = without(state(unit), ".stats.drawnTurnVelocity", ".finishedSpell");
+		return (unit.isDead() ? without(state, ".mana=", ".stats.mana=") : state) + "color " + (color == null ? "[1.0, 1.0, 1.0, 1.0]" : Arrays.toString(color)) + "\nscale "
 				+ this.scales.getOrDefault(unit, 1f) + "\n";
 	}
 
 	/** Without what a hit or a cast has already changed for good. */
 	String lookNow(final CUnit unit) {
-		return look(unit).replaceAll("(?m)^CAbility.*$\n", "").replaceAll("(?m)^\\.(stats\\.)?(life|mana)=.*$\n", "")
-				.replaceAll("(?m)^\\.lastDamage.*$\n", "");
+		return without(look(unit), "CAbility", ".life=", ".mana=", ".stats.life=", ".stats.mana=", ".lastDamage");
+	}
+
+	/** The text without the lines that begin so. */
+	static String without(final String text, final String... beginnings) {
+		final StringBuilder left = new StringBuilder(text.length());
+		for (int from = 0; from < text.length();) {
+			final int newLine = text.indexOf('\n', from);
+			final int end = newLine < 0 ? text.length() : newLine + 1;
+			boolean goes = false;
+			for (final String beginning : beginnings) {
+				goes |= (newLine >= 0) && text.startsWith(beginning, from);
+			}
+			if (!goes) {
+				left.append(text, from, end);
+			}
+			from = end;
+		}
+		return left.toString();
 	}
 
 	static Object native_(final String owner, final String name, final Object... arguments) throws Throwable {
@@ -364,6 +392,9 @@ abstract class LifeWorld {
 	}
 
 	static String difference(final String expected, final String is) {
+		if (expected.equals(is)) {
+			return "";
+		}
 		final List<String> missing = new ArrayList<>(Arrays.asList(expected.split("\n")));
 		final List<String> added = new ArrayList<>(Arrays.asList(is.split("\n")));
 		for (final String line : is.split("\n")) {
@@ -386,6 +417,24 @@ abstract class LifeWorld {
 		}
 		return text.append("off " + ((List<?>) TestObjects.get(unit, "disabledAbilities")).size() + "\n").toString();
 	}
+
+	private static final ClassValue<List<String>> DESCRIBED_FIELDS = new ClassValue<>() {
+		@Override
+		protected List<String> computeValue(final Class<?> start) {
+			final List<String> names = new ArrayList<>();
+			for (Class<?> type = start; type != Object.class; type = type.getSuperclass()) {
+				for (final Field field : type.getDeclaredFields()) {
+					if (!Modifier.isStatic(field.getModifiers()) && !field.isSynthetic()
+							&& !CLASS_FIELDS_LEFT_OUT.contains(field.getName())
+							// the names a listener has built for the last attack, a cache
+							&& !field.getType().getSimpleName().equals("ABAttackKeys")) {
+						names.add(field.getName());
+					}
+				}
+			}
+			return names;
+		}
+	};
 
 	static void describe(final StringBuilder text, final String path, final Object value, final int depth) {
 		if (value instanceof Float) {
@@ -422,13 +471,8 @@ abstract class LifeWorld {
 			text.append(path + ":" + value.getClass().getSimpleName() + "\n");
 		}
 		else {
-			for (Class<?> type = value.getClass(); type != Object.class; type = type.getSuperclass()) {
-				for (final Field field : type.getDeclaredFields()) {
-					if (!Modifier.isStatic(field.getModifiers()) && !field.isSynthetic()
-							&& !CLASS_FIELDS_LEFT_OUT.contains(field.getName())) {
-						describe(text, path + "." + field.getName(), TestObjects.get(value, field.getName()), depth + 1);
-					}
-				}
+			for (final String field : DESCRIBED_FIELDS.get(value.getClass())) {
+				describe(text, path + "." + field, TestObjects.get(value, field), depth + 1);
 			}
 		}
 	}

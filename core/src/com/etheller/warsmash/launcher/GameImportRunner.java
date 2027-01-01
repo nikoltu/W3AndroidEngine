@@ -101,6 +101,10 @@ public final class GameImportRunner {
 				failed(e);
 				return;
 			}
+			catch (final OutOfMemoryError e) {
+				outOfMemory(e);
+				return;
+			}
 			planNow(source);
 		}, "GameImportPlan");
 		this.thread.setDaemon(true);
@@ -132,6 +136,16 @@ public final class GameImportRunner {
 			this.flow.log("plan " + e);
 			this.flow.fail(GameImport.Failure.SOURCE_UNREADABLE, "");
 		}
+		catch (final OutOfMemoryError e) {
+			outOfMemory(e);
+		}
+	}
+
+	/** A large game on a small phone: the thread would end the app, and the next start would only go the same way. */
+	private void outOfMemory(final OutOfMemoryError e) {
+		this.backend.close();
+		this.flow.log("memory " + e);
+		this.flow.fail(GameImport.Failure.LOW_MEMORY, "");
 	}
 
 	private void failed(final GameImport.Failed e) {
@@ -284,6 +298,9 @@ public final class GameImportRunner {
 			this.backend.close();
 			this.flow.log("build " + e);
 			this.flow.fail(GameImport.Failure.IO, "");
+		}
+		catch (final OutOfMemoryError e) {
+			outOfMemory(e);
 		}
 	}
 

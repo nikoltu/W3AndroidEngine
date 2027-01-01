@@ -66,6 +66,49 @@ class UnloggedGamesTest {
 		}
 	}
 
+	/** The launcher tells the zone, the lobby's race and the mission as it logs a game, not as it was played. */
+	@Test
+	void aGameLoggedAgainWithAnotherClockAndLobbyIsTheSameGame() throws IOException {
+		final Profiles profiles = new Profiles(null, null, new File(this.temp, "Save"));
+		final GameResult game = won(1000);
+		game.game = "a1";
+		final java.util.TimeZone zone = java.util.TimeZone.getDefault();
+		try {
+			java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT+1"));
+			assertTrue(profiles.recordMatch(game, 1));
+			java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("GMT+5"));
+			assertTrue(profiles.recordMatch(game, 2));
+			assertEquals(1, profiles.matches("Anna").size());
+			// The log damaged meanwhile takes the other way through it.
+			Files.write(new File(this.temp, "Save/Anna/" + MatchLog.FILE).toPath(), new byte[0]);
+			assertTrue(profiles.recordMatch(game, 3));
+			assertEquals(1, profiles.matches("Anna").size());
+			game.game = "a2";
+			assertTrue(profiles.recordMatch(game, 3));
+			assertEquals(2, profiles.matches("Anna").size());
+		}
+		finally {
+			java.util.TimeZone.setDefault(zone);
+		}
+	}
+
+	/** The desktop's launcher has the result from the game itself; a file for the profile's folder takes no log. */
+	@Test
+	void aGameTheLogDidNotTakeIsLoggedByTheNextStart() throws IOException {
+		final File saves = new File(this.temp, "Save");
+		final File folder = new File(saves, "Anna");
+		assertTrue(saves.mkdirs());
+		assertTrue(folder.createNewFile());
+		new Profiles(new ProfileStorageTest.MemoryStore(), new ProfileStorageTest.MemoryStore(), saves).recordGames(won(1000), 1, null, new UnloggedGames(saves));
+		assertTrue(folder.delete());
+		final Profiles next = new Profiles(new ProfileStorageTest.MemoryStore(), new ProfileStorageTest.MemoryStore(), saves);
+		next.recordGames(null, 0, null, new UnloggedGames(saves));
+		assertEquals(1, next.matches("Anna").size());
+		next.recordGames(won(2000), 1, null, new UnloggedGames(saves));
+		assertEquals(2, next.matches("Anna").size());
+		assertEquals(1, saves.list().length);
+	}
+
 	@Test
 	void aProgramClosedOrAReplayLeavesNothingToLog() throws IOException {
 		final GameResult exit = won(1);

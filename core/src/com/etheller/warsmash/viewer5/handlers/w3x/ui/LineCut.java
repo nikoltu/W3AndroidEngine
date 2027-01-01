@@ -6,6 +6,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.etheller.warsmash.parsers.fdf.frames.ColorCodedText;
+import com.etheller.warsmash.util.LineBreaks;
 
 /** Cuts a text of a map to one line of a board. */
 final class LineCut {
@@ -53,6 +54,12 @@ final class LineCut {
 		if ((fit > 0) && (fit < text.length()) && (text.charAt(fit) != ' ')) {
 			final int space = text.lastIndexOf(' ', fit);
 			if (space > 0) {
+				// Chinese and Japanese have a place to end between any two letters, not at their few spaces only
+				for (int end = fit; end > (space + 1); end--) {
+					if (LineBreaks.canBreakBetween(text.charAt(end - 1), text.charAt(end))) {
+						return text.substring(0, end);
+					}
+				}
 				return text.substring(0, space);
 			}
 		}

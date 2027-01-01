@@ -17,6 +17,7 @@ public final class ThreadStopLog {
 	public static final int WAIT = 4;
 	public static final int NESTED_THREADS = 5;
 	public static final int NESTED_FAILURE = 6;
+	private static final int FAILURE = 7;
 
 	private final Map<Place, int[]> counts = new HashMap<>();
 
@@ -34,6 +35,11 @@ public final class ThreadStopLog {
 			step *= 10;
 		}
 		return (total == step) ? total : 0;
+	}
+
+	/** The same for a place that only a text names. */
+	public int countFailure(final String place) {
+		return count(place, FAILURE, 0, 0);
 	}
 
 	public static String suffix(final int total) {
@@ -59,13 +65,17 @@ public final class ThreadStopLog {
 				return false;
 			}
 			final Place place = (Place) other;
-			return (this.function == place.function) && (this.kind == place.kind) && (this.line == place.line)
+			final boolean sameFunction = (this.function == place.function)
+					|| ((this.function instanceof String) && this.function.equals(place.function));
+			return sameFunction && (this.kind == place.kind) && (this.line == place.line)
 					&& (this.slot == place.slot);
 		}
 
 		@Override
 		public int hashCode() {
-			return (((System.identityHashCode(this.function) * 31) + this.kind) * 31 + this.line) * 31 + this.slot;
+			final int functionHash = this.function instanceof String ? this.function.hashCode()
+					: System.identityHashCode(this.function);
+			return (((functionHash * 31) + this.kind) * 31 + this.line) * 31 + this.slot;
 		}
 	}
 }

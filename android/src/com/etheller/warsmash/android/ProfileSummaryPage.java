@@ -2,7 +2,6 @@ package com.etheller.warsmash.android;
 
 import static com.etheller.warsmash.launcher.CustomGame.RACES;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -23,6 +22,7 @@ import com.etheller.warsmash.launcher.ProfileLogic;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignMastery;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherDates;
 import com.etheller.warsmash.launcher.ProfileGame;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
@@ -42,6 +42,8 @@ final class ProfileSummaryPage extends ProfileViews {
 
 	/** The profile's data while the page shows; read when it opens. */
 	private ProfileData data;
+	/** What was shown last, which is shown again while its files are the same. */
+	private ProfileData last;
 	private int tab;
 
 	/** A campaign of the lists with its standing. */
@@ -74,8 +76,9 @@ final class ProfileSummaryPage extends ProfileViews {
 		this.icons = new ProfileIconsPage(activity);
 	}
 
-	/** The data is read again the next time the page opens. */
+	/** The files are looked at again the next time the page opens. */
 	void forget() {
+		this.last = this.data != null ? this.data : this.last;
 		this.data = null;
 		this.icons.forget();
 		this.achievements.forget();
@@ -94,11 +97,12 @@ final class ProfileSummaryPage extends ProfileViews {
 			return;
 		}
 		final int generation = loadingPage(LauncherActivity.RAIL_NONE, LauncherActivity.PAGE_PROFILE);
+		final ProfileData before = this.last;
 		final Runnable read = () -> {
 			final Thread reader = new Thread(() -> {
 				LauncherDisk.WORK.finish();
-				final ProfileData loaded = ProfileData.load(this.activity.profiles, name, this.activity.campaigns,
-						this.activity.catalog.achievementDefs());
+				final ProfileData loaded = ProfileData.refreshed(before, this.activity.profiles, name,
+						this.activity.campaigns, this.activity.catalog.achievementDefs());
 				this.activity.runOnUiThread(() -> {
 					if ((generation != this.activity.generation)
 							|| (this.activity.shown != LauncherActivity.PAGE_PROFILE)) {
@@ -261,8 +265,9 @@ final class ProfileSummaryPage extends ProfileViews {
 		}
 		for (int i = 0; i < count; i++) {
 			final ProfileGame game = games.get(i);
+			final int from = body.getChildCount();
 			final float mark = d(64, 30);
-			place(body, resultMark(game.result, mark), x + d(10, 6), cy - (mark / 2), mark, mark);
+			place(body, resultMark(game.shownResult(), mark), x + d(10, 6), cy - (mark / 2), mark, mark);
 			final float raceIcon = d(70, 33);
 			if ((game.race >= 0) && (game.race < RACES.length)) {
 				final ImageView race = picture(SkinArt.raceIcon(game.race), ImageView.ScaleType.FIT_CENTER);
@@ -287,6 +292,7 @@ final class ProfileSummaryPage extends ProfileViews {
 				hint(hit, why);
 			}
 			place(body, hit, x, cy - (rowH / 2), w, rowH);
+			Spoken.over(body, from, hit, this.matches.spoken(game), kind.trim(), why != null ? why : xp.getText());
 			cy += pitch;
 		}
 
@@ -383,11 +389,11 @@ final class ProfileSummaryPage extends ProfileViews {
 		final float levelX = nameX + d(130, 50);
 		final TextView levelText = label(body, glue("LEVEL") + " " + level, d(46, 24), gold, levelX, d(171, 80),
 				columnEnd - levelX, LEFT);
-		hint(levelIcon, getString(R.string.profile_tip_xp, this.data.progress.xp));
-		hint(levelText, getString(R.string.profile_tip_xp, this.data.progress.xp));
+		hint(levelIcon, getString(R.string.profile_tip_xp, LauncherNumbers.whole(this.data.progress.xp)));
+		hint(levelText, getString(R.string.profile_tip_xp, LauncherNumbers.whole(this.data.progress.xp)));
 		if (this.data.created > 0) {
 			label(body, getString(R.string.profile_created_on,
-					new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(this.data.created))),
+					LauncherDates.day().format(new Date(this.data.created))),
 					d(30, 18), text2, nameX + d(20, 0), d(261, 121), columnEnd - nameX, LEFT);
 		}
 
@@ -399,7 +405,7 @@ final class ProfileSummaryPage extends ProfileViews {
 		label(body, amounts, d(32, 18), text, columnEnd - d(320, 170), d(372, 168), d(320, 170), RIGHT);
 		final float barH = d(46, 20);
 		final View experience = bar(xp.needed > 0 ? (float) xp.into / xp.needed : 1);
-		hint(experience, getString(R.string.profile_tip_xp, this.data.progress.xp));
+		hint(experience, getString(R.string.profile_tip_xp, LauncherNumbers.whole(this.data.progress.xp)));
 		place(body, experience, left, d(429, 195) - (barH / 2), columnEnd - left - d(3, 0), barH);
 
 		final float valueX = d(350, 192);
@@ -407,7 +413,7 @@ final class ProfileSummaryPage extends ProfileViews {
 		final CharSequence[] names = { glueLabel("COLON_WINS"), glueLabel("COLON_LOSSES"),
 			glueLabel("COLON_WIN_PERCENTAGE"), getString(R.string.profile_played) };
 		final String[] values = { Integer.toString(this.data.wins), Integer.toString(this.data.losses),
-			games > 0 ? Math.round((this.data.wins * 100f) / games) + " %" : "–",
+			games > 0 ? LauncherNumbers.percent(Math.round((this.data.wins * 100f) / games)) : "–",
 			getString(R.string.profile_hours, Math.round(this.data.seconds / 3600f)) };
 		final float rows = d(72, 32);
 		for (int i = 0; i < names.length; i++) {
@@ -431,7 +437,7 @@ final class ProfileSummaryPage extends ProfileViews {
 			place(body, row, 0, cy - d(50, 16), columnEnd, d(100, 33));
 			final int decided = this.data.races[race][0] - this.data.raceTies[race];
 			final int percent = decided > 0 ? Math.round((this.data.races[race][1] * 100f) / decided) : 0;
-			hint(row, glue("COLON_WIN_PERCENTAGE") + " " + percent + " %");
+			hint(row, glue("COLON_WIN_PERCENTAGE") + " " + LauncherNumbers.percent(percent));
 			final ImageView mark = picture(SkinArt.raceIcon(race), ImageView.ScaleType.FIT_CENTER);
 			place(body, mark, d(20, 18), cy - (raceIcon / 2), raceIcon, raceIcon);
 			final float nameAt = d(112, 57);
@@ -499,6 +505,7 @@ final class ProfileSummaryPage extends ProfileViews {
 	/** One campaign of the Summary: its emblem, name, bar to the next tier and tier. */
 	private void campaignLine(final FrameLayout body, final CampaignRow row, final float x, final float w,
 			final float cy) {
+		final int from = body.getChildCount();
 		final int tier = row.tier();
 		final float icon = d(74, 30);
 		final View emblem = badge(tier, icon, false);
@@ -522,6 +529,7 @@ final class ProfileSummaryPage extends ProfileViews {
 			show(TAB_MASTERY);
 		});
 		place(body, hit, x, cy - d(46, 17), w, d(92, 34));
+		Spoken.over(body, from, hit, name, tierName(tier));
 		if (played) {
 			hint(hit, glue("HIGHEST_RANK_LABEL") + ": " + tierName(tier) + "\n"
 					+ getString(R.string.profile_tip_rating, rating(row.view.rating)));
@@ -615,6 +623,7 @@ final class ProfileSummaryPage extends ProfileViews {
 	private void masteryListRow(final FrameLayout list, final CampaignRow row, final boolean chosen, final float w,
 			final float cy) {
 		final float h = d(90, 43);
+		final int from = list.getChildCount();
 		if (chosen) {
 			gold(list, 0, cy - (h / 2), w, h);
 		}
@@ -624,8 +633,9 @@ final class ProfileSummaryPage extends ProfileViews {
 		final float nameX = d(97, 40);
 		final boolean played = row.view != null;
 		final float tierW = d(220, 110);
-		label(list, CampaignChoice.shortCampaign(glueLabel(row.entry.getData().getHeader(),
-				row.entry.getData().getHeader())), d(40, 20), played ? this.activity.art.text() : this.activity.art.text2(),
+		final CharSequence name = CampaignChoice.shortCampaign(glueLabel(row.entry.getData().getHeader(),
+				row.entry.getData().getHeader()));
+		label(list, name, d(40, 20), played ? this.activity.art.text() : this.activity.art.text2(),
 				nameX, cy, w - nameX - tierW - d(30, 10), LEFT);
 		label(list, tierName(tier), d(36, 19),
 				played ? this.activity.art.gold() : this.activity.art.text2(), w - tierW - d(16, 8), cy, tierW, RIGHT);
@@ -635,6 +645,8 @@ final class ProfileSummaryPage extends ProfileViews {
 			show(TAB_MASTERY);
 		});
 		place(list, hit, 0, cy - (h / 2), w, h);
+		Spoken.over(list, from, hit, name, tierName(tier));
+		Spoken.choice(hit, () -> chosen);
 	}
 
 	/** The chosen campaign: emblem, tier, rating and bar, then a table of its missions. */
@@ -698,7 +710,7 @@ final class ProfileSummaryPage extends ProfileViews {
 			for (int difficulty = 0; difficulty < columns.length; difficulty++) {
 				final boolean at = won && state.state.wonAt(difficulty);
 				final long percent = at ? Math.round(state.state.best[difficulty] * 100) : 0;
-				label(body, at ? percent + " %" : "-", d(34, 18), !at ? text2 : percent >= 100 ? GREEN : text,
+				label(body, at ? LauncherNumbers.percent(percent) : "-", d(34, 18), !at ? text2 : percent >= 100 ? GREEN : text,
 						columns[difficulty] - (columnW / 2), cy, columnW, CENTRE);
 			}
 			label(body, won ? Long.toString(Math.round(state.state.points)) : "-", d(36, 19), won ? gold : text2,

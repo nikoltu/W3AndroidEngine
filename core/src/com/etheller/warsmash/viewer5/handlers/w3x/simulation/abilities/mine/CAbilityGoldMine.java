@@ -70,6 +70,7 @@ public class CAbilityGoldMine extends AbstractGenericNoIconAbility implements CA
 				if (this.gold > 0) {
 					goldMined = Math.min(this.gold, activeMiner.getGoldCapacity());
 					this.gold -= goldMined;
+					game.goldMined(activeMiner.getMiner(), this.gold + goldMined, this.gold);
 				}
 				else {
 					goldMined = 0;

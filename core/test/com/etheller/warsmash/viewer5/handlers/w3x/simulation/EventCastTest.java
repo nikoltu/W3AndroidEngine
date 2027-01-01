@@ -212,7 +212,9 @@ class EventCastTest extends SpellCastWorld {
 		final String finger = finger();
 		give(this.caster, "Aoas", finger, 0, "0", "1", "0", "100", "0");
 		assertEquals(0, castsIn(10, finger, this.enemy));
-		((List<CAbility>) TestObjects.get(this.enemy, "abilities")).add(TestObjects.allocate(CAbilityHero.class));
+		final CAbilityHero hero = TestObjects.allocate(CAbilityHero.class);
+		((List<CAbility>) TestObjects.get(this.enemy, "abilities")).add(hero);
+		this.enemy.onAbilityListChanged(hero);
 		assertTrue(this.enemy.isHero());
 		assertEquals(10, castsIn(10, finger, this.enemy));
 	}

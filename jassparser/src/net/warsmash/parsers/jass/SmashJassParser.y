@@ -14,12 +14,134 @@
 	// parser tables.
 	@Override
 	public int yylex() throws IOException {
-		int token = jflexLexer.yylex();
+		int token = nextToken();
 		while (token == PLUS && !endsOperand(previousToken)) {
-			token = jflexLexer.yylex();
+			token = nextToken();
 		}
+		followNesting(token);
 		previousToken = token;
 		return token;
+	}
+
+	private int nextToken() throws IOException {
+		try {
+			return jflexLexer.yylex();
+		}
+		catch (final IllegalStateException e) {
+			// The lexer's errors name the line, but not the file.
+			throw new IllegalStateException(this.currentFile + ":" + e.getMessage(), e.getCause());
+		}
+	}
+
+	private int nesting;
+	private int deepest;
+	/** What the ifs, the loops and the open brackets around this place add, and the signs before the operand. */
+	private int blocks;
+	private int signs;
+	private int brackets;
+	/** For each open bracket the signs before it, or -1 - signs for one that is no deeper than what it is in. */
+	private int[] signsBefore = new int[16];
+
+	/** @return how deep the last function or globals block went, once */
+	int takeNesting() {
+		final int nesting = this.deepest;
+		this.deepest = this.nesting;
+		return nesting;
+	}
+
+	/** Follows how deep the expression tree of what is read will be; chains to the left and elseifs add nothing. */
+	private void followNesting(final int token) {
+		switch (token) {
+		case ID:
+			return;
+		case NEWLINE:
+			this.nesting = this.blocks;
+			this.signs = 0;
+			this.brackets = 0;
+			return;
+		case IF:
+		case LOOP:
+			this.blocks++;
+			this.nesting++;
+			break;
+		case ENDIF:
+		case ENDLOOP:
+			this.blocks = Math.max(0, this.blocks - 1);
+			return;
+		case ENDFUNCTION:
+		case ENDMETHOD:
+			this.blocks = 0;
+			return;
+		case NOT:
+		case DOT:
+			this.signs++;
+			this.nesting++;
+			break;
+		case MINUS:
+			if (endsOperand(this.previousToken)) {
+				endOperand();
+				return;
+			}
+			this.signs++;
+			this.nesting++;
+			break;
+		case OPEN_PAREN:
+		case OPEN_BRACKET: {
+			final boolean deeper = this.previousToken != OPEN_PAREN;
+			if (this.brackets == this.signsBefore.length) {
+				this.signsBefore = Arrays.copyOf(this.signsBefore, this.brackets * 2);
+			}
+			if ((token == OPEN_BRACKET) && (this.previousToken == CLOSE_BRACKET)) {
+				// an element of an element lies in it, as with a sign before it
+				this.signs++;
+				this.nesting++;
+			}
+			this.signsBefore[this.brackets++] = deeper ? this.signs : -1 - this.signs;
+			this.signs = 0;
+			if (deeper) {
+				this.nesting++;
+			}
+			break;
+		}
+		case CLOSE_PAREN:
+		case CLOSE_BRACKET:
+			endOperand();
+			if (this.brackets > 0) {
+				final int before = this.signsBefore[--this.brackets];
+				this.signs = before < 0 ? -1 - before : before;
+				if (before >= 0) {
+					this.nesting--;
+				}
+			}
+			return;
+		case PLUS:
+		case TIMES:
+		case DIVIDE:
+		case LESS:
+		case GREATER:
+		case LESS_EQUALS:
+		case GREATER_EQUALS:
+		case DOUBLE_EQUALS:
+		case NOT_EQUALS:
+		case AND:
+		case OR:
+		case COMMA:
+			endOperand();
+			return;
+		default:
+			return;
+		}
+		if (this.nesting > this.deepest) {
+			this.deepest = this.nesting;
+			if (this.nesting > ScriptNesting.LIMIT) {
+				throw new IllegalStateException(this.currentFile + ":" + getLine() + ": Nested too deeply");
+			}
+		}
+	}
+
+	private void endOperand() {
+		this.nesting -= this.signs;
+		this.signs = 0;
 	}
 
 	private boolean endsOperand(int token) {
@@ -74,6 +196,38 @@
 	private JassProgram jassProgram;
 	private JassStructLikeDefinitionBlock currentStruct;
 	
+	/** Names, types and numbers come again and again in a script: the parse of a big one is mostly these. */
+	private final Map<String, ReferenceJassExpression> references = new HashMap<>();
+	private final Map<String, PrimitiveJassTypeToken> types = new HashMap<>();
+	private final Map<Integer, LiteralJassExpression> integers = new HashMap<>();
+	private final EnumSet<JassQualifier> noQualifiers = EnumSet.noneOf(JassQualifier.class);
+
+	private ReferenceJassExpression reference(final String name) {
+		return this.references.computeIfAbsent(name, ReferenceJassExpression::new);
+	}
+
+	private PrimitiveJassTypeToken primitive(final String name) {
+		return this.types.computeIfAbsent(name, PrimitiveJassTypeToken::new);
+	}
+
+	private LiteralJassExpression integer(final int value) {
+		return this.integers.computeIfAbsent(value, number -> new LiteralJassExpression(IntegerJassValue.of(number)));
+	}
+
+	/** The finished list in as little memory as it takes; most hold one element. */
+	private static <T> List<T> compact(final LinkedList<T> list) {
+		if (list.isEmpty()) {
+			return Collections.emptyList();
+		}
+		return list.size() == 1 ? Collections.singletonList(list.getFirst()) : new ArrayList<>(list);
+	}
+
+	/** @param linesBefore the lines of the file before what is read, if it is a part of one */
+	public void scanAndParse(String currentParsingFilePath, JassProgram jassProgram, int linesBefore) throws IOException {
+		((YYLexer)yylexer).jflexLexer.startAfter(linesBefore);
+		scanAndParse(currentParsingFilePath, jassProgram);
+	}
+
 	public void scanAndParse(String currentParsingFilePath, JassProgram jassProgram) throws IOException {
 		this.currentParsingFilePath = currentParsingFilePath;
 		this.globalScope = jassProgram.globalScope;
@@ -108,8 +262,13 @@ import java.io.Reader;
 import java.util.List;
 import java.util.LinkedList;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
 import com.etheller.interpreter.ast.util.JassSettings;
+import com.etheller.interpreter.ast.util.ScriptNesting;
 }
 
 %lex-param { Reader r }
@@ -160,7 +319,7 @@ typeDeclarationBlock :
 type :
 	ID
 	{
-		$$ = new PrimitiveJassTypeToken($1);
+		$$ = primitive($1);
 	}
 	|
 	ID ARRAY
@@ -222,19 +381,19 @@ qualifiers_opt:
 	}
 	|
 	{
-		$$ = EnumSet.noneOf(JassQualifier.class);
+		$$ = noQualifiers;
 	}
 	;
 
 global : 
 	qualifiers_opt type ID
 	{
-		$$ = new JassGlobalStatement($1, $3, $2);
+		$$ = new JassGlobalStatement(getLine(), $1, $3, $2);
 	}
 	|
 	qualifiers_opt type ID assignTail
 	{
-		$$ = new JassGlobalDefinitionStatement($1, $3, $2, $4);
+		$$ = new JassGlobalDefinitionStatement(getLine(), $1, $3, $2, $4);
 	}
 	;
 local : 
@@ -374,12 +533,12 @@ boolExpression:
 baseExpression:
 	ID // ReferenceExpression
 	{
-		$$ = new ReferenceJassExpression($1);
+		$$ = reference($1);
 	}
 	|
 	STRUCT // a ReferenceExpression for a variable named "struct" despite this being silly
 	{
-		$$ = new ReferenceJassExpression("struct");
+		$$ = reference("struct");
 	}
 	|
 	STRING_LITERAL //StringLiteralExpression
@@ -389,22 +548,22 @@ baseExpression:
 	|
 	INTEGER //IntegerLiteralExpression
 	{
-		$$ = new LiteralJassExpression(IntegerJassValue.of($1));
+		$$ = integer($1);
 	}
 	|
 	HEX_CONSTANT //HexIntegerLiteralExpression
 	{
-		$$ = new LiteralJassExpression(IntegerJassValue.of($1));
+		$$ = integer($1);
 	}
 	|
 	DOLLAR_HEX_CONSTANT //DollarHexIntegerLiteralExpression
 	{
-		$$ = new LiteralJassExpression(IntegerJassValue.of($1));
+		$$ = integer($1);
 	}
 	|
 	RAWCODE //RawcodeLiteralExpression
 	{
-		$$ = new LiteralJassExpression(IntegerJassValue.of($1));
+		$$ = integer($1);
 	}
 	|
 	REAL //RealLiteralExpression
@@ -491,7 +650,7 @@ expression:
 functionExpression:
 	ID OPEN_PAREN argsList CLOSE_PAREN
 	{
-		$$ = new FunctionCallJassExpression($1, $3);
+		$$ = new FunctionCallJassExpression($1, compact($3));
 	}
 	;
 
@@ -589,7 +748,7 @@ statement:
 	|
 	ID PLUSPLUS
 	{
-		$$ = new JassSetStatement($1, new ArithmeticJassExpression(new ReferenceJassExpression($1), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.ADD));
+		$$ = new JassSetStatement($1, new ArithmeticJassExpression(reference($1), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.ADD));
 	}
 	|
 	baseExpression DOT ID PLUSPLUS
@@ -599,7 +758,7 @@ statement:
 	|
 	ID MINUSMINUS
 	{
-		$$ = new JassSetStatement($1, new ArithmeticJassExpression(new ReferenceJassExpression($1), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.SUBTRACT));
+		$$ = new JassSetStatement($1, new ArithmeticJassExpression(reference($1), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.SUBTRACT));
 	}
 	|
 	baseExpression DOT ID MINUSMINUS
@@ -629,7 +788,7 @@ statement:
 	|
 	LOOP statements_opt ENDLOOP // LoopStatement
 	{
-		$$ = new JassLoopStatement($2);
+		$$ = new JassLoopStatement(compact($2));
 	}
 	|
 	IF ifStatementPartial // IfStatement
@@ -648,17 +807,17 @@ statement:
 ifStatementPartial:
 	expression THEN statements_opt ENDIF // SimpleIfStatement
 	{
-		$$ = new JassIfStatement($1, $3);
+		$$ = new JassIfStatement($1, compact($3));
 	}
 	|
 	expression THEN statements_opt ELSE statements_opt ENDIF // IfElseStatement
 	{
-		$$ = new JassIfElseStatement($1, $3, $5);
+		$$ = new JassIfElseStatement($1, compact($3), compact($5));
 	}
 	|
 	expression THEN statements_opt ELSEIF ifStatementPartial // IfElseIfStatement
 	{
-		$$ = new JassIfElseIfStatement($1, $3, $5);
+		$$ = new JassIfElseIfStatement($1, compact($3), $5);
 	}
 	;
 
@@ -760,21 +919,21 @@ globals_opt:
 globalsBlock:
 	GLOBALS globals_opt ENDGLOBALS
 	{
-		$$ = new JassGlobalsDefinitionBlock(getLine(), currentParsingFilePath, $2);
+		$$ = new JassGlobalsDefinitionBlock(getLine(), currentParsingFilePath, $2, ((YYLexer)yylexer).takeNesting());
 	};
 	
 nativeBlock:
 	qualifiers_opt NATIVE ID TAKES paramList RETURNS type
 	{
 		final String text = $3;
-		$$ = new JassNativeDefinitionBlock(getLine(), currentParsingFilePath, text, $5, $7);
+		$$ = new JassNativeDefinitionBlock(getLine(), currentParsingFilePath, text, compact($5), $7);
 	}
 	;
 	
 functionBlock:
 	qualifiers_opt FUNCTION ID TAKES paramList RETURNS type statements_opt ENDFUNCTION
 	{
-		$$ = new JassFunctionDefinitionBlock(getLine(), currentParsingFilePath, $1, $3, $8, $5, $7);
+		$$ = new JassFunctionDefinitionBlock(getLine(), currentParsingFilePath, $1, $3, compact($8), compact($5), $7, ((YYLexer)yylexer).takeNesting());
 	}
 	;
 	

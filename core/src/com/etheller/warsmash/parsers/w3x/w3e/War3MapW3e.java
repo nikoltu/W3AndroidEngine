@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.parsers.w3x.MapFileInput;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
 import com.google.common.io.LittleEndianDataOutputStream;
@@ -15,6 +16,8 @@ import com.google.common.io.LittleEndianDataOutputStream;
  */
 public class War3MapW3e {
 	private static final War3ID MAGIC_NUMBER = War3ID.fromString("W3E!");
+	private static final float TILE_SIZE = 128;
+	private static final int NEWEST_VERSION = 12;
 	private int version;
 	private char tileset = 'A';
 	private int hasCustomTileset;
@@ -36,7 +39,7 @@ public class War3MapW3e {
 			throw new IOException("war3map.w3e is not a terrain file (it starts with " + firstId + ")");
 		}
 
-		this.version = stream.readVersion();
+		this.version = stream.readVersion(NEWEST_VERSION);
 		this.tileset = (char) stream.readUInt8();
 		this.hasCustomTileset = stream.readInt();
 
@@ -56,6 +59,12 @@ public class War3MapW3e {
 		if ((columns < 1) || (rows < 1)) {
 			throw stream.damaged("a terrain of " + columns + "x" + rows + " corners");
 		}
+		for (final float offset : this.centerOffset) {
+			// NaN, or so far out that the corners of a tile are one place
+			if (!((offset + TILE_SIZE) > offset)) {
+				throw stream.damaged("a terrain that starts at " + this.centerOffset[0] + ", " + this.centerOffset[1]);
+			}
+		}
 		// before the arrays are made: a damaged size cannot ask for more than the file holds
 		stream.at("the terrain of " + columns + "x" + rows + " corners", -1);
 		final long corners = (long) columns * rows;
@@ -70,6 +79,41 @@ public class War3MapW3e {
 
 				row[column] = corner;
 			}
+		}
+		reportUnlistedTiles();
+	}
+
+	/** A terrain one corner wide or high holds no tile to stand on: its only column or row is then there twice. */
+	public void widenToATile() {
+		final int columns = Math.max(2, this.mapSize[0]);
+		final int rows = Math.max(2, this.mapSize[1]);
+		if ((columns == this.mapSize[0]) && (rows == this.mapSize[1])) {
+			return;
+		}
+		final Corner[][] widened = new Corner[rows][columns];
+		for (int row = 0; row < rows; row++) {
+			for (int column = 0; column < columns; column++) {
+				widened[row][column] = new Corner(
+						this.corners[Math.min(row, this.mapSize[1] - 1)][Math.min(column, this.mapSize[0] - 1)]);
+			}
+		}
+		this.corners = widened;
+		this.mapSize[0] = columns;
+		this.mapSize[1] = rows;
+	}
+
+	private void reportUnlistedTiles() {
+		int unlisted = 0;
+		for (final Corner[] row : this.corners) {
+			for (final Corner corner : row) {
+				if (corner.getGroundTexture() >= this.groundTiles.size()) {
+					unlisted++;
+				}
+			}
+		}
+		if (unlisted > 0) {
+			DataErrors.report(DataErrors.BAD_ENTRY, "war3map.w3e", "war3map.w3e: the ground of " + unlisted
+					+ " corners is not in the map's list of " + this.groundTiles.size() + " tiles");
 		}
 	}
 

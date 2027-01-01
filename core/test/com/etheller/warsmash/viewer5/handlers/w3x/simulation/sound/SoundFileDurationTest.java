@@ -77,7 +77,7 @@ class SoundFileDurationTest {
 	void aWavThatDoesNotTellItsLengthIsAsLongAsItsData() throws IOException {
 		final byte[] whole = wav(1, 1, 22050, 2, 16, new byte[0], null, 44100);
 		final int length = whole.length - 44100 - 4;
-		for (final int told : new int[] { 0, -1 }) {
+		for (final int told : new int[] { 0, -1, 44102, 1 << 30, Integer.MIN_VALUE }) {
 			final byte[] streamed = whole.clone();
 			ByteBuffer.wrap(streamed).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(length, told);
 			assertEquals(1.0f, read(streamed), EPSILON, "told " + told);

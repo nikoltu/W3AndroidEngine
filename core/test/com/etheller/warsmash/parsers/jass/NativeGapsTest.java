@@ -38,8 +38,7 @@ class NativeGapsTest {
 			"AddSpellEffect: null", "AddSpellEffectLoc: null", "AddSpellEffectTarget: null",
 			"GetEventDetectingPlayer: null", "GetTournamentFinishNowPlayer: null", "GetTournamentFinishNowRule: 0",
 			"GetTournamentFinishSoonTimeRemaining: 0", "GetWinningPlayer: null", "IssueInstantPointOrder: FALSE",
-			"IssueInstantPointOrderById: FALSE", "IssueInstantTargetOrder: FALSE",
-			"IssueInstantTargetOrderById: FALSE", "PreloadEndEx: null", "PreloadRefresh: null",
+			"IssueInstantPointOrderById: FALSE", "PreloadEndEx: null", "PreloadRefresh: null",
 			"SetPlayerUnitsOwner: null", "SetTerrainFog: null", "SetUnitFog: null",
 			"TriggerRegisterFilterUnitEvent: null", "UnitCanSleepPerm: FALSE",
 			// nothing to take back is known: what a script sees of the ids afterwards is not measured
@@ -48,13 +47,13 @@ class NativeGapsTest {
 			"DestroyAbilityBehavior: null", "DestroyAbilityTargetVisitor: null",
 			"DestroyAbstractRangedBehavior: null", "DestroyPrimaryTags: null", "DestroyRangedBehavior: null",
 			"DestroySecondaryTags: null",
-			// no such part in this engine: water of the newer graphics, depth of field, recorder, test harness, camera
-			// blockers, the picture between campaign missions, memory of the original's process
-			"AddCameraBlocker: null", "AutomationSetTestType: null", "AutomationTestEnd: null",
+			// no such part in this engine: water of the newer graphics, recorder, test harness,
+			// the picture between campaign missions, memory of the original's process
+			"AutomationSetTestType: null", "AutomationTestEnd: null",
 			"AutomationTestStart: null", "AutomationTestingFinished: null", "BlzEndRecording: null",
 			"BlzStartRecording: null",
-			"CameraSetDepthOfFieldScale: null", "CameraSetFocalDistance: null", "DzSetMemory: null",
-			"EnableCameraBlocker: null", "JNMemorySetByte: null", "JNMemorySetInteger: null",
+			"DzSetMemory: null",
+			"JNMemorySetByte: null", "JNMemorySetInteger: null",
 			"JNMemorySetReal: null", "JNMemorySetString: null",
 			"SetIntroShotModel: null", "SetIntroShotText: null",
 			// a stop for a debugger, areas of stacked sounds, a dialog that every player sees at once anyway
@@ -70,44 +69,27 @@ class NativeGapsTest {
 			"GetSimulationStepTime: WarsmashConstants.SIMULATION_STEP_TIME", "IsHostPlayer: TRUE",
 			// scripts of computer players
 			"DoAiScriptDebug: FALSE", "SetCaptainChanges: null",
-			"SetHeroesBuyItems: null", "SetRandomPaths: null", "SetSmartArtillery: null" };
+			"SetRandomPaths: null", "SetSmartArtillery: null" };
 
 	/** Arguments of natives that otherwise work and go by nothing in them; the names are of what the argument says. */
 	private static final String[] ARGUMENTS_IGNORED = {
 			// measured: it makes no difference
 			"SetHeroAgi 2 permanent", "SetHeroInt 2 permanent", "SetHeroStr 2 permanent",
-			// a destructable is not tilted
-			"BlzCreateDeadDestructablePitchRoll 4,5 roll and pitch",
-			"BlzCreateDeadDestructablePitchRollWithColor 4,5 roll and pitch",
-			"BlzCreateDeadDestructableWithSkinPitchRoll 4,5 roll and pitch",
-			"BlzCreateDeadDestructableWithSkinPitchRollColor 4,5 roll and pitch",
-			"BlzCreateDeadDestructableZPitchRoll 5,6 roll and pitch",
-			"BlzCreateDeadDestructableZPitchRollWithColor 5,6 roll and pitch",
-			"BlzCreateDeadDestructableZWithSkinPitchRoll 5,6 roll and pitch",
-			"BlzCreateDeadDestructableZWithSkinPitchRollColor 5,6 roll and pitch",
-			"BlzCreateDestructablePitchRoll 4,5 roll and pitch",
-			"BlzCreateDestructablePitchRollWithColor 4,5 roll and pitch",
-			"BlzCreateDestructableWithSkinPitchRoll 4,5 roll and pitch",
-			"BlzCreateDestructableWithSkinPitchRollColor 4,5 roll and pitch",
-			"BlzCreateDestructableZPitchRoll 5,6 roll and pitch",
-			"BlzCreateDestructableZPitchRollWithColor 5,6 roll and pitch",
-			"BlzCreateDestructableZWithSkinPitchRoll 5,6 roll and pitch",
-			"BlzCreateDestructableZWithSkinPitchRollColor 5,6 roll and pitch",
 			// the text is the same at every level
 			"BlzGetAbilityActivatedExtendedTooltip 1 level", "BlzGetAbilityActivatedTooltip 1 level",
 			"BlzGetAbilityResearchExtendedTooltip 1 level", "BlzGetAbilityResearchTooltip 1 level",
 			// units
 			"BlzQueueInstantPointOrderById 4 instant target", "BlzQueueInstantTargetOrderById 3 instant target",
+			"IssueInstantTargetOrder 3 instant target", "IssueInstantTargetOrderById 3 instant target",
 			"BlzResetUnitAttack 1 weapon", "BlzUnitEnableAuras 2 flag", "BlzUnitHeal 1,3,4 source and flags",
 			// whose blight it is
 			"SetBlight 0 player", "SetBlightPoint 0 player", "SetBlightRect 0 player",
 			// camera and what is drawn
 			"BlzCameraSetupApplyForceDurationSmooth 3,4,5 easing",
-			"CameraSetupSetDestPosition 3 duration", "CameraSetupSetField 3 duration", "CreateImage 3,9 height",
+			"CreateImage 3,9 height",
 			"MoveLightning 1 check visibility", "MoveLightningEx 1 check visibility",
 			// sound
-			"SetSoundFacialAnimationGroupLabel 1 label", "SetSoundFacialAnimationLabel 1 label",
-			"SetSoundFacialAnimationSetFilepath 1 file", "StartSoundEx 1 fade in", "StopSound 2 fade out",
+			"SetSoundFacialAnimationGroupLabel 1 label",
 			// loading and saving
 			"PreloadEnd 0 timeout", "SaveGameCheckpoint 1 show window",
 			// frames

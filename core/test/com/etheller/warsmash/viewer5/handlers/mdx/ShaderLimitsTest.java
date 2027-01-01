@@ -9,6 +9,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -33,6 +34,7 @@ import com.etheller.warsmash.movie.MovieTexture;
 import com.etheller.warsmash.parsers.fdf.frames.FadingSpriteBatch;
 import com.etheller.warsmash.testing.NoDrawing;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.Shaders;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.W3xShaders;
@@ -126,6 +128,11 @@ class ShaderLimitsTest {
 		this.programs.put(name, made);
 	}
 
+	private void addPointShaded(final WebGL webGL, final String name, final String vertex, final String fragment,
+			final int lights) {
+		add(webGL, name, Shaders.pointShadedVertices(vertex, lights), Shaders.pointShadedPixels(fragment, lights));
+	}
+
 	private void collect() {
 		final WebGL webGL = TestObjects.allocate(WebGL.class);
 		webGL.gl = Gdx.gl;
@@ -141,12 +148,29 @@ class ShaderLimitsTest {
 				MdxShaders.RECEIVE_SHADOW + MdxShaders.fsComplex);
 		add(webGL, "shadow map", MdxShaders.vsComplex(), MdxShaders.fsComplexShadowMap);
 		add(webGL, "particles", MdxShaders.vsParticles(), MdxShaders.fsParticles);
+		add(webGL, "ribbon bands", RibbonBandDrawer.VERTEX, RibbonBandDrawer.FRAGMENT);
+		add(webGL, "soft particles", MdxShaders.SOFT + MdxShaders.vsParticles(), MdxShaders.SOFT + MdxShaders.fsParticles);
+		add(webGL, "soft particles by the chip", MdxShaders.SOFT + MdxShaders.vsParticles(),
+				MdxShaders.CHIP_READS_DEPTH + MdxShaders.SOFT + MdxShaders.fsParticles);
 		add(webGL, "lightning", MdxShaders.vsLightning, MdxShaders.fsLightning);
 		add(webGL, "hd", MdxShaders.vsHd, MdxShaders.fsHd(false, false));
 		add(webGL, "hd menu", MdxShaders.vsHd, MdxShaders.fsHd(true, false));
 		add(webGL, "ground hd", MdxShaders.vsHd, MdxShaders.fsHd(false, true));
 		add(webGL, "receive hd", MdxShaders.vsHd, MdxShaders.fsHd(false, false, true));
 		add(webGL, "receive ground hd", MdxShaders.vsHd, MdxShaders.fsHd(false, true, true));
+		for (final String kind : new String[] { "", MdxShaders.RECEIVE_SHADOW }) {
+			add(webGL, "many " + kind + "complex", Shaders.instanced(kind + MdxShaders.vsComplex()), kind + MdxShaders.fsComplex);
+			add(webGL, "many " + kind + "extended", Shaders.instanced(kind + extended + MdxShaders.vsComplex()),
+					kind + MdxShaders.fsComplex);
+			add(webGL, "looks " + kind + "complex", Shaders.manyLooks(kind + MdxShaders.vsComplex()), kind + MdxShaders.fsComplex);
+			add(webGL, "looks " + kind + "extended", Shaders.manyLooks(kind + extended + MdxShaders.vsComplex()),
+					kind + MdxShaders.fsComplex);
+			add(webGL, "many " + kind + "hd", Shaders.instanced(MdxShaders.vsHd), MdxShaders.fsHd(false, false, !kind.isEmpty()));
+			add(webGL, "many " + kind + "ground hd", Shaders.instanced(MdxShaders.vsHd),
+					MdxShaders.fsHd(false, true, !kind.isEmpty()));
+		}
+		add(webGL, "many ground complex", Shaders.instanced(MdxShaders.GROUND_SHADED + MdxShaders.vsComplex()),
+				MdxShaders.GROUND_SHADED + MdxShaders.fsComplex);
 		for (final String field : new String[] { "MARCH_STEPS", "FLAT", "DEPTH" }) {
 			final int steps = (int) constant(MdxShadowCaster.class, field);
 			for (final String kind : new String[] { "vertexGroups", "vertexSkin", "vertexRigid" }) {
@@ -154,8 +178,26 @@ class ShaderLimitsTest {
 			}
 		}
 		add(webGL, "ground", TerrainShaders.Terrain.vert(), TerrainShaders.Terrain.frag);
+		add(webGL, "holed ground", TerrainShaders.Terrain.vert(), TerrainShaders.Terrain.fragWithHoles);
 		add(webGL, "cliffs", TerrainShaders.Cliffs.vert(), TerrainShaders.Cliffs.frag);
+		final Class<?> grass = hidden("viewer5.handlers.w3x.environment.GrassShaders");
+		add(webGL, "grass", made(grass, "vert"), made(grass, "frag"));
 		add(webGL, "water", TerrainShaders.Water.vert(), TerrainShaders.Water.frag);
+		add(webGL, "plain water", TerrainShaders.Water.vert(false), TerrainShaders.Water.frag(false));
+		// The ground has three textures left; more than that is only for a chip that has more of them.
+		for (int lights = 1; lights <= 3; lights++) {
+			final String room = " with " + lights + " point shadows";
+			for (int kind = 0; kind < 4; kind++) {
+				final String fragment = MdxShaders.fsHd(false, (kind & 1) != 0, (kind & 2) != 0, lights);
+				add(webGL, "hd " + kind + room, MdxShaders.vsHd, fragment);
+				add(webGL, "many hd " + kind + room, Shaders.instanced(MdxShaders.vsHd), fragment);
+			}
+			addPointShaded(webGL, "ground" + room, TerrainShaders.Terrain.vert(), TerrainShaders.Terrain.frag, lights);
+			addPointShaded(webGL, "holed ground" + room, TerrainShaders.Terrain.vert(),
+					TerrainShaders.Terrain.fragWithHoles, lights);
+			addPointShaded(webGL, "cliffs" + room, TerrainShaders.Cliffs.vert(), TerrainShaders.Cliffs.frag, lights);
+			addPointShaded(webGL, "water" + room, TerrainShaders.Water.vert(), TerrainShaders.Water.frag, lights);
+		}
 		add(webGL, "splats", W3xShaders.UberSplat.vert(), W3xShaders.UberSplat.frag);
 		add(webGL, "shadow composite", text(DynamicShadowManager.class, "COMPOSITE_VERTEX"),
 				text(DynamicShadowManager.class, "COMPOSITE_FRAGMENT"));
@@ -166,6 +208,14 @@ class ShaderLimitsTest {
 				+ text(hidden("viewer5.HdrResolve"), "RESOLVE_TAIL"));
 		add(webGL, "sharpened resolve", screen, text(hidden("viewer5.HdrResolve"), "RESOLVE_HEAD")
 				+ text(hidden("viewer5.HdrResolve"), "RESOLVE_SHARPENED") + text(hidden("viewer5.HdrResolve"), "RESOLVE_TAIL"));
+		add(webGL, "edge smoothing", text(hidden("viewer5.EdgeSmoothPass"), "VERTEX"),
+				text(hidden("viewer5.EdgeSmoothPass"), "FRAGMENT"));
+		add(webGL, "ambient occlusion", text(hidden("viewer5.AmbientOcclusionPass"), "VERTEX"),
+				text(hidden("viewer5.AmbientOcclusionPass"), "OCCLUSION_FRAGMENT"));
+		add(webGL, "ambient occlusion laid over", text(hidden("viewer5.AmbientOcclusionPass"), "VERTEX"),
+				text(hidden("viewer5.AmbientOcclusionPass"), "APPLY_FRAGMENT"));
+		add(webGL, "depth of field", text(hidden("viewer5.AmbientOcclusionPass"), "VERTEX"),
+				text(hidden("viewer5.DepthOfFieldPass"), "FRAGMENT"));
 		add(webGL, "sharpen", text(hidden("viewer5.SharpenPass"), "VERTEX"), text(hidden("viewer5.SharpenPass"), "FRAGMENT"));
 		this.programs.put("gamma", new String[] { text(hidden("GammaOverlay"), "VERTEX"), text(hidden("GammaOverlay"), "FRAGMENT") });
 		this.programs.put("movie", new String[] { text(MovieTexture.class, "VERTEX_SHADER"),
@@ -305,7 +355,8 @@ class ShaderLimitsTest {
 		this.programs.forEach((name, sources) -> {
 			final String vertex = compiled(sources[0]);
 			final Map<String, String> read = used(compiled(sources[1]), "varying", "in");
-			assertFalse(read.isEmpty(), name);
+			// those take the pixel's own place
+			assertEquals(name.startsWith("ambient occlusion") || name.equals("depth of field"), read.isEmpty(), name);
 			for (final Map.Entry<String, String> varying : read.entrySet()) {
 				assertEquals(varying.getValue(), used(vertex, "varying", "out").get(varying.getKey()),
 						name + " " + varying.getKey());
@@ -327,5 +378,27 @@ class ShaderLimitsTest {
 			}
 		});
 		assertEquals(new ArrayList<>(), coarse);
+	}
+
+	/** Without a precision of its own a sampler is lowp in OpenGL ES, too coarse for depths, heights and tile numbers. */
+	@Test
+	void samplersThatHoldMoreThanColoursAreReadWithFullPrecision() {
+		final Pattern sampler = Pattern.compile("uniform ([iu]?sampler(?!2D )\\w+) ");
+		final Set<String> coarse = new java.util.TreeSet<>();
+		final Set<String> kinds = new HashSet<>();
+		this.programs.forEach((name, sources) -> {
+			for (final String source : sources) {
+				final String code = compiled(source);
+				final Matcher declared = sampler.matcher(code);
+				while (declared.find()) {
+					kinds.add(declared.group(1));
+					if (!code.contains("precision highp " + declared.group(1) + ";")) {
+						coarse.add(name + ": " + declared.group(1));
+					}
+				}
+			}
+		});
+		assertTrue(kinds.contains("samplerCube"));
+		assertEquals(Collections.emptySet(), coarse);
 	}
 }

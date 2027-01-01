@@ -70,17 +70,14 @@ class QuietFrameGarbageTest {
 	@Test
 	void askingForTheStateOfAnUnchangedSelection() {
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "war3MapViewer", viewer);
 		TestObjects.set(ui, "selectedUnits", units(12));
-		TestObjects.set(ui, "subMenuOrderIdStack", new ArrayList<>());
-		TestObjects.set(ui, "timerDialogs", new ArrayList<>());
 		final List<List<RenderUnit>> groups = new ArrayList<>();
 		for (int i = 0; i < GROUPS; i++) {
 			groups.add(units(i + 1));
 		}
 		TestObjects.set(ui, "controlGroups", groups);
-		TestObjects.set(ui, "groups", new MeleeUIControlGroups(ui));
 		final UiFrameWriter writer = TestObjects.allocate(UiFrameWriter.class);
 		TestObjects.set(writer, "panelWriter", TestObjects.allocate(PlayerPanelWriter.class));
 		final UiFrameSource source = new UiFrameSource(writer);

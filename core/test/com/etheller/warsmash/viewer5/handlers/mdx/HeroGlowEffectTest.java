@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.viewer5.handlers.mdx.pkb.PkbEmitters;
 import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
@@ -82,11 +83,11 @@ class HeroGlowEffectTest {
 
 	@Test
 	void theLaterEntryOfTheGuideCounts() {
-		assertTrue(ClassicEffects.shownByGuide(GUIDE, "Stand Ready"));
-		assertFalse(ClassicEffects.shownByGuide(GUIDE, "Death Alternate"));
-		assertTrue(ClassicEffects.shownByGuide("Always=Off,Spell 1=On", "Spell 1"));
-		assertFalse(ClassicEffects.shownByGuide("Always=Off,Spell 1=On", "Spell 2"));
-		assertTrue(ClassicEffects.shownByGuide("", "Stand"));
+		assertTrue(PkbEmitters.shownByGuide(GUIDE, "Stand Ready"));
+		assertFalse(PkbEmitters.shownByGuide(GUIDE, "Death Alternate"));
+		assertTrue(PkbEmitters.shownByGuide("Always=Off,Spell 1=On", "Spell 1"));
+		assertFalse(PkbEmitters.shownByGuide("Always=Off,Spell 1=On", "Spell 2"));
+		assertTrue(PkbEmitters.shownByGuide("", "Stand"));
 	}
 
 	@Test

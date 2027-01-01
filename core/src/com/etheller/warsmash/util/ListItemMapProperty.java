@@ -3,6 +3,7 @@ package com.etheller.warsmash.util;
 import java.io.IOException;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.MapNames;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.w3x.War3Map;
@@ -19,6 +20,8 @@ public class ListItemMapProperty extends AbstractListItemProperty {
 	public final MapType mapType;
 	/** Set for a map listed only to say why it cannot be played; such entries come last. */
 	public final boolean unreadable;
+	/** As the launcher's list sorts its maps, by {@link GlueText#searched}. */
+	private final String sorted;
 
 	public ListItemMapProperty(ListItemEnum dataType, String rawValue, GameUI gameUI, DataSource data) {
 		super(dataType, rawValue);
@@ -42,6 +45,7 @@ public class ListItemMapProperty extends AbstractListItemProperty {
 				map.close();
 			}
 			this.unreadable = false;
+			this.sorted = GlueText.searched(this.mapName);
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -59,6 +63,7 @@ public class ListItemMapProperty extends AbstractListItemProperty {
 		super(ListItemEnum.ITEM_MAP, rawValue);
 		this.unreadable = unreadable;
 		this.mapName = mapName;
+		this.sorted = GlueText.searched(mapName);
 		this.playerCount = playerCount;
 		this.mapType = melee ? MapType.MELEE_MAP : MapType.CUSTOM_MAP;
 	}
@@ -73,7 +78,8 @@ public class ListItemMapProperty extends AbstractListItemProperty {
 			return this.unreadable ? 1 : -1;
 		}
 		if (this.playerCount == mapProperty.playerCount) {
-			return this.mapName.compareTo(mapProperty.mapName);
+			final int order = this.sorted.compareTo(mapProperty.sorted);
+			return order != 0 ? order : this.mapName.compareTo(mapProperty.mapName);
 		}
 		else {
 			return Integer.compare(this.playerCount, mapProperty.playerCount);

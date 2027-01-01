@@ -100,7 +100,8 @@ class SameBuffTest {
 	void theBuffOfAChangedAbilityTakesThePlaceOfTheOldOne() throws IOException {
 		for (final boolean other : new boolean[] { false, true }) {
 			for (final boolean loaded : new boolean[] { false, true }) {
-				assertEquals("[Bblo] 337.5", after(new Told("Ablo", other, 2), loaded), other + " " + loaded);
+				// 270 faster by twice a quarter: the new buff has what the script set
+				assertEquals("[Bblo] 405.0", after(new Told("Ablo", other, 2), loaded), other + " " + loaded);
 			}
 		}
 	}

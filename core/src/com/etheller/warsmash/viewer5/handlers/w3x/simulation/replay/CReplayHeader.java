@@ -15,6 +15,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.RaceSkins;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
@@ -27,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 public final class CReplayHeader {
 	/** The simulation version of a replay recorded before replays told it (format 8 and older). */
 	public static final int NO_SIMULATION_VERSION = 0;
+	private static final int NOT_KEPT = -1;
 	private final String engineVersion;
 	private final String buildCommit;
 	private final boolean officialBuild;
@@ -47,6 +50,9 @@ public final class CReplayHeader {
 	private final int simulationVersion;
 	private final CGameStartTime startTime;
 	private boolean networkGame;
+	/** The map flags that were set, by their ids, and the placement; {@link #NOT_KEPT} in a format before 13. */
+	private int mapFlags = NOT_KEPT;
+	private int placement = NOT_KEPT;
 	private boolean wholeChecksums;
 	private int formatVersion = CReplay.FORMAT_VERSION;
 
@@ -159,10 +165,16 @@ public final class CReplayHeader {
 		for (int i = 0; i < config.getMaxPlayers(); i++) {
 			slots.add(Slot.of(config.getPlayer(i)));
 		}
-		return new CReplayHeader(engineVersion, buildCommit, officialBuild, mapPath, mapChecksum, mapSize,
-				dataChecksum, recordedAt, seed,
+		final CReplayHeader header = new CReplayHeader(engineVersion, buildCommit, officialBuild, mapPath, mapChecksum,
+				mapSize, dataChecksum, recordedAt, seed,
 				localPlayerIndex, gameSpeed, config.getGameDifficulty(), checksumInterval, slots, gameCaches, 0,
 				campaignGame);
+		header.mapFlags = 0;
+		for (final CMapFlag flag : CMapFlag.VALUES) {
+			header.mapFlags |= config.isMapFlagSet(flag) ? flag.getId() : 0;
+		}
+		header.placement = config.getPlacement() == null ? NOT_KEPT : config.getPlacement().ordinal();
+		return header;
 	}
 
 	/** The same header with these slots marked as played with a keyboard and mouse (bit i: player slot i). */
@@ -170,7 +182,16 @@ public final class CReplayHeader {
 		return new CReplayHeader(this.engineVersion, this.buildCommit, this.officialBuild, this.mapPath,
 				this.mapChecksum, this.mapSize, this.dataChecksum, this.recordedAt, this.seed, this.localPlayerIndex,
 				this.gameSpeed, this.difficulty, this.checksumInterval, this.slots, this.gameCaches, slotMask,
-				this.campaignGame, this.simulationVersion, this.startTime).withNetworkGame(this.networkGame);
+				this.campaignGame, this.simulationVersion, this.startTime).withSetupOf(this, this.networkGame);
+	}
+
+	/** The same header with the checksums of the map and the data. */
+	public CReplayHeader withContents(final int mapChecksum, final long mapSize, final int dataChecksum) {
+		return new CReplayHeader(this.engineVersion, this.buildCommit, this.officialBuild, this.mapPath,
+				mapChecksum, mapSize, dataChecksum, this.recordedAt, this.seed, this.localPlayerIndex,
+				this.gameSpeed, this.difficulty, this.checksumInterval, this.slots, this.gameCaches,
+				this.keyboardAndMouseSlots, this.campaignGame, this.simulationVersion, this.startTime)
+						.withNetworkGame(this.networkGame);
 	}
 
 	/** The same header with the game's start time (see {@link CGameStartTime}). */
@@ -179,7 +200,7 @@ public final class CReplayHeader {
 				this.mapChecksum, this.mapSize, this.dataChecksum, this.recordedAt, this.seed, this.localPlayerIndex,
 				this.gameSpeed, this.difficulty, this.checksumInterval, this.slots, this.gameCaches,
 				this.keyboardAndMouseSlots, this.campaignGame, this.simulationVersion, startTime)
-						.withNetworkGame(this.networkGame);
+						.withSetupOf(this, this.networkGame);
 	}
 
 	/** The same header, of a network game or not. */
@@ -192,8 +213,14 @@ public final class CReplayHeader {
 				this.localPlayerIndex, this.gameSpeed, this.difficulty, this.checksumInterval, this.slots,
 				this.gameCaches, this.keyboardAndMouseSlots, this.campaignGame, this.simulationVersion,
 				this.startTime);
-		header.networkGame = networkGame;
-		return header;
+		return header.withSetupOf(this, networkGame);
+	}
+
+	private CReplayHeader withSetupOf(final CReplayHeader other, final boolean networkGame) {
+		this.networkGame = networkGame;
+		this.mapFlags = other.mapFlags;
+		this.placement = other.placement;
+		return this;
 	}
 
 	/** Whether the game was a network game; no replay of a format before 12 tells it. */
@@ -214,6 +241,14 @@ public final class CReplayHeader {
 	/** Puts the recorded game setup over the one the map's own setup made. */
 	public void applyTo(final War3MapConfig config) {
 		config.setGameDifficulty(this.difficulty);
+		if (this.mapFlags != NOT_KEPT) {
+			for (final CMapFlag flag : CMapFlag.VALUES) {
+				config.setMapFlag(flag, (this.mapFlags & flag.getId()) != 0);
+			}
+		}
+		if (this.placement != NOT_KEPT) {
+			config.setPlacement(CMapPlacement.VALUES[this.placement]);
+		}
 		for (final Slot slot : this.slots) {
 			if ((slot.id >= 0) && (slot.id < config.getMaxPlayers())) {
 				slot.applyTo(config.getPlayer(slot.id));
@@ -344,6 +379,8 @@ public final class CReplayHeader {
 		out.writeLong(this.startTime.getSeconds());
 		out.writeInt(this.startTime.getZoneOffsetSeconds());
 		out.writeBoolean(this.networkGame);
+		out.writeInt(this.mapFlags);
+		out.writeByte(this.placement);
 	}
 
 	static CReplayHeader read(final DataInputStream in, final int formatVersion) throws IOException {
@@ -385,6 +422,13 @@ public final class CReplayHeader {
 				localPlayerIndex, gameSpeed, difficulty, checksumInterval, slots, gameCaches, keyboardAndMouseSlots,
 				campaignGame, simulationVersion, startTime);
 		header.networkGame = (formatVersion >= 12) && in.readBoolean();
+		if (formatVersion >= 13) {
+			header.mapFlags = in.readInt();
+			header.placement = in.readByte();
+			if (header.placement != NOT_KEPT) {
+				CReplay.enumValue(CMapPlacement.VALUES, header.placement);
+			}
+		}
 		header.wholeChecksums = formatVersion < 8;
 		header.formatVersion = formatVersion;
 		return header;

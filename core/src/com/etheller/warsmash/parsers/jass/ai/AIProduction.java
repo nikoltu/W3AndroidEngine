@@ -44,8 +44,7 @@ final class AIProduction {
 		final War3ID id = new War3ID(typeId);
 		int[] counts = ai.countCache.get(id);
 		if (counts == null) {
-			counts = new int[] { countUnits(ai, ai.playerIndex, id, false, -1),
-					countUnits(ai, ai.playerIndex, id, true, -1) };
+			counts = countUnits(ai, ai.playerIndex, id, -1);
 			ai.countCache.put(id, counts);
 		}
 		return done ? counts[1] : counts[0];
@@ -58,8 +57,14 @@ final class AIProduction {
 	 */
 	static int countUnits(final AIController ai, final int ownerIndex, final War3ID id, final boolean done,
 			final int town) {
+		return countUnits(ai, ownerIndex, id, town)[done ? 1 : 0];
+	}
+
+	/** All of them, then the ones that are done. */
+	private static int[] countUnits(final AIController ai, final int ownerIndex, final War3ID id, final int town) {
 		int count = 0;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		int countDone = 0;
+		for (final CUnit unit : ai.simulation.getUnitsOf(ownerIndex)) {
 			if ((unit.getPlayerIndex() != ownerIndex) || unit.isDead()) {
 				continue;
 			}
@@ -67,33 +72,37 @@ final class AIProduction {
 				continue;
 			}
 			if (unit.isUpgrading()) {
-				if (done ? id.equals(unit.getTypeId()) : id.equals(unit.getUpgradeIdType())) {
+				if (id.equals(unit.getTypeId())) {
+					countDone++;
+				}
+				if (id.equals(unit.getUpgradeIdType())) {
 					count++;
 				}
 			}
-			else if (id.equals(unit.getTypeId()) && (!done || !unit.isConstructing())) {
+			else if (id.equals(unit.getTypeId())) {
 				count++;
+				if (!unit.isConstructing()) {
+					countDone++;
+				}
 			}
-			if (!done) {
-				final War3ID[] queue = unit.getBuildQueue();
-				final QueueItemType[] types = unit.getBuildQueueTypes();
-				for (int i = 0; i < queue.length; i++) {
-					if (queue[i] == null) {
-						continue;
-					}
-					if ((types[i] == QueueItemType.UNIT) && id.equals(queue[i])) {
+			final War3ID[] queue = unit.getBuildQueue();
+			final QueueItemType[] types = unit.getBuildQueueTypes();
+			for (int i = 0; i < queue.length; i++) {
+				if (queue[i] == null) {
+					continue;
+				}
+				if ((types[i] == QueueItemType.UNIT) && id.equals(queue[i])) {
+					count++;
+				}
+				else if (types[i] == QueueItemType.HERO_REVIVE) {
+					final CUnit hero = ai.simulation.getUnit(queue[i].getValue());
+					if ((hero != null) && id.equals(hero.getRevivedTypeId())) {
 						count++;
-					}
-					else if (types[i] == QueueItemType.HERO_REVIVE) {
-						final CUnit hero = ai.simulation.getUnit(queue[i].getValue());
-						if ((hero != null) && id.equals(hero.getRevivedTypeId())) {
-							count++;
-						}
 					}
 				}
 			}
 		}
-		if (!done && (ownerIndex == ai.playerIndex)) {
+		if (ownerIndex == ai.playerIndex) {
 			for (final AIBuildJob job : ai.buildJobs) {
 				if (id.equals(job.getTypeId()) && ((town == -1) || (job.getTown() == town))
 						&& !AIConstruction.isLaidDown(ai, job)) {
@@ -101,7 +110,7 @@ final class AIProduction {
 				}
 			}
 		}
-		return count;
+		return new int[] { count, countDone };
 	}
 
 	static boolean requirementsMet(final AIController ai, final CUnitType type) {
@@ -178,12 +187,15 @@ final class AIProduction {
 			}
 			return started > 0;
 		}
-		if (!producers.isEmpty() && !ai.player.isTechtreeAllowedByMax(typeId)) {
+		if (producers.isEmpty()) {
+			return AIShops.hire(ai, qty, typeId, town);
+		}
+		if (!ai.player.isTechtreeAllowedByMax(typeId)) {
 			// Measured: a unit the tech tree holds back (a Berserker before its upgrade) trains nothing, yet the call
 			// is true, so the build priorities after it go on.
 			return true;
 		}
-		if (producers.isEmpty() || !requirementsMet(ai, type)) {
+		if (!requirementsMet(ai, type)) {
 			return false;
 		}
 		if (!canAfford(ai, type)) {
@@ -226,7 +238,7 @@ final class AIProduction {
 		CUnit altar = null;
 		CUnit deadHero = null;
 		final List<CUnit> producers = new ArrayList<>();
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (unit.getPlayerIndex() != ai.playerIndex) {
 				continue;
 			}
@@ -296,7 +308,7 @@ final class AIProduction {
 			return false;
 		}
 		CUnit best = null;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit) && isReady(unit)) {
 				final CAbilityQueue queue = unit.getFirstAbilityOfType(CAbilityQueue.class);
 				if ((queue != null) && queue.getResearchesAvailable().contains(id)
@@ -315,7 +327,7 @@ final class AIProduction {
 		if (ai.heroLevelsFunction == null) {
 			return;
 		}
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (!ai.isOurs(unit)) {
 				continue;
 			}
@@ -371,7 +383,7 @@ final class AIProduction {
 		final War3ID b = new War3ID(typeB);
 		CUnit first = null;
 		CUnit second = null;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isArmyUnit(unit) && AIUnits.isIdle(unit) && !ai.attackCaptain.isMember(unit)) {
 				if ((first == null) && unit.getTypeId().equals(a)) {
 					first = unit;
@@ -391,7 +403,7 @@ final class AIProduction {
 	static boolean convertUnits(final AIController ai, final int qty, final int typeIdValue) {
 		final War3ID typeId = new War3ID(typeIdValue);
 		int converted = 0;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if ((converted < qty) && ai.isArmyUnit(unit) && unit.getTypeId().equals(typeId)
 					&& unit.order(ai.simulation, OrderIdUtils.getOrderId("sphinxform"), null)) {
 				converted++;
@@ -405,7 +417,7 @@ final class AIProduction {
 			return;
 		}
 		final int unsummonOrder = OrderIdUtils.getOrderId("unsummon");
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit) && !unit.isHidden() && unit.order(ai.simulation, unsummonOrder, building)) {
 				return;
 			}

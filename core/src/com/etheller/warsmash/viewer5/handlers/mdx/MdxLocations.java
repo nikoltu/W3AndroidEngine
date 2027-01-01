@@ -1,7 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.etheller.warsmash.viewer5.gl.CachedShaderProgram;
+import com.etheller.warsmash.viewer5.handlers.w3x.HdEnvironmentMaps;
 
 /**
  * Uniform and attribute locations of one model shader, found once. A name given at every draw costs a table lookup
@@ -39,6 +41,12 @@ final class MdxLocations {
 	final int environmentMap;
 	final int environmentLevels;
 	final int iblParams;
+	final int sky;
+	final int skyLight;
+	final int skyFrame;
+	/** The surroundings the program holds and their stamp at the time. */
+	HdEnvironmentMaps shownSky;
+	int shownSkyStamp;
 	final int emissiveParams;
 	final int fresnelColor;
 	final int tone;
@@ -63,11 +71,15 @@ final class MdxLocations {
 
 	/** The {@link com.etheller.warsmash.viewer5.ShadowReceiver#stamp} whose values the program holds. */
 	int receiveStamp = -1;
+	/** The {@link com.etheller.warsmash.viewer5.handlers.w3x.PointShadowManager#getStamp} whose values the program holds. */
+	int pointShadowStamp = -1;
 
 	/** The ground fog placement the program holds, see {@link GroundFog#bindGroundFog(int)}. */
 	float[] groundFogPlacement;
 	/** The u_groundFog the program holds, see {@link GroundFog#groundFogMode}; 0 is without the ground's fog, as a linked program starts. */
 	int groundFogMode;
+	/** Whether the program of the HD materials holds the texture places of a layer without a texture animation. */
+	boolean uvAtRest;
 	/** The pass over the scene whose fog the program has. */
 	int pass;
 
@@ -79,6 +91,10 @@ final class MdxLocations {
 	final int extendedBones;
 	final int tangent;
 	final int weights;
+	/** Read once for each instance: where its bones start, see {@link InstanceRuns}. */
+	final int instance;
+	/** Read once for each instance: its colour, see {@link SeeThroughRuns}. */
+	final int look;
 
 	private final int links;
 
@@ -113,6 +129,9 @@ final class MdxLocations {
 		this.environmentMap = uniform(shader, "u_environmentMap");
 		this.environmentLevels = uniform(shader, "u_environmentLevels");
 		this.iblParams = uniform(shader, "u_iblParams");
+		this.sky = uniform(shader, "u_sky");
+		this.skyLight = uniform(shader, "u_skyLight[0]");
+		this.skyFrame = uniform(shader, "u_skyFrame");
 		this.emissiveParams = uniform(shader, "u_emissiveParams");
 		this.fresnelColor = uniform(shader, "u_fresnelColor");
 		this.tone = uniform(shader, "u_tone");
@@ -142,6 +161,18 @@ final class MdxLocations {
 		this.extendedBones = shader.getAttributeLocation("a_extendedBones");
 		this.tangent = shader.getAttributeLocation("a_tangent");
 		this.weights = shader.getAttributeLocation("a_weights");
+		this.instance = shader.getAttributeLocation("a_instance");
+		this.look = shader.getAttributeLocation("a_look");
+	}
+
+	/** Has the vertex array object that is bound read everything the program takes from arrays. */
+	void enableArrays(final GL20 gl) {
+		for (final int location : new int[] { this.position, this.normal, this.uv, this.bones, this.boneNumber,
+				this.extendedBones, this.tangent, this.weights, this.instance, this.look }) {
+			if (location >= 0) {
+				gl.glEnableVertexAttribArray(location);
+			}
+		}
 	}
 
 	private static int uniform(final ShaderProgram shader, final String name) {

@@ -2,6 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
@@ -16,7 +18,7 @@ public class EffectOnUnseenUnitTest {
 		final MdxComplexInstance shown = TestObjects.allocate(MdxComplexInstance.class);
 		final RenderSpellEffect effect = TestObjects.allocate(RenderSpellEffect.class);
 		TestObjects.set(effect, "modelInstance", shown);
-		effect.setHostUnit(unit);
+		effect.setHostUnit(unit, List.of("origin"));
 		for (final float alpha : new float[] { 1, 0, 0.5f }) {
 			host.vertexColor = new float[] { 1, 1, 1, alpha };
 			effect.followHostAlpha();

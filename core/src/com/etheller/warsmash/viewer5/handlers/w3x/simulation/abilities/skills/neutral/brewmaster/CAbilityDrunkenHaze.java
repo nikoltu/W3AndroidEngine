@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -18,6 +19,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 
@@ -28,6 +30,8 @@ public class CAbilityDrunkenHaze extends CAbilityTargetSpellBase {
 	// Measured on 1.29: the flask raises the damaged event of the unit it was thrown at twice, both with no damage.
 	private static final int SPELL_HIT_EVENTS = 2;
 
+	@SavedDefault("0")
+	private int attacksPrevented;
 	private float missChance;
 	private float moveSpeedReduction;
 	private float attackSpeedReduction;
@@ -47,6 +51,7 @@ public class CAbilityDrunkenHaze extends CAbilityTargetSpellBase {
 
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
+		this.attacksPrevented = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
 		this.missChance = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		this.moveSpeedReduction = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0);
 		this.attackSpeedReduction = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_D + level, 0);
@@ -63,6 +68,7 @@ public class CAbilityDrunkenHaze extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
 				(float) caster.angleTo(targetUnit), this.projectileSpeed, this.projectileHomingEnabled, targetUnit,
 				new CAbilityProjectileListener() {
@@ -82,6 +88,9 @@ public class CAbilityDrunkenHaze extends CAbilityTargetSpellBase {
 						final CUnit hitUnit = target.visit(AbilityTargetUnitVisitor.INSTANCE);
 						final float x = hitUnit != null ? hitUnit.getX() : projectile.getX();
 						final float y = hitUnit != null ? hitUnit.getY() : projectile.getY();
+						if (hitUnit != null) {
+							game.createTemporarySpellEffectOnUnit(hitUnit, getAlias(), CEffectType.TARGET);
+						}
 						drench(game, caster, x, y, hitUnit);
 					}
 				}, 0, SPELL_HIT_EVENTS);
@@ -106,7 +115,8 @@ public class CAbilityDrunkenHaze extends CAbilityTargetSpellBase {
 			}
 			removeHaze(game, unit);
 			unit.add(game, new CBuffDrunkenHaze(game.getHandleIdAllocator().createId(), this.buffId,
-					getDurationForTarget(unit), this.missChance, this.moveSpeedReduction, this.attackSpeedReduction));
+					getDurationForTarget(unit), this.attacksPrevented, this.missChance, this.moveSpeedReduction,
+					this.attackSpeedReduction));
 		}
 	}
 

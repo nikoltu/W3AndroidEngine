@@ -38,7 +38,7 @@ class MegaTargetTest {
 
 	private final CSimulation game = TestObjects.allocate(CSimulation.class);
 	private final AIController ai = TestObjects.allocate(AIController.class);
-	private final List<CUnit> units = new ArrayList<>();
+	private final List<CUnit> units = new UnitsPutInByHand(this.game);
 	private final List<CPlayer> players = new ArrayList<>();
 	private CUnit foeHall;
 

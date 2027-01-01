@@ -9,13 +9,9 @@ public class Ribbon extends EmittedObject<MdxComplexInstance, RibbonEmitter> {
 	private static final float[] vectorHeap = new float[3];
 	private static final Vector3 belowHeap = new Vector3();
 	private static final Vector3 aboveHeap = new Vector3();
-	private static final float[] colorHeap = new float[3];
-	private static final float[] alphaHeap = new float[1];
-	private static final long[] slotHeap = new long[1];
 
 	public float[] vertices = new float[6];
-	public byte[] color = new byte[4];
-	public int slot;
+	private float fallSpeed;
 	public Ribbon prev;
 	public Ribbon next;
 
@@ -35,6 +31,7 @@ public class Ribbon extends EmittedObject<MdxComplexInstance, RibbonEmitter> {
 		final float[] vertices = this.vertices;
 
 		this.health = emitter.emitterObject.lifeSpan;
+		this.fallSpeed = 0;
 
 		emitterObject.getHeightBelow(vectorHeap, instance.sequence, instance.frame, instance.counter);
 		belowHeap.set(vectorHeap);
@@ -65,26 +62,14 @@ public class Ribbon extends EmittedObject<MdxComplexInstance, RibbonEmitter> {
 		this.health -= dt;
 
 		if (this.health > 0) {
-			final RibbonEmitter emitter = this.emitter;
-			final MdxComplexInstance instance = emitter.instance;
-			final RibbonEmitterObject emitterObject = emitter.emitterObject;
-			final byte[] color = this.color;
 			final float[] vertices = this.vertices;
-			final float gravity = emitterObject.gravity * dt * dt;
+			final float gain = this.emitter.emitterObject.gravity * dt;
+			// half of the gain, as it comes evenly over the time: so it falls as far at any frame rate
+			final float fall = (this.fallSpeed + (gain / 2)) * dt;
+			this.fallSpeed += gain;
 
-			emitterObject.getColor(colorHeap, instance.sequence, instance.frame, instance.counter);
-			emitterObject.getAlpha(alphaHeap, instance.sequence, instance.frame, instance.counter);
-			emitterObject.getTextureSlot(slotHeap, instance.sequence, instance.frame, instance.counter);
-
-			vertices[1] -= gravity;
-			vertices[4] -= gravity;
-
-			color[0] = (byte) (colorHeap[0] * 255);
-			color[1] = (byte) (colorHeap[1] * 255);
-			color[2] = (byte) (colorHeap[2] * 255);
-			color[3] = (byte) (alphaHeap[0] * 255);
-
-			this.slot = (int) slotHeap[0];
+			vertices[2] -= fall;
+			vertices[5] -= fall;
 		}
 	}
 

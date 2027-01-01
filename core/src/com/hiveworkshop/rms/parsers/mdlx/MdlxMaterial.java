@@ -12,7 +12,7 @@ import com.hiveworkshop.rms.util.BinaryWriter;
 
 public class MdlxMaterial implements MdlxBlock, MdlxChunk {
 	public static final War3ID LAYS = War3ID.fromString("LAYS");
-	private static final long SHADER_TYPE_HD = 1;
+	public static final long SHADER_TYPE_HD = 1;
 	private static final String HD_SHADER_NAME = "Shader_HD_DefaultUnit";
 	private static final int HD_TEXTURE_SLOTS = 6;
 	public int priorityPlane = 0;

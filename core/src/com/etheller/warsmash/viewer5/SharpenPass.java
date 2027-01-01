@@ -122,6 +122,10 @@ final class SharpenPass {
 		gl.glBufferData(GL20.GL_ARRAY_BUFFER, 32, quad, GL20.GL_STATIC_DRAW);
 	}
 
+	boolean isPrepared() {
+		return this.quadBuffer != 0;
+	}
+
 	void dispose() {
 		if (this.quadBuffer != 0) {
 			this.gl.glDeleteBuffer(this.quadBuffer);

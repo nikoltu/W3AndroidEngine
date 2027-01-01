@@ -173,6 +173,28 @@ class SplashEmptyAreaTargetsTest {
 		}
 	}
 
+	/** Measured: Ancient Protector on a flyer, a dragon on a building (its splash names the ground, or has no area). */
+	@Test
+	void whatAMissileThatDoesNotFollowWasAimedAtIsHitWhateverTheAreaSays() {
+		final CUnit attacker = unit("attacker", OWN, 3000);
+		for (final int full : new int[] { 100, 0 }) {
+			this.hits.clear();
+			setUp();
+			unit("other enemy", ENEMY, 50);
+			final CUnitAttackMissileSplash attack = new CUnitAttackMissileSplash(0.5f, 0.5f, CAttackType.NORMAL, 1.5f, 100,
+					1, 1, 0, 600, 250f, true, EnumSet.of(CTargetType.GROUND), "sound", CWeaponType.MSPLASH,
+					EnumSet.noneOf(SecondaryTag.class), 0f, "art", false, 900, full, full * 2, full * 4,
+					EnumSet.of(CTargetType.AIR), 0.5f, 0.25f, false);
+			attack.doDamage(this.game, attacker, this.target, 100f, X, Y, 0, CUnitAttackListener.DO_NOTHING,
+					attack.initialSettings());
+			assertHits("target 100.0");
+			this.hits.clear();
+			attack.doDamage(this.game, attacker, this.target, 100f, X, Y + 500, 0, CUnitAttackListener.DO_NOTHING,
+					attack.initialSettings());
+			assertHits();
+		}
+	}
+
 	@Test
 	void artillerySparesTheAttackerWithAnEmptyField() {
 		attack(unit("attacker", OWN, 50), CWeaponType.ARTILLERY, EMPTY);

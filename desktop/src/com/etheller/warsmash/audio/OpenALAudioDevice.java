@@ -58,6 +58,7 @@ public class OpenALAudioDevice implements AudioDevice {
 	private int sourceID = -1;
 	private final int format, sampleRate;
 	private boolean isPlaying;
+	private boolean disposed;
 	private float volume = 1;
 	private float renderedSeconds;
 
@@ -77,6 +78,7 @@ public class OpenALAudioDevice implements AudioDevice {
 		this.sampleRate = sampleRate;
 		this.secondsPerBuffer = (float) bufferSize / bytesPerSample / this.channels / sampleRate;
 		this.tempBuffer = BufferUtils.createByteBuffer(bufferSize);
+		audio.filmSoundOpened();
 	}
 
 	@Override
@@ -115,7 +117,7 @@ public class OpenALAudioDevice implements AudioDevice {
 		}
 
 		if (this.sourceID == -1) {
-			this.sourceID = this.audio.obtainSource(true);
+			this.sourceID = this.audio.obtainSource();
 			if (this.sourceID == -1) {
 				return;
 			}
@@ -243,6 +245,10 @@ public class OpenALAudioDevice implements AudioDevice {
 
 	@Override
 	public void dispose() {
+		if (!this.disposed) {
+			this.disposed = true;
+			this.audio.filmSoundClosed();
+		}
 		if (this.buffers == null) {
 			return;
 		}
@@ -261,7 +267,7 @@ public class OpenALAudioDevice implements AudioDevice {
 
 	@Override
 	public int getLatency() {
-		return (int) (this.secondsPerBuffer * this.bufferCount * 1000);
+		return (int) (this.secondsPerBuffer * this.bufferCount * this.sampleRate);
 	}
 
 	@Override

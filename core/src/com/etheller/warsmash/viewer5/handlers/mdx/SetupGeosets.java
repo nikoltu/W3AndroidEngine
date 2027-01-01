@@ -4,14 +4,19 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.badlogic.gdx.Application.ApplicationType;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.GL20;
 import com.etheller.warsmash.util.Log;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxGeoset;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxHelper;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxMaterial;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
 
 public class SetupGeosets {
 
@@ -78,6 +83,33 @@ public class SetupGeosets {
 		return HD_SHADER.equals(shader) && (layers >= HD_LAYERS) && (geoset.skin != null);
 	}
 
+	/**
+	 * Where the maps of each HD layer start among the layers of a material: a file of version 1100 may put several HD
+	 * layers, or Classic ones, on one mesh. The Classic ones among them are left out, their program cannot read the
+	 * skin of the mesh.
+	 *
+	 * @param types the shader type of each layer; older files have none but 0
+	 */
+	static int[] hdLayers(final long[] types) {
+		boolean typed = false;
+		for (final long type : types) {
+			typed |= type == MdlxMaterial.SHADER_TYPE_HD;
+		}
+		final int[] starts = new int[types.length / HD_LAYERS];
+		int count = 0;
+		int at = 0;
+		while ((at + HD_LAYERS) <= types.length) {
+			if (typed && (types[at] != MdlxMaterial.SHADER_TYPE_HD)) {
+				at++;
+			}
+			else {
+				starts[count++] = at;
+				at += HD_LAYERS;
+			}
+		}
+		return Arrays.copyOf(starts, count);
+	}
+
 	/** How many of the layers a geoset that is not drawn as an HD one shows. */
 	static int classicLayers(final String shader, final int layers) {
 		return HD_SHADER.equals(shader) ? Math.min(1, layers) : layers;
@@ -97,11 +129,12 @@ public class SetupGeosets {
 		final Prepared prepared = new Prepared(bigNodeSpace, geosets.size());
 		final int extendedBatchStride = bigNodeSpace ? 36 : 9;
 		final int normalBatchStride = bigNodeSpace ? 20 : 5;
+		final int finest = finestDetail(geosets);
 
 		for (int i = 0, l = geosets.size(); i < l; i++) {
 			final MdlxGeoset geoset = geosets.get(i);
 
-			if ((geoset.lod == 0) || (geoset.lod == -1)) {
+			if ((geoset.lod == finest) || (geoset.lod == -1)) {
 				final PreparedGeoset out = new PreparedGeoset();
 				prepared.geosets[i] = out;
 				final int vertices = geoset.getVertices().length / 3;
@@ -163,6 +196,188 @@ public class SetupGeosets {
 			}
 		}
 		return prepared;
+	}
+
+	/**
+	 * The matrix groups of a file name its nodes by their numbers, the drawing takes them for places among the bones.
+	 * The two are the same in most files, but an exporter may number a helper between the bones, or hang vertices on a
+	 * helper, which then becomes one more bone. To be called once for a file.
+	 */
+	static void hangOnBones(final MdlxModel file) {
+		final List<MdlxBone> bones = file.getBones();
+		final Map<Long, Integer> places = new HashMap<>();
+		boolean inOrder = true;
+		for (int i = 0; i < bones.size(); i++) {
+			final int id = bones.get(i).getObjectId();
+			inOrder &= (id == i) || (id == -1);
+			places.putIfAbsent((long) (id == -1 ? i : id), i);
+		}
+		final Map<Long, MdlxHelper> helpers = new HashMap<>();
+		for (final MdlxHelper helper : file.getHelpers()) {
+			if (helper.getObjectId() != -1) {
+				helpers.putIfAbsent((long) helper.getObjectId(), helper);
+			}
+		}
+		if (inOrder && helpers.isEmpty()) {
+			return;
+		}
+		for (final MdlxGeoset geoset : file.getGeosets()) {
+			if (geoset.skin != null) {
+				continue;
+			}
+			final long[] matrices = geoset.getMatrixIndices();
+			for (int i = 0; i < matrices.length; i++) {
+				Integer place = places.get(matrices[i]);
+				if (place == null) {
+					final MdlxHelper helper = helpers.get(matrices[i]);
+					if (helper == null) {
+						continue;
+					}
+					place = bones.size();
+					bones.add(boneOf(helper));
+					file.getHelpers().remove(helper);
+					places.put(matrices[i], place);
+				}
+				matrices[i] = place;
+			}
+		}
+	}
+
+	/** The level of detail that is drawn: 0, or the next one a file without it has. Those of -1 are in all. */
+	private static int finestDetail(final List<MdlxGeoset> geosets) {
+		int finest = Integer.MAX_VALUE;
+		for (final MdlxGeoset geoset : geosets) {
+			if (geoset.lod >= 0) {
+				finest = Math.min(finest, geoset.lod);
+			}
+		}
+		return finest;
+	}
+
+	/**
+	 * Makes the lists of each geoset as long as its vertices: a damaged or badly exported file has fewer normals,
+	 * texture coordinates or weights than vertices, or faces and groups that name vertices and bones it does not have.
+	 * What is missing gets a value that shows, a triangle without its vertices goes. Without this the buffers of all
+	 * geosets after it are shifted, and the GPU reads what is not the model's.
+	 */
+	static void mend(final MdlxModel file) {
+		final int bones = file.getBones().size();
+		for (final MdlxGeoset geoset : file.getGeosets()) {
+			mend(geoset, bones);
+		}
+	}
+
+	private static void mend(final MdlxGeoset geoset, final int bones) {
+		geoset.vertices = geoset.vertices == null ? new float[0] : geoset.vertices;
+		geoset.normals = geoset.normals == null ? new float[0] : geoset.normals;
+		geoset.faces = geoset.faces == null ? new short[0] : geoset.faces;
+		geoset.vertexGroups = geoset.vertexGroups == null ? new short[0] : geoset.vertexGroups;
+		geoset.matrixGroups = geoset.matrixGroups == null ? new long[0] : geoset.matrixGroups;
+		geoset.matrixIndices = geoset.matrixIndices == null ? new long[0] : geoset.matrixIndices;
+		final int vertices = geoset.vertices.length / 3;
+		final int normals = geoset.normals.length / 3;
+		if (normals != vertices) {
+			geoset.normals = Arrays.copyOf(geoset.normals, vertices * 3);
+			for (int i = normals; i < vertices; i++) {
+				geoset.normals[(i * 3) + 2] = 1;
+			}
+		}
+		if ((geoset.uvSets == null) || (geoset.uvSets.length == 0)) {
+			geoset.uvSets = new float[1][0];
+		}
+		for (int i = 0; i < geoset.uvSets.length; i++) {
+			if (geoset.uvSets[i].length != (vertices * 2)) {
+				geoset.uvSets[i] = Arrays.copyOf(geoset.uvSets[i], vertices * 2);
+			}
+		}
+		if ((geoset.tangents != null) && (geoset.tangents.length != (vertices * 4))) {
+			geoset.tangents = new float[vertices * 4];
+		}
+		mendFaces(geoset, vertices);
+		if (geoset.skin != null) {
+			mendSkin(geoset, vertices, bones);
+		}
+		else if (bones > 0) {
+			mendGroups(geoset, bones);
+		}
+	}
+
+	private static void mendFaces(final MdlxGeoset geoset, final int vertices) {
+		final short[] faces = geoset.faces;
+		int kept = 0;
+		for (int i = 0; (i + 2) < faces.length; i += 3) {
+			if (((faces[i] & 0xFFFF) < vertices) && ((faces[i + 1] & 0xFFFF) < vertices)
+					&& ((faces[i + 2] & 0xFFFF) < vertices)) {
+				faces[kept] = faces[i];
+				faces[kept + 1] = faces[i + 1];
+				faces[kept + 2] = faces[i + 2];
+				kept += 3;
+			}
+		}
+		if (kept != faces.length) {
+			geoset.faces = Arrays.copyOf(faces, kept);
+		}
+	}
+
+	/** The program adds the bones up by their weights: with a sum other than 255 a vertex leaves the model. */
+	private static void mendSkin(final MdlxGeoset geoset, final int vertices, final int bones) {
+		if (geoset.skin.length != (vertices * 8)) {
+			geoset.skin = Arrays.copyOf(geoset.skin, vertices * 8);
+		}
+		final short[] skin = geoset.skin;
+		for (int at = 0; at < skin.length; at += 8) {
+			int sum = 0;
+			int largest = at + 4;
+			for (int i = at; i < (at + 4); i++) {
+				if ((bones > 0) && ((skin[i] & 0xFFFF) >= bones)) {
+					skin[i] = 0;
+					skin[i + 4] = 0;
+				}
+				sum += skin[i + 4] & 0xFF;
+				if ((skin[i + 4] & 0xFF) > (skin[largest] & 0xFF)) {
+					largest = i + 4;
+				}
+			}
+			if (sum == 255) {
+				continue;
+			}
+			int left = 255;
+			for (int i = at + 4; (sum > 0) && (i < (at + 8)); i++) {
+				skin[i] = (short) (((skin[i] & 0xFF) * 255) / sum);
+				left -= skin[i];
+			}
+			skin[largest] += (short) left;
+		}
+	}
+
+	/** A bone that is not there gives its place to another of its group, or to the first bone. */
+	private static void mendGroups(final MdlxGeoset geoset, final int bones) {
+		final long[] matrices = geoset.matrixIndices;
+		final int[] starts = matrixGroupStarts(geoset);
+		for (int group = 0; group < (starts.length - 1); group++) {
+			long there = 0;
+			for (int i = starts[group]; i < starts[group + 1]; i++) {
+				if ((matrices[i] >= 0) && (matrices[i] < bones)) {
+					there = matrices[i];
+					break;
+				}
+			}
+			for (int i = starts[group]; i < starts[group + 1]; i++) {
+				if ((matrices[i] < 0) || (matrices[i] >= bones)) {
+					matrices[i] = there;
+				}
+			}
+		}
+	}
+
+	private static MdlxBone boneOf(final MdlxHelper helper) {
+		final MdlxBone bone = new MdlxBone();
+		bone.name = helper.name;
+		bone.objectId = helper.objectId;
+		bone.parentId = helper.parentId;
+		bone.flags = helper.flags;
+		bone.timelines.addAll(helper.timelines);
+		return bone;
 	}
 
 	/**
@@ -319,6 +534,7 @@ public class SetupGeosets {
 				model.elementBuffer = gl.glGenBuffer();
 				gl.glBindBuffer(GL20.GL_ELEMENT_ARRAY_BUFFER, model.elementBuffer);
 				gl.glBufferData(GL20.GL_ELEMENT_ARRAY_BUFFER, prepared.faceBytes, null, GL20.GL_STATIC_DRAW);
+				model.meshBytes = (long) this.skinOffset + prepared.skinBytes + prepared.faceBytes;
 			}
 		}
 
@@ -378,7 +594,14 @@ public class SetupGeosets {
 			if (material != null) {
 				final List<Layer> layers = material.layers;
 				if (drawnAsHd(geoset, material.shader, layers.size())) {
-					model.batches.add(new Batch(model.batches.size(), vGeoset, material, batchType));
+					final long[] types = new long[layers.size()];
+					for (int j = 0; j < types.length; j++) {
+						types[j] = layers.get(j).shaderTypeId;
+					}
+					for (final int start : hdLayers(types)) {
+						model.batches.add(new Batch(model.batches.size(), vGeoset, material.hdLayer(start, HD_LAYERS),
+								batchType));
+					}
 				}
 				else {
 					final int drawn = classicLayers(material.shader, layers.size());

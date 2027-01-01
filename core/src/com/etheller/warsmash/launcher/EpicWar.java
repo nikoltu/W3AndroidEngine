@@ -78,6 +78,42 @@ public final class EpicWar {
 		}
 	}
 
+	/** What a search has brought so far: the maps of all pages that arrived, in their order. */
+	public static final class Listing {
+		private final List<Result> results = new ArrayList<>();
+		private int pages;
+		private boolean hasNext;
+
+		public void clear() {
+			this.results.clear();
+			this.pages = 0;
+			this.hasNext = false;
+		}
+
+		public void add(final Page page) {
+			this.results.addAll(page.results);
+			this.pages++;
+			this.hasNext = page.hasNext;
+		}
+
+		public List<Result> results() {
+			return this.results;
+		}
+
+		public boolean hasNext() {
+			return this.hasNext;
+		}
+
+		/** The page to ask for next: one that was asked for and did not arrive is asked for again. */
+		public int nextPage() {
+			return this.pages + 1;
+		}
+
+		public boolean isEmpty() {
+			return this.pages == 0;
+		}
+	}
+
 	private EpicWar() {
 	}
 

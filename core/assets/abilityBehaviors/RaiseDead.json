@@ -34,15 +34,10 @@
 						"type": "getMatchingUnit"
 					}
 				},{
-					"type": "or",
-					"conditions": [{
-						"type": "wasAutoCast"
-					},{
-						"type": "isUnitCorpse",
-						"unit": {
-							"type": "getMatchingUnit"
-						}
-					}]
+					"type": "isUnitCorpse",
+					"unit": {
+						"type": "getMatchingUnit"
+					}
 				}]
 			},
 			"reason": "THERE_ARE_NO_USABLE_CORPSES_NEARBY"
@@ -57,15 +52,10 @@
 						"type": "getAbilityTargetedUnit"
 					}
 				},{
-					"type": "or",
-					"conditions": [{
-						"type": "wasAutoCast"
-					},{
-						"type": "isUnitCorpse",
-						"unit": {
-							"type": "getAbilityTargetedUnit"
-						}
-					}]
+					"type": "isUnitCorpse",
+					"unit": {
+						"type": "getAbilityTargetedUnit"
+					}
 				}]
 			},
 			"reason": "THERE_ARE_NO_USABLE_CORPSES_NEARBY"
@@ -102,20 +92,24 @@
 							"type": "getMatchingUnit"
 						}
 					},{
-						"type": "or",
-						"conditions": [{
-							"type": "wasAutoCast"
-						},{
-							"type": "isUnitCorpse",
-							"unit": {
-								"type": "getMatchingUnit"
-							}
-						}]
+						"type": "isUnitCorpse",
+						"unit": {
+							"type": "getMatchingUnit"
+						}
 					}]
 				}
 			}]
 		},
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 				"type": "createTimedLifeBuff",
 				"buffId": {
 					"type": "getFirstBuffId",
@@ -379,6 +373,15 @@
 				}
 			}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 				"type": "for",
 				"times": {
 					"type": "getAbilityDataAsInteger",
@@ -857,6 +860,15 @@
 				}
 			}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 				"type": "for",
 				"times": {
 					"type": "getAbilityDataAsInteger",

@@ -12,8 +12,11 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.ObjLongConsumer;
 
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.google.common.io.LittleEndianDataOutputStream;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxAttachment;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
@@ -33,19 +36,34 @@ import com.hiveworkshop.rms.parsers.mdlx.MdlxTexture;
  */
 final class MadeUpData implements DataSource {
 	static final String MAP = "maps\\made.w3m";
-	/** Corners along a side of the map. */
-	private static final int CORNERS = 33;
 
 	private final Map<String, byte[]> files = new HashMap<>();
+	private int readsUntilFailure = -1;
+	/** Told of each step of the loading of a saved game, and what it took, in nanoseconds. */
+	ObjLongConsumer<SavedGame.Loading> savedGameWatcher = (loading, nanos) -> {
+	};
+	int reads;
+	private final Map<String, String> readers = new HashMap<>();
 	private final byte[] model = model(true);
 	private final byte[] light = model(false);
 	private final byte[] picture = picture();
 	private final byte[] sound = sound();
 
+	/** Whether the game takes its types from the tables here, and not the few the tests share. */
+	boolean ownObjects;
+	/** Told of the loading after each of its tasks. */
+	Consumer<War3MapViewer.MapLoader> watcher = loader -> {
+	};
+
 	MadeUpData(final String misc, final String script) throws IOException {
-		put(MAP + "\\war3map.w3i", information());
-		put(MAP + "\\war3map.w3e", ground());
-		put(MAP + "\\war3map.wpm", pathing());
+		this(misc, script, 33);
+	}
+
+	/** @param corners those along a side of the map */
+	MadeUpData(final String misc, final String script, final int corners) throws IOException {
+		put(MAP + "\\war3map.w3i", information(corners));
+		put(MAP + "\\war3map.w3e", ground(corners));
+		put(MAP + "\\war3map.wpm", pathing(corners));
 		put(MAP + "\\war3map.doo", doodads());
 		put(MAP + "\\war3mapUnits.doo", placedUnits());
 		// The types and natives are the game's own, which a map's script may only use.
@@ -62,6 +80,8 @@ final class MadeUpData implements DataSource {
 		put("UI\\WorldEditData.txt", bytes("[TileSets]\nL=Own,own\\blight\n[TerrainLights]\nL=own\\day.mdx\n"
 				+ "[UnitLights]\nL=own\\day.mdx\n"));
 		put("TerrainArt\\Terrain.slk", table("tileID,dir,file", "Xgrs,own,grass"));
+		put("TerrainArt\\CliffTypes.slk", table("cliffID,cliffModelDir,rampModelDir,texDir,texFile,groundTile",
+				"CXgr,Cliffs,CliffTrans,own,cliff,Xgrs", "CXno,Cliffs,CliffTrans,own,cliff,Xnot"));
 		put("TerrainArt\\Water.slk",
 				table("waterID,height,texFile,numTex,texRate", "LSha,-0.7,own\\water,2,1"));
 		put("TerrainArt\\Weather.slk", table("effectID,texDir,texFile,alphaMode,height,emrate,lifespan,particles,"
@@ -80,15 +100,34 @@ final class MadeUpData implements DataSource {
 		put("Splats\\SpawnData.slk", table("Name,Model", "XSPN,own\\spawned.mdl"));
 		put("Splats\\LightningData.slk", table(
 				"Name,Dir,file,AvgSegLen,Width,R,G,B,A,NoiseScale,TexCoordScale,Duration,version",
-				"XLIG,own,bolt,100,20,255,255,255,255,0.1,1,1,0"));
+				"XLIG,own,bolt.blp,100,20,255,255,255,255,0.1,1,1,0"));
 		put("UI\\SoundInfo\\AnimLookups.slk", table("AnimSoundEvent,SoundLabel", "XSND,OwnStep"));
 		put("UI\\SoundInfo\\AnimSounds.slk", table(
 				"SoundName,FileNames,DirectoryBase,Volume,Pitch,PitchVariance,Priority,Channel,Flags,MinDistance,MaxDistance",
 				"OwnStep,step.wav,own\\,100,1,0,1,1,NODUPES,600,10000"));
 	}
 
-	private void put(final String path, final byte[] content) {
+	void put(final String path, final byte[] content) {
 		this.files.put(key(path), content);
+	}
+
+	/** Gives the map this file in place of the one it has; null takes it away. */
+	void putInMap(final String name, final byte[] content) {
+		if (content == null) {
+			this.files.remove(key(MAP + "\\" + name));
+		}
+		else {
+			put(MAP + "\\" + name, content);
+		}
+	}
+
+	/** The map's own file of that name. */
+	byte[] inMap(final String name) {
+		return this.files.get(key(MAP + "\\" + name));
+	}
+
+	void drop(final String path) {
+		this.files.remove(key(path));
 	}
 
 	private static String key(final String path) {
@@ -100,7 +139,7 @@ final class MadeUpData implements DataSource {
 	}
 
 	/** Rows of a table whose cells are separated by commas. */
-	private static byte[] table(final String... rows) {
+	static byte[] table(final String... rows) {
 		final StringBuilder text = new StringBuilder("ID;PWXL;N;E\n");
 		text.append("B;X").append(rows[0].split(",").length).append(";Y").append(rows.length).append(";D0\n");
 		for (int y = 0; y < rows.length; y++) {
@@ -112,6 +151,23 @@ final class MadeUpData implements DataSource {
 			}
 		}
 		return bytes(text.append("E\n").toString());
+	}
+
+	/** The thread that read each file last, by the path it asked for. */
+	synchronized String readerOf(final String path) {
+		return this.readers.get(key(path));
+	}
+
+	private synchronized void countRead(final String path) {
+		this.readers.put(key(path), Thread.currentThread().getName());
+		if (this.reads++ == this.readsUntilFailure) {
+			throw new IllegalStateException("made-up failure reading " + path);
+		}
+	}
+
+	/** Fails with an error of the program when this file is read the n-th time, as a damaged one may; n from 0. */
+	void failAt(final int read) {
+		this.readsUntilFailure = read;
 	}
 
 	private byte[] find(final String path) {
@@ -142,12 +198,14 @@ final class MadeUpData implements DataSource {
 
 	@Override
 	public InputStream getResourceAsStream(final String filepath) {
+		countRead(filepath);
 		final byte[] found = find(filepath);
 		return found == null ? null : new ByteArrayInputStream(found);
 	}
 
 	@Override
 	public ByteBuffer read(final String path) {
+		countRead(path);
 		final byte[] found = find(path);
 		return found == null ? null : ByteBuffer.wrap(found);
 	}
@@ -316,7 +374,7 @@ final class MadeUpData implements DataSource {
 		return bytes.toByteArray();
 	}
 
-	private static byte[] ground() throws IOException {
+	private static byte[] ground(final int corners) throws IOException {
 		return file(out -> {
 			out.write(bytes("W3E!"));
 			out.writeInt(11);
@@ -325,11 +383,11 @@ final class MadeUpData implements DataSource {
 			out.writeInt(1);
 			out.write(bytes("Xgrs"));
 			out.writeInt(0);
-			out.writeInt(CORNERS);
-			out.writeInt(CORNERS);
+			out.writeInt(corners);
+			out.writeInt(corners);
 			out.writeFloat(0);
 			out.writeFloat(0);
-			for (int i = 0; i < (CORNERS * CORNERS); i++) {
+			for (int i = 0; i < (corners * corners); i++) {
 				out.writeShort(8192);
 				out.writeShort(8192);
 				out.write(0);
@@ -339,8 +397,8 @@ final class MadeUpData implements DataSource {
 		});
 	}
 
-	private static byte[] pathing() throws IOException {
-		final int cells = (CORNERS - 1) * 4;
+	private static byte[] pathing(final int corners) throws IOException {
+		final int cells = (corners - 1) * 4;
 		return file(out -> {
 			out.write(bytes("MP3W"));
 			out.writeInt(0);
@@ -375,7 +433,7 @@ final class MadeUpData implements DataSource {
 		out.write(0);
 	}
 
-	private static byte[] information() throws IOException {
+	private static byte[] information(final int corners) throws IOException {
 		return file(out -> {
 			for (final int value : new int[] { 28, 3, 6034, 1, 31, 0, 11527 }) {
 				out.writeInt(value);
@@ -383,11 +441,11 @@ final class MadeUpData implements DataSource {
 			for (int i = 0; i < 4; i++) {
 				string(out, "own");
 			}
-			final float end = (CORNERS - 1) * 128;
+			final float end = (corners - 1) * 128;
 			for (final float bound : new float[] { 0, 0, end, end, 0, end, end, 0 }) {
 				out.writeFloat(bound);
 			}
-			for (final int value : new int[] { 0, 0, 0, 0, CORNERS - 1, CORNERS - 1 }) {
+			for (final int value : new int[] { 0, 0, 0, 0, corners - 1, corners - 1 }) {
 				out.writeInt(value);
 			}
 			out.writeInt(0);

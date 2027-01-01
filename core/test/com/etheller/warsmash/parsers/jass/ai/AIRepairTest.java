@@ -14,11 +14,14 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAbilityHumanRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
@@ -29,6 +32,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 
 /** What the computer player's workers mend and which buildings left half done they go on with. */
 class AIRepairTest {
@@ -115,7 +119,7 @@ class AIRepairTest {
 
 	private final CSimulation game = TestObjects.allocate(CSimulation.class);
 	private final AIController ai = TestObjects.allocate(AIController.class);
-	private final List<CUnit> units = new ArrayList<>();
+	private final List<CUnit> units = new UnitsPutInByHand(this.game);
 	private final List<Thing> workers = new ArrayList<>();
 
 	@BeforeEach
@@ -152,6 +156,7 @@ class AIRepairTest {
 		TestObjects.set(thing, "abilities", new ArrayList<>(Arrays.asList(abilities)));
 		TestObjects.set(thing, "classifications", EnumSet.noneOf(CUnitClassification.class));
 		TestObjects.set(thing, "life", (float) life);
+		TestObjects.set(thing, "unitType", TestObjects.allocate(CUnitType.class));
 		TestObjects.set(thing, "playerIndex", US);
 		TestObjects.set(thing, "handleId", 1000 + this.units.size());
 		TestObjects.set(thing, "x", x);
@@ -274,6 +279,22 @@ class AIRepairTest {
 		assertEquals(300f, farm.getLife());
 	}
 
+	/** It would stop as it begins, and be sent again at each beat. */
+	@Test
+	void nobodyIsSentToMendWhatCannotBePaid() {
+		final CPlayer player = TestObjects.allocate(CPlayer.class);
+		TestObjects.set(this.ai, "player", player);
+		gatherer("peasant", 0, AIHarvest.WOOD);
+		final Thing farm = building("farm", 200, 100, 500);
+		TestObjects.set(farm.getUnitType(), "goldRepairCost", 80);
+		TestObjects.set(farm.getUnitType(), "lumberRepairCost", 20);
+		assertEquals("", afterTheNextBeat());
+		TestObjects.set(player, "gold", 1);
+		assertEquals("", afterTheNextBeat(), "each payment needs one of both");
+		TestObjects.set(player, "lumber", 1);
+		assertEquals("peasant at farm", afterTheNextBeat());
+	}
+
 	@Test
 	void anIdleWorkerGoesOnWithABuildingWhoseBuilderIsGone() {
 		final Thing barracks = building("barracks", 100, 100, 1500);
@@ -289,5 +310,18 @@ class AIRepairTest {
 		barracks.builder = null;
 		barracks.waitsForBuilder = false;
 		assertEquals("", afterTheNextBeat(), "it builds itself");
+	}
+
+	@Test
+	void aBuildingThatHasWaitedAMinuteGetsOneThatGathersLumber() {
+		TestObjects.set(this.game, "worldCollision", new CWorldCollision(new Rectangle(-2000, -2000, 4000, 4000), 72));
+		final Thing barracks = building("barracks", 100, 100, 1500);
+		barracks.constructing = true;
+		barracks.waitsForBuilder = true;
+		gatherer("miner", 50, AIHarvest.GOLD);
+		gatherer("chopper", -900, AIHarvest.WOOD);
+		assertEquals("", afterTheNextBeat(), "somebody may be idle soon");
+		this.ai.ticks += 60 * 20;
+		assertEquals("chopper at barracks", afterTheNextBeat());
 	}
 }

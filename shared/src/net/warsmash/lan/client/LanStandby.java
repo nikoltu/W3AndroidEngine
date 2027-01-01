@@ -11,6 +11,7 @@ import net.warsmash.lan.host.LanHost;
 import net.warsmash.lan.protocol.LanMessage;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
+import net.warsmash.lan.transport.LanAddress;
 import net.warsmash.lan.transport.LanConnection;
 import net.warsmash.lan.transport.LanLoop;
 
@@ -169,7 +170,7 @@ final class LanStandby {
 				});
 		self[0] = new Held(c, m, timer);
 		this.held.add(self[0]);
-		this.lastHeld = LanLoop.nowMs();
+		this.lastHeld = this.loop.now();
 		this.owner.someoneWaits();
 	}
 
@@ -184,7 +185,7 @@ final class LanStandby {
 			c.close("no host");
 			return;
 		}
-		c.send(new LanMessages.Redirect(a.getAddress().getHostAddress(), a.getPort()));
+		c.send(new LanMessages.Redirect(LanAddress.text(a.getAddress()), a.getPort()));
 		c.closeAfterFlush("redirected");
 	}
 

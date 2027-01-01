@@ -3,6 +3,15 @@
 		"ids": [{"id":"AIri", "castId": "itemrandomitem"}],
 		"type": "NORMAL_UNITTARGET",
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 			"type": "if",
 			"condition": {
 				"type": "notNull",

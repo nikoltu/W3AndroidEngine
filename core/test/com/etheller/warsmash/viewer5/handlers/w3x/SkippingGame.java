@@ -59,11 +59,24 @@ final class SkippingGame {
 	private PresentationClock clock;
 
 	SkippingGame(final SimThreadMode mode) throws Exception {
+		this(mode, played());
+	}
+
+	private SkippingGame(final SimThreadMode mode, final PlayedGame played) throws Exception {
+		this(mode, played.game(), played.viewer(), played.maker(), GameTurnManager.LOCAL);
+	}
+
+	private static PlayedGame played() throws Exception {
 		final PlayedGame played = new PlayedGame();
-		this.game = played.game();
-		this.viewer = played.viewer();
-		final SimulationRenderController maker = played.maker();
 		played.play();
+		return played;
+	}
+
+	/** @param maker makes the units and items the game asks for, and shows nothing */
+	SkippingGame(final SimThreadMode mode, final CSimulation game, final War3MapViewer viewer,
+			final SimulationRenderController maker, final GameTurnManager turns) throws Exception {
+		this.game = game;
+		this.viewer = viewer;
 		final SimulationRenderController shown = picture();
 		TestObjects.set(this.viewer, "scriptDialogPause", (BooleanSupplier) () -> false);
 		TestObjects.set(this.viewer, "fastForwardTarget", -1);
@@ -72,7 +85,7 @@ final class SkippingGame {
 		TestObjects.set(this.viewer, "skippedMoments", new SkippedMoments());
 		TestObjects.set(this.viewer, "textTags", new ArrayList<>());
 		TestObjects.set(this.viewer, "projectiles", new ArrayList<>());
-		TestObjects.set(this.viewer, "gameTurnManager", GameTurnManager.LOCAL);
+		TestObjects.set(this.viewer, "gameTurnManager", turns);
 		if (!mode.usesFrames()) {
 			this.thread = null;
 			TestObjects.set(this.game, "simulationRenderController", both(maker, shown));
@@ -161,7 +174,7 @@ final class SkippingGame {
 			this.viewer.beginFastForwardFrame();
 			try {
 				final long now = System.nanoTime();
-				MapViewerUpdate.fastForwardFrame(this.viewer, now, now + frameNanos);
+				MapViewerUpdate.fastForwardFrame(this.viewer, System::nanoTime, now, now + frameNanos);
 			}
 			finally {
 				this.viewer.endFastForwardFrame();
@@ -235,10 +248,20 @@ final class SkippingGame {
 		return argument.getClass().getSimpleName();
 	}
 
+	private static Object nothing(final Class<?> type) {
+		return SimulationRenderComponent.class.isAssignableFrom(type)
+				? Proxy.newProxyInstance(SkippingGame.class.getClassLoader(), new Class<?>[] { type },
+						(component, called, values) -> called.getReturnType() == boolean.class ? (Object) false : null)
+				: null;
+	}
+
 	/** Notes every call; what stays until it is ended is listed as long. */
 	private SimulationRenderController picture() {
 		return (SimulationRenderController) Proxy.newProxyInstance(getClass().getClassLoader(),
 				new Class<?>[] { SimulationRenderController.class }, (proxy, method, args) -> {
+					if (this.silent) {
+						return nothing(method.getReturnType());
+					}
 					final StringBuilder call = new StringBuilder(method.getName());
 					for (final Object argument : args) {
 						call.append(' ').append(name(argument));

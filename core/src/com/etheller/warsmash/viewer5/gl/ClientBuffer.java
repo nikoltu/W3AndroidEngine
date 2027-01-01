@@ -1,10 +1,10 @@
 package com.etheller.warsmash.viewer5.gl;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
 import com.badlogic.gdx.graphics.GL20;
+import com.etheller.warsmash.util.OffHeapBlock;
 
 public class ClientBuffer {
 	private final GL20 gl;
@@ -15,7 +15,8 @@ public class ClientBuffer {
 	private final RecentPeak recent = new RecentPeak();
 	/** The most asked for since the frame began. */
 	private int wanted;
-	private ByteBuffer arrayBuffer;
+	/** Holds the views below: they are not to be used after the next reserve. */
+	private OffHeapBlock block;
 	public ByteBuffer byteView;
 	public FloatBuffer floatView;
 	// Emitters fill this and hand it over in one bulk copy, because a direct buffer takes a float at a time slowly.
@@ -28,7 +29,6 @@ public class ClientBuffer {
 	public ClientBuffer(final GL20 gl, final int size) {
 		this.gl = gl;
 		this.buffer = gl.glGenBuffer();
-		this.arrayBuffer = null;
 
 		this.reserve(size);
 	}
@@ -44,10 +44,13 @@ public class ClientBuffer {
 
 			this.gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.buffer);
 
-			this.arrayBuffer = ByteBuffer.allocateDirect(this.size).order(ByteOrder.nativeOrder());
-			this.gl.glBufferData(GL20.GL_ARRAY_BUFFER, this.size, this.arrayBuffer, GL20.GL_DYNAMIC_DRAW);
-			this.byteView = this.arrayBuffer;
-			this.floatView = this.arrayBuffer.asFloatBuffer();
+			if (this.block != null) {
+				this.block.free();
+			}
+			this.block = OffHeapBlock.allocate(this.size);
+			this.byteView = this.block.buffer();
+			this.floatView = this.byteView.asFloatBuffer();
+			this.gl.glBufferData(GL20.GL_ARRAY_BUFFER, this.size, this.byteView, GL20.GL_DYNAMIC_DRAW);
 			this.staging = new float[this.size >> 2];
 
 		}

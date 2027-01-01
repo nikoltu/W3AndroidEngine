@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -24,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
 
 /** Which words of an ability's target list let its caster be the target. */
 class CasterTargetWordsTest {
@@ -52,6 +54,10 @@ class CasterTargetWordsTest {
 		TestObjects.set(this.game, "players", players);
 		TestObjects.set(this.game, "sharedVisions", new LongMap<>());
 		TestObjects.set(this.game, "daytime", true);
+		// a heal tells the picture of the life given back
+		TestObjects.set(this.game, "simulationRenderController",
+				Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { SimulationRenderController.class },
+						(proxy, method, args) -> null));
 		this.caster = unit();
 		this.other = unit();
 	}

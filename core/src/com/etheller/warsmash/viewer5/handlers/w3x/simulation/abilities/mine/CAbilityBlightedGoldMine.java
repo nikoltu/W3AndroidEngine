@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.badlogic.gdx.math.Vector2;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
@@ -76,7 +77,7 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 			this.minerLocs[i] = new Vector2(harvestStandX, harvestStandY);
 			final double facing = (StrictMath.PI / 2) - clockwiseFromNorth;
 			final SimulationRenderComponent spellEffect = game.spawnSpellEffectOnPoint(harvestStandX, harvestStandY,
-					(float) (StrictMath.toDegrees(facing)), getAlias(), CEffectType.EFFECT, 0);
+					(float) (Angles.toDegrees(facing)), getAlias(), CEffectType.EFFECT, 0);
 			this.spellEffects.add(spellEffect);
 		}
 	}
@@ -157,6 +158,7 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 				}
 				// Taken first: a trigger on the payment may fill the mine or empty it.
 				parentGoldMineAbility.setGold(totalGoldAvailable - goldGained);
+				game.goldMined(unit, totalGoldAvailable, totalGoldAvailable - goldGained);
 				final int goldReceived = player.addHarvestedGold(game, goldGained);
 				game.unitGainResourceEvent(unit, player.getId(), ResourceType.GOLD, goldReceived);
 			}
@@ -257,6 +259,10 @@ public class CAbilityBlightedGoldMine extends CAbilityOverlayedMine {
 				this.currentActiveMinerCount--;
 			}
 		}
+	}
+
+	public boolean isFull() {
+		return this.currentActiveMinerCount >= this.activeMiners.length;
 	}
 
 	public int getMaxNumberOfMiners() {

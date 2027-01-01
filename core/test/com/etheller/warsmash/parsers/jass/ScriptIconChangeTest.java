@@ -80,6 +80,7 @@ class ScriptIconChangeTest {
 			// what a game of the test viewer has not got
 			final SavedInterfaceState state = save();
 			state.commandButtonEffects = null;
+			loaded.world.viewer.scriptUiState.setCameraBlockerRestore(null);
 			TestObjects.call(loaded.world.viewer.scriptUiState, "restore", new Class<?>[] { SavedInterfaceState.class },
 					state);
 			return loaded;

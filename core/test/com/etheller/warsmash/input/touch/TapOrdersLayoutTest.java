@@ -689,7 +689,7 @@ class TapOrdersLayoutTest {
 		for (final PointKind kind : PointKind.values()) {
 			for (final int roles : new int[] { 0, ARMY, WORKERS, TapOrders.MOVABLE }) {
 				final TapOrders.Action arena = TapOrders.chooseArena(kind, false, roles);
-				if (kind == PointKind.GROUND) {
+				if ((kind == PointKind.GROUND) || (kind == PointKind.SCENERY)) {
 					assertEquals(TapOrders.Action.NONE, arena);
 				}
 				else if ((kind == PointKind.ENEMY) || (kind == PointKind.ITEM)) {

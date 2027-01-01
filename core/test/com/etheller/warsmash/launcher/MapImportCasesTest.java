@@ -92,6 +92,19 @@ class MapImportCasesTest {
 		return Files.readAllBytes(new File(this.content, CustomContent.DOWNLOAD_FOLDER + "/" + name).toPath());
 	}
 
+	/** A protected map can have its information cleared and still plays by its script, as the list of maps takes it. */
+	@Test
+	void aMapWithClearedInformationIsImportedWhenItHasAScript() throws IOException {
+		final Map<String, byte[]> files = new LinkedHashMap<>();
+		files.put("war3map.w3i", new byte[1000]);
+		final File file = new File(this.temp, "Cleared.w3x");
+		Files.write(file.toPath(), com.etheller.warsmash.testing.TestArchive.archive(files));
+		assertThrows(CustomContent.ImportException.class, () -> CustomContent.check(file));
+		files.put("war3map.j", new byte[] { 'f', 'u', 'n', 'c' });
+		Files.write(file.toPath(), com.etheller.warsmash.testing.TestArchive.archive(files));
+		CustomContent.check(file);
+	}
+
 	@Test
 	void anArchiveWithADamagedEndInstallsNothing() throws IOException {
 		install(zip("One.w3x", map(1)));
@@ -282,5 +295,17 @@ class MapImportCasesTest {
 		assertNotNull(map);
 		assertArrayEquals(map(1), Files.readAllBytes(map.toPath()));
 		assertEquals(1, map.getParentFile().listFiles(File::isFile).length);
+	}
+
+	@Test
+	void aMapThatEndsBeforeItsSizeIsNotKept() throws Exception {
+		final byte[] whole = map(1);
+		final CustomContent.ImportException refused = assertThrows(CustomContent.ImportException.class,
+				() -> CustomContent.importMap(this.content, "Arena.w3x", new ByteArrayInputStream(whole),
+						whole.length + 1));
+		assertEquals(CustomContent.Problem.IO, refused.problem);
+		assertEquals(0, CustomContent.importedMaps(this.content).size());
+		assertTrue(CustomContent.importMap(this.content, "Arena.w3x", new ByteArrayInputStream(whole), whole.length)
+				.isFile());
 	}
 }

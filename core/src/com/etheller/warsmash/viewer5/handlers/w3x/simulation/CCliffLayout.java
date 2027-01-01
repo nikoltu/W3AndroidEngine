@@ -259,7 +259,7 @@ public final class CCliffLayout {
 		void setOpenCliff(int column, int row, boolean openCliff);
 	}
 
-	/** The corners the simulation has, an object each; indexed [column][row]. */
+	/** The corners as a saved game has them, an object each; indexed [column][row]. */
 	static final class CornerObjects implements Corners {
 		private final CTerrainCorner[][] corners;
 

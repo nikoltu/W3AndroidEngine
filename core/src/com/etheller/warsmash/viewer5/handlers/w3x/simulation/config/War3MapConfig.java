@@ -7,6 +7,7 @@ import com.etheller.warsmash.parsers.w3x.w3i.Player;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3iFlags;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapPlacement;
@@ -36,6 +37,9 @@ public class War3MapConfig implements CPlayerAPI {
 	private CGameType gameTypeSelected;
 	private boolean lobbyTeams;
 	private boolean legacyPlayerSlots;
+	/** Only the lobby's run of the map's script asks for it, before there is a game to be asked. */
+	@SavedTransient
+	private boolean ofNetworkGame;
 
 	public War3MapConfig(final int maxPlayers) {
 		// TODO should this be WarsmashConstants.MAX_PLAYERS instead of local
@@ -249,6 +253,14 @@ public class War3MapConfig implements CPlayerAPI {
 
 	public CGameSpeed getGameSpeed() {
 		return this.gameSpeed;
+	}
+
+	public void setOfNetworkGame(final boolean ofNetworkGame) {
+		this.ofNetworkGame = ofNetworkGame;
+	}
+
+	public boolean isOfNetworkGame() {
+		return this.ofNetworkGame;
 	}
 
 	public CMapDifficulty getGameDifficulty() {

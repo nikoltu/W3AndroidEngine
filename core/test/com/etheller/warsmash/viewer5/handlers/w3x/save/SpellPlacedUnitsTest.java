@@ -243,10 +243,10 @@ class SpellPlacedUnitsTest {
 			default:
 				throw new IllegalStateException();
 			}
-			this.casters[mover.ordinal()] = caster.getHandleId();
+			this.casters[mover.ordinal()] = caster.getScriptHandleId();
 			final List<Integer> handles = new ArrayList<>();
 			for (final CUnit unit : units) {
-				handles.add(unit.getHandleId());
+				handles.add(unit.getScriptHandleId());
 			}
 			this.moved.add(handles);
 			if (this.where == Where.CROWD) {
@@ -338,7 +338,7 @@ class SpellPlacedUnitsTest {
 		private void cast(final ContinuedGame game, final Mover mover, final CUnit caster) {
 			final float to = this.where.x();
 			final float y = mover.y();
-			final int target = this.moved.get(mover.ordinal()).get(0);
+			final int target = unit(game, this.moved.get(mover.ordinal()).get(0)).getHandleId();
 			switch (mover) {
 			case BLINK:
 				game.order(caster, "AEbl", OrderIds.blink, to, y, false);
@@ -407,7 +407,7 @@ class SpellPlacedUnitsTest {
 
 	/** The unit, or null: once a removed one is forgotten its handle goes to something else. */
 	private static CUnit unit(final ContinuedGame game, final int handle) {
-		final CWidget widget = game.game.getWidget(handle);
+		final CWidget widget = game.told(handle);
 		return widget instanceof CUnit ? (CUnit) widget : null;
 	}
 

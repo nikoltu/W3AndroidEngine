@@ -107,7 +107,8 @@ public final class CAbilitySellItems extends AbstractCAbility {
 						return; // call made by missingRequirement above
 					}
 				}
-				if (!CAbilityNeutralBuilding.hasPatron(unit, playerIndex)) {
+				if ((unit.getNeutralBuildingData() != null)
+						&& (CAbilityNeutralBuilding.patronOf(unit, playerIndex) == null)) {
 					receiver.activationCheckFailed(CommandStringErrorKeys.A_VALID_PATRON_MUST_BE_NEARBY);
 					showRestock(game, itemSellState, receiver);
 				}
@@ -149,11 +150,7 @@ public final class CAbilitySellItems extends AbstractCAbility {
 	 * room) is refused before it takes any gold or stock.
 	 */
 	private static boolean buyerInventoryFull(final CSimulation game, final CUnit shop, final int playerIndex, final CItemType itemType) {
-		final CAbilityNeutralBuilding neutralBuildingData = shop.getNeutralBuildingData();
-		if (neutralBuildingData == null) {
-			return false;
-		}
-		final CUnit buyer = neutralBuildingData.getPatron(playerIndex);
+		final CUnit buyer = CAbilityNeutralBuilding.patronOf(shop, playerIndex);
 		if ((buyer == null) || itemType.isUseAutomaticallyWhenAcquired()) {
 			return false;
 		}
@@ -215,9 +212,11 @@ public final class CAbilitySellItems extends AbstractCAbility {
 			}
 			final CItemType itemType = game.getItemData().getItemType(itemId);
 			if (itemType != null) {
+				// Measured (1.29): the start delay holds for what a shop only sells, not for what it makes: a race
+				// shop has its full stock of such an item as soon as the requirement is met.
 				this.itemToSellState.put(itemId,
 						SellStockState.fromData(game.getGameTurnTick(), itemType.getStockMax(),
-								itemType.getStockReplenishInterval(), itemType.getStockStartDelay(),
+								itemType.getStockReplenishInterval(), this.makeItems ? 0 : itemType.getStockStartDelay(),
 								itemType.getStockInitial()));
 			}
 		}
@@ -241,12 +240,13 @@ public final class CAbilitySellItems extends AbstractCAbility {
 				final SellStockState itemSellState = entry.getValue();
 				final CItemType itemType = game.getItemData().getItemType(entry.getKey());
 				if (itemType != null) {
-					final List<CUnitTypeRequirement> requirements = itemType.getRequirements();
 					boolean requirementsMet = true;
-					for (final CUnitTypeRequirement requirement : requirements) {
-						if (!requirementsPlayer.isRequirementMet(requirement.getRequirement(),
-								requirement.getRequiredLevel())) {
-							requirementsMet = false;
+					if (this.makeItems) {
+						for (final CUnitTypeRequirement requirement : itemType.getRequirements()) {
+							if (!requirementsPlayer.isRequirementMet(requirement.getRequirement(),
+									requirement.getRequiredLevel())) {
+								requirementsMet = false;
+							}
 						}
 					}
 					if (requirementsMet) {
@@ -273,12 +273,11 @@ public final class CAbilitySellItems extends AbstractCAbility {
 	public CBehavior beginNoTarget(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
 			final boolean autoOrder) {
 		final War3ID itemTypeId = new War3ID(orderId);
-		final CAbilityNeutralBuilding neutralBuildingData = caster.getNeutralBuildingData();
 		final SellStockState itemSellState = this.itemToSellState.get(itemTypeId);
 		final CItemType itemType = game.getItemData().getItemType(itemTypeId);
 		if ((itemSellState != null) && (itemType != null) && isStillUsable(game, caster, playerIndex, orderId)) {
-			if ((neutralBuildingData != null) && (neutralBuildingData.getSelectedPlayerUnit(playerIndex) != null)) {
-				final CUnit purchasingHero = neutralBuildingData.getSelectedPlayerUnit(playerIndex);
+			final CUnit purchasingHero = CAbilityNeutralBuilding.patronOf(caster, playerIndex);
+			if (purchasingHero != null) {
 				final CAbilityInventory purchasingInventoryData = purchasingHero.getInventoryData();
 				if (purchasingInventoryData != null) {
 					final CPlayer buyer = game.getPlayer(playerIndex);
@@ -307,7 +306,7 @@ public final class CAbilitySellItems extends AbstractCAbility {
 					}
 				}
 			}
-			else if ((neutralBuildingData == null) || (playerIndex == caster.getPlayerIndex())) {
+			else if (caster.getNeutralBuildingData() == null) {
 				final CPlayer buyer = game.getPlayer(playerIndex);
 				if (buyer.charge(itemType.getGoldCost(), itemType.getLumberCost())) {
 					final boolean stockTaken = itemSellState.chargeStock(1);

@@ -372,7 +372,7 @@ class StandingUnitsTest {
 		for (int step = 1; step <= END; step++) {
 			final Map<Integer, CUnit> units = new HashMap<>();
 			for (final CUnit unit : game.game.getUnitsIncludingNew()) {
-				units.put(unit.getHandleId(), unit);
+				units.put(unit.getScriptHandleId(), unit);
 			}
 			final int before = game.said.size();
 			game.playTo(step);
@@ -380,7 +380,7 @@ class StandingUnitsTest {
 			for (final String line : game.said.subList(before, game.said.size())) {
 				if (line.contains(": event " + DEATH + " ")) {
 					final int id = Integer.parseInt(line.split(" ")[4]);
-					final CUnit unit = units.containsKey(id) ? units.get(id) : game.game.getUnit(id);
+					final CUnit unit = units.containsKey(id) ? units.get(id) : (CUnit) game.told(id);
 					if (unit == null) {
 						left.add("a unit died that is gone");
 					}

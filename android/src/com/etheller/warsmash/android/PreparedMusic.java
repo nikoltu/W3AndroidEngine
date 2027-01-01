@@ -6,10 +6,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import android.media.MediaPlayer;
+import android.os.SystemClock;
 import android.util.Log;
 
 import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.audio.Music;
+import com.etheller.warsmash.viewer5.PlayedPlace;
+import com.etheller.warsmash.viewer5.gl.LateMusic;
 
 /**
  * Music whose player is opened and prepared on a background thread: MediaPlayer.prepare() takes about a tenth of a
@@ -18,19 +20,24 @@ import com.badlogic.gdx.audio.Music;
  * backend pauses its own music when the game leaves the screen; these are paused and resumed by
  * {@link #pauseAll()} and {@link #resumeAll()} the same way.
  */
-final class PreparedMusic implements Music {
+final class PreparedMusic implements LateMusic {
 	private static final String TAG = "Warsmash";
 	private static final ExecutorService PREPARER = Executors.newSingleThreadExecutor(runnable -> {
 		final Thread thread = new Thread(runnable, "MusicPrepare");
 		thread.setDaemon(true);
 		return thread;
 	});
+	/** The media service of the phone takes a few seconds to come back after it died. */
+	private static final int TRIES_AFTER_LOSS = 20;
+	private static final long RETRY_MILLIS = 500;
 	private static final List<PreparedMusic> OPEN = new ArrayList<>();
 	/** Guarded by OPEN: a track made while the game is off the screen starts held. */
 	private static boolean inBackground;
 
 	private volatile MediaPlayer player;
 	private volatile boolean disposed;
+	/** The file could not be opened. */
+	private volatile boolean failed;
 	/** Asked to play and not paused, stopped or finished since. */
 	private volatile boolean playing;
 	/** The player was started and not paused since; kept here so the thread that draws never asks the player. */
@@ -43,17 +50,21 @@ final class PreparedMusic implements Music {
 	/** Seconds to start from, asked for before the track was ready; negative for none. */
 	private float pendingPosition = -1;
 	private OnCompletionListener listener;
+	private final String path;
+	private final PlayedPlace place = new PlayedPlace();
+	private volatile int length;
 
 	/** @param path a real file; the game data is read only on the thread that asks for the music */
 	PreparedMusic(final String path) {
+		this.path = path;
 		synchronized (OPEN) {
 			OPEN.add(this);
 			this.pausedInBackground = inBackground;
 		}
-		PREPARER.execute(() -> prepare(path));
+		PREPARER.execute(() -> prepare(1));
 	}
 
-	private void prepare(final String path) {
+	private void prepare(final int tries) {
 		synchronized (this) {
 			if (this.disposed) {
 				return;
@@ -61,12 +72,18 @@ final class PreparedMusic implements Music {
 		}
 		final MediaPlayer prepared = new MediaPlayer();
 		try {
-			prepared.setDataSource(path);
+			prepared.setDataSource(this.path);
 			prepared.prepare();
 		}
 		catch (final Exception e) {
 			Log.e(TAG, "Unable to open the music", e);
 			prepared.release();
+			if (tries > 1) {
+				SystemClock.sleep(RETRY_MILLIS);
+				PREPARER.execute(() -> prepare(tries - 1));
+				return;
+			}
+			this.failed = true;
 			return;
 		}
 		synchronized (this) {
@@ -75,18 +92,51 @@ final class PreparedMusic implements Music {
 				return;
 			}
 			this.player = prepared;
+			this.length = prepared.getDuration();
 			prepared.setOnCompletionListener(finished -> completed());
+			prepared.setOnErrorListener((broken, what, extra) -> (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED) && lost(broken));
 			prepared.setLooping(this.looping);
 			applyVolume();
 			if (this.pendingPosition >= 0) {
-				prepared.seekTo((int) (this.pendingPosition * 1000));
+				moveTo(this.pendingPosition);
 				this.pendingPosition = -1;
 			}
 			if (this.playing && !this.pausedInBackground) {
-				prepared.start();
-				this.started = true;
+				start();
 			}
 		}
+	}
+
+	private void start() {
+		this.player.start();
+		this.started = true;
+		this.place.start(SystemClock.uptimeMillis());
+	}
+
+	private void hold() {
+		this.player.pause();
+		this.started = false;
+		this.place.hold(SystemClock.uptimeMillis());
+	}
+
+	private void moveTo(final float seconds) {
+		this.player.seekTo((int) (seconds * 1000));
+		this.place.moveTo((long) (seconds * 1000), SystemClock.uptimeMillis());
+	}
+
+	/** The phone's media service died and its players with it: another one goes on where this one was. */
+	private synchronized boolean lost(final MediaPlayer broken) {
+		if (this.disposed || (this.player != broken)) {
+			return true;
+		}
+		final long now = SystemClock.uptimeMillis();
+		this.pendingPosition = this.place.millis(now, this.looping ? this.length : 0) / 1000f;
+		this.place.hold(now);
+		this.player.release();
+		this.player = null;
+		this.started = false;
+		PREPARER.execute(() -> prepare(TRIES_AFTER_LOSS));
+		return true;
 	}
 
 	private void completed() {
@@ -97,6 +147,8 @@ final class PreparedMusic implements Music {
 			}
 			this.playing = false;
 			this.started = false;
+			this.place.hold(SystemClock.uptimeMillis());
+			this.place.moveTo(0, SystemClock.uptimeMillis());
 			completion = this.listener;
 		}
 		if ((completion != null) && (Gdx.app != null)) {
@@ -123,8 +175,7 @@ final class PreparedMusic implements Music {
 		}
 		this.playing = true;
 		if ((this.player != null) && !this.pausedInBackground && !this.started) {
-			this.player.start();
-			this.started = true;
+			start();
 		}
 	}
 
@@ -132,8 +183,7 @@ final class PreparedMusic implements Music {
 	public synchronized void pause() {
 		this.playing = false;
 		if ((this.player != null) && this.started) {
-			this.player.pause();
-			this.started = false;
+			hold();
 		}
 	}
 
@@ -144,24 +194,31 @@ final class PreparedMusic implements Music {
 		this.pendingPosition = -1;
 		if (this.player != null) {
 			if (this.started) {
-				this.player.pause();
-				this.started = false;
+				hold();
 			}
-			this.player.seekTo(0);
+			moveTo(0);
 		}
 	}
 
 	/**
 	 * A track asked to play counts as playing while it is prepared, as the backend's music did, whose preparation held
-	 * the caller until it was done; a track that could not be opened counts as playing, too, as it left no track
-	 * before, so a list of tracks does not hurry through it.
+	 * the caller until it was done. One that could not be opened does not play: the next of its list does, and the music
+	 * thematic music cut in on comes back.
 	 */
 	@Override
 	public boolean isPlaying() {
+		if (this.failed) {
+			return false;
+		}
 		if ((this.player == null) || this.pausedInBackground) {
 			return this.playing && !this.disposed;
 		}
 		return this.playing && this.started;
+	}
+
+	@Override
+	public boolean isOpening() {
+		return (this.player == null) && !this.failed && !this.disposed;
 	}
 
 	@Override
@@ -203,7 +260,7 @@ final class PreparedMusic implements Music {
 	@Override
 	public synchronized void setPosition(final float position) {
 		if (this.player != null) {
-			this.player.seekTo((int) (position * 1000));
+			moveTo(position);
 		}
 		else {
 			this.pendingPosition = position;
@@ -245,16 +302,14 @@ final class PreparedMusic implements Music {
 	private synchronized void background(final boolean away) {
 		if (away) {
 			if ((this.player != null) && this.started) {
-				this.player.pause();
-				this.started = false;
+				hold();
 			}
 			this.pausedInBackground = true;
 		}
 		else {
 			this.pausedInBackground = false;
 			if ((this.player != null) && this.playing && !this.started) {
-				this.player.start();
-				this.started = true;
+				start();
 			}
 		}
 	}

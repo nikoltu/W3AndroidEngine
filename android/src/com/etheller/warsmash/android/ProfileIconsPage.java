@@ -121,6 +121,7 @@ final class ProfileIconsPage extends ProfileViews {
 				marked.add(icon);
 				final View hit = new View(this.activity);
 				hit.setContentDescription(nameOf(icon));
+				Spoken.choice(hit, () -> this.selected.key.equals(icon.key));
 				onTap(hit, false, v -> {
 					this.selected = icon;
 					for (int i = 0; i < marks.size(); i++) {

@@ -7,14 +7,17 @@ import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.nio.channels.spi.SelectorProvider;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.FutureTask;
+import java.util.function.LongSupplier;
 
 import net.warsmash.lan.protocol.LanTimings;
 
@@ -135,7 +138,9 @@ public final class LanLoop {
 	private final Thread thread;
 	private final ConcurrentLinkedQueue<Runnable> tasks = new ConcurrentLinkedQueue<Runnable>();
 	private final PriorityQueue<Timer> timers = new PriorityQueue<Timer>();
+	private final List<LanConnection> toFlush = new ArrayList<LanConnection>();
 	private final Set<LanConnection> connections = new HashSet<LanConnection>();
+	private int networkSeen;
 	private final Set<ServerHandle> servers = new HashSet<ServerHandle>();
 	private final Set<Runnable> shutdownHooks = new HashSet<Runnable>();
 	private volatile boolean running;
@@ -143,12 +148,17 @@ public final class LanLoop {
 	/** Set once the loop has cleaned up: no task queued after it runs any more. */
 	private volatile boolean finished;
 	private volatile LanFaultInjector injector;
+	private final SelectorProvider selectors;
+	private final LongSupplier clock;
+	private volatile LanNetwork network;
 	private long timerOrder;
 
 	public LanLoop(final String name, final LanTimings timings) throws IOException {
 		this.name = name;
 		this.timings = timings;
-		this.selector = Selector.open();
+		this.selectors = LanTime.current().sockets();
+		this.clock = LanLoop::nowMs;
+		this.selector = this.selectors.openSelector();
 		this.thread = new Thread(new Runnable() {
 			@Override
 			public void run() {
@@ -156,6 +166,21 @@ public final class LanLoop {
 			}
 		}, name);
 		this.thread.setDaemon(true);
+	}
+
+	/**
+	 * A loop without a thread, for a test: whoever makes it is its thread and calls {@link #turnOnce}. The sockets come
+	 * from the provider and the time, in milliseconds, from the clock.
+	 */
+	public LanLoop(final String name, final LanTimings timings, final SelectorProvider selectors,
+			final LongSupplier clock) throws IOException {
+		this.name = name;
+		this.timings = timings;
+		this.selectors = selectors;
+		this.clock = clock;
+		this.selector = selectors.openSelector();
+		this.thread = Thread.currentThread();
+		this.running = true;
 	}
 
 	public LanLoop() throws IOException {
@@ -170,7 +195,12 @@ public final class LanLoop {
 	}
 
 	public static long nowMs() {
-		return System.nanoTime() / 1000000L;
+		return LanTime.current().nanos() / 1000000L;
+	}
+
+	/** The time this loop's timers run by, in milliseconds. */
+	public long now() {
+		return this.clock.getAsLong();
 	}
 
 	public LanTimings timings() {
@@ -180,7 +210,7 @@ public final class LanLoop {
 	public void start() {
 		this.started = true;
 		this.running = true;
-		this.thread.start();
+		LanTime.current().start(this.thread);
 	}
 
 	public boolean isLoopThread() {
@@ -194,6 +224,15 @@ public final class LanLoop {
 		this.injector = injector;
 	}
 
+	/** The networks the sockets of this loop find their peers on; without one the system chooses the way. */
+	public void setNetwork(final LanNetwork network) {
+		this.network = network;
+	}
+
+	public LanNetwork network() {
+		return this.network;
+	}
+
 	LanFaultInjector faultInjector() {
 		return this.injector;
 	}
@@ -202,7 +241,7 @@ public final class LanLoop {
 	public void execute(final Runnable task) {
 		this.tasks.add(task);
 		try {
-			this.selector.wakeup();
+			LanTime.current().wakeup(this.selector);
 		}
 		catch (final java.nio.channels.ClosedSelectorException e) {
 			// loop already shut down
@@ -228,7 +267,7 @@ public final class LanLoop {
 		try {
 			while (true) {
 				try {
-					return f.get(CALL_POLL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+					return LanTime.current().get(f, CALL_POLL_MS);
 				}
 				catch (final java.util.concurrent.TimeoutException e) {
 					// A loop that has stopped (a session closed while its listeners still ask it) runs no more tasks;
@@ -253,7 +292,7 @@ public final class LanLoop {
 			return addTimer(delayMs, task);
 		}
 		// the handle is created on the caller's thread so it can be cancelled before the loop sees it
-		final long due = nowMs() + delayMs;
+		final long due = now() + delayMs;
 		final Timer handle = new Timer(due, 0, task);
 		execute(new Runnable() {
 			@Override
@@ -272,7 +311,7 @@ public final class LanLoop {
 	}
 
 	private Timer addTimer(final long delayMs, final Runnable task) {
-		final Timer t = new Timer(nowMs() + delayMs, this.timerOrder++, task);
+		final Timer t = new Timer(now() + delayMs, this.timerOrder++, task);
 		this.timers.add(t);
 		return t;
 	}
@@ -301,6 +340,10 @@ public final class LanLoop {
 		});
 	}
 
+	SelectorProvider selectors() {
+		return this.selectors;
+	}
+
 	Selector selector() {
 		return this.selector;
 	}
@@ -312,7 +355,7 @@ public final class LanLoop {
 				public ServerHandle call() throws IOException {
 					IOException last = null;
 					for (int i = 0; i < Math.max(1, port == 0 ? 1 : tries); i++) {
-						final ServerSocketChannel ch = ServerSocketChannel.open();
+						final ServerSocketChannel ch = LanLoop.this.selectors.openServerSocketChannel();
 						try {
 							ch.setOption(StandardSocketOptions.SO_REUSEADDR, Boolean.TRUE);
 							ch.bind(new InetSocketAddress(port == 0 ? 0 : port + i));
@@ -414,8 +457,11 @@ public final class LanLoop {
 			public void run() {
 				SocketChannel ch = null;
 				try {
-					ch = SocketChannel.open();
+					ch = LanLoop.this.selectors.openSocketChannel();
 					ch.configureBlocking(false);
+					if (LanLoop.this.network != null) {
+						LanLoop.this.network.bind(ch, address.getAddress());
+					}
 					final ConnectOp op = new ConnectOp(ch, callback);
 					if (ch.connect(address)) {
 						op.succeed(null);
@@ -450,20 +496,13 @@ public final class LanLoop {
 				long wait = 500;
 				final Timer next = this.timers.peek();
 				if (next != null) {
-					wait = Math.max(0, Math.min(wait, next.due - nowMs()));
+					wait = Math.max(0, Math.min(wait, next.due - now()));
 				}
 				if (!this.tasks.isEmpty()) {
 					wait = 0;
 				}
-				if (wait == 0) {
-					this.selector.selectNow();
-				}
-				else {
-					this.selector.select(wait);
-				}
-				dispatchKeys();
-				runTasks();
-				runTimers();
+				LanTime.current().select(this.selector, wait);
+				work();
 			}
 		}
 		catch (final IOException e) {
@@ -473,6 +512,50 @@ public final class LanLoop {
 			cleanup();
 			this.finished = true;
 		}
+	}
+
+	private void work() {
+		dispatchKeys();
+		runTasks();
+		runTimers();
+		followTheNetwork();
+		flush();
+	}
+
+	/**
+	 * A link over an address this machine no longer has carries nothing any more, and not every system says so: the
+	 * silence that ends it at last would hold a whole game up.
+	 */
+	private void followTheNetwork() {
+		final LanNetwork network = this.network;
+		if ((network == null) || (this.networkSeen == network.networkRevision())) {
+			return;
+		}
+		this.networkSeen = network.networkRevision();
+		for (final LanConnection c : new ArrayList<LanConnection>(this.connections)) {
+			if (c.lostItsAddress()) {
+				c.close("this machine is on another network");
+			}
+		}
+	}
+
+	/** The connection has something to write, which it does once this round of the loop is over. */
+	void flushAfterRound(final LanConnection c) {
+		this.toFlush.add(c);
+	}
+
+	private void flush() {
+		// a flush that drains a queue may bring the next frames, also those of another connection
+		for (int i = 0; i < this.toFlush.size(); i++) {
+			this.toFlush.get(i).flush();
+		}
+		this.toFlush.clear();
+	}
+
+	/** One round of a loop without a thread: what is due now, without waiting. */
+	public void turnOnce() throws IOException {
+		this.selector.selectNow();
+		work();
 	}
 
 	private void dispatchKeys() {
@@ -516,7 +599,7 @@ public final class LanLoop {
 	}
 
 	private void runTimers() {
-		final long now = nowMs();
+		final long now = now();
 		Timer t;
 		while ((t = this.timers.peek()) != null && t.due <= now) {
 			this.timers.poll();
@@ -576,16 +659,17 @@ public final class LanLoop {
 		for (final LanConnection c : new ArrayList<LanConnection>(this.connections)) {
 			c.drainAndClose("loop shut down");
 		}
-		final long end = nowMs() + SHUTDOWN_DRAIN_MS;
+		final long end = now() + SHUTDOWN_DRAIN_MS;
 		try {
 			while (!this.connections.isEmpty()) {
-				final long left = end - nowMs();
+				final long left = end - now();
 				if (left <= 0) {
 					return;
 				}
-				this.selector.select(Math.min(left, 20));
+				LanTime.current().select(this.selector, Math.min(left, 20));
 				dispatchKeys();
 				runTasks();
+				flush();
 			}
 		}
 		catch (final IOException | RuntimeException e) {
@@ -616,14 +700,14 @@ public final class LanLoop {
 			return;
 		}
 		try {
-			this.selector.wakeup();
+			LanTime.current().wakeup(this.selector);
 		}
 		catch (final RuntimeException e) {
 			// selector already closed
 		}
 		if ((maxWaitMs > 0) && !isLoopThread() && this.thread.isAlive()) {
 			try {
-				this.thread.join(maxWaitMs);
+				LanTime.current().join(this.thread, maxWaitMs);
 			}
 			catch (final InterruptedException e) {
 				Thread.currentThread().interrupt();

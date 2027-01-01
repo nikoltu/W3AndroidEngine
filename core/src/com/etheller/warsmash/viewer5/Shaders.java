@@ -1,6 +1,15 @@
 package com.etheller.warsmash.viewer5;
 
 public class Shaders {
+	/** The fog is drawn with a soft edge: the distance, in cells of the fog texture, its blur reaches. */
+	public static final float FOG_EDGE_SOFTNESS = 1.5f;
+
+	/**
+	 * The part of the fog texture the map covers: the texture has a column and a row more than the map has tiles, so
+	 * without this the fog lies up to a tile too far to the south and west. From t, the reach of the blur.
+	 */
+	public static final String FOG_CELLS_IN_MAP = "(vec2(1.0) - t / " + FOG_EDGE_SOFTNESS + ")";
+
 	/**
 	 * The share of its brightness the ground loses to a texel of the shadow map (r the shadow, g the mark of a boundary
 	 * tile) and the fog of war over it. Measured: a boundary tile loses 230 of 255 in sight and 170 in fog, so fog
@@ -16,6 +25,11 @@ public class Shaders {
 			"  float cover = mix(clamp(shadow.r + fog, 0.0, 1.0), 1.0 - (1.0 - shadow.r) * (1.0 - fog), u_fogOverlay);\r\n" + //
 			"  return mix(cover, boundary, shadow.g);\r\n" + //
 			"}\r\n" + //
+			// Measured: the shadow is such a cover as well, blended over the ground's own colour before the light falls on
+			// it, so it is to be multiplied with the light; the shadows of both newer graphics are only darker.
+			"vec3 shadowTint(vec2 shadow, float fog) {\r\n" + //
+			"  return vec3(10.0, 10.0, 24.0) / 255.0 * (min(shadow.r, 1.0 - fog) * (1.0 - shadow.g) * (1.0 - u_fogOverlay) * (1.0 - u_noMaskTint));\r\n" + //
+			"}\r\n" + //
 			"uniform float u_maskShade;\r\n" + //
 			"vec3 groundTint(vec2 shadow, float fog) {\r\n" + //
 			"  float towardsMask = clamp((u_maskShade - fog) / (u_maskShade - 170.0 / 255.0), 0.0, 1.0);\r\n" + //
@@ -30,11 +44,40 @@ public class Shaders {
 			"vec3 toDisplay(vec3 c) {\r\n" + //
 			"  return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));\r\n" + //
 			"}\r\n";
+	private static final String BONE_BASE = "    uniform float u_boneBase;\r\n";
+
+	/** {@link #boneTexture} with another declaration of where the bones start. */
+	public static String bonesFrom(final String declaration) {
+		return boneTexture.replace(BONE_BASE, declaration);
+	}
+
+	/**
+	 * The vertex shader for many instances in one draw: where the bones of each start is read from an array.
+	 *
+	 * @param source a shader with {@link #boneTexture}
+	 */
+	public static String instanced(final String source) {
+		return source.replace(BONE_BASE, "    attribute float a_instance;\r\n#define u_boneBase a_instance\r\n");
+	}
+
+	/**
+	 * The vertex shader of a see-through part for many instances in one draw: where the bones of each start, what the
+	 * ground's fog does to it and its colour are read from arrays.
+	 *
+	 * @param source the shader of the models that have no pictures for a surface of their own
+	 */
+	public static String manyLooks(final String source) {
+		return source.replace(BONE_BASE, "#define u_boneBase a_instance.x\r\n")
+				.replace("    uniform float u_groundFog;\r\n",
+						"    attribute vec2 a_instance;\r\n    attribute vec4 a_look;\r\n#define u_groundFog a_instance.y\r\n")
+				.replace("u_vertexColor * u_geosetColor.bgra * vec4(1.0, 1.0, 1.0, u_layerAlpha)", "a_look");
+	}
+
 	public static final String boneTexture = ""//
 			+ "    uniform sampler2D u_boneMap;\r\n" + //
 			"    uniform float u_vectorSize;\r\n" + //
 			"    uniform float u_rowSize;\r\n" + //
-			"    uniform float u_boneBase;\r\n" + //
+			BONE_BASE + //
 			"    mat4 fetchMatrix(float column, float row) {\r\n" + //
 			"      // The matrices start at texel u_boneBase of a texture that may hold many instances; its width is a\r\n" + //
 			"      // power of two or the matrices fit its first row, so the divisions are exact.\r\n" + //
@@ -126,9 +169,113 @@ public class Shaders {
 			"    }\r\n" + //
 			"  ";
 
+	private static final String NO_LIGHT_YET = "        vec3 lightFactor = vec3(0.0,0.0,0.0);\r\n";
+	private static final String ADD_POINT_LIGHT = "            lightFactor += lightFactorContribution + (lightAmbColor.a/(pow(dist, 2.0))) * lightAmbColor.rgb;\r\n";
+
+	/**
+	 * What a pixel shader needs to read the depth cubes of the point lights that cast shadows: pointShade(slot, position)
+	 * is the share of its light a point light keeps there; slot 0 is a light without a cube.
+	 *
+	 * @param lights the cubes there is room for, 1 to 4
+	 * @param lookup the name of the cube lookup in the dialect of the shader
+	 */
+	public static String pointShadows(final int lights, final String lookup) {
+		final StringBuilder source = new StringBuilder();
+		for (int i = 0; i < lights; i++) {
+			source.append("uniform samplerCube u_pointShadow").append(i).append(";\r\n");
+		}
+		source.append("uniform vec4 u_pointShadowAt[" + lights + "];\r\n" + //
+				"uniform vec4 u_pointShadowRange[" + lights + "];\r\n" + //
+				// The depth is that along the axis of the face the direction falls on, which past the edge of the chosen face
+				// is another one. What is nearer than the cube starts or farther than it reaches is lit.
+				"float pointLit(samplerCube cube, vec3 direction, float along, vec4 range) {\r\n" + //
+				"  vec3 a = abs(direction);\r\n" + //
+				"  float depth = along * max(a.x, max(a.y, a.z)) - range.z;\r\n" + //
+				"  if (depth <= range.x || depth >= range.y) {\r\n" + //
+				"    return 1.0;\r\n" + //
+				"  }\r\n" + //
+				"  return step(range.y / (range.y - range.x) * (1.0 - range.x / depth), " + lookup + "(cube, direction).r);\r\n" + //
+				"}\r\n" + //
+				"float pointShadeOf(samplerCube cube, vec4 light, vec4 range, vec3 position) {\r\n" + //
+				"  vec3 d = position - light.xyz;\r\n" + //
+				"  vec3 a = abs(d);\r\n" + //
+				"  float along = max(a.x, max(a.y, a.z));\r\n" + //
+				"  if (along <= range.x || along >= range.y + range.z) {\r\n" + //
+				"    return 1.0;\r\n" + //
+				"  }\r\n" + //
+				"  d /= along;\r\n" + //
+				"  vec3 u = (a.x >= along ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)) / 256.0;\r\n" + //
+				"  vec3 v = (a.x < along && a.z >= along ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) / 256.0;\r\n" + //
+				"  float visibility = (pointLit(cube, d - u - v, along, range) + pointLit(cube, d - v, along, range)\r\n" + //
+				"    + pointLit(cube, d + u - v, along, range) + pointLit(cube, d - u, along, range)\r\n" + //
+				"    + pointLit(cube, d, along, range) + pointLit(cube, d + u, along, range)\r\n" + //
+				"    + pointLit(cube, d - u + v, along, range) + pointLit(cube, d + v, along, range)\r\n" + //
+				"    + pointLit(cube, d + u + v, along, range)) / 9.0;\r\n" + //
+				"  if (visibility < 0.004) {\r\n" + //
+				"    visibility = 0.0;\r\n" + //
+				"  }\r\n" + //
+				"  return 1.0 - light.w * (1.0 - visibility);\r\n" + //
+				"}\r\n" + //
+				"float pointShade(float slot, vec3 position) {\r\n" + //
+				"  if (slot < 0.5) {\r\n" + //
+				"    return 1.0;\r\n" + //
+				"  }\r\n");
+		for (int i = 0; i < lights; i++) {
+			source.append("  if (slot < ").append(i + 1).append(".5) {\r\n    return pointShadeOf(u_pointShadow").append(i)
+					.append(", u_pointShadowAt[").append(i).append("], u_pointShadowRange[").append(i)
+					.append("], position);\r\n  }\r\n");
+		}
+		return source.append("  return 1.0;\r\n}\r\n").toString();
+	}
+
+	/**
+	 * The vertex shader of the ground, the cliffs or the water that passes on the light of the point lights that cast
+	 * shadows apart from the rest, for {@link #pointShadedPixels} to shade each by the pixel.
+	 */
+	public static String pointShadedVertices(final String source, final int lights) {
+		final StringBuilder declared = new StringBuilder("out vec3 shadeColor;\r\n");
+		final StringBuilder start = new StringBuilder(NO_LIGHT_YET);
+		final StringBuilder add = new StringBuilder("            vec3 pointLight = lightFactorContribution"
+				+ " + (lightAmbColor.a/(pow(dist, 2.0))) * lightAmbColor.rgb;\r\n"
+				+ "            float pointSlot = texture2D(lightTexture, vec2(0.375, rowPos)).w;\r\n");
+		for (int i = 0; i < lights; i++) {
+			declared.append("out vec3 v_pointLight").append(i).append(";\r\n");
+			start.append("        v_pointLight").append(i).append(" = vec3(0.0);\r\n");
+			add.append("            if (pointSlot > ").append(i).append(".5 && pointSlot < ").append(i + 1)
+					.append(".5) {\r\n              v_pointLight").append(i)
+					.append(" = pointLight;\r\n            }\r\n");
+		}
+		add.append("            if (pointSlot < 0.5) {\r\n              lightFactor += pointLight;\r\n            }\r\n");
+		return replaceOnce(replaceOnce(replaceOnce(source, "out vec3 shadeColor;\r\n", declared.toString()), NO_LIGHT_YET,
+				start.toString()), ADD_POINT_LIGHT, add.toString()).replaceFirst("shadeColor = [^;]*;",
+						"shadeColor = lightFactor;");
+	}
+
+	/** The pixel shader that goes with {@link #pointShadedVertices}. */
+	public static String pointShadedPixels(final String source, final int lights) {
+		final StringBuilder declared = new StringBuilder("in vec3 shadeColor;\r\n");
+		final StringBuilder sum = new StringBuilder("vec3 pointShadedLight() {\r\n  return clamp(shadeColor");
+		for (int i = 0; i < lights; i++) {
+			declared.append("in vec3 v_pointLight").append(i).append(";\r\n");
+			sum.append("\r\n    + v_pointLight").append(i).append(" * pointShade(").append(i + 1).append(".0, v_fogPos)");
+		}
+		declared.append(pointShadows(lights, "texture")).append(sum)
+				.append(", 0.0, 1.0);\r\n}\r\nvec3 pointShaded;\r\n#define shadeColor pointShaded\r\n");
+		return replaceOnce(replaceOnce(source, "in vec3 shadeColor;\r\n", declared.toString()), "void main() {\r\n",
+				"void main() {\r\n	pointShaded = pointShadedLight();\r\n");
+	}
+
+	private static String replaceOnce(final String source, final String part, final String by) {
+		final int at = source.indexOf(part);
+		if ((at < 0) || (source.indexOf(part, at + 1) >= 0)) {
+			throw new IllegalArgumentException("Not once in the shader: " + part);
+		}
+		return source.substring(0, at) + by + source.substring(at + part.length());
+	}
+
 	public static String lightSystem(final String normalName, final String positionName, final String lightTexture,
 			final String lightTextureHeight, final String lightCount, final boolean terrain) {
-		return "        vec3 lightFactor = vec3(0.0,0.0,0.0);\r\n" + //
+		return NO_LIGHT_YET + //
 				"        for(float lightIndex = 0.5; lightIndex < " + lightCount + "; lightIndex += 1.0) {\r\n" + //
 				"          float rowPos = (lightIndex) / " + lightTextureHeight + ";\r\n" + //
 				"          vec4 lightPosition = texture2D(" + lightTexture + ", vec2(0.125, rowPos));\r\n" + //
@@ -170,8 +317,7 @@ public class Shaders {
 				+ //
 				"              lightFactorContribution = clamp(lightFactorContribution, 0.0, 1.0);\r\n" + //
 				"            }\r\n" + //
-				"            lightFactor += lightFactorContribution + (lightAmbColor.a/(pow(dist, 2.0))) * lightAmbColor.rgb;\r\n"
-				+ //
+				ADD_POINT_LIGHT + //
 				"          }\r\n" + //
 				"        }\r\n";
 	}
@@ -182,6 +328,11 @@ public class Shaders {
 	 * Water and the Classic models do not take it.
 	 */
 	public static final String HD_GRADE = "mat3(1.07, -0.03, -0.03, -0.06, 1.04, -0.06, -0.01, -0.01, 1.09)";
+
+	public static final String FOG_UNIFORMS = "uniform vec4 u_fogColor;\r\n" + //
+			"uniform vec4 u_fogParams;\r\n" + //
+			"uniform vec4 u_fogHeight;\r\n" + //
+			"uniform vec3 u_fogOrigin;\r\n";
 
 	public static String fogSystem(final boolean supportsUnfoggedMaterial,
 			final String fogIncreasesPixelColorBranchCondition) {

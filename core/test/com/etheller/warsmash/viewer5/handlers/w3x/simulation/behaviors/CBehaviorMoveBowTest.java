@@ -8,10 +8,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -94,6 +96,8 @@ class CBehaviorMoveBowTest {
 	/** Side by side from facing across their way, over open ground: nobody has to look for another way. */
 	@ParameterizedTest
 	@CsvSource({ "FOOT, 270, 0.5, 400, 150", "FOOT, 220, 0.1, 400, 180", "FLOAT, 270, 0.2, 0, 130", "FLY, 350, 0.1, 0, 105" })
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "looks inside the search on cells")
 	void aCrowdOf24TurnsAndWalksWithoutFurtherSearches(final MovementType movementType, final int speed,
 			final float turnRate, final float up, final int mostSteps) throws IOException {
 		final WalkingWorld world = new WalkingWorld(CELLS, new short[CELLS * CELLS]);
@@ -122,6 +126,8 @@ class CBehaviorMoveBowTest {
 	 * on in the same step: it does not walk into that unit.
 	 */
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "the walk along a two-stage way turns up to half a cell before a bend, here before the region")
 	void aUnitPutBesideItInTheMiddleOfAStepIsInTheWay() throws IOException {
 		int putInTheMiddle = 0;
 		for (int i = 0; i < 400; i++) {
@@ -134,13 +140,15 @@ class CBehaviorMoveBowTest {
 			final float[] put = new float[2];
 			region.add(new CRegionTriggerEnter(null, null, null) {
 				@Override
-				public void fire(final CUnit entering, final CRegion entered) {
+				public CommonTriggerExecutionScope fire(final CUnit entering, final CRegion entered,
+						final CommonTriggerExecutionScope previous) {
 					if (entering == other) {
-						return;
+						return previous;
 					}
 					put[0] = entering.getX();
 					put[1] = entering.getY();
 					other.setPoint(entering.getX(), entering.getY() + 64f, world.simulation.getWorldCollision(), regions);
+					return previous;
 				}
 			});
 			world.order(unit, new AbilityPointTarget(1600f, 2300f));

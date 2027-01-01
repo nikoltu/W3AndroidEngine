@@ -1,5 +1,6 @@
 package com.etheller.interpreter.ast.expression;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,14 +43,17 @@ public class AndOrRunJassExpression extends ArithmeticJassExpression {
 
 	private static void flatten(final JassExpression expression, final List<JassExpression> operands,
 			final List<ArithmeticSign> signs) {
-		if (expression instanceof AndOrRunJassExpression) {
-			final AndOrRunJassExpression run = (AndOrRunJassExpression) expression;
-			flatten(run.getLeftExpression(), operands, signs);
+		// The chain grows to the left; one of thousands of steps would not fit on the stack.
+		final ArrayDeque<AndOrRunJassExpression> runs = new ArrayDeque<>();
+		JassExpression left = expression;
+		while (left instanceof AndOrRunJassExpression) {
+			runs.push((AndOrRunJassExpression) left);
+			left = ((AndOrRunJassExpression) left).getLeftExpression();
+		}
+		operands.add(left);
+		for (final AndOrRunJassExpression run : runs) {
 			signs.add(run.getArithmeticSign());
 			flatten(run.getRightExpression(), operands, signs);
-		}
-		else {
-			operands.add(expression);
 		}
 	}
 }

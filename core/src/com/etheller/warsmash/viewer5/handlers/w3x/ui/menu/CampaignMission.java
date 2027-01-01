@@ -34,6 +34,11 @@ public class CampaignMission {
 		return lower.endsWith(".mdl") || lower.endsWith(".mdx");
 	}
 
+	/** Whether a button leads to a map: one a custom campaign has as a heading or an interlude may not. */
+	public boolean hasMap() {
+		return (this.mapFilename != null) && !this.mapFilename.trim().isEmpty();
+	}
+
 	public boolean isModel() {
 		return isModelEntry(this.mapFilename);
 	}

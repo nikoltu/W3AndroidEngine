@@ -2,17 +2,22 @@ package net.warsmash.lan;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 import net.warsmash.lan.transport.LanLog;
+import net.warsmash.util.FileReplace;
 
 /**
- * One small file per game in a folder. Keys of games nobody came back to are dropped after a week, as is what an
+ * One small file per game in a folder, and one with the hosts games were seen at. Keys of games nobody came back to are dropped after a week, as is what an
  * interrupted write left of one.
  */
 public final class FileRejoinStore implements RejoinStore {
 	private static final long STALE_MS = 7L * 24 * 60 * 60 * 1000;
 	/** The year 2020: a clock that shows less was not set. */
 	private static final long CLOCK_SET = 1577836800000L;
+
+	private static final String HOSTS = "hosts";
 
 	private final File folder;
 
@@ -72,6 +77,35 @@ public final class FileRejoinStore implements RejoinStore {
 			}
 		}
 		return keys;
+	}
+
+	@Override
+	public java.util.List<String> hosts() {
+		final File file = new File(this.folder, HOSTS + ".txt");
+		if (file.isFile()) {
+			try {
+				return Files.readAllLines(file.toPath(), StandardCharsets.UTF_8);
+			}
+			catch (final IOException e) {
+				LanLog.warn("cannot read the hosts seen before", e);
+			}
+		}
+		return new java.util.ArrayList<String>();
+	}
+
+	@Override
+	public void saveHosts(final java.util.List<String> hosts) {
+		// Two processes can store them at once, so the name is not shared.
+		final File partial = new File(this.folder, HOSTS + "." + java.util.UUID.randomUUID() + ".tmp");
+		try {
+			this.folder.mkdirs();
+			Files.write(partial.toPath(), hosts, StandardCharsets.UTF_8);
+			FileReplace.replace(partial, new File(this.folder, HOSTS + ".txt"));
+		}
+		catch (final IOException e) {
+			partial.delete();
+			LanLog.warn("cannot store the hosts seen", e);
+		}
 	}
 
 	@Override

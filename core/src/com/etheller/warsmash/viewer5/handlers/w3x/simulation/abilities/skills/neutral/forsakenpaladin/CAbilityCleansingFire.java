@@ -79,7 +79,8 @@ public class CAbilityCleansingFire extends CAbilityNoTargetSpellBase {
 					enumUnit.raiseSpellEffectHitEvents(simulation, caster, 1);
 				}
 				enumUnit.add(simulation,
-						new CBuffStun(simulation.getHandleIdAllocator().createId(), STUN_BUFF, this.stunDuration));
+						new CBuffStun(simulation.getHandleIdAllocator().createId(), STUN_BUFF, this.stunDuration,
+								caster));
 				if (enumUnit.isUnitType(CUnitTypeJass.SUMMONED)) {
 					enumUnit.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,
 							CWeaponSoundTypeJass.WHOKNOWS.name(), this.summonDamage);

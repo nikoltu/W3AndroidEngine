@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
 
 import java.util.Arrays;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.StatDetailsModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.FlagsModel;
@@ -109,6 +110,8 @@ public final class UiFrameState {
 	public final FlagsModel flags = new FlagsModel();
 	/** The talents, the equipment and the backpack of the active unit. */
 	public final HeroSystemsModel heroSystems = new HeroSystemsModel();
+	/** What the Stat Details panel of the active unit shows. */
+	public final StatDetailsModel statDetails = new StatDetailsModel();
 	/** What the pick-up buttons over items need, written only while they can be shown. */
 	public final ItemPickupModel itemPickup = new ItemPickupModel();
 	/** What the Hero Arena console draws, written only while the console is on. */
@@ -151,6 +154,7 @@ public final class UiFrameState {
 		panel.clear();
 		flags.clear();
 		heroSystems.clear();
+		statDetails.clear();
 		itemPickup.clear();
 		arena.clear();
 	}
@@ -197,6 +201,7 @@ public final class UiFrameState {
 		panel.copyFrom(other.panel);
 		flags.copyFrom(other.flags);
 		heroSystems.copyFrom(other.heroSystems);
+		statDetails.copyFrom(other.statDetails);
 		itemPickup.copyFrom(other.itemPickup);
 		arena.copyFrom(other.arena);
 	}

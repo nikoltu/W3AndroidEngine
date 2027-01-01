@@ -29,7 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboar
 
 /** The boards of a map are off the screen while a cinematic has the interface hidden, and back after it. */
 class BoardsInCinematicsTest {
-	private final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+	private final MeleeUI ui = MadeInterface.ui();
 	private final GameUI root = TestObjects.allocate(GameUI.class);
 	private final MeleeUICinematics cinematics = new MeleeUICinematics(this.ui);
 	private final MeleeUIMessages messages = new MeleeUIMessages(this.ui);
@@ -49,7 +49,6 @@ class BoardsInCinematicsTest {
 		TestObjects.set(this.ui, "cinematics", this.cinematics);
 		TestObjects.set(this.ui, "messages", this.messages);
 		TestObjects.set(this.ui, "multiboard", this.multiboard);
-		TestObjects.set(this.ui, "teamResources", new MeleeUITeamResources(this.ui));
 		TestObjects.set(this.multiboard, "boardFrame", this.multiboardFrame);
 		TestObjects.set(this.multiboard, "titleBackdrop", new SimpleFrame("Title", this.multiboardFrame));
 		TestObjects.set(this.multiboard, "bodyBackdrop", new SimpleFrame("Body", this.multiboardFrame));

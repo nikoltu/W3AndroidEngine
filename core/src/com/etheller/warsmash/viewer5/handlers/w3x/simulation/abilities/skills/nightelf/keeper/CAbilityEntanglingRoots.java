@@ -46,9 +46,15 @@ public class CAbilityEntanglingRoots extends CAbilityTargetSpellBase {
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit != null) {
+			simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
 			targetUnit.add(simulation, new CBuffRoots(simulation.getHandleIdAllocator().createId(), this.buffId,
 					getDurationForTarget(targetUnit), caster, this.damagePerSecond));
 			simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);

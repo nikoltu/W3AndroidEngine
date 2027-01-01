@@ -183,6 +183,10 @@ public class Trigger implements CAllocatedHandle, GoneFromGame {
 	}
 
 	public boolean evaluate(final GlobalScope globalScope, final TriggerExecutionScope triggerScope) {
+		if (!(this.conditions instanceof List)) {
+			return (this.conditions == null)
+					|| ((TriggerBooleanExpression) this.conditions).evaluate(globalScope, triggerScope);
+		}
 		// Every condition runs, even after one has failed (1.29).
 		boolean result = true;
 		for (final TriggerBooleanExpression condition : Trigger.<TriggerBooleanExpression>copyOf(this.conditions)) {
@@ -445,6 +449,11 @@ public class Trigger implements CAllocatedHandle, GoneFromGame {
 				this.events = shrunk(list);
 			}
 		}
+	}
+
+	/** Its events now, in a list that does not change with them. */
+	public List<RemovableTriggerEvent> getEvents() {
+		return copyOf(this.events);
 	}
 
 	/** Lets go of the events of an object that is gone, which keeps no list of them any more. */

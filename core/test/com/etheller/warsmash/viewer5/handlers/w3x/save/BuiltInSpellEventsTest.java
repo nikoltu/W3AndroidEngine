@@ -80,7 +80,7 @@ class BuiltInSpellEventsTest {
 
 		private void heard(final String what) {
 			final String[] words = what.split(" ");
-			if (words[0].equals("event") && words[3].equals(String.valueOf(this.caster.getHandleId()))) {
+			if (words[0].equals("event") && words[3].equals(String.valueOf(this.caster.getScriptHandleId()))) {
 				final int event = Integer.parseInt(words[1]);
 				if (SpellStage.OF_A_CAST.contains(event)) {
 					this.events.merge(event, 1, Integer::sum);

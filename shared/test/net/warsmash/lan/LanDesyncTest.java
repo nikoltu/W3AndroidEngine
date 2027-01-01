@@ -86,11 +86,37 @@ class LanDesyncTest {
 		c.client.checksum(20, 60);
 		c.client.checksum(40, 120);
 		report(60, a, b, c);
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		assertEquals(1, a.rec.desyncs.size());
 		assertEquals(1, c.rec.resyncs.size());
 		assertEquals(LanProtocol.PRESENCE_PLAYING, this.env.host.presenceOf(c.client.participantId()));
 		assertEquals(0, c.rec.turns.get(0).n, "the turns it holds are the game's, from the first");
+	}
+
+	/** A script keeps each player's own in its variables, so the games stay as they are; the log says it once. */
+	@Test
+	void variablesOfTheScriptThatDifferAreLoggedAndNobodyPlaysAgain() throws Exception {
+		final java.util.List<String> lines = new java.util.concurrent.CopyOnWriteArrayList<>();
+		net.warsmash.lan.transport.LanLog.setSink((warning, message, error) -> lines.add(message));
+		try {
+			this.env.startHost();
+			final Node a = this.env.joinAndWait("A");
+			final Node b = this.env.joinAndWait("B");
+			this.env.startGame(a, b);
+			for (int tick = 20; tick <= 60; tick += 20) {
+				a.client.checksum(tick, 7, new int[] { 1, 2, 3 });
+				b.client.checksum(tick, 7, new int[] { 1, 2, tick == 20 ? 3 : 4 });
+			}
+			a.client.checksum(80, 1);
+			b.client.checksum(80, 2);
+			waitFor("a real difference after them", () -> !a.rec.desyncs.isEmpty());
+			assertEquals(1, a.rec.desyncs.size());
+			assertEquals(1, lines.stream().filter(line -> line.contains("variables of the map's script")).count());
+			assertTrue(lines.stream().anyMatch(line -> line.contains("script differ at step 40 ")), lines.toString());
+		}
+		finally {
+			net.warsmash.lan.transport.LanLog.setSink(null);
+		}
 	}
 
 	@Test
@@ -126,7 +152,7 @@ class LanDesyncTest {
 		report(80, a, b);
 		c.client.checksum(60, 180);
 		c.client.checksum(80, 240);
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		assertTrue(c.rec.disconnects.isEmpty());
 		assertEquals(LanProtocol.PRESENCE_PLAYING, this.env.host.presenceOf(c.client.participantId()));
 		assertEquals(1, c.rec.resyncs.size());
@@ -148,7 +174,7 @@ class LanDesyncTest {
 		waitFor("the turns again", () -> c.rec.rejoins > 0);
 		// the game being dropped is further than the turns that come again
 		c.client.caughtUp();
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		assertTrue(c.client.isCatchingUp());
 		assertEquals(LanProtocol.PRESENCE_REJOINING, this.env.host.presenceOf(c.client.participantId()));
 		c.client.resumeTurns();
@@ -186,9 +212,9 @@ class LanDesyncTest {
 			c.client.caughtUp();
 			return true;
 		})) {
-			Thread.yield();
+			LanTestSupport.sleep(1);
 		}
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		assertEquals(0, c.rec.caughtUp);
 		assertEquals(LanProtocol.PRESENCE_REJOINING, this.env.host.presenceOf(c.client.participantId()));
 		c.client.caughtUp();
@@ -208,14 +234,14 @@ class LanDesyncTest {
 		waitFor("turns", () -> c.client.lastTurn() > 5);
 		c.client.checksum(40, 999);
 		c.client.isConnected();
-		Thread.sleep(200);
+		LanTestSupport.sleep(200);
 		final net.warsmash.lan.transport.LanFaultInjector faults = new net.warsmash.lan.transport.LanFaultInjector(1);
 		c.loop.setFaultInjector(faults);
 		faults.freeze(60000);
 		a.client.checksum(40, 120);
 		b.client.checksum(40, 120);
 		waitFor("the difference", () -> !a.rec.desyncs.isEmpty());
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		final java.lang.reflect.Field conn = LanClient.class.getDeclaredField("conn");
 		conn.setAccessible(true);
 		c.loop.call(() -> {
@@ -294,7 +320,7 @@ class LanDesyncTest {
 		this.env.startGame(hostPlayer, a, c);
 		waitFor("turns", () -> c.client.lastTurn() > 40);
 		slowA.freeze(800);
-		Thread.sleep(250);
+		LanTestSupport.sleep(250);
 		final LanFaultInjector stillC = new LanFaultInjector(4);
 		c.loop.setFaultInjector(stillC);
 		stillC.freeze(4000);
@@ -422,13 +448,13 @@ class LanDesyncTest {
 		waitFor("turns", () -> c.client.lastTurn() > 5);
 		differ(40, c);
 		agree(40, b);
-		Thread.sleep(200);
+		LanTestSupport.sleep(200);
 		final LanFaultInjector faults = new LanFaultInjector(3);
 		c.loop.setFaultInjector(faults);
 		faults.freeze(60000);
 		agree(40, a);
 		assertReport(a.rec, 40, a.client.participantId(), c.client.participantId());
-		Thread.sleep(200);
+		LanTestSupport.sleep(200);
 		faults.cut();
 		waitFor("the link broke", () -> c.rec.reconnecting > 0);
 		faults.thaw();
@@ -464,7 +490,7 @@ class LanDesyncTest {
 		// the host's own player has not come to this step when its machine is gone
 		differ(40, a);
 		agree(40, c, d);
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		assertTrue(ra.desyncs.isEmpty());
 		hostPlayer.loop.shutdown();
 		this.env.hostLoop.shutdown();

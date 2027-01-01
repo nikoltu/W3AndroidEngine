@@ -5,6 +5,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericSingleIconNoSmartActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -30,6 +31,7 @@ public class CAbilityStandDown extends AbstractGenericSingleIconNoSmartActiveAbi
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -94,9 +96,9 @@ public class CAbilityStandDown extends AbstractGenericSingleIconNoSmartActiveAbi
 		int goldWorkers = 0;
 		while (!cargoData.isEmpty()) {
 			final CUnit firstUnit = cargoData.removeUnitAtIndex(caster, 0);
-			firstUnit.setPointAndCheckUnstuck(caster.getX(), caster.getY(), game);
 			firstUnit.setHidden(false);
 			firstUnit.setPaused(false, game);
+			firstUnit.setPointAndCheckUnstuck(caster.getX(), caster.getY(), game);
 			final ResourceType defaultResourceType = goldWorkers >= 5 ? ResourceType.LUMBER : ResourceType.GOLD;
 			if (firstUnit.backToWork(game, defaultResourceType) == ResourceType.GOLD) {
 				goldWorkers++;

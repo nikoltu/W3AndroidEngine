@@ -118,6 +118,7 @@ final class LongScene {
 		final Map<String, Held> held = new TreeMap<>();
 		final Map<String, Integer> objects = new TreeMap<>();
 		private final Map<Class<?>, List<Field>> fields = new HashMap<>();
+		private final Map<Field, String> names = new HashMap<>();
 		/** What an object was reached from, by which field. */
 		private final Map<Object, Object[]> from = new IdentityHashMap<>();
 		private Object looking;
@@ -178,8 +179,7 @@ final class LongScene {
 			if (!object.getClass().getName().startsWith("java.")) {
 				for (final Field field : fieldsOf(object.getClass())) {
 					try {
-						reach(field.get(object), field.getDeclaringClass().getName()
-								.replaceAll(".*\\.|\\$\\$Lambda.*", "") + "." + field.getName());
+						reach(field.get(object), this.names.computeIfAbsent(field, Reach::nameOf));
 					}
 					catch (final IllegalAccessException e) {
 						throw new IllegalStateException(e);
@@ -188,10 +188,21 @@ final class LongScene {
 			}
 		}
 
+		private static String nameOf(final Field field) {
+			final String type = field.getDeclaringClass().getName();
+			final int lambda = type.indexOf("$$Lambda");
+			final String named = lambda < 0 ? type : type.substring(0, lambda);
+			return named.substring(named.lastIndexOf('.') + 1) + "." + field.getName();
+		}
+
 		/** The units the game no longer has but still reaches, counted by the fields that lead to them. */
 		Map<String, Integer> goneUnits(final CSimulation game) {
+			return goneUnits(game.getUnits());
+		}
+
+		Map<String, Integer> goneUnits(final Collection<CUnit> units) {
 			final Set<Object> there = Collections.newSetFromMap(new IdentityHashMap<>());
-			there.addAll(game.getUnits());
+			there.addAll(units);
 			final Map<String, Integer> ways = new TreeMap<>();
 			for (final Object object : this.seen) {
 				if ((object instanceof CUnit) && !there.contains(object)) {

@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 import javax.imageio.ImageIO;
 
@@ -123,6 +124,45 @@ class UnusualPicturesTest {
 				assertEquals(0x60, rgba.get(i * 4) & 0xFF, 2, size[0] + "x" + size[1] + ", pixel " + i);
 				assertEquals(0xFF, rgba.get((i * 4) + 3) & 0xFF);
 			}
+		}
+	}
+
+	private static byte[] jpeg(final int width, final int height) throws IOException {
+		final ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+		ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_BYTE_GRAY), "jpg", jpeg);
+		return jpeg.toByteArray();
+	}
+
+	@Test
+	void aSmallerCopyThatIsDamagedCostsNoMoreThanTheCopiesFromThereOn() throws IOException {
+		for (final byte[] damaged : new byte[][] { { 1, 2, 3 }, Arrays.copyOf(jpeg(16, 16), 100), jpeg(4, 4) }) {
+			final ByteBuffer file = header(64, 64, 0, 8, 1, 1 << 14);
+			file.putInt(0);
+			level(file, 0, jpeg(64, 64));
+			level(file, 1, jpeg(32, 32));
+			level(file, 2, damaged);
+			level(file, 3, jpeg(8, 8));
+			file.flip();
+			final MipLevels levels = BlpDecoder.decode(file, 0, true).getLevels();
+			assertEquals(2, levels.count());
+			assertEquals(64, levels.getWidth(0));
+			assertEquals(32, levels.getWidth(1));
+		}
+	}
+
+	@Test
+	void aPictureTooLargeToDecodeIsShownByItsSmallerCopies() throws IOException {
+		for (final int maxSize : new int[] { 0, 512 }) {
+			final ByteBuffer file = header(1 << 16, 1 << 9, 1, 0, 1, (1 << 24) + 2000);
+			file.position(156 + 1024);
+			for (int level = 0; level < 16; level++) {
+				file.putInt(28 + (level * 4), 156 + 1024).putInt(92 + (level * 4), 1);
+			}
+			file.clear();
+			final BlpDecoder blp = BlpDecoder.decode(file, maxSize, false);
+			assertEquals(maxSize == 0 ? 1 << 15 : 512, blp.getWidth());
+			assertEquals(maxSize == 0 ? 1 << 8 : 4, blp.getHeight());
+			assertArrayEquals(new int[] { blp.getWidth(), blp.getHeight() }, BlpDecoder.sizeOf(file, maxSize));
 		}
 	}
 

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
@@ -8,6 +9,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveAndTargetableVisitor;
@@ -25,6 +28,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.IgnoringAbilit
 
 public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private static final double TIME_EPSILON = 1e-9;
+	/** How far beyond its minimum range a unit that backs off means to go; it turns to shoot as soon as it can. */
+	/** How long a unit tries to get to its target before it strikes another where it stands. */
+	private static final double HELD_UP_TIME = 0.5;
+	private static final float BACK_OFF_MARGIN = 128f;
+	private static final float BACK_OFF_LEAST_WAY = 32f;
+	private static final int BACK_OFF_PAUSE_TICKS = CTimer.wholeSteps(1f);
 
 	private int highlightOrderId;
 	private final AbilityTargetStillAliveAndTargetableVisitor abilityTargetStillAliveVisitor;
@@ -87,6 +96,19 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private float targetSeenY;
 	/** Set while the unit walks to the last sighting of a target that went out of sight during the attack. */
 	private AbilityPointTarget lastSighting;
+	/** Set once the walk of this attack leads away from a target that is too near to be shot at. */
+	@SavedDefault("false")
+	private boolean backingOff;
+	@SavedDefault("0")
+	private float backOffX;
+	@SavedDefault("0")
+	private float backOffY;
+	/** The step from which a unit that could not back off tries it again. */
+	@SavedDefault("0")
+	private int nextBackOffTick;
+	/** Whether the turret was turned to the target, which a snare taken off meanwhile does not undo. */
+	@SavedDefault("false")
+	private boolean turretAimed;
 
 	public CUnitAttack getUnitAttack() {
 		return this.unitAttack;
@@ -101,6 +123,8 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.once = false;
 		this.targetSeen = false;
 		this.lastSighting = null;
+		this.backingOff = false;
+		this.nextBackOffTick = 0;
 
 		dropSwing(game);
 		if (unitAttack != this.unitAttack) {
@@ -126,6 +150,10 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.orderX = this.unit.getX();
 		this.orderY = this.unit.getY();
 		this.besideAtOrder = true;
+		if (this.turretAimed && (this.unit.getCurrentBehavior() == this)) {
+			// An attack that turns to another target neither ends nor begins.
+			this.unit.getUnitAnimationListener().lockTurretFacing(target);
+		}
 		return super.innerReset(game, target);
 	}
 
@@ -204,6 +232,9 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 
 	@Override
 	protected boolean holdsBeforeMoving(final CSimulation simulation) {
+		if ((simulation.getGameTurnTick() < this.nextBackOffTick) && isTooNear(simulation)) {
+			return true;
+		}
 		if (this.holdUntil == 0) {
 			return false;
 		}
@@ -220,7 +251,7 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	 */
 	@Override
 	protected boolean holdsForLostTarget(final CSimulation simulation) {
-		return (this.holdUntil != 0) && (this.unit.getCurrentOrder() instanceof COrderTargetWidget)
+		return (this.holdUntil != 0) && isTargetOfOrder()
 				&& !isWithinRange(simulation);
 	}
 
@@ -258,6 +289,11 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		if (this.lastSighting != null) {
 			return isFoundAgain(simulation);
 		}
+		if (this.backingOff && (this.unit.getCurrentBehavior() == this.unit.getMoveBehavior())
+				&& !checkTargetStillValid(simulation)) {
+			// there is nothing left to back off from: the walk ends, and the attack with it
+			return true;
+		}
 		float range = this.unitAttack.getRange();
 		// Measured on 1.29: the motion buffer only keeps a target already reached; a new one is approached during cooldown.
 		if (isWasInRange() && (simulation.getGameTurnTick() < this.unit.getCooldownEndTime())) {
@@ -280,6 +316,45 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 			reached = this.unit.canReach(this.target, range);
 		}
 		return reached && (distance >= this.unit.getMinimumAttackRange()) && !isStillLookingForTarget(simulation);
+	}
+
+	/** Whether the unit was ordered to attack what is nearer than it can shoot; one it took itself it leaves alone. */
+	boolean isTooNear(final CSimulation simulation) {
+		return !isDisableMove() && (this.lastSighting == null) && (this.target instanceof CWidget)
+				&& CAbilityAttack.isTooNear(this.unit, (CWidget) this.target) && isOrderedOntoTarget(simulation);
+	}
+
+	/** Backing off from a target that has followed: the unit moves on, or stands a while where it cannot. */
+	@Override
+	public boolean isWithinRangeAtEndOfWay(final CSimulation simulation) {
+		if (this.backingOff && isTooNear(simulation)) {
+			if (StrictMath.hypot(this.unit.getX() - this.backOffX,
+					this.unit.getY() - this.backOffY) < BACK_OFF_LEAST_WAY) {
+				this.nextBackOffTick = simulation.getGameTurnTick() + BACK_OFF_PAUSE_TICKS;
+			}
+			return true;
+		}
+		return isWithinRange(simulation);
+	}
+
+	private void backOff(final CSimulation simulation) {
+		final float x = this.unit.getX();
+		final float y = this.unit.getY();
+		double dx = x - this.target.getX();
+		double dy = y - this.target.getY();
+		double length = StrictMath.sqrt((dx * dx) + (dy * dy));
+		if (length < 1) {
+			final double facing = Angles.toRadians(this.unit.getFacing());
+			dx = StrictMath.cos(facing);
+			dy = StrictMath.sin(facing);
+			length = 1;
+		}
+		final double way = (this.unit.getMinimumAttackRange() - this.unit.distance(this.target)) + BACK_OFF_MARGIN;
+		this.backingOff = true;
+		this.backOffX = x;
+		this.backOffY = y;
+		this.unit.getMoveBehavior().reset(CAbilityMove.insideMap(simulation, new AbilityPointTarget(
+				x + (float) ((dx / length) * way), y + (float) ((dy / length) * way))), this, false);
 	}
 
 	/**
@@ -354,6 +429,13 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		this.damagePointLaunchTime = 0;
 		this.damagePoint.cancel(simulation);
 		this.thisOrderCooldownEndTime = 0;
+		if (isTooNear(simulation)) {
+			backOff(simulation);
+		}
+		else if (this.backingOff) {
+			this.backingOff = false;
+			this.unit.getMoveBehavior().reset(this.target, this, false);
+		}
 	}
 
 	@Override
@@ -391,6 +473,12 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	private boolean isOrderedOntoTarget(final CSimulation simulation) {
 		final COrder order = this.unit.getCurrentOrder();
 		return (order instanceof COrderTargetWidget) && (order.getTarget(simulation) == this.target);
+	}
+
+	/** The same of a target that may be gone; the order of a unit that follows another names that one. */
+	boolean isTargetOfOrder() {
+		final COrder order = this.unit.getCurrentOrder();
+		return (order instanceof COrderTargetWidget) && ((COrderTargetWidget) order).isOnto(this.target);
 	}
 
 	/** Seen again close enough for the unit's own look, as for a target lost on the way to it. */
@@ -607,6 +695,26 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		}
 	}
 
+	/** The look of a unit that took its target itself; true when it turned to another one. */
+	boolean turnsToBetterTarget(final CSimulation simulation) {
+		if (!this.autoAcquired) {
+			return false;
+		}
+		final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
+		return (targetUnit != null)
+				&& this.unit.reacquireBetterTarget(simulation, targetUnit, this.unit.isMovementDisabled());
+	}
+
+	/** The same of a unit that stands because its way to the target it took or answers is not free. */
+	boolean strikesWhereHeldUp(final CSimulation simulation) {
+		if ((!this.autoAcquired && !this.throughFog) || isTargetOfOrder()
+				|| (CTimer.currentTime(simulation) < (this.firstSwingOrderTime + HELD_UP_TIME))) {
+			return false;
+		}
+		final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
+		return (targetUnit != null) && this.unit.strikeWhereHeldUp(simulation, targetUnit);
+	}
+
 	@Override
 	public CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
 		if (this.lastSighting != null) {
@@ -619,11 +727,8 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 		final int cooldownEndTime = this.unit.getCooldownEndTime();
 		final int currentTurnTick = simulation.getGameTurnTick();
 		this.lastWithinFacingWindow = withinFacingWindow;
-		if (this.autoAcquired && withinFacingWindow && (this.damagePointLaunchTime == 0) && (this.backSwingTime == 0)) {
-			final CUnit targetUnit = this.target.visit(AbilityTargetVisitor.UNIT);
-			if ((targetUnit != null) && this.unit.reacquireBetterTarget(simulation, targetUnit, this.unit.isMovementDisabled())) {
-				return this.unit.getCurrentBehavior();
-			}
+		if (turnsToBetterTarget(simulation)) {
+			return this.unit.getCurrentBehavior();
 		}
 		if (withinFacingWindow) {
 			if (this.damagePointLaunchTime != 0) {
@@ -666,15 +771,22 @@ public class CBehaviorAttack extends CAbstractRangedBehavior {
 	@Override
 	public void begin(final CSimulation game) {
 		if (this.unit.isMovementDisabled()) {
+			this.turretAimed = true;
 			this.unit.getUnitAnimationListener().lockTurretFacing(this.target);
 		}
 	}
 
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
-		if (this.unit.isMovementDisabled()) {
+		if (this.turretAimed) {
+			this.turretAimed = false;
 			this.unit.getUnitAnimationListener().clearTurretFacing();
 		}
+	}
+
+	/** @return what the turret is turned to, null for nothing */
+	public AbilityTarget getTurretTarget() {
+		return this.turretAimed ? this.target : null;
 	}
 
 	@Override

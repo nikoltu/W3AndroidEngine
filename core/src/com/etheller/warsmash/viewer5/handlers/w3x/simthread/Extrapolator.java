@@ -123,9 +123,8 @@ public final class Extrapolator {
 			final float jumpX = a.x[rowAfter] - b.x[rowBefore];
 			final float jumpY = a.y[rowAfter] - b.y[rowBefore];
 			pose.onItsWay = (jumpX != 0) || (jumpY != 0);
-			final float tPosition = ((jumpX * jumpX) + (jumpY * jumpY)) > (TELEPORT_DISTANCE * TELEPORT_DISTANCE)
-					? (t < 0.5f ? 0f : 1f)
-					: t;
+			final boolean teleported = ((jumpX * jumpX) + (jumpY * jumpY)) > (TELEPORT_DISTANCE * TELEPORT_DISTANCE);
+			final float tPosition = teleported ? (t < 0.5f ? 0f : 1f) : t;
 			pose.x = b.x[rowBefore] + (jumpX * tPosition);
 			pose.y = b.y[rowBefore] + (jumpY * tPosition);
 			pose.z = b.z[rowBefore] + ((a.z[rowAfter] - b.z[rowBefore]) * t);

@@ -61,6 +61,9 @@ public class ArrayJassValue implements JassValue {
 			return;
 		}
 		value = Assignable.asStored(primitiveType, value);
+		if (primitiveType == JassType.STRING) {
+			globalScope.storeText(value, null);
+		}
 		if (index >= this.data.length) {
 			final int oldLength = this.data.length;
 			int newLength = Math.max(16, oldLength);

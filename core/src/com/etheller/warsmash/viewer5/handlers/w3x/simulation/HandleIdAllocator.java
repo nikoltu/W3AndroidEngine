@@ -8,10 +8,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.scope.HandleIdSource;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.interpreter.ast.util.HandleWait;
+import com.etheller.interpreter.ast.value.UnknownEnumHandle;
 import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
@@ -30,7 +32,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
  * at it when its function returned keeps it for good (measured).
  *
  * Abilities and buffs are not handles in 1.29 and take no ids from the table; they are numbered by a counter of their
- * own.
+ * own. The table is another one on each machine of a game: a variable set for one player only keeps an id there, and a
+ * location made for one player only takes one. So nothing in the game goes by its ids: units, items and destructables
+ * have a number of that other counter besides, and what a player can press or point at has one of a third.
  */
 public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	public static final int FIRST_HANDLE_ID = 0x100000;
@@ -65,6 +69,11 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	private final List<WaitingHandle> waitingHandles = new ArrayList<>();
 	private final List<WaitingHandle> changedWaits = new ArrayList<>();
 	private long nextWait;
+	/** Far below the ids of the table, by which older saves name them. */
+	@SavedDefault("1")
+	private int nextCommandNumber = 1;
+	@SavedDefault("1073741824")
+	private int nextAskedId = 1 << 30;
 	private int nextLightningId = 1;
 	private int[] freeTextTagIds = allTextTagIds();
 	private int freeTextTagIdCount = TEXT_TAG_COUNT;
@@ -110,6 +119,23 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 		return this.next++;
 	}
 
+	/** A number for a unit, item or destructable, the same on every machine and never given again. */
+	public int createWidgetNumber() {
+		// In a save from before they had one, units go by ids of the table.
+		if (this.next < this.nextHandleId) {
+			this.next = this.nextHandleId;
+		}
+		return this.next++;
+	}
+
+	/**
+	 * A number for what the game has only once a script asks for it. One player's script may ask alone, so this is no
+	 * number of the counter that units have theirs from.
+	 */
+	public int createAskedId() {
+		return this.nextAskedId++;
+	}
+
 	/** An id from the handle table. */
 	public int createHandleId() {
 		if (this.earlyIds && (this.nextEarlyId < this.earlyIdEnd)) {
@@ -123,8 +149,11 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 
 	/** Gives the handle its id from the table, unless it has one. */
 	public <T extends CAllocatedHandle> T assign(final T handle) {
-		if (handle.getHandleId() == 0) {
+		if (handle.getScriptHandleId() == 0) {
 			handle.setHandleId(createHandleId());
+			if (handle instanceof CommandedHandle) {
+				((CommandedHandle) handle).setCommandNumber(this.nextCommandNumber++);
+			}
 		}
 		return handle;
 	}
@@ -162,9 +191,28 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 			if (this.releaseListener != null) {
 				this.releaseListener.accept(handle);
 			}
-			if (handle.getHandleId() > 0) {
+			if (handle.getScriptHandleId() > 0) {
 				this.releasedHandles.add(handle);
 			}
+		}
+	}
+
+	/** A text tag, whose number is of its own kind, is gone: a script that holds handles lets go of it. */
+	public void releaseTextTag(final CHandle textTag) {
+		SimThreadGuard.assertSim();
+		if (this.releaseListener != null) {
+			this.releaseListener.accept(textTag);
+		}
+		freeTextTagId(textTag.getHandleId());
+	}
+
+	/**
+	 * For a handle no script destroys, gone with what it was part of (an ability with its unit, a button with the
+	 * buttons of its dialog): a script that holds handles lets go of it, while its id stays taken.
+	 */
+	public void letGo(final CHandle part) {
+		if (this.releaseListener != null) {
+			this.releaseListener.accept(part);
 		}
 	}
 
@@ -173,11 +221,23 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 		this.releaseListener = listener;
 	}
 
+	/** A constant made from a number has that number, the one that stands for none too. */
+	private static boolean isConverted(final Object handle) {
+		return (handle instanceof ConvertedConstant) || (handle instanceof UnknownEnumHandle);
+	}
+
+	/** The game itself ended a handle whose destroying the listener is not told otherwise. */
+	public void tellDestroyed(final Object handle) {
+		if (this.releaseListener != null) {
+			this.releaseListener.accept(handle);
+		}
+	}
+
 	/** The id a script was given of the handle, in a field of its own or not; 0 for one that has none yet. */
 	public int knownHandleIdOf(final Object handle) {
 		if (handle instanceof CHandle) {
-			final int handleId = ((CHandle) handle).getHandleId();
-			if (handleId != UNNUMBERED) {
+			final int handleId = ((CHandle) handle).getScriptHandleId();
+			if ((handleId != UNNUMBERED) || isConverted(handle)) {
 				return handleId;
 			}
 		}
@@ -196,7 +256,7 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	public void forgetScriptHandle(final Object handle) {
 		int handleId = 0;
 		if (handle instanceof CHandle) {
-			handleId = ((CHandle) handle).getHandleId();
+			handleId = ((CHandle) handle).getScriptHandleId();
 		}
 		if ((handleId == 0) || (handleId == UNNUMBERED)) {
 			for (int i = 0; i < this.untrackedHandles.size(); i++) {
@@ -285,8 +345,8 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	}
 
 	private void letGoneUnitGo(final CAllocatedHandle handle) {
-		if (GoneUnit.isFor(handle) && (scriptHandles().get(TABLE, handle.getHandleId()) == handle)) {
-			scriptHandles().put(TABLE, handle.getHandleId(), new GoneUnit((CUnit) handle));
+		if (GoneUnit.isFor(handle) && (scriptHandles().get(TABLE, handle.getScriptHandleId()) == handle)) {
+			scriptHandles().put(TABLE, handle.getScriptHandleId(), new GoneUnit((CUnit) handle));
 		}
 	}
 
@@ -321,7 +381,7 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	private void giveBack(final CAllocatedHandle handle) {
 		// Far below zero: references made to the destroyed handle later never bring the count back to 0.
 		handle.changeReferenceCount(GIVEN_BACK - handle.getReferenceCount());
-		pushFreeId(handle.getHandleId());
+		pushFreeId(handle.getScriptHandleId());
 	}
 
 	private void pushFreeId(final int handleId) {
@@ -436,7 +496,7 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 	public Object handleOfId(final int handleId, final String typeName) {
 		final int pool = poolOf(typeName);
 		final Object handle = scriptHandle(pool, handleId);
-		if ((handle instanceof CHandle) && (((CHandle) handle).getHandleId() != handleId)) {
+		if ((handle instanceof CHandle) && (((CHandle) handle).getScriptHandleId() != handleId)) {
 			return null;
 		}
 		if ((pool == LIGHTNINGS) && (handle instanceof SimulationRenderComponentLightning)
@@ -498,11 +558,11 @@ public class HandleIdAllocator implements SavedAddedFields, HandleIdSource {
 
 	private int numberOf(final Object handle) {
 		if (handle instanceof CHandle) {
-			if ((handle instanceof CAllocatedHandle) && (((CHandle) handle).getHandleId() == 0)) {
+			if ((handle instanceof CAllocatedHandle) && (((CHandle) handle).getScriptHandleId() == 0)) {
 				((CAllocatedHandle) handle).setHandleId(createHandleId());
 			}
-			final int handleId = ((CHandle) handle).getHandleId();
-			if (handleId != UNNUMBERED) {
+			final int handleId = ((CHandle) handle).getScriptHandleId();
+			if ((handleId != UNNUMBERED) || isConverted(handle)) {
 				return handleId;
 			}
 		}

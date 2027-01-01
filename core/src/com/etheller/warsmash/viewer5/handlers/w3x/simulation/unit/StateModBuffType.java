@@ -40,7 +40,9 @@ public enum StateModBuffType implements CHandle {
 	BLOCK_CONSTRUCTION,
 	DISABLE_ATTACK_INDEX,
 	/** Is of the magic immune type for a script, without the immunity. */
-	MAGIC_IMMUNE_TYPE;
+	MAGIC_IMMUNE_TYPE,
+	/** No spells and no items either (Doom). */
+	DISABLE_SPELLS_AND_ITEMS;
 
 	@Override
 	public int getHandleId() {

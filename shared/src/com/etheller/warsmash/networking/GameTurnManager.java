@@ -24,6 +24,10 @@ public interface GameTurnManager {
 		return 0;
 	}
 
+	/** The frame had no time left for the steps {@link #extraSteps()} asked for. */
+	default void extraStepsLeftOut() {
+	}
+
 	GameTurnManager PAUSED = new GameTurnManager() {
 		@Override
 		public int getLatestCompletedTurn() {

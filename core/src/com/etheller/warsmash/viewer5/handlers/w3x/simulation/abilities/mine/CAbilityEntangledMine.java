@@ -65,6 +65,7 @@ public class CAbilityEntangledMine extends CAbilityOverlayedMine implements CAbi
 					}
 					// Taken first: a trigger on the payment may fill the mine or empty it.
 					parentGoldMineAbility.setGold(totalGoldAvailable - goldGained);
+					game.goldMined(unit, totalGoldAvailable, totalGoldAvailable - goldGained);
 					final int goldReceived = player.addHarvestedGold(game, goldGained);
 					game.unitGainResourceEvent(unit, player.getId(), ResourceType.GOLD, goldReceived);
 				}

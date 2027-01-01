@@ -36,10 +36,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitScriptPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.seawitch.CAbilityTornadoSpin;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityWispHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityBlightedGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityEntangledMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.neutral.CAbilityWayGate;
@@ -352,9 +352,8 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit == null) {
 						return IntegerJassValue.of(0);
 					}
-					// Measured on 1.29: on a map that is not a melee map a building has its new type for scripts from
-					// the start of its upgrade, on a melee map only from its end.
-					return IntegerJassValue.of((whichUnit.isUpgrading() && !this.simulation.isMeleeMap()
+					return IntegerJassValue.of((whichUnit.isUpgrading() && this.simulation.getGameplayConstants()
+							.isUpgradeInProgressIdChange(this.simulation.isMeleeMap())
 							? whichUnit.getUpgradeIdType()
 							: whichUnit.getTypeId()).getValue());
 				});
@@ -364,8 +363,7 @@ final class UnitNatives extends CommonNatives {
 					if (whichUnit == null) {
 						return playerType.getNullValue();
 					}
-					return new HandleJassValue(playerType,
-							this.simulation.getPlayer(whichUnit.getPlayerIndex()));
+					return this.simulation.getPlayer(whichUnit.getPlayerIndex()).asScriptValue(playerType);
 				});
 		// Measured on 1.29: the unit natives read the fog where the unit stands, even for the player's own units, and
 		// IsUnitInvisible is simply "not visible", also for units in fog or black mask.
@@ -1221,7 +1219,8 @@ final class UnitNatives extends CommonNatives {
 					final CUnit whichUnit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final float newAngle = arguments.get(1).visit(RealJassValueVisitor.getInstance()).floatValue();
 					if (whichUnit != null) {
-						whichUnit.setPropWindow(newAngle);
+						// Scripts give and read the angle in radians, the data and the type's own have degrees.
+						whichUnit.setPropWindow((float) StrictMath.toDegrees(newAngle));
 					}
 					return null;
 				});
@@ -1230,12 +1229,8 @@ final class UnitNatives extends CommonNatives {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final double range = arguments.get(1).visit(RealJassValueVisitor.getInstance());
 					// The original game ignores a range of 50 or less (measured); the unit keeps the range it had.
-					// A ghost without a weapon (measured on a Shade) goes for nobody after such a call all the same.
-					if (unit != null) {
-						if (range > 50) {
-							unit.setAcquisitionRange((float) range);
-						}
-						unit.setGhostApproachOff(range <= 50);
+					if ((unit != null) && (range > 50)) {
+						unit.setAcquisitionRange((float) range);
 					}
 					return null;
 				});
@@ -1243,7 +1238,8 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (unit != null) {
-						return RealJassValue.of(unit.getAcquisitionRange());
+						// Measured on a Shade: a unit without a weapon has none, whatever a script gave it.
+						return RealJassValue.of(unit.getCurrentAttacks().isEmpty() ? 0 : unit.getAcquisitionRange());
 					}
 					return RealJassValue.ZERO;
 				});
@@ -1259,7 +1255,7 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (unit != null) {
-						return RealJassValue.of(unit.getPropWindow());
+						return RealJassValue.of((float) StrictMath.toRadians(unit.getPropWindow()));
 					}
 					return RealJassValue.ZERO;
 				});
@@ -1275,7 +1271,11 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (unit != null) {
-						return RealJassValue.of(unit.getUnitType().getDefaultAcquisitionRange());
+						final CUnitType type = unit.getUnitType();
+						// Measured: a type without a weapon and without a range of its own answers its sight by day.
+						return RealJassValue.of((type.getAttacksEnabled() == 0) && (type.getDefaultAcquisitionRange() == 0)
+								? type.getSightRadiusDay()
+								: type.getDefaultAcquisitionRange());
 					}
 					return RealJassValue.ZERO;
 				});
@@ -1312,10 +1312,9 @@ final class UnitNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = inGame(nullable(arguments, 0, ObjectJassValueVisitor.<CUnit>getInstance()));
 					// A unit type without a move speed, such as a Farm, a burrowed unit or a stone form, reads 0 and not the
-					// least speed there is, and so does a stunned unit or one held by roots; a rooted Ancient keeps its own speed.
-					// Measured on 1.29: a unit a Tornado spins reads its speed as before.
-					return RealJassValue.of((whichUnit != null) && !(whichUnit.isStunnedBySpell()
-							&& !CAbilityTornadoSpin.isSpun(whichUnit))
+					// least speed there is, and so does a unit held by roots; a rooted Ancient keeps its own speed.
+					// Measured on 1.29: a stunned unit, or one a Tornado spins, reads its speed as before.
+					return RealJassValue.of((whichUnit != null)
 							&& !CAbilityEntanglingRoots.isRooted(whichUnit)
 							&& ((whichUnit.getUnitType().getSpeed() > 0)
 									|| (!whichUnit.isBuilding() && (whichUnit.getBaseSpeed() > 0)))
@@ -1613,6 +1612,11 @@ final class UnitNatives extends CommonNatives {
 									&& (behavior.getHighlightOrderId() == OrderIds.returnresources)) {
 								orderId = OrderIds.resumeharvesting;
 							}
+							else if ((orderId == OrderIds.smart)
+									&& (whichUnit.getFirstAbilityOfType(CAbilityWispHarvest.class) != null)) {
+								orderId = whichUnit.getFirstAbilityOfType(CAbilityWispHarvest.class)
+										.getReportedOrderId(whichUnit.getCurrentOrder());
+							}
 						}
 					}
 					else if ((whichUnit != null) && whichUnit.isGoingForFarStructure()) {
@@ -1621,7 +1625,7 @@ final class UnitNatives extends CommonNatives {
 					else {
 						orderId = 0;
 					}
-					return IntegerJassValue.of(orderId);
+					return IntegerJassValue.of(this.simulation.orderIdForScript(orderId));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SetUnitMovementTypeNoCollision",
 				(arguments, globalScope, triggerScope) -> {
@@ -1696,7 +1700,7 @@ final class UnitNatives extends CommonNatives {
 					render.post(RenderSide.WORLD, () -> {
 						final RenderUnit renderPeer = war3MapViewer.getRenderPeer(whichUnit);
 						if (renderPeer != null) {
-							renderPeer.instance.setUniformScale(scaleX);
+							renderPeer.setScriptScale(scaleX);
 						}
 					});
 					return null;
@@ -1726,7 +1730,7 @@ final class UnitNatives extends CommonNatives {
 					render.post(RenderSide.WORLD, () -> {
 						final RenderUnit renderPeer = war3MapViewer.getRenderPeer(whichUnit);
 						if (renderPeer != null) {
-							renderPeer.instance.setBlendTime(blendTime);
+							renderPeer.setScriptBlendTime(blendTime);
 						}
 					});
 					return null;

@@ -3,15 +3,19 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
+import com.sun.management.ThreadMXBean;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
@@ -23,13 +27,20 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.BuffUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconTexture;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.ItemUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.OldSaveWorld;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandButtonModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameWriter;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UnitDetailsModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 
 /**
  * The command card and the inventory are drawn again only when their version changes; what they show then has to be what the game has after
@@ -210,6 +221,90 @@ class ShownCardTest {
 		assertTrue(look(this.shown.commandCard).contains("mana 1 short false"));
 	}
 
+	/** The hero bar writes every hero in every step, and nearly always with the numbers of the step before. */
+	@Test
+	void aStepThatChangesNothingMakesNextToNoGarbage() throws Exception {
+		start();
+		assertTrue(this.game.getPlayer(0).getHeroes().size() > 1);
+		select(casters().get(0));
+		for (int i = 0; i < 3000; i++) {
+			frame();
+		}
+		final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+		final long thread = Thread.currentThread().getId();
+		final long before = threads.getThreadAllocatedBytes(thread);
+		for (int i = 0; i < 1000; i++) {
+			frame();
+		}
+		final long bytes = (threads.getThreadAllocatedBytes(thread) - before) / 1000;
+		assertTrue(bytes < 1000, bytes + " bytes a step");
+	}
+
+	/** The texts are kept by their numbers: none may be shown for other numbers, whatever was shown before. */
+	@Test
+	void theNumbersOfThePanelAreThoseOfTheUnitHoweverOftenTheyChange() throws Exception {
+		start();
+		final Random random = new Random(3);
+		final List<CUnit> heroes = this.game.getPlayer(0).getHeroes();
+		final UnitDetailsModel shown = new UnitDetailsModel();
+		int attacks = 0;
+		for (int i = 0; i < 6000; i++) {
+			final CUnit unit = heroes.get(random.nextInt(heroes.size()));
+			unit.setTemporaryDefenseBonus((random.nextInt(81) - 40) / 4f);
+			unit.setPermanentDefenseBonus(random.nextInt(12));
+			final CAbilityHero hero = unit.getHeroData();
+			hero.getStrength().setBase(random.nextInt(60));
+			hero.getAgility().setBonus(random.nextInt(30) - 15);
+			hero.getStrength().calculate(1, unit, NonStackingStatBuffType.STR, NonStackingStatBuffType.STRPCT);
+			hero.getAgility().calculate(1, unit, NonStackingStatBuffType.AGI, NonStackingStatBuffType.AGIPCT);
+			for (final CUnitAttack attack : unit.getCurrentAttacks()) {
+				attack.setDamageBase(random.nextInt(50));
+				attack.setTemporaryDamageBonus(random.nextInt(40) - 20);
+			}
+			this.writer.fillDetails(this.game, unit, shown, 0);
+			assertEquals(text(unit.getCurrentDefenseDisplay(), unit.getTotalTemporaryDefenseBonus()), shown.armorText);
+			assertEquals(text(hero.getStrength().getCurrentBase(),
+					hero.getStrength().getCurrent() - hero.getStrength().getCurrentBase()), shown.strengthText);
+			assertEquals(text(hero.getAgility().getCurrentBase(),
+					hero.getAgility().getCurrent() - hero.getAgility().getCurrentBase()), shown.agilityText);
+			for (int j = 0; j < shown.attackCount; j++) {
+				final CUnitAttack attack = unit.getCurrentAttacks().get(j);
+				assertEquals(text(attack.getMinDamageDisplay() + " - " + attack.getMaxDamageDisplay(),
+						attack.getTotalTemporaryDamageBonus()), shown.attackTexts[j]);
+				attacks++;
+			}
+		}
+		assertTrue(attacks > 1000);
+	}
+
+	private static String text(final Object number, final float bonus) {
+		final String shown = bonus == (int) bonus ? String.valueOf((int) bonus)
+				: String.format(Locale.ROOT, "%.1f", bonus);
+		return number + (bonus == 0 ? "" : bonus > 0 ? "|cFF00FF00 +" + shown : "|cFFFF0000 " + shown);
+	}
+
+	@Test
+	void aHeroAboardHasItsLevelInTheLanguageOfTheGame() throws Exception {
+		this.game = new OldSaveWorld().game;
+		final FrameTemplateEnvironment texts = new FrameTemplateEnvironment();
+		texts.addDecoratedString("LEVEL", "Stufe");
+		this.writer = new UiFrameWriter(pictures(), texts, new DataTable(StringBundle.EMPTY), null, 0);
+		final CUnit transport = this.game.createUnit(OldSaveWorld.HERO, 0, 1500, 1024, 90);
+		final CUnit hero = this.game.createUnit(OldSaveWorld.HERO, 0, 1700, 1024, 90);
+		final War3ID hold = War3ID.fromString("Acar");
+		final CAbilityCargoHold cargo = new CAbilityCargoHold(this.game.getHandleIdAllocator().createId(), hold, hold, 8,
+				0, 100, EnumSet.noneOf(CTargetType.class));
+		transport.add(this.game, cargo);
+		@SuppressWarnings("unchecked")
+		final List<CUnit> aboard = (List<CUnit>) TestObjects.get(cargo, "cargoUnits");
+		aboard.add(hero);
+		select(transport);
+		frame();
+		assertEquals(1, this.shown.active.cargoCount);
+		assertEquals(hero.getHeroData().getProperName(), this.shown.active.cargoTips[0]);
+		assertEquals("Stufe 1", this.shown.active.cargoUberTips[0]);
+	}
+
 	/** What a map does to the description of an item it upgrades, while its carrier is selected. */
 	@Test
 	void aScriptsNewTextOfACarriedItemIsShown() throws Exception {
@@ -243,5 +338,16 @@ class ShownCardTest {
 		TestObjects.set(icon, "icon", new IconTexture(null, "Gold"));
 		frame();
 		assertEquals("Gold", this.shown.active.itemIconPaths[0]);
+		// one a script gave this item alone
+		final CItem carried = inventory.getItemInSlot(0);
+		carried.setScriptField(War3ID.fromString("iico").getValue(), "Own.blp");
+		frame();
+		assertEquals("Own.blp", this.shown.active.itemIconPaths[0]);
+		carried.setScriptField(War3ID.fromString("iico").getValue(), "");
+		frame();
+		assertEquals("Gold", this.shown.active.itemIconPaths[0]);
+		carried.setNameOverride("Sword of the King");
+		frame();
+		assertEquals("Sword of the King", this.shown.active.itemNames[0]);
 	}
 }

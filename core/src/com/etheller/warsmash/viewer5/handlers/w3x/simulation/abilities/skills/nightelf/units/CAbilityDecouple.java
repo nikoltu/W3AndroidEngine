@@ -37,6 +37,12 @@ public class CAbilityDecouple extends CAbilityNoTargetSpellBase {
 		return false;
 	}
 
+	/** Measured on 1.29: the unit comes apart at the order. */
+	@Override
+	public float getCastPoint(final CUnit caster) {
+		return 0;
+	}
+
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final float lifeFraction = caster.getLife() / Math.max(1, caster.getMaximumLife());

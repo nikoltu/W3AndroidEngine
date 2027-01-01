@@ -324,39 +324,14 @@ class MapDownloadsTest {
 	}
 
 	@Test
-	void aRarOrSevenZipArchiveIsKnownAsOneTheLauncherCannotOpen() {
+	void aRarArchiveIsKnownAsOneTheLauncherCannotOpenAndASevenZipAsOneItCan() {
 		assertTrue(MapDownloads.isUnsupportedArchive("Campaign.rar"));
-		assertTrue(MapDownloads.isUnsupportedArchive("Campaign.7Z"));
+		assertFalse(MapDownloads.isInstallable("Campaign.rar"));
+		assertFalse(MapDownloads.isUnsupportedArchive("Campaign.7Z"));
+		assertTrue(MapDownloads.isInstallable("Campaign.7Z"));
+		assertFalse(MapDownloads.isInstallable(".7z"));
 		assertFalse(MapDownloads.isUnsupportedArchive("Campaign.zip"));
 		assertFalse(MapDownloads.isUnsupportedArchive("Campaign.w3n"));
-		assertFalse(MapDownloads.isInstallable("Campaign.rar"));
-	}
-
-	private byte[] zipOf(final String entry, final byte[] content) throws IOException {
-		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-		try (ZipOutputStream out = new ZipOutputStream(bytes)) {
-			out.putNextEntry(new ZipEntry(entry));
-			out.write(content);
-			out.closeEntry();
-		}
-		return bytes.toByteArray();
-	}
-
-	@Test
-	void anArchiveInsideAnArchiveIsOpenedTwoLevelsDeepButNoFurther() throws IOException {
-		final File root = new File(this.temp, "content");
-		assertTrue(root.mkdirs());
-		final byte[] story = "campaign".getBytes(StandardCharsets.UTF_8);
-		// The campaign is not valid, so a campaign that was reached is told as unreadable, one that was not as no map.
-		final byte[] deep = zipOf("c.zip", zipOf("b.zip", zipOf("a.zip", zipOf("Story.w3n", story))));
-		final File reached = new File(this.temp, "reached.zip");
-		Files.write(reached.toPath(), zipOf("b.zip", zipOf("a.zip", zipOf("Story.w3n", story))));
-		assertEquals(CustomContent.Problem.UNREADABLE, assertThrows(CustomContent.ImportException.class,
-				() -> MapDownloads.install(root, reached, "reached.zip")).problem);
-		final File tooDeep = new File(this.temp, "deep.zip");
-		Files.write(tooDeep.toPath(), deep);
-		assertEquals(CustomContent.Problem.NOT_A_MAP_NAME, assertThrows(CustomContent.ImportException.class,
-				() -> MapDownloads.install(root, tooDeep, "deep.zip")).problem);
 	}
 
 	@Test
@@ -526,9 +501,9 @@ class MapDownloadsTest {
 	@Test
 	void theFilesOfAMapFolderCountForTheLimitOfTheArchive() throws IOException {
 		final File zip = zip("big.zip", "A.w3x/war3map.w3i", information(), "A.w3x/war3map.j", new byte[100_000]);
-		assertThrows(IOException.class, () -> MapDownloads.install(content(), zip, "big.zip", 100_000));
+		assertThrows(IOException.class, () -> MapDownloads.install(content(), zip, "big.zip", 100_000, () -> false));
 		assertDownloaded();
-		assertEquals(1, MapDownloads.install(content(), zip, "big.zip", 200_000).size());
+		assertEquals(1, MapDownloads.install(content(), zip, "big.zip", 200_000, () -> false).size());
 	}
 
 	/** Without the map information a folder is only a folder, and the files in it are looked at by their names. */
@@ -539,13 +514,6 @@ class MapDownloadsTest {
 		assertEquals(CustomContent.Problem.UNREADABLE, assertThrows(CustomContent.ImportException.class,
 				() -> MapDownloads.install(content(), zip("b.zip", "A.w3x/B.w3x", "no map"), "b.zip")).problem);
 		assertDownloaded();
-	}
-
-	@Test
-	void aMapFolderOfAnArchiveInsideAnArchiveIsInstalled() throws IOException {
-		final File inner = zip("inner.zip", "A.w3m/war3map.w3i", information());
-		final File outer = zip("outer.zip", "inner.zip", Files.readAllBytes(inner.toPath()));
-		assertEquals("A.w3m", MapDownloads.install(content(), outer, "outer.zip").get(0).name());
 	}
 
 	/** Only FileReplace tries again while Windows refuses a move because a virus scanner has the file open. */

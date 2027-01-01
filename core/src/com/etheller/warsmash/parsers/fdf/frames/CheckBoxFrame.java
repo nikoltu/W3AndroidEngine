@@ -11,6 +11,7 @@ public class CheckBoxFrame extends GlueButtonFrame {
 	private UIFrame checkBoxCheckHighlight;
 	private UIFrame checkBoxDisabledCheckHighlight;
 	private UIFrame activeChildHighlight;
+	private boolean tipWhenDisabled;
 
 	public CheckBoxFrame(final String name, final UIFrame parent) {
 		super(name, parent);
@@ -69,6 +70,26 @@ public class CheckBoxFrame extends GlueButtonFrame {
 	public void setEnabled(final boolean enabled) {
 		super.setEnabled(enabled);
 		updateCheckHighlight();
+	}
+
+	/** A disabled box, which nothing can press, is then still found by a resting mouse and can say why it is one. */
+	public void setTipWhenDisabled(final boolean tipWhenDisabled) {
+		this.tipWhenDisabled = tipWhenDisabled;
+	}
+
+	@Override
+	public UIFrame getFrameChildUnderMouse(final float screenX, final float screenY) {
+		if (this.tipWhenDisabled && isVisible() && !isEnabled() && this.renderBounds.contains(screenX, screenY)) {
+			return this;
+		}
+		return super.getFrameChildUnderMouse(screenX, screenY);
+	}
+
+	@Override
+	public void mouseEnter(final GameUI gameUI, final Viewport uiViewport) {
+		if (isEnabled()) {
+			super.mouseEnter(gameUI, uiViewport);
+		}
 	}
 
 	public void setChecked(final boolean checked) {

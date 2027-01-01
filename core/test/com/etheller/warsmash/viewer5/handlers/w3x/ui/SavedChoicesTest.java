@@ -14,7 +14,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +29,7 @@ import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.SimpleScene;
 import com.etheller.warsmash.viewer5.handlers.w3x.ScriptUiState;
+import com.etheller.warsmash.viewer5.handlers.w3x.SkippedMoments;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.OldSaveWorld;
@@ -107,15 +107,11 @@ class SavedChoicesTest {
 		TestObjects.set(viewer, "gameData", this.world.game.getGameData());
 		TestObjects.set(viewer, "fastForwardTarget", -1);
 
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "war3MapViewer", viewer);
 		TestObjects.set(ui, "renderThread", Thread.currentThread());
 		TestObjects.set(ui, "panelSetGate", new PanelSetGate());
-		TestObjects.set(ui, "simulationCalls", new ConcurrentLinkedQueue<>());
-		TestObjects.set(ui, "shownStepCalls", new ArrayDeque<>());
 		TestObjects.set(ui, "unitView", new UnitFrameView(viewer));
-		TestObjects.set(ui, "subMenuOrderIdStack", new ArrayList<>());
-		TestObjects.set(ui, "controlGroups", new ArrayList<>());
 		TestObjects.set(ui, "inventoryIcons", new CommandCardIcon[0][0]);
 		TestObjects.set(ui, "selectedUnitFrames", new MultiSelectionIcon[0]);
 		TestObjects.set(ui, "groups", TestObjects.allocate(MeleeUIControlGroups.class));
@@ -141,7 +137,6 @@ class SavedChoicesTest {
 		final MeleeUIInfoPanel panel = TestObjects.allocate(MeleeUIInfoPanel.class);
 		TestObjects.set(panel, "ui", ui);
 		TestObjects.set(ui, "infoPanel", panel);
-		TestObjects.set(ui, "input", new MeleeUIInput(ui));
 		ui.selectedUnits = new ArrayList<>(Arrays.asList(peers.get(this.hero)));
 		return ui;
 	}
@@ -183,6 +178,13 @@ class SavedChoicesTest {
 		assertFalse(ButtonFlash.isRunning(loaded.questButtonFlashTime));
 		assertEquals(0, lock(loaded).target());
 		assertNull(TestObjects.get(loaded, "arenaChosenHero"));
+	}
+
+	@Test
+	void theHeroButtonsTheScriptReservesStayReserved() throws ReflectiveOperationException {
+		final MeleeUI ui = screen();
+		ui.setReservedLocalHeroButtons(1);
+		assertEquals(1, loaded(ui).groups.reservedLocalHeroButtons());
 	}
 
 	@Test
@@ -238,6 +240,54 @@ class SavedChoicesTest {
 		assertEquals(20, pings.get(0).secondsLeft, 1);
 		assertEquals("600.0 700.0 40 50 60", describe(pings.get(1)));
 		assertEquals(60, pings.get(1).secondsLeft, 1);
+	}
+
+	private static String camps(final MeleeUI ui) {
+		final CreepCamps camps = (CreepCamps) TestObjects.get(ui.minimapPanel, "creepCamps");
+		final StringBuilder marks = new StringBuilder();
+		for (final CreepCamps.Camp camp : camps.getCamps()) {
+			marks.append((int) camp.x).append(':').append(camp.getLevels()).append(' ');
+		}
+		return marks.toString().trim();
+	}
+
+	@Test
+	void theMinimapStillHasTheCampsClearedOutOfSight() throws ReflectiveOperationException {
+		final MeleeUI ui = screen();
+		TestObjects.set(ui.war3MapViewer, "miscData", new com.etheller.warsmash.units.DataTable(null));
+		final List<CreepCamps.Creep> placed = new ArrayList<>();
+		TestObjects.set(ui.war3MapViewer, "initialCreeps", placed);
+		ui.war3MapViewer.addInitialCreep(this.hero, 100, 0, 5);
+		ui.war3MapViewer.addInitialCreep(this.otherHero, 300, 0, 4);
+		ui.war3MapViewer.addInitialCreep(this.enemy, 5000, 0, 9);
+		final int gone = this.enemy.getHandleId();
+		this.enemy.setLife(this.world.game, 0);
+		// a creep that walked far away stays one of its camp
+		final MeleeUI loaded = loaded(ui);
+		assertEquals("100:9 5000:9", camps(loaded));
+		final CreepCamps camps = (CreepCamps) TestObjects.get(loaded.minimapPanel, "creepCamps");
+		camps.update(Arrays.asList(new CreepCamps.Creep(this.hero.getHandleId(), this.hero.getCreationSerial(), 9000, 0,
+				5, false)), 832);
+		assertEquals("100:9 5000:9", camps(loaded));
+		camps.forgetEmpty(camp -> true);
+		assertEquals("100:9", camps(loaded), "the dead " + gone + " is of no camp");
+		assertEquals("100:9 5000:9", camps(loaded(ui)), "saved twice");
+	}
+
+	@Test
+	void aPingHasTheTimeOfTheGameItRanIn() throws ReflectiveOperationException {
+		final MeleeUI ui = screen();
+		final SkippedMoments skips = new SkippedMoments();
+		TestObjects.set(ui.war3MapViewer, "skippedMoments", skips);
+		ui.minimapPanel.followSkips();
+		ui.pingMinimap(200, 300, 30, 10, 20, 30, false);
+		ui.screenWasAway(60000);
+		assertEquals(90, ui.minimapPanel.capturePings().get(0).secondsLeft, 1, "nobody saw it behind another app");
+		// a skip of ten seconds, and one past its end
+		TestObjects.call(skips, "showLasting", new Class<?>[] { int.class, int.class }, 100, 300);
+		assertEquals(80, ui.minimapPanel.capturePings().get(0).secondsLeft, 1);
+		TestObjects.call(skips, "showLasting", new Class<?>[] { int.class, int.class }, 300, 6000);
+		assertEquals(0, ui.minimapPanel.capturePings().size());
 	}
 
 	@Test

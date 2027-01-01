@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.lightning.LightningEffectNode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -40,6 +41,10 @@ public class RenderLightningEffect extends AllocatedHandle implements Simulation
 		this.points[3] = x2;
 		this.points[4] = y2;
 		this.points[5] = z2;
+	}
+
+	public LightningEffectNode getSource() {
+		return this.source;
 	}
 
 	public String getLightningId() {
@@ -101,6 +106,16 @@ public class RenderLightningEffect extends AllocatedHandle implements Simulation
 		source.detach();
 		target.detach();
 		this.over = true;
+	}
+
+	/** The unit an end is on shows another model from now on: the end goes along, as the former one leaves the scene. */
+	void moveToForm(final MdxComplexInstance former, final MdxComplexInstance form) {
+		if (this.source.parent == former) {
+			this.source.setParent(form);
+		}
+		if (this.target.parent == former) {
+			this.target.setParent(form);
+		}
 	}
 
 	@Override

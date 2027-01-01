@@ -185,11 +185,9 @@ final class CommonConstants {
 	};
 
 	/** The fields of single spells end in the object editor id of the field: ABILITY_RLF_DAMAGE_HBZ2 is 'Hbz2'. */
+	private static final String SPELL_FIELD_START = "ABILITY_";
 	private static final Pattern SPELL_FIELD = Pattern
 			.compile("\\bABILITY_([IRBS])LF_[A-Z0-9_]*_([A-Z])([A-Z0-9]{3})\\b");
-	private static final Pattern DECLARED = Pattern.compile("(?m)^[ \\t]*constant[ \\t]+\\w+[ \\t]+([A-Za-z]\\w*)");
-
-	private static final Pattern NATIVE = Pattern.compile("(?m)^[ \\t]*(?:constant[ \\t]+)?native[ \\t]+(\\w+)");
 
 	private CommonConstants() {
 	}
@@ -222,26 +220,28 @@ final class CommonConstants {
 	}
 
 	/**
-	 * @param commonJ the text of the game data's common.j without its comments, and what is declared after it
+	 * @param commonJ the text of the game data's common.j, and what is declared after it
 	 * @param mapScript the script of the map in JASS, or an empty text
 	 * @return the globals block with what the file does not declare, or an empty string
 	 */
 	static String missingFrom(final String commonJ, final String mapScript) {
 		final Set<String> declared = new HashSet<>();
-		final Matcher declarations = DECLARED.matcher(commonJ);
-		while (declarations.find()) {
-			declared.add(declarations.group(1));
+		final Set<String> natives = new HashSet<>();
+		final ScriptLines lines = new ScriptLines(commonJ);
+		while (lines.next()) {
+			final int word = lines.afterConstant();
+			if ((word == 1) && (lines.count() > 2)) {
+				declared.add(lines.word(2));
+			}
+			if (lines.is(word, "native") && (lines.count() > word + 1)) {
+				natives.add(lines.word(word + 1));
+			}
 		}
 		final Map<String, String> constants = listed();
 		for (final Map.Entry<String, String> field : spellFields(mapScript).entrySet()) {
 			constants.putIfAbsent(field.getKey(), field.getValue());
 		}
 		constants.keySet().removeAll(declared);
-		final Set<String> natives = new HashSet<>();
-		final Matcher nativeDeclarations = NATIVE.matcher(commonJ);
-		while (nativeDeclarations.find()) {
-			natives.add(nativeDeclarations.group(1));
-		}
 		constants.values().removeIf(value -> !natives.contains(value.substring(value.indexOf(' ') + 1, value.indexOf('('))));
 		if (constants.isEmpty()) {
 			return "";
@@ -259,8 +259,14 @@ final class CommonConstants {
 	/** The fields of single spells a script names, which are too many and too rarely used to list. */
 	static Map<String, String> spellFields(final String script) {
 		final Map<String, String> fields = new LinkedHashMap<>();
-		final Matcher matcher = SPELL_FIELD.matcher(script);
-		while (matcher.find()) {
+		final Matcher matcher = SPELL_FIELD.matcher(script).useTransparentBounds(true);
+		int at = script.indexOf(SPELL_FIELD_START);
+		while (at != -1) {
+			if (!matcher.region(at, script.length()).lookingAt()) {
+				at = script.indexOf(SPELL_FIELD_START, at + 1);
+				continue;
+			}
+			at = script.indexOf(SPELL_FIELD_START, matcher.end());
 			final String kind = kind(matcher.group(1));
 			fields.put(matcher.group(), "ability" + kind.toLowerCase(Locale.US) + "levelfield ConvertAbility" + kind
 					+ "LevelField('" + matcher.group(2) + matcher.group(3).toLowerCase(Locale.US) + "')");

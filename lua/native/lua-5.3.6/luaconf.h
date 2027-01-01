@@ -603,7 +603,7 @@
 ** (All uses in Lua have only one format item.)
 */
 #if !defined(LUA_USE_C89)
-#define l_sprintf(s,sz,f,i)	snprintf(s,sz,f,i)
+#define l_sprintf(s,sz,f,i)	wc_snprintf(s,sz,f,i)  /* WC-DET */
 #else
 #define l_sprintf(s,sz,f,i)	((void)(sz), sprintf(s,f,i))
 #endif
@@ -677,7 +677,7 @@
 ** macro must include header 'locale.h'.)
 */
 #if !defined(lua_getlocaledecpoint)
-#define lua_getlocaledecpoint()		(localeconv()->decimal_point[0])
+#define lua_getlocaledecpoint()		'.'  /* WC-DET: never the one of the user's language */
 #endif
 
 /* }================================================================== */
@@ -793,10 +793,11 @@
 #undef l_mathop
 #define l_mathop(op)		(lua_Number)op
 #undef lua_str2number
-#define lua_str2number(s,p)	((lua_Number)strtod((s), (p)))
+#define lua_str2number(s,p)	((lua_Number)wc_strtod((s), (p)))
 
 /* WC-GAME: a float division by zero gives plus or minus 2^127 (0/0 gives 1) instead of an infinity or a NaN */
 #define luai_numdiv(L,a,b)	((void)L, wc_numdiv((a), (b)))
+#include "wclocale.h"
 #include "wcdet.h"
 
 #endif

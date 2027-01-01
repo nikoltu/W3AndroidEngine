@@ -7,6 +7,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.ObjectOutputStream;
 import java.io.OutputStreamWriter;
+import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -27,6 +29,7 @@ import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CEquipmentType;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
+import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.interpreter.ast.value.ArrayJassValue;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
@@ -77,7 +80,8 @@ public final class SimulationChecksum {
 			"projectiles", "timers", "random", "handles", "pathing", "jass", "ai", "tick" };
 	/**
 	 * The map script's variables have a sum of their own but do not count in the total: a script may keep in one what is
-	 * each player's own (GetLocalPlayer), and what it makes of it in the game shows in the other parts.
+	 * each player's own (GetLocalPlayer), and what it makes of it in the game shows in the other parts. A computer
+	 * player's script begins with the same variables, and only those it adds count.
 	 */
 	private static final int SCRIPT_VARIABLES = 10;
 
@@ -96,12 +100,29 @@ public final class SimulationChecksum {
 	/** Lines per cached block; a block with one changed line is hashed again line by line. */
 	private static final int BLOCK = 64;
 
+	/**
+	 * The marks of a sliced checksum, by which a replay that goes another way tells what of the game did: two bytes of
+	 * the sum of each part but the last, and then one byte for each group of objects. Which objects are in a group
+	 * changes from checksum to checksum, so that what differs in two of them is soon known by its name.
+	 */
+	private static final int MARKED_PARTS = CATEGORIES.length - 1;
+	private static final int OBJECT_GROUPS = 32;
+	static final int MARKS = (MARKED_PARTS * 2) + OBJECT_GROUPS;
+
 	final int[] crcs = new int[CATEGORIES.length];
 	int total;
 	private final CRC32 segment = new CRC32();
 	private boolean capturing;
 	private int capturedCrc;
 	private long capturedLength;
+
+	/** What the objects' groups are taken from; negative for a checksum without marks. */
+	private int markTurn = -1;
+	private byte[] groupMarks;
+	/** The number of the line's object, or of the block of lines it is in; negative without one. */
+	private int lineKey = -1;
+	private int blockKey = -1;
+	private Suspects suspects;
 
 	private final StringBuilder line = new StringBuilder(256);
 	private final StringBuilder readable = new StringBuilder();
@@ -308,8 +329,7 @@ public final class SimulationChecksum {
 		hashTimers(simulation);
 		hashRandom(simulation);
 		final HandleIdAllocator handles = simulation.getHandleIdAllocator();
-		begin(8, "handles", "next").i("next", handles.getNextId()).i("handle", handles.getNextHandleId())
-				.i("free", handles.getFreeHandleIdCount()).end();
+		begin(8, "handles", "next").i("next", handles.getNextId()).end();
 		hashPathing(simulation);
 		hashJass(SCRIPT_VARIABLES, "jass", simulation, simulation.getGlobalScope());
 		for (final CPlayer player : simulation.getPlayers()) {
@@ -361,8 +381,7 @@ public final class SimulationChecksum {
 			break;
 		case 5:
 			final HandleIdAllocator handles = simulation.getHandleIdAllocator();
-			begin(8, "handles", "next").i("next", handles.getNextId()).i("handle", handles.getNextHandleId())
-					.i("free", handles.getFreeHandleIdCount()).end();
+			begin(8, "handles", "next").i("next", handles.getNextId()).end();
 			hashPathing(simulation);
 			begin(12, "tick", "tick").i("tick", simulation.getGameTurnTick()).end();
 			break;
@@ -397,6 +416,9 @@ public final class SimulationChecksum {
 			begin(1, "order", "units").i("count", units.size());
 			for (final CUnit unit : units) {
 				this.line.append(unit.getHandleId()).append(',');
+				if (this.detail != null) {
+					this.readable.append(unit.getHandleId()).append(',');
+				}
 			}
 			end();
 			this.sliceUnits = units.toArray(new CUnit[0]);
@@ -410,7 +432,7 @@ public final class SimulationChecksum {
 				this.sliceRows = game.units;
 			}
 			synchronized (this.sliceRows) {
-				this.sliceRowsKept = this.sliceRows.start();
+				this.sliceRowsKept = (this.detail == null) && this.sliceRows.start();
 			}
 		}
 		final int count = this.sliceUnits.length;
@@ -449,6 +471,7 @@ public final class SimulationChecksum {
 		private boolean lastFinished;
 		private int value;
 		private int[] parts = new int[0];
+		private byte[] marks;
 		private int finishedStart;
 
 		Sliced(final int interval) {
@@ -466,6 +489,8 @@ public final class SimulationChecksum {
 			this.lastFinished = false;
 			if ((tick % this.interval) == 0) {
 				this.checksum = new SimulationChecksum(this.pending);
+				this.checksum.markTurn = tick / this.interval;
+				this.checksum.groupMarks = new byte[OBJECT_GROUPS];
 				this.startTick = tick;
 				this.next = 0;
 			}
@@ -486,11 +511,17 @@ public final class SimulationChecksum {
 			if (++this.next == this.slices) {
 				this.value = this.checksum.total;
 				this.parts = this.checksum.crcs;
+				this.marks = this.checksum.marks();
 				this.finishedStart = this.startTick;
 				this.checksum = null;
 				this.lastFinished = true;
 			}
 			return this.lastFinished;
+		}
+
+		@Override
+		public boolean isUnderWay() {
+			return this.checksum != null;
 		}
 
 		@Override
@@ -509,6 +540,11 @@ public final class SimulationChecksum {
 		}
 
 		@Override
+		public byte[] marks() {
+			return this.marks;
+		}
+
+		@Override
 		public boolean canFinish() {
 			return true;
 		}
@@ -516,6 +552,136 @@ public final class SimulationChecksum {
 		@Override
 		public int finalValue(final CSimulation game) {
 			return compute(game);
+		}
+	}
+
+	/**
+	 * Every object and value a checksum is made of, a line for each object, as the detail files have them. The work is
+	 * spread over that many steps of the game; two games described from the same step on have the same lines.
+	 */
+	public static final class Description {
+		private final SimulationChecksum checksum = new SimulationChecksum();
+		private final int slices;
+		private int next;
+
+		public Description(final Writer out, final int slices) {
+			this.checksum.detail = out;
+			this.slices = Math.min(slices, PHASES);
+		}
+
+		/** After a step of the game. @return whether everything is written */
+		public boolean step(final CSimulation game) {
+			try {
+				final int last = (this.next + 1) * PHASES / this.slices;
+				for (int phase = this.next * PHASES / this.slices; phase < last; phase++) {
+					this.checksum.hashPhase(game, phase);
+				}
+			}
+			catch (final IOException e) {
+				throw new UncheckedIOException(e);
+			}
+			return ++this.next == this.slices;
+		}
+	}
+
+	private byte[] marks() {
+		final byte[] marks = new byte[MARKS];
+		for (int part = 0; part < MARKED_PARTS; part++) {
+			final int crc = this.crcs[part];
+			marks[part * 2] = (byte) (crc >>> 8);
+			marks[(part * 2) + 1] = (byte) crc;
+		}
+		System.arraycopy(this.groupMarks, 0, marks, MARKED_PARTS * 2, OBJECT_GROUPS);
+		return marks;
+	}
+
+	private void mark(final int category, final int key, final int crc) {
+		if (this.markTurn >= 0) {
+			this.groupMarks[groupOf(category, key, this.markTurn)] += (byte) ((crc * 0x9E3779B1) >>> 24);
+		}
+	}
+
+	private static int groupOf(final int category, final int key, final int turn) {
+		int mixed = (((key * 31) + category) * 0x9E3779B1) ^ (turn * 0x85EBCA6B);
+		mixed = (mixed ^ (mixed >>> 15)) * 0x2C1B3C6D;
+		mixed = (mixed ^ (mixed >>> 12)) * 0x297A2D39;
+		return (mixed ^ (mixed >>> 15)) & (OBJECT_GROUPS - 1);
+	}
+
+	/** The parts of the state whose marks are other ones. */
+	public static List<String> differentParts(final byte[] marks, final byte[] others) {
+		final List<String> parts = new ArrayList<>();
+		for (int part = 0; part < MARKED_PARTS; part++) {
+			if (differs(marks, others, part)) {
+				parts.add(CATEGORIES[part]);
+			}
+		}
+		return parts;
+	}
+
+	private static boolean differs(final byte[] marks, final byte[] others, final int part) {
+		return (marks[part * 2] != others[part * 2]) || (marks[(part * 2) + 1] != others[(part * 2) + 1]);
+	}
+
+	/** The objects of a game that may be what differs, by the marks of one checksum and fewer by those of the next. */
+	public static final class Suspects {
+		private final Map<String, int[]> objects = new LinkedHashMap<>();
+		private byte[] marks;
+		private byte[] others;
+		private int turn;
+
+		/** @param turn how many intervals of the checksum the game had gone when it was started */
+		public Suspects(final CSimulation game, final byte[] marks, final byte[] others, final int turn) {
+			this.marks = marks;
+			this.others = others;
+			this.turn = turn;
+			final SimulationChecksum checksum = new SimulationChecksum();
+			checksum.detail = new StringWriter();
+			checksum.suspects = this;
+			try {
+				checksum.hash(game);
+			}
+			catch (final IOException e) {
+				throw new UncheckedIOException(e);
+			}
+		}
+
+		private void line(final int category, final int key, final String text) {
+			if ((category < MARKED_PARTS) && differs(this.marks, this.others, category) && isInDifferentGroup(category, key)) {
+				this.objects.put(CATEGORIES[category] + ": " + text, new int[] { category, key });
+			}
+		}
+
+		private boolean isInDifferentGroup(final int category, final int key) {
+			final int at = (MARKED_PARTS * 2) + groupOf(category, key, this.turn);
+			return this.marks[at] != this.others[at];
+		}
+
+		/**
+		 * What was another one stays so, and is in a group that differs each time.
+		 *
+		 * @return whether the marks left any of the objects out
+		 */
+		public boolean narrow(final byte[] marks, final byte[] others, final int turn) {
+			this.marks = marks;
+			this.others = others;
+			this.turn = turn;
+			final List<String> gone = new ArrayList<>();
+			for (final Map.Entry<String, int[]> object : this.objects.entrySet()) {
+				if (!isInDifferentGroup(object.getValue()[0], object.getValue()[1])) {
+					gone.add(object.getKey());
+				}
+			}
+			if (gone.size() == this.objects.size()) {
+				return false;
+			}
+			this.objects.keySet().removeAll(gone);
+			return !gone.isEmpty();
+		}
+
+		/** The lines of the objects as they stood when the difference was found. */
+		public List<String> objects() {
+			return new ArrayList<>(this.objects.keySet());
 		}
 	}
 
@@ -618,6 +784,9 @@ public final class SimulationChecksum {
 					rows.shift(count));
 		}
 		row.seen = rows.generation;
+		if (this.fingerprintValues[3] == FP_KEY_INT) {
+			mark(this.fingerprintValues[1], this.fingerprintValues[4], row.crc);
+		}
 		flush();
 		add(0, row.crc, row.bytes, row.shift);
 	}
@@ -823,10 +992,12 @@ public final class SimulationChecksum {
 		final CDestructable[] destructables = simulation.getDestructables().toArray(new CDestructable[0]);
 		Arrays.sort(destructables, Comparator.comparingInt(CDestructable::getHandleId));
 		if (this.detail != null) {
-			for (final CDestructable destructable : destructables) {
-				destructableLine(destructable);
+			for (int i = 0; i < destructables.length; i++) {
+				destructableLine(destructables[i]);
+				this.blockKey = i / BLOCK;
 				end();
 			}
+			this.blockKey = -1;
 			return;
 		}
 		DestructableLines lines;
@@ -891,7 +1062,7 @@ public final class SimulationChecksum {
 			this.order = order;
 			this.types = new War3ID[order.length];
 			this.values = new int[order.length * 4];
-			this.blocks = new Blocks((order.length + BLOCK) / BLOCK);
+			this.blocks = new Blocks((order.length + BLOCK) / BLOCK, 0);
 			if (before != null) {
 				synchronized (before) {
 					final int most = Math.min(order.length, before.order.length);
@@ -1048,8 +1219,11 @@ public final class SimulationChecksum {
 		private final int[] crcs;
 		private final long[] lengths;
 		private final int[] operators;
+		/** The first block's number among those of all the scopes of its part. */
+		private final int firstKey;
 
-		Blocks(final int count) {
+		Blocks(final int count, final int firstKey) {
+			this.firstKey = firstKey;
 			this.valid = new boolean[count];
 			this.crcs = new int[count];
 			this.lengths = new long[count];
@@ -1067,6 +1241,7 @@ public final class SimulationChecksum {
 		void add(final SimulationChecksum checksum, final int block) {
 			checksum.flush();
 			checksum.add(checksum.category, this.crcs[block], this.lengths[block], this.operators[block]);
+			checksum.mark(checksum.category, this.firstKey + block, this.crcs[block]);
 		}
 
 		void end(final SimulationChecksum checksum, final int block, final boolean keep) {
@@ -1076,6 +1251,7 @@ public final class SimulationChecksum {
 			this.crcs[block] = checksum.capturedCrc;
 			this.lengths[block] = checksum.capturedLength;
 			this.operators[block] = crcShift(checksum.capturedLength);
+			checksum.mark(checksum.category, this.firstKey + block, checksum.capturedCrc);
 		}
 	}
 
@@ -1104,27 +1280,33 @@ public final class SimulationChecksum {
 
 	private void hashTimers(final CSimulation simulation) throws IOException {
 		final List<CTimer> activeTimers = simulation.getActiveTimers();
-		int activeCount = 0;
-		for (final CTimer timer : activeTimers) {
-			if (!timer.isRenderOnly()) {
-				activeCount++;
-			}
-		}
-		int addedCount = 0;
-		for (final CTimer timer : simulation.getAddedTimers()) {
-			if (!timer.isRenderOnly()) {
-				addedCount++;
-			}
-		}
-		begin(6, "timers", "count").i("active", activeCount).i("added", addedCount).end();
+		begin(6, "timers", "count").i("active", countOfGame(activeTimers))
+				.i("added", countOfGame(simulation.getAddedTimers())).end();
 		int index = 0;
+		int scripted = 0;
 		for (final CTimer timer : activeTimers) {
 			if (timer.isRenderOnly()) {
 				continue;
 			}
-			begin(6, "timer", index++).s("class", SimulationTypeCodes.of(timer, "?")).i("fire", timer.getEngineFireTick())
+			if (timer.isScripted()) {
+				begin(SCRIPT_VARIABLES, "timer", scripted++);
+			}
+			else {
+				begin(6, "timer", index++);
+			}
+			s("class", SimulationTypeCodes.of(timer, "?")).i("fire", timer.getEngineFireTick())
 					.f("timeout", timer.getTimeoutTime()).b("repeats", timer.isRepeats()).end();
 		}
+	}
+
+	private static int countOfGame(final Collection<CTimer> timers) {
+		int count = 0;
+		for (final CTimer timer : timers) {
+			if (!timer.isRenderOnly() && !timer.isScripted()) {
+				count++;
+			}
+		}
+		return count;
 	}
 
 	private void hashRandom(final CSimulation simulation) throws IOException {
@@ -1186,13 +1368,27 @@ public final class SimulationChecksum {
 			// Globals are only ever added; a scope that got more is named again.
 			if ((lines == null) || !lines.scope.equals(scope) || (lines.names.length != globals.size())
 					|| (lines.idCount != ids.size())) {
-				lines = new ScopeLines(scope, names(globals.size(), ids), ids.size(), globals);
+				lines = new ScopeLines(scope, names(globals.size(), ids), ids.size(), globals,
+						inherited(globals, simulation.getGlobalScope(), globalScope));
 				game.scopes.put(globalScope, lines);
 			}
 		}
 		synchronized (lines) {
 			hashJass(category, scope, globals, lines, part, parts);
 		}
+	}
+
+	/** How many of the globals are the map script's own, which stand first in the scope of a computer player's. */
+	private static int inherited(final List<GlobalScopeAssignable> globals, final GlobalScope mapScope,
+			final GlobalScope scope) {
+		int count = 0;
+		if ((mapScope != null) && (mapScope != scope)) {
+			final List<GlobalScopeAssignable> ofMap = mapScope.getIndexedGlobals();
+			while ((count < Math.min(ofMap.size(), globals.size())) && (ofMap.get(count) == globals.get(count))) {
+				count++;
+			}
+		}
+		return count;
 	}
 
 	private static String[] names(final int count, final Map<String, Integer> ids) {
@@ -1219,15 +1415,15 @@ public final class SimulationChecksum {
 		private final Blocks blocks;
 
 		ScopeLines(final String scope, final String[] names, final int idCount,
-				final List<GlobalScopeAssignable> globals) {
+				final List<GlobalScopeAssignable> globals, final int first) {
 			this.scope = scope;
 			this.names = names;
 			this.idCount = idCount;
 			this.values = new JassValue[names.length];
 			final int[] starts = new int[(names.length * 2) + 1];
 			int count = 0;
-			int runStart = 0;
-			for (int i = 0; i < names.length; i++) {
+			int runStart = first;
+			for (int i = first; i < names.length; i++) {
 				if (value(globals.get(i)) instanceof ArrayJassValue) {
 					if (runStart < i) {
 						starts[count++] = runStart;
@@ -1245,7 +1441,7 @@ public final class SimulationChecksum {
 			}
 			starts[count] = names.length;
 			this.starts = Arrays.copyOf(starts, count + 1);
-			this.blocks = new Blocks(count);
+			this.blocks = new Blocks(count, scope.hashCode() << 16);
 		}
 	}
 
@@ -1258,9 +1454,11 @@ public final class SimulationChecksum {
 			final int first = lines.starts[block];
 			final int last = lines.starts[block + 1];
 			if (this.detail != null) {
+				this.blockKey = lines.blocks.firstKey + block;
 				for (int i = first; i < last; i++) {
 					jassLine(category, scope, lines.names[i], i, value(globals.get(i)));
 				}
+				this.blockKey = -1;
 				continue;
 			}
 			boolean same = lines.blocks.valid[block];
@@ -1390,6 +1588,10 @@ public final class SimulationChecksum {
 			// The constant's place, which a release build keeps; its name and its class's name it may not.
 			return "enum" + ((Enum<?>) javaValue).ordinal();
 		}
+		if ((javaValue instanceof CAllocatedHandle) && !(javaValue instanceof CWidget)) {
+			// Its id is out of a table that is another one on each machine.
+			return SimulationTypeCodes.of(javaValue, "object");
+		}
 		if (javaValue instanceof CHandle) {
 			return "h" + ((CHandle) javaValue).getHandleId();
 		}
@@ -1466,6 +1668,7 @@ public final class SimulationChecksum {
 
 	private SimulationChecksum begin(final int category, final String kind, final String key) {
 		start(category, kind);
+		this.lineKey = -1;
 		if (this.fingerprint) {
 			take(FP_KEY_STRING, this.fingerprintStrings.id(key));
 			return this;
@@ -1479,6 +1682,7 @@ public final class SimulationChecksum {
 
 	SimulationChecksum begin(final int category, final String kind, final int key) {
 		start(category, kind);
+		this.lineKey = key;
 		if (this.fingerprint) {
 			take(FP_KEY_INT, key);
 			return this;
@@ -1529,6 +1733,17 @@ public final class SimulationChecksum {
 		final int count = encodeLine();
 		final byte[] encoded = this.encoded;
 		update(encoded, count);
+		// Blocks of lines have their mark together, whether they are hashed again or not.
+		if ((this.markTurn >= 0) && !this.capturing && (this.lineKey >= 0)) {
+			mark(this.category, this.lineKey, crc32(encoded, count));
+		}
+		if (this.suspects != null) {
+			final int key = this.blockKey != -1 ? this.blockKey : this.lineKey;
+			if (key != -1) {
+				this.suspects.line(this.category, key, this.readable.toString().trim());
+			}
+			return;
+		}
 		if (this.detail != null) {
 			final CRC32 own = new CRC32();
 			own.update(encoded, 0, count);

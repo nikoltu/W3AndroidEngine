@@ -1,9 +1,7 @@
 package com.etheller.warsmash.launcher;
 
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 
@@ -12,7 +10,6 @@ import java.util.regex.Pattern;
  * maps of all folders in one list; the number of players alone keeps the folders, with what they hold of it.
  */
 public final class MapFilter {
-	private static final Pattern MARKS = Pattern.compile("\\p{M}+");
 	private static final Pattern SPACES = Pattern.compile("\\s+");
 
 	private String text = "";
@@ -29,7 +26,7 @@ public final class MapFilter {
 			return;
 		}
 		this.text = text;
-		final String plain = plain(text).trim();
+		final String plain = GlueText.searched(text).trim();
 		this.words = plain.isEmpty() ? new String[0] : SPACES.split(plain);
 		this.changes++;
 	}
@@ -69,16 +66,13 @@ public final class MapFilter {
 	}
 
 	/** What a map is found by, made once: a search asks every map again with every letter. */
-	private static String searched(final GameCatalog.MapEntry map) {
+	static String searched(final GameCatalog.MapEntry map) {
 		if (map.searched == null) {
 			final String name = map.label != null ? map.label : map.name;
-			map.searched = plain(GlueText.plain(name == null ? "" : name) + "\n" + MapSections.fileName(map.path));
+			map.searched = GlueText.searched(name == null ? "" : name) + "\n"
+					+ GlueText.searched(MapSections.fileName(map.path));
 		}
 		return map.searched;
-	}
-
-	private static String plain(final String text) {
-		return MARKS.matcher(Normalizer.normalize(text, Normalizer.Form.NFD)).replaceAll("").toLowerCase(Locale.ROOT);
 	}
 
 	/** The rows of a map list: the open folder's view, or the maps found in all folders. */

@@ -180,7 +180,7 @@ class LanBadNetworkTest {
 			@Override
 			public boolean onMapFileChanged(final File file) {
 				if (reading.compareAndSet(false, true)) {
-					new Thread(() -> {
+					net.warsmash.lan.LanTestSupport.start(new Thread(() -> {
 						try {
 							final net.warsmash.lan.protocol.LanData.MapInfo info = new net.warsmash.lan.maps.LanMapIndex(null,
 									null).describe(file);
@@ -190,7 +190,7 @@ class LanBadNetworkTest {
 						catch (final java.io.IOException e) {
 							reading.set(false);
 						}
-					}).start();
+					}));
 				}
 				return true;
 			}
@@ -531,11 +531,11 @@ class LanBadNetworkTest {
 			storm.startAndPlay(40);
 			storm.split = true;
 			final int ms = s(18 + storm.random.nextInt(62));
-			final long begun = System.nanoTime();
+			final long begun = storm.nanos();
 			storm.net.stall(0, ms);
 			storm.await("the guest's game", s(16), () -> storm.machines.get(1).hostChanges == 1);
-			System.out.println("alone after " + ((System.nanoTime() - begun) / 1_000_000L * LanStorm.SPEED) + " ms");
-			storm.sleep(Math.max(0, ms - ((System.nanoTime() - begun) / 1_000_000L)));
+			System.out.println("alone after " + ((storm.nanos() - begun) / 1_000_000L * LanStorm.SPEED) + " ms");
+			storm.sleep(Math.max(0, ms - ((storm.nanos() - begun) / 1_000_000L)));
 			oneGameAgain(storm);
 		});
 		SCENARIOS.put("a host gives way while its own player is not connected", storm -> {

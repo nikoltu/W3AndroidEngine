@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -64,6 +65,11 @@ class ScoreScreenPlayersTest {
 		program.getJassNativeManager().getUndeclaredNative("SetPlayerOnScoreScreen").call(
 				Arrays.asList(new HandleJassValue(handle, this.game.getPlayer(player)), BooleanJassValue.of(shown)),
 				program.getGlobalScope(), TriggerExecutionScope.EMPTY);
+	}
+
+	@Test
+	void aGameWithoutAResultEndsOnTheDefeatScene() {
+		assertTrue(MeleeScoreScreen.raceArt(null, null, 1).endsWith("ScoreScreen-Defeat.mdl"));
 	}
 
 	@Test

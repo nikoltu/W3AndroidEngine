@@ -98,6 +98,67 @@ class HeatReliefTest {
 		drawn(1f, 60);
 	}
 
+	/** A device that warms towards what it draws, as an exponential, and tells how far it is from too hot. */
+	private final class Device {
+		private final double hottest;
+		private final double minutes;
+		private double heat = 0.5;
+		private double seconds;
+		private double hotSeconds;
+		/** The minutes in which the picture became smaller or larger. */
+		private final List<Integer> at = new ArrayList<>();
+		private double from;
+		private float lastScale = 1f;
+
+		/** @param hottest where the heat goes at 60 frames of the full size; 1 is "severe" */
+		private Device(final double hottest, final double minutes) {
+			this.hottest = hottest;
+			this.minutes = minutes;
+		}
+
+		private void play(final int playedMinutes) {
+			final double end = this.seconds + (playedMinutes * 60);
+			while (this.seconds < end) {
+				final int cap = FrameLimiter.getMaxFps();
+				// a fight in every third minute takes longer than the cap allows
+				final double frame = Math.max(1.0 / cap, ((int) (this.seconds / 60) % 3) == 0 ? 0.022 : 0.012);
+				this.seconds += frame;
+				final float scale = HeatReliefTest.this.scale;
+				final double work = (scale * scale) / frame / 60;
+				final double to = 0.3 + ((this.hottest - 0.3) * work);
+				this.heat += ((to - this.heat) * frame) / (this.minutes * 60);
+				HeatReliefTest.this.status = this.heat >= 1 ? 3 : this.heat >= 0.85 ? 2 : this.heat >= 0.7 ? 1 : 0;
+				this.hotSeconds += this.heat >= 1.05 ? frame : 0;
+				HeatReliefTest.this.relief.update((long) (this.seconds * SECOND));
+				if (scale != this.lastScale) {
+					this.lastScale = scale;
+					this.at.add((int) ((this.seconds - this.from) / 60));
+				}
+			}
+		}
+	}
+
+	@Test
+	void twentyMinutesOnDevicesThatGrowHot() {
+		double clock = 0;
+		for (final double[] kind : new double[][] { { 0.9, 4 }, { 1.2, 4 }, { 1.6, 4 }, { 1.6, 1.5 }, { 2.2, 1 } }) {
+			final Device device = new Device(kind[0], kind[1]);
+			device.seconds = clock;
+			device.from = clock;
+			device.play(20);
+			final String told = kind[0] + " in " + kind[1] + " minutes: " + device.at;
+			assertEquals(kind[0] < 1, device.at.isEmpty(), told);
+			assertTrue(device.at.size() <= 7, told);
+			assertEquals(0, device.hotSeconds, told);
+			assertEquals(60, GameOptions.get().getFrameCap());
+			this.status = 0;
+			this.relief.update((long) ((device.seconds + 10000) * SECOND));
+			this.relief.update((long) ((device.seconds + 20000) * SECOND));
+			drawn(1f, 60);
+			clock = device.seconds + 30000;
+		}
+	}
+
 	@Test
 	void whatThePlayerChoosesMeanwhileCounts() {
 		this.status = 4;

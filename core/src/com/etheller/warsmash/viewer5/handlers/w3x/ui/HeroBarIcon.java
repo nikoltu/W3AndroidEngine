@@ -4,6 +4,7 @@ import java.util.Locale;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
@@ -19,6 +20,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.MultiSelectionIconL
  * the glowing frame model around the button while it has any.
  */
 final class HeroBarIcon extends MultiSelectionIcon {
+	private static final int LAYER_POINTS_BOX = ICON_LAYERS;
+	private static final int LAYER_POINTS = ICON_LAYERS + 1;
+	private static final int LAYER_COUNT = ICON_LAYERS + 2;
+
 	private TextureFrame pointsOverlay;
 	private SingleStringFrame pointsText;
 	private SpriteFrame pointsGlow;
@@ -116,6 +121,15 @@ final class HeroBarIcon extends MultiSelectionIcon {
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
 		super.innerPositionBounds(gameUI, viewport);
+		if (isSizedByScript()) {
+			if (this.pointsOverlay != null) {
+				this.pointsOverlay.setWidth(this.renderBounds.width * MeleeUIControlGroups.HERO_POINTS_OVERLAY_RATIO);
+				this.pointsOverlay.setHeight(this.renderBounds.height * MeleeUIControlGroups.HERO_POINTS_OVERLAY_RATIO);
+			}
+			if (this.pointsGlow != null) {
+				this.pointsGlow.fit(this.renderBounds.width, this.renderBounds.height);
+			}
+		}
 		if (this.pointsOverlay != null) {
 			this.pointsOverlay.positionBounds(gameUI, viewport);
 			this.pointsText.positionBounds(gameUI, viewport);
@@ -129,8 +143,25 @@ final class HeroBarIcon extends MultiSelectionIcon {
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
 		super.internalRender(batch, baseFont, glyphLayout);
 		if (this.pointsOverlay != null) {
-			this.pointsOverlay.render(batch, baseFont, glyphLayout);
-			this.pointsText.render(batch, baseFont, glyphLayout);
+			if (draws(LAYER_POINTS_BOX)) {
+				this.pointsOverlay.render(batch, baseFont, glyphLayout);
+			}
+			if (draws(LAYER_POINTS)) {
+				this.pointsText.render(batch, baseFont, glyphLayout);
+			}
 		}
+	}
+
+	@Override
+	public int getLayerCount() {
+		return LAYER_COUNT;
+	}
+
+	@Override
+	public Rectangle getDrawnBounds() {
+		final Rectangle drawn = super.getDrawnBounds();
+		return (this.pointsOverlay != null) && this.pointsOverlay.isVisible()
+				? drawn.merge(this.pointsOverlay.getRenderBounds())
+				: drawn;
 	}
 }

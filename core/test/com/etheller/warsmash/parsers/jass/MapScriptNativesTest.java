@@ -45,14 +45,14 @@ class MapScriptNativesTest {
 	@Test
 	void declaringACommonJNativeAgainIsRefused() {
 		final Set<String> ai = MapScriptNatives.declaredIn("native UnitAlive takes unit id returns boolean\n");
-		assertEquals("Native GetUnitName is declared twice",
-				MapScriptNatives.refusal(natives("GetUnitName"), natives("GetUnitName"), ai));
+		assertEquals("x.j:1: Native GetUnitName is declared twice",
+				MapScriptNatives.refusal(natives("GetUnitName"), natives("GetUnitName"), ai).getMessage());
 	}
 
 	@Test
 	void declaringAnUnknownNativeIsRefused() {
-		assertEquals("Native Nope does not exist",
-				MapScriptNatives.refusal(natives("GetUnitName"), natives("Nope"), Collections.emptySet()));
+		assertEquals("x.j:1: Native Nope does not exist",
+				MapScriptNatives.refusal(natives("GetUnitName"), natives("Nope"), Collections.emptySet()).getMessage());
 	}
 
 	@Test
@@ -64,15 +64,15 @@ class MapScriptNativesTest {
 
 	@Test
 	void aNativeThatOnlyLooksLikeAPlatformOneIsRefused() {
-		assertEquals("Native Dzone does not exist",
-				MapScriptNatives.refusal(natives("GetUnitName"), natives("Dzone"), Collections.emptySet()));
-		assertEquals("Native Dz does not exist",
-				MapScriptNatives.refusal(natives("GetUnitName"), natives("Dz"), Collections.emptySet()));
+		assertEquals("x.j:1: Native Dzone does not exist",
+				MapScriptNatives.refusal(natives("GetUnitName"), natives("Dzone"), Collections.emptySet()).getMessage());
+		assertEquals("x.j:1: Native Dz does not exist",
+				MapScriptNatives.refusal(natives("GetUnitName"), natives("Dz"), Collections.emptySet()).getMessage());
 	}
 
 	@Test
 	void aPlatformNativeTheGameAlreadyHasIsStillDeclaredTwice() {
-		assertEquals("Native BitAnd is declared twice",
-				MapScriptNatives.refusal(natives("BitAnd"), natives("BitAnd"), Collections.emptySet()));
+		assertEquals("x.j:1: Native BitAnd is declared twice",
+				MapScriptNatives.refusal(natives("BitAnd"), natives("BitAnd"), Collections.emptySet()).getMessage());
 	}
 }

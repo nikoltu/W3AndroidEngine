@@ -200,7 +200,7 @@ public final class CStoredUnit {
 						}
 					}
 					else {
-						inventory.giveItem(game, unit, item, stored.slot, false);
+						inventory.giveStoredItem(game, unit, item, stored.slot);
 					}
 				}
 			}

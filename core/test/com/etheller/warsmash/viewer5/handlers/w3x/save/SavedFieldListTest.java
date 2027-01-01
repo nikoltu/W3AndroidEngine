@@ -137,6 +137,25 @@ class SavedFieldListTest {
 						+ " over core/test-resources/" + LIST);
 	}
 
+	/** One that cannot be read turns every older save down that has its class. */
+	@Test
+	void everyMarkerHoldsAValueOfItsField() throws Exception {
+		final Set<String> bad = new TreeSet<>();
+		for (final Class<?> type : savedClasses().values()) {
+			for (final Field field : ownFields(type).values()) {
+				try {
+					SavedObjectGraph.defaultValue(field);
+				}
+				catch (final IOException e) {
+					if (field.getAnnotation(SavedDefault.class) != null) {
+						bad.add(e.getMessage());
+					}
+				}
+			}
+		}
+		assertEquals(new TreeSet<>(), bad);
+	}
+
 	private static String listInTheResources() throws IOException {
 		try (InputStream in = SavedFieldListTest.class.getResourceAsStream("/" + LIST)) {
 			assertTrue(in != null, "copy core/" + WRITTEN + " to core/test-resources/" + LIST);

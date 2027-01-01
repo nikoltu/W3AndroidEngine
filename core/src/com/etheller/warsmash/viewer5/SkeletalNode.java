@@ -42,6 +42,8 @@ public abstract class SkeletalNode extends GenericNode {
 	public Quaternion preOverrideLocalRotation;
 	/** Whether the rotation was set by hand until now. */
 	public boolean letGo;
+	/** Of a hidden node: the nearest shown one above it, or the model instance; found again with each update. */
+	public GenericNode shownCarrier;
 
 	private final float[] matrices;
 	private final int matrixBase;
@@ -88,6 +90,7 @@ public abstract class SkeletalNode extends GenericNode {
 		this.overrideWorldRotation = null;
 		this.preOverrideLocalRotation = null;
 		this.letGo = false;
+		this.shownCarrier = null;
 		this.placed = false;
 		start();
 	}
@@ -219,6 +222,11 @@ public abstract class SkeletalNode extends GenericNode {
 	/** @param heaps the scratch values of the calling thread ({@link SceneUpdateWorkers#heaps()}) */
 	public void recalculateTransformation(final Scene scene, final float blendTimeRatio,
 			final SceneUpdateWorkers.Heaps heaps) {
+		if (!this.billboarded && !this.billboardedX && !this.billboardedY && !this.billboardedZ
+				&& !this.dontInheritRotation && !this.dontInheritScaling && !(blendTimeRatio > 0)
+				&& (this.parent instanceof SkeletalNode) && recalculatePlain((SkeletalNode) this.parent)) {
+			return;
+		}
 		final Vector3 cameraRayHeap = heaps.cameraRay;
 		final Vector3 billboardAxisHeap = heaps.billboardAxis;
 		final Quaternion rotationHeap = heaps.rotation;
@@ -394,6 +402,41 @@ public abstract class SkeletalNode extends GenericNode {
 		extras[extraBase + EXTRA_ROTATION + 3] = worldRotation.w;
 
 		this.placed = true;
+	}
+
+	/**
+	 * The transformation of a node that takes everything over from its parent, which most do: the same as the general
+	 * way gives, to the last bit; false when the parent's matrix is not one of a node.
+	 */
+	private boolean recalculatePlain(final SkeletalNode parent) {
+		if (!RenderMathUtils.isAffine(parent.matrices, parent.matrixBase)) {
+			return false;
+		}
+		final Quaternion rotation = this.localRotation;
+		final Vector3 scale = this.localScale;
+		RenderMathUtils.mulAffine(parent.matrices, parent.matrixBase, rotation, this.localLocation, scale, this.pivot,
+				this.matrices, this.matrixBase);
+		final float[] from = parent.extras;
+		final int f = parent.extraBase;
+		final float px = from[f + EXTRA_ROTATION];
+		final float py = from[f + EXTRA_ROTATION + 1];
+		final float pz = from[f + EXTRA_ROTATION + 2];
+		final float pw = from[f + EXTRA_ROTATION + 3];
+		final float x = rotation.x;
+		final float y = rotation.y;
+		final float z = rotation.z;
+		final float w = rotation.w;
+		final float[] extras = this.extras;
+		final int e = this.extraBase;
+		extras[e + EXTRA_ROTATION] = ((pw * x) + (px * w) + (py * z)) - (pz * y);
+		extras[e + EXTRA_ROTATION + 1] = ((pw * y) + (py * w) + (pz * x)) - (px * z);
+		extras[e + EXTRA_ROTATION + 2] = ((pw * z) + (pz * w) + (px * y)) - (py * x);
+		extras[e + EXTRA_ROTATION + 3] = (pw * w) - (px * x) - (py * y) - (pz * z);
+		extras[e + EXTRA_SCALE] = from[f + EXTRA_SCALE] * scale.x;
+		extras[e + EXTRA_SCALE + 1] = from[f + EXTRA_SCALE + 1] * scale.y;
+		extras[e + EXTRA_SCALE + 2] = from[f + EXTRA_SCALE + 2] * scale.z;
+		this.placed = true;
+		return true;
 	}
 
 	/** What {@link Quaternion#transform(Vector3)} does, with the thread's own temporaries. */

@@ -267,7 +267,8 @@ final class CUnitAggro {
 		}
 		final COrder order = self.orders.lastStartedOrder;
 		return self.isFightingByItself()
-				|| ((order instanceof COrderTargetPoint) && (order.getOrderId() == OrderIds.attack));
+				|| ((order instanceof COrderTargetPoint)
+						&& ((order.getOrderId() == OrderIds.attack) || (order.getOrderId() == OrderIds.attackonce)));
 	}
 
 	static double distanceFromGuardSpot(final CUnit self) {
@@ -296,6 +297,19 @@ final class CUnitAggro {
 	static boolean isAttackMoving(final CUnit self) {
 		final CBehaviorAttackMove attackMove = self.getAttackMoveBehavior();
 		return (attackMove != null) && attackMove.isCurrentOrder();
+	}
+
+	/**
+	 * Whether a unit that is hit, or called for help, turns on the enemy as an idle one does. Measured on 1.29: one on its
+	 * way to the unit it follows walks past enemies, also those that run after it and hit it, and turns on them once it
+	 * has come up. One that finds no way on to it fights where it stands.
+	 */
+	static boolean answersEnemies(final CUnit self, final CSimulation simulation) {
+		if ((self.moveBehavior != null) && (self.orders.currentBehavior == self.moveBehavior)
+				&& self.moveBehavior.isFollow()) {
+			return self.moveBehavior.isStuck(simulation);
+		}
+		return isIdleForAttack(self);
 	}
 
 	static boolean isIdleForAttack(final CUnit self) {
@@ -355,7 +369,7 @@ final class CUnitAggro {
 			final boolean answered) {
 		if (answered && (source != null) && (source != self) && !isCritter(self)
 				&& !((self.aggro.pendingAttackBackSource != null) && self.aggro.pendingAttackBackWasHit)
-				&& (isIdleForAttack(self) || isReturningFromLostTarget(self))
+				&& (answersEnemies(self, simulation) || isReturningFromLostTarget(self))
 				&& (attackBackAttack(self, simulation, source) != null)) {
 			self.fireAcquiredTargetEvents(simulation, source);
 		}
@@ -394,8 +408,9 @@ final class CUnitAggro {
 		self.aggro.pendingAttackBackSource = null;
 		self.aggro.pendingAttackBackFromArea = false;
 		final boolean critter = isCritter(self);
-		if (source.isDead() || source.isHidden() || source.isRemovedFromGame()
-				|| !(isIdleForAttack(self) || isReturningFromLostTarget(self) || isAttackMoving(self)
+		// One that is hidden by now, as aboard a transport, answers nobody: a missile or a poison still hurts it.
+		if (self.isHidden() || source.isDead() || source.isHidden() || source.isRemovedFromGame()
+				|| !(answersEnemies(self, simulation) || isReturningFromLostTarget(self) || isAttackMoving(self)
 				|| (critter && (isFleeing(self)
 						|| (wasHit && isInFightOfItsOwn(self) && !(self.getCurrentOrder() instanceof COrderTargetWidget)))))) {
 			return;
@@ -406,7 +421,7 @@ final class CUnitAggro {
 		// afar meanwhile.
 		if (wasHit && !help && !critter && !self.isPaused()
 				&& !CUnitAcquisition.canAttackFromHere(self, simulation, source)
-				&& (isReturningFromLostTarget(self) || (isIdleForAttack(self) && CUnitAcquisition.isIdleLookDue(self, simulation)))
+				&& (isReturningFromLostTarget(self) || (answersEnemies(self, simulation) && CUnitAcquisition.isIdleLookDue(self, simulation)))
 				&& CUnitAcquisition.takeTargetInReach(self, simulation)) {
 			return;
 		}
@@ -415,7 +430,9 @@ final class CUnitAggro {
 				&& !CUnitAcquisition.canAttackFromHere(self, simulation, source)) {
 			return;
 		}
-		if (help) {
+		// The quarrel of two friends is no reason to go for a third one near by.
+		if (help && !simulation.getPlayer(self.getPlayerIndex()).hasAlliance(source.getPlayerIndex(),
+				CAllianceType.PASSIVE)) {
 			source = nearestHelpTarget(self, simulation, source);
 		}
 		// Measured on 1.29: a unit whose automatic attacks are off (Wind Walk) does not answer a hit; it runs. It
@@ -656,7 +673,7 @@ final class CUnitAggro {
 		if (self.isHidden() || caster.isDead() || caster.isHidden() || caster.isRemovedFromGame()) {
 			return;
 		}
-		if (isIdleForAttack(self) || isReturningFromLostTarget(self)) {
+		if (answersEnemies(self, simulation) || isReturningFromLostTarget(self)) {
 			queueAttackBack(self, simulation, caster, false, false);
 		}
 		callForHelp(self, simulation, caster);
@@ -755,7 +772,7 @@ final class CUnitAggro {
 		public boolean call(final CUnit unit) {
 			if ((unit == this.self) || (unit == this.attacker)
 					|| this.owner.hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE) || unit.isDead()
-					|| unit.isHidden() || !unit.isAutoTargetable() || unit.isInvulnerable()
+					|| unit.isHidden() || !unit.isAutoTargetable() || CUnitAcquisition.isProof(this.self, unit)
 					|| unit.isUnitType(CUnitTypeJass.SLEEPING)) {
 				return false;
 			}
@@ -933,7 +950,7 @@ final class CUnitAggro {
 
 	static boolean answerAlert(final CUnit self, final CSimulation simulation, final CUnit target) {
 		if (self.isDead() || self.isHidden() || target.isDead() || target.isHidden() || target.isRemovedFromGame()
-				|| !(isIdleForAttack(self) || isReturningFromLostTarget(self))) {
+				|| !(answersEnemies(self, simulation) || isReturningFromLostTarget(self))) {
 			return false;
 		}
 		if (attackBack(self, simulation, target)) {
@@ -1005,7 +1022,7 @@ final class CUnitAggro {
 				if (!helper.auto.autoAttack && (helper.visibility.invisLevels > 0)) {
 					continue;
 				}
-				if (helper.isIdleForAttack() || (helper.isFleeing() && helper.isCritter())) {
+				if (answersEnemies(helper, simulation) || (helper.isFleeing() && helper.isCritter())) {
 					helper.queueAttackBack(simulation, attacker, false, true);
 				}
 			}

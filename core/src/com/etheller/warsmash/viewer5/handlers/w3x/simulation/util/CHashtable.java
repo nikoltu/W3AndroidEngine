@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.util;
 import java.util.Arrays;
 import java.util.Map;
 
+import com.etheller.interpreter.ast.scope.LongTexts;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.interpreter.ast.util.HandleReferences;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
@@ -15,6 +16,7 @@ import com.etheller.interpreter.ast.value.visitor.BooleanJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
 /**
  * As in the original game, one key pair holds five separate values: an integer, a real, a boolean, a string and a
@@ -24,7 +26,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
  * A script can fill a table with millions of entries, so the keys are plain ints in open-addressing arrays and a
  * number, real or boolean is stored as itself, not as a boxed script value.
  */
-public class CHashtable extends AllocatedHandle {
+public class CHashtable extends AllocatedHandle implements LongTexts.Holder {
 	public static final int INTEGER = 0;
 	public static final int REAL = 1;
 	public static final int BOOLEAN = 2;
@@ -205,6 +207,25 @@ public class CHashtable extends AllocatedHandle {
 		store(table, table.findOrAdd(childKey), slot, value, bits, true);
 	}
 
+	@Override
+	public void countTexts(final LongTexts counted) {
+		migrate();
+		if (this.children == null) {
+			return;
+		}
+		for (final Children table : this.children) {
+			if (table == null) {
+				continue;
+			}
+			for (int i = 0; (table.strings != null) && (i < table.strings.length); i++) {
+				counted.count((JassValue) table.strings[i]);
+			}
+			for (int i = 0; (table.handles != null) && (i < table.handles.length); i++) {
+				counted.countHandle(table.handles[i]);
+			}
+		}
+	}
+
 	private static long bitsOf(final int slot, final JassValue value) {
 		switch (slot) {
 		case INTEGER:
@@ -289,8 +310,12 @@ public class CHashtable extends AllocatedHandle {
 		default:
 			final int typeId = table.handleTypeIds[index];
 			return typeId == 0 ? (JassValue) table.handles[index]
-					: new HandleJassValue(this.handleTypes[typeId - 1], table.handles[index]);
+					: handleValue(this.handleTypes[typeId - 1], table.handles[index]);
 		}
+	}
+
+	private static JassValue handleValue(final HandleJassType type, final Object handle) {
+		return handle instanceof CUnit ? ((CUnit) handle).asScriptValue(type) : new HandleJassValue(type, handle);
 	}
 
 	public boolean has(final int slot, final int parentKey, final int childKey) {

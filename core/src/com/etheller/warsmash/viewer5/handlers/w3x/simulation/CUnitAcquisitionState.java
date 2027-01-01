@@ -12,7 +12,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 
 final class CUnitAcquisitionState {
-	boolean ghostApproachOff;
 	int nextIdleAutocastScanTick;
 	/** The step an autocast that looks at once was turned on. */
 	int autocastLookAtOnceTick;

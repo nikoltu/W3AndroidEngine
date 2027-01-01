@@ -16,6 +16,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityImmolation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityManaBurn;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
@@ -29,6 +31,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.AltitudeAdjustmentTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.DelayTimerTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.timer.TransformationMorphAnimationTimer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
@@ -123,6 +126,33 @@ public class TransformationHandler {
 			final List<ABAction> actions, final int castId) {
 		for (final ABAction action : actions) {
 			action.runAction(game, unit, localStore, castId);
+		}
+	}
+
+	/** The autocast the unit has switched on, null for none. */
+	public static CAutocastAbility getAutocastThatIsOn(final CUnit unit) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability instanceof CAutocastAbility) && ((CAutocastAbility) ability).isAutoCastOn()) {
+				return (CAutocastAbility) ability;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Measured: a unit whose form comes with an autocast that is on tells of the order that turns it on at the
+	 * end of the change, but not while it lacks the research for it.
+	 */
+	public static void fireOrderEventsOfFormAutocast(final CSimulation game, final CUnit unit,
+			final CAutocastAbility onBefore) {
+		final CAutocastAbility autocast = getAutocastThatIsOn(unit);
+		if ((autocast == null) || (autocast == onBefore) || !(autocast instanceof GenericSingleIconActiveAbility)) {
+			return;
+		}
+		final GenericSingleIconActiveAbility ability = (GenericSingleIconActiveAbility) autocast;
+		final int orderId = ability.getAutoCastOnOrderId();
+		if ((orderId != 0) && ability.isRequirementsMet(game, unit)) {
+			unit.fireOrderEvents(game, new COrderNoTarget(unit.getPlayerIndex(), ability.getHandleId(), orderId, false));
 		}
 	}
 

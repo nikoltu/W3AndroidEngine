@@ -4,12 +4,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
-import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.input.touch.ArenaSettings;
 import com.etheller.warsmash.util.PerfStats;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.CommandCardModelBuilder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -23,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
@@ -118,6 +120,12 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 		model.gold = localPlayer == null ? 0 : localPlayer.getGold();
 		final Supplier<CUnit> buyer = this.heroSource;
 		model.buyerItems = ArenaShopWindow.itemSignature(buyer == null ? null : buyer.get());
+		final CUnit courier = courierOf(game, this.localPlayer);
+		if (courier != null) {
+			model.courier = courier.getHandleId();
+			model.courierType = courier.getTypeId();
+			model.courierName = courier.getUnitType().getName();
+		}
 		final int handle = state.activeUnit;
 		final CUnit unit = handle == 0 ? null : game.getUnit(handle);
 		if (unit != null) {
@@ -137,6 +145,29 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 		}
 	}
 
+	/**
+	 * The unit that carries items for the player: of the player's own the one with the lowest handle, else the one of
+	 * the players that share their units; null for none.
+	 */
+	static CUnit courierOf(final CSimulation game, final int localPlayer) {
+		final List<CUnit> units = game.getUnits();
+		CUnit best = null;
+		boolean bestOwn = false;
+		for (int i = 0, n = units.size(); i < n; i++) {
+			final CUnit unit = units.get(i);
+			final boolean own = unit.getPlayerIndex() == localPlayer;
+			if ((bestOwn && !own) || ((best != null) && (own == bestOwn) && (unit.getHandleId() > best.getHandleId()))
+					|| unit.isBuilding() || unit.isHero() || unit.isIllusion() || (unit.getInventoryData() == null)
+					|| !MeleeUI.arenaDrivable(game, localPlayer, unit) || !unit.isSelectable(game, localPlayer)
+					|| (unit.getFirstAbilityOfType(CBuffTimedLife.class) != null)) {
+				continue;
+			}
+			best = unit;
+			bestOwn = own;
+		}
+		return best;
+	}
+
 	/** The teams' bar and the minions, which the scheme has whether or not the console is up. */
 	private void writeScheme(final CSimulation game, final UiFrameState state, final ArenaHudModel model) {
 		if (this.rosterSource == null) {
@@ -144,7 +175,7 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 			this.rosterSource = new SimHeroArenaSource(game, () -> this.localPlayer, game.getGameData().getMaxPlayers(),
 					timers == null ? new ArrayList<>() : timers);
 		}
-		this.roster.update(this.rosterSource, TimeUtils.millis());
+		this.roster.update(this.rosterSource, SteadyClock.millis());
 		this.roster.refreshScriptTimes(this.rosterSource);
 		this.roster.writeTo(model.roster);
 		final ArenaMinions minions = this.minions;
@@ -276,11 +307,13 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 		for (int i = 0; (i < abilities.size()) && (model.abilityCount < ArenaHudModel.MAX_ABILITIES); i++) {
 			final CAbility ability = abilities.get(i);
 			if (!(ability instanceof CBuff)) {
+				model.abilitySwitchedOn[model.abilityCount] = CommandCardModelBuilder.switchedOnOrder(ability);
 				model.abilityHandle[model.abilityCount++] = ability.getHandleId();
 			}
 		}
 		final CAbilityData abilityData = game.getAbilityData();
 		final List<War3ID> skills = hero.getCurrentSkills(unit);
+		final War3ID attributeBonus = HeroArenaHud.attributeBonus(abilityData, skills);
 		for (final War3ID skill : skills) {
 			if (model.skillCount >= ArenaHudModel.MAX_SKILLS) {
 				break;
@@ -293,7 +326,7 @@ final class ArenaHudWriter implements ArenaHudModel.Source {
 			model.skill[at] = skill;
 			model.skillLevel[at] = level;
 			model.skillMaxLevel[at] = maxLevel;
-			model.skillAttribute[at] = HeroArenaHud.isAttributeBonus(abilityData, skill);
+			model.skillAttribute[at] = skill.equals(attributeBonus);
 			model.skillLearnable[at] = (hero.getSkillPoints() > 0) && (level < maxLevel)
 					&& (hero.getHeroLevel() >= required) && hero.isIconShowing()
 					&& !CAbilityHero.isUnavailable(game, unit, skill);

@@ -11,6 +11,8 @@ public final class LanTimings {
 	public volatile int loadTimeoutMs = 180000;
 	public volatile int lagAfterMs = 2000;
 	public volatile int absentAfterMs = 60000;
+	/** How long after its connection was lost a player who has not come back counts as having left. */
+	public volatile int leftAfterMs = 180000;
 	/** How long the others have waited for someone before "Continue without them" is allowed. */
 	public volatile int continueAfterMs = 30000;
 	/** How long the opponents have waited before "Claim victory" is allowed. */
@@ -18,6 +20,11 @@ public final class LanTimings {
 	/** How long a client that lost its link in a running game keeps trying to come back before it gives the game up. */
 	public volatile int reconnectMs = 30000;
 	public volatile int reconnectRetryMs = 1000;
+	/**
+	 * How long one try to get a lost link back may take. TCP asks a network that stands still after 1, 3 and 7 seconds;
+	 * a new try asks at once, so it goes on soon after the network is back.
+	 */
+	public volatile int reconnectTryMs = 1500;
 	/** How long a lost host is tried for again before the game moves to a new host (at once when nothing listens). */
 	public volatile int hostGoneMs = 5000;
 	/** How long the lost host is given to answer when a participant asks for it once more before it takes over. */

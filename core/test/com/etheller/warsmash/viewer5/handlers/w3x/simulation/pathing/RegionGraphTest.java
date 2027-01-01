@@ -103,7 +103,7 @@ class RegionGraphTest {
 	private static int corridor(final PathingGrid grid, final RegionGraph graph, final int goalX, final int goalY,
 			final int startX, final int startY) {
 		return graph.corridor(grid, new int[] { goalX }, new int[] { goalY }, 1, new int[] { startX },
-				new int[] { startY }, 1, startX, startY);
+				new int[] { startY }, 1, startX, startY, 1);
 	}
 
 	@Test

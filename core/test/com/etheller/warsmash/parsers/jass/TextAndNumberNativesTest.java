@@ -145,6 +145,7 @@ class TextAndNumberNativesTest {
 		check("1.500", "R2SW", 1.5, -100, 3);
 		check("1.500", "R2SW", 1.5, Integer.MIN_VALUE, 3);
 		check("     1.5", "R2SW", 1.5, 7, 1);
+		check(repeat(" ", 65534) + "1.5", "R2SW", 1.5, 2_000_000_000, 1);
 		check("1.500000000", "R2SW", 1.5, 0, 99);
 		for (final int number : new int[] { 0, 1, -1, 7, 16777216, -16777216, Integer.MAX_VALUE, Integer.MIN_VALUE }) {
 			check(number, "S2I", Integer.toString(number));

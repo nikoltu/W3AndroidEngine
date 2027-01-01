@@ -113,10 +113,16 @@ final class MapObjectChangesets {
 		catch (final IOException e) {
 			throw new IOException(file + ": " + e.getMessage(), e);
 		}
-		for (final String problem : changeset.getProblems()) {
-			DataErrors.report(DataErrors.BAD_ENTRY, file + ": " + problem, file + ": " + problem);
-		}
 		final IOException damage = changeset.getDamage();
+		for (final String problem : changeset.getProblems()) {
+			if ((damage != null) && problem.equals(damage.getMessage())) {
+				// its line in the log is that of the file left out
+				DataErrors.record(DataErrors.BAD_ENTRY, file + ": " + problem);
+			}
+			else {
+				DataErrors.report(DataErrors.BAD_ENTRY, file + ": " + problem, file + ": " + problem);
+			}
+		}
 		if (damage != null) {
 			// Refused where all machines have to play the same game: the damage may be this one's alone.
 			this.dataSource.leaveOut(file, "only what stands before the damaged place is used",

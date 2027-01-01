@@ -13,6 +13,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Graphics;
 import com.etheller.warsmash.networking.GameTurnManager;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
+import com.etheller.warsmash.testing.NoTexture;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -47,6 +48,7 @@ public final class PlayedFrames {
 	private final MapViewerSimThread thread;
 	private final UiFrameSource panels;
 	private final Graphics graphicsBefore = Gdx.graphics;
+	private final Graphics graphics;
 	private float delta;
 	private int frames;
 
@@ -58,6 +60,7 @@ public final class PlayedFrames {
 	public PlayedFrames(final War3MapViewer viewer, final SimThreadMode mode, final SimulationRenderController real) {
 		this.viewer = viewer;
 		TestObjects.set(viewer, "pendingSaves", new ConcurrentLinkedQueue<>());
+		TestObjects.set(viewer, "finishedSaves", new ConcurrentLinkedQueue<>());
 		TestObjects.set(viewer, "scriptDialogPause", (BooleanSupplier) () -> false);
 		TestObjects.set(viewer, "typePrewarm", new MapViewerTypePrewarm());
 		TestObjects.set(viewer, "timeScale", 1f);
@@ -91,7 +94,7 @@ public final class PlayedFrames {
 			viewer.renderController = new NoRenderController(real);
 		}
 		viewer.renderController.setPresenting(true);
-		Gdx.graphics = (Graphics) Proxy.newProxyInstance(PlayedFrames.class.getClassLoader(),
+		this.graphics = (Graphics) Proxy.newProxyInstance(PlayedFrames.class.getClassLoader(),
 				new Class<?>[] { Graphics.class }, (proxy, method, args) -> {
 					if (method.getName().equals("getRawDeltaTime")) {
 						return this.delta;
@@ -101,6 +104,7 @@ public final class PlayedFrames {
 					}
 					throw new UnsupportedOperationException(method.getName());
 				});
+		Gdx.graphics = this.graphics;
 	}
 
 	private static BufferingRenderController.WorldFactory factory(final RenderEventSink sink,
@@ -148,6 +152,8 @@ public final class PlayedFrames {
 
 	/** A frame that took the time; the player selects other units every few of them. */
 	public void frame(final float seconds) {
+		// Several of them may be played beside each other.
+		Gdx.graphics = this.graphics;
 		this.delta = seconds;
 		if ((this.frames++ % 3) == 0) {
 			this.viewer.whileSimulationHeld(this::selectNext);
@@ -219,6 +225,8 @@ public final class PlayedFrames {
 	/** Every ability, unit, item and upgrade has the same picture. */
 	public static AbilityDataUI pictures() {
 		final IconTexture none = TestObjects.allocate(IconTexture.class);
+		TestObjects.set(none, "texture", TestObjects.allocate(NoTexture.class));
+		TestObjects.set(none, "loaded", true);
 		final IconUI icon = new IconUI(none, none, 0, 0, "", "", 'A');
 		final AbilityDataUI pictures = TestObjects.allocate(AbilityDataUI.class);
 		final List<IconUI> icons = new ArrayList<>(Collections.nCopies(4, icon));

@@ -91,6 +91,7 @@ public class W3xShaders {
 				"    uniform vec2 u_fogTexel;\r\n" + //
 				"    float softFog(sampler2D map, vec2 uv) {\r\n" + //
 				"      vec2 t = u_fogTexel;\r\n" + //
+				"      uv *= " + Shaders.FOG_CELLS_IN_MAP + ";\r\n" + //
 				"      float m = texture2D(map, uv).r * 0.25;\r\n" + //
 				"      m += (texture2D(map, uv + vec2(t.x, 0.0)).r + texture2D(map, uv - vec2(t.x, 0.0)).r\r\n" + //
 				"          + texture2D(map, uv + vec2(0.0, t.y)).r + texture2D(map, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
@@ -125,6 +126,9 @@ public class W3xShaders {
 				// //
 				"      if (a_positionHeight <= 4.0) {;\r\n" + //
 				"        color.xyz *= 1.0 - shadow;\r\n" + //
+				"        if (u_show_lighting && u_alphaBlend) {\r\n" + //
+				"          color.xyz += shadowTint(ground, fog);\r\n" + //
+				"        }\r\n" + //
 				"      };\r\n" + //
 				"      if (u_show_lighting) {;\r\n" + //
 				"        color.xyz *= shadeColor;\r\n" + //

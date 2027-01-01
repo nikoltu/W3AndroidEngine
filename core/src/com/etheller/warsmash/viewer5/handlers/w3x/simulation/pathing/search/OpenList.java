@@ -3,85 +3,88 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search;
 import java.util.Arrays;
 
 /**
- * The nodes of a search still to be looked at, the lowest cost first and of equal ones the one put in last. Nodes are
- * numbers below the capacity; {@link #forget} has to be called for each before its first use in a search.
+ * The nodes a search still has to look at, the cheapest first. Which of equally cheap ones comes first follows from the
+ * way the heap is put in order, so its steps must stay as they are. A node that is put in again keeps its former place
+ * in the list as well; that one counts as looked at when its turn comes, and is passed over. Nodes are numbers below
+ * the capacity; {@link #forget} has to be called for each before its first use in a search.
  */
 final class OpenList {
-	private static final int NOT_IN_LIST = -1;
+	static final int OUTDATED = -1;
 
-	/** The cost in the high half; in the low one a number that falls with every put, so the newest is the smallest. */
-	private long[] keys = new long[256];
-	private int[] nodes = new int[256];
-	private int[] positions = new int[0];
-	private int size;
-	private int nextOrder;
+	private static final int COST_SHIFT = 32;
+	private static final int NODE_SHIFT = 10;
+	private static final int TURNS = (1 << NODE_SHIFT) - 1;
+
+	/** From 1 on, those below entry i being 2i and 2i + 1; each its cost, its node and the turn of that in one number. */
+	private long[] entries = new long[256];
+	private int last;
+	/** Changes for a node with every put and take. */
+	private int[] turnOfNode = new int[0];
 
 	void clear(final int capacity) {
-		if (this.positions.length < capacity) {
-			this.positions = new int[capacity];
+		if (capacity > (1 << (COST_SHIFT - NODE_SHIFT))) {
+			throw new IllegalArgumentException("Too many nodes: " + capacity);
 		}
-		this.size = 0;
-		this.nextOrder = Integer.MAX_VALUE;
+		if (this.turnOfNode.length < capacity) {
+			this.turnOfNode = new int[capacity];
+		}
+		this.last = 0;
 	}
 
 	void forget(final int node) {
-		this.positions[node] = NOT_IN_LIST;
+		this.turnOfNode[node] = 0;
 	}
 
 	boolean isEmpty() {
-		return this.size == 0;
+		return this.last == 0;
 	}
 
-	/** Adds the node, or moves it up when it is in the list with a higher cost. */
 	void put(final int node, final int cost) {
-		int position = this.positions[node];
-		if (position == NOT_IN_LIST) {
-			position = this.size++;
-			if (position == this.nodes.length) {
-				this.nodes = Arrays.copyOf(this.nodes, position * 2);
-				this.keys = Arrays.copyOf(this.keys, position * 2);
-			}
+		int place = ++this.last;
+		if (place == this.entries.length) {
+			this.entries = Arrays.copyOf(this.entries, place * 2);
 		}
-		final long key = ((long) cost << 32) | this.nextOrder--;
-		while (position > 0) {
-			final int above = (position - 1) >> 1;
-			if (this.keys[above] < key) {
-				break;
-			}
-			set(position, this.nodes[above], this.keys[above]);
-			position = above;
+		final long[] list = this.entries;
+		while ((place > 1) && (cost <= (int) (list[place >> 1] >> COST_SHIFT))) {
+			list[place] = list[place >> 1];
+			place >>= 1;
 		}
-		set(position, node, key);
+		list[place] = ((long) cost << COST_SHIFT) | (((long) node << NODE_SHIFT) & 0xFFFFFFFFL)
+				| (++this.turnOfNode[node] & TURNS);
 	}
 
+	/** The next node, or OUTDATED for one that was put in again later or has been taken since. */
 	int take() {
-		final int taken = this.nodes[0];
-		this.positions[taken] = NOT_IN_LIST;
-		final int last = --this.size;
-		if (last > 0) {
-			final int node = this.nodes[last];
-			final long key = this.keys[last];
-			int position = 0;
-			int below = 1;
-			while (below < last) {
-				if (((below + 1) < last) && (this.keys[below + 1] < this.keys[below])) {
-					below++;
+		final long[] list = this.entries;
+		final int first = (int) list[1];
+		final int node = first >>> NODE_SHIFT;
+		final int count = --this.last;
+		if (count > 0) {
+			final long moved = list[count + 1];
+			final int cost = (int) (moved >> COST_SHIFT);
+			int place = 1;
+			while (place <= (count >> 1)) {
+				int below = place * 2;
+				int costBelow = (int) (list[below] >> COST_SHIFT);
+				if (below < count) {
+					final int other = (int) (list[below + 1] >> COST_SHIFT);
+					if (other <= costBelow) {
+						below++;
+						costBelow = other;
+					}
 				}
-				if (key < this.keys[below]) {
+				if (cost <= costBelow) {
 					break;
 				}
-				set(position, this.nodes[below], this.keys[below]);
-				position = below;
-				below = (position * 2) + 1;
+				list[place] = list[below];
+				place = below;
 			}
-			set(position, node, key);
+			list[place] = moved;
 		}
-		return taken;
-	}
-
-	private void set(final int position, final int node, final long key) {
-		this.nodes[position] = node;
-		this.keys[position] = key;
-		this.positions[node] = position;
+		if ((first & TURNS) != (this.turnOfNode[node] & TURNS)) {
+			return OUTDATED;
+		}
+		this.turnOfNode[node]++;
+		return node;
 	}
 }

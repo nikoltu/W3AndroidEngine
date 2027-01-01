@@ -61,6 +61,7 @@ class FogModifierOrderTest {
 		TestObjects.set(this.game, "players", new ArrayList<>(List.of(this.owner, this.ally)));
 		TestObjects.set(this.game, "units", new ArrayList<>());
 		TestObjects.set(this.game, "newUnits", new ArrayList<>());
+		TestObjects.set(this.game, "sharedVisions", new LongMap<>());
 	}
 
 	@SuppressWarnings("unchecked")
@@ -141,10 +142,10 @@ class FogModifierOrderTest {
 		TestObjects.set(flat, "columns", 1);
 		TestObjects.set(flat, "rows", 1);
 		TestObjects.set(flat, "corners", new CTerrainCorner[][] { { TestObjects.allocate(CTerrainCorner.class) } });
+		TestObjects.set(flat, "waterHeights", new float[1]);
 		TestObjects.set(this.game, "terrainData", flat);
 		TestObjects.set(this.game, "worldCollision", new CWorldCollision(new Rectangle(0, 0, 2048, 2048), 64f));
 		TestObjects.set(this.game, "removedUnits", new ArrayList<>());
-		TestObjects.set(this.game, "sharedVisions", new LongMap<>());
 		TestObjects.set(this.game, "units", new ArrayList<>(List.of(viewer)));
 		this.game.getWorldCollision().addUnit(viewer);
 		this.game.updateFogOfWar();

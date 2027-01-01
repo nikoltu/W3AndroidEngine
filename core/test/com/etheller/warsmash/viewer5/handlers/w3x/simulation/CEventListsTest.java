@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -101,5 +102,26 @@ public class CEventListsTest {
 		}
 		assertEquals(2000, ran);
 		assertEquals(0, Counted.compared);
+	}
+
+	/** Two thousand triggers, of which the first ones destroy themselves when they run. */
+	@Test
+	void theRestOfALongListIsNotSearchedForAfterTheFirstOnesWent() {
+		final List<Counted> registered = new ArrayList<>();
+		for (int i = 0; i < 2000; i++) {
+			registered.add(new Counted());
+		}
+		final List<Counted> before = new ArrayList<>(registered);
+		Counted.compared = 0;
+		int ran = 0;
+		for (final Counted event : CEventLists.firing(registered)) {
+			assertSame(before.get(ran), event);
+			if (ran < 20) {
+				registered.remove(0);
+			}
+			ran++;
+		}
+		assertEquals(2000, ran);
+		assertTrue(Counted.compared < 100, Counted.compared + " comparisons");
 	}
 }

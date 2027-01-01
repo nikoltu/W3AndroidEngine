@@ -87,7 +87,7 @@ final class ScriptSounds {
 			return null;
 		}
 		final SharedSounds.File file = SharedSounds.file(handle);
-		final long start = PerfStats.ENABLED ? System.nanoTime() : 0;
+		final long start = System.nanoTime();
 		final Sound sound;
 		try {
 			sound = file.hold(handle);
@@ -96,9 +96,7 @@ final class ScriptSounds {
 			Log.error(exc);
 			return null;
 		}
-		if (PerfStats.ENABLED) {
-			PerfStats.loaded(script.getResolvedPath(), System.nanoTime() - start);
-		}
+		PerfStats.loaded(script.getResolvedPath(), System.nanoTime() - start);
 		if (sound == null) {
 			file.letGo();
 			return null;

@@ -86,6 +86,7 @@ public class CAbilityEatTree extends CAbilityTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit unit, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(unit, getAlias(), CEffectType.CASTER);
 		final int gameTurnTick = simulation.getGameTurnTick();
 		this.ripEndTick = gameTurnTick + CTimer.wholeSteps(this.ripDelay);
 		this.eatEndTick = this.ripEndTick + CTimer.wholeSteps(this.eatDelay);

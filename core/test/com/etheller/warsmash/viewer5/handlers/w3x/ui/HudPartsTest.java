@@ -19,6 +19,11 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
+import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
+import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.testing.TestObjects;
 
 /**
@@ -28,7 +33,7 @@ import com.etheller.warsmash.testing.TestObjects;
 class HudPartsTest {
 	/** An upright window of half a screen, a square one, an unfolded phone, 4:3, 16:10, 16:9, 19.5:9, 20:9, 21:9. */
 	static final int[][] SCREENS = { { 1080, 1200 }, { 1080, 1080 }, { 2208, 1840 }, { 2048, 1536 }, { 2560, 1600 },
-			{ 1920, 1080 }, { 2340, 1080 }, { 2400, 1080 }, { 2520, 1080 } };
+			{ 1920, 1080 }, { 2340, 1080 }, { 2400, 1080 }, { 2520, 1080 }, { 2160, 1440 }, { 2640, 1080 }, { 5120, 1440 }, { 800, 600 } };
 	/** Less than a pixel of any of them. */
 	static final float SLACK = 0.0003f;
 	/** The least a finger needs: the height the replay card's controls have on the design on a phone, in inches. */
@@ -207,7 +212,7 @@ class HudPartsTest {
 		none(faults);
 	}
 
-	private static void compare(final List<HudStage.Part> fresh, final List<HudStage.Part> now, final String at,
+	static void compare(final List<HudStage.Part> fresh, final List<HudStage.Part> now, final String at,
 			final Set<String> faults) {
 		assertEquals(fresh.size(), now.size(), at);
 		for (int i = 0; i < fresh.size(); i++) {
@@ -298,9 +303,39 @@ class HudPartsTest {
 		everywhere(3, (hud, size, at) -> {
 			final Rectangle card = hud.toolTip(true, "Name", text.toString(), hud.stage.ui.commandCard[0][3]);
 			final Rectangle screen = hud.screen();
-			assertTrue(card.height > 0.437f, card + at);
-			assertTrue((card.height > screen.height) || ((card.y + card.height) <= (screen.height + SLACK)), card + at);
+			assertTrue((size > 100) || (card.height > 0.437f), card + at);
+			assertTrue((card.y + card.height) <= (screen.height + SLACK), card + at);
 		});
+	}
+
+	/** As maps write them: more than the screen has room for gets wider, then smaller, and all of it can be read. */
+	@Test
+	void aToolTipHigherThanTheScreenIsWholeOnIt() throws IOException {
+		final StringBuilder text = new StringBuilder();
+		for (int line = 0; line < 45; line++) {
+			text.append("Level ").append(line).append(" - adds some more damage.|n");
+		}
+		text.append("The last line.");
+		final Set<String> faults = new TreeSet<>();
+		everywhere(3, (hud, size, at) -> {
+			for (final boolean enhanced : new boolean[] { true, false }) {
+				final String shown = enhanced ? text.toString()
+						: hud.stage.root.getTemplates().getDecoratedString("REQUIRESTOOLTIP") + text + "|n|r";
+				final Rectangle box = hud.toolTip(enhanced, "Name", shown, hud.stage.ui.commandCard[0][3]);
+				if (outside(hud.screen(), box) > (0.0005f + SLACK)) {
+					faults.add("box " + box + at);
+				}
+				final String read = ((StringFrame) hud.stage.root.getFrameByName("SmashUberTipText", 0)).getText();
+				if ((size == 100) && (hud.screen().height > 0.59f) && !read.contains("The last line.")) {
+					faults.add("the end is cut" + at);
+				}
+				final Rectangle usual = hud.toolTip(enhanced, "Name", "Short.", hud.stage.ui.commandCard[0][3]);
+				if (usual.width > 0.23f) {
+					faults.add("a long text leaves the next box wide " + usual + at);
+				}
+			}
+		});
+		none(faults);
 	}
 
 	@Test
@@ -325,6 +360,39 @@ class HudPartsTest {
 				final Rectangle usual = hud.toolTip(enhanced, "Name", "", hud.stage.ui.commandCard[0][3]);
 				if (usual.width > 0.23f) {
 					faults.add("a long name leaves the next box wide " + usual + at);
+				}
+			}
+		});
+		none(faults);
+	}
+
+	@Test
+	void theNameOverAUnitAtAnEdgeIsWholeOnTheScreen() throws IOException {
+		final Set<String> faults = new TreeSet<>();
+		everywhere(3, (hud, size, at) -> {
+			final MeleeUI ui = hud.stage.ui;
+			final float width = hud.stage.viewport.getWorldWidth();
+			final float left = (hud.stage.viewport.getMinWorldWidth() - width) / 2;
+			final SimpleFrame bar = new SimpleFrame("StageBar", hud.stage.root);
+			final SetPoint place = new SetPoint(FramePoint.CENTER, hud.stage.root, FramePoint.BOTTOMLEFT, 0, 600);
+			bar.addSetPoint(place);
+			bar.setWidth(60);
+			bar.setHeight(16);
+			final SetPoint point = new SetPoint(FramePoint.BOTTOM, bar, FramePoint.TOP, 0, 5);
+			ui.hovertipFrame.addSetPoint(point);
+			ui.hovertipFrame.setWidth(400);
+			ui.hovertipFrame.setHeight(40);
+			for (final float middle : new float[] { left + 20, left + width - 20, left + (width / 2), left + 20 }) {
+				place.moveTo(middle, 600);
+				bar.positionBounds(hud.stage.root, hud.stage.viewport);
+				ui.hovertipFrame.positionBounds(hud.stage.root, hud.stage.viewport);
+				ui.tooltips.keepBesideEdges(point);
+				final Rectangle tip = ((AbstractRenderableFrame) ui.hovertipFrame).getRenderBounds();
+				if (outside(hud.screen(), hud.toDesign(tip)) > SLACK) {
+					faults.add("tip " + tip + at);
+				}
+				if ((middle == (left + (width / 2))) && (Math.abs((tip.x + (tip.width / 2)) - middle) > 0.1f)) {
+					faults.add("moved without need " + tip + at);
 				}
 			}
 		});

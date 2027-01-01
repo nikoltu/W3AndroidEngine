@@ -46,16 +46,20 @@ public final class HeroArenaPlaces {
 		editor.setDivider(divider);
 	}
 
-	/** How many round buttons the block has: Attack, Deny and the spells of most heroes. */
+	/** How many round buttons the block has: Attack, Deny, the spells of most heroes and the Attribute Bonus. */
 	public int buttons() {
-		return 2 + ArenaHudLayout.INNER_SLOTS;
+		return 3 + ArenaHudLayout.INNER_SLOTS;
 	}
 
-	/** A round button of the block: its middle and its radius, in shares of the block's width, from its lower left. */
+	/**
+	 * A round button of the block: its middle and its radius, in shares of the block's width, from its lower left. The
+	 * last one is the Attribute Bonus button, which usually stands left of the block.
+	 */
 	public void button(final int index, final float[] out) {
 		final float[] block = this.layout.blockUsual;
 		final float[] at = index == 0 ? this.layout.attack
-				: index == 1 ? this.layout.deny : this.layout.abilities[index - 2];
+				: index == 1 ? this.layout.deny
+						: index == (buttons() - 1) ? this.layout.attribute : this.layout.abilities[index - 2];
 		out[0] = (at[0] - block[0]) / block[2];
 		out[1] = (at[1] - block[1]) / block[2];
 		out[2] = at[2] / block[2];

@@ -79,6 +79,8 @@ class NewFormShownTest {
 	private Look shown = look(false);
 
 	NewFormShownTest() {
+		this.map.projectiles = new ArrayList<>();
+		TestObjects.set(this.map, "lightnings", new ArrayList<>());
 		TestObjects.set(this.unit, "location", new float[] { 100, 200, 0 });
 		TestObjects.set(this.unit, "turn", new DrawnTurn());
 		TestObjects.set(this.unit, "track", new StepTrack());

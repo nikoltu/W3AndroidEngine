@@ -44,7 +44,8 @@ public class CDestructableData {
 			final HandleIdAllocator handleIdAllocator, final RemovablePathingMapInstance pathingInstance,
 			final RemovablePathingMapInstance pathingInstanceDeath) {
 		final GameObject unitType = this.unitData.get(typeId);
-		final int handleId = handleIdAllocator.createHandleId();
+		final int handleId = handleIdAllocator.createWidgetNumber();
+		final int scriptHandleId = handleIdAllocator.createHandleId();
 
 		final CDestructableType unitTypeInstance = getUnitTypeInstance(typeId, unitType);
 
@@ -52,6 +53,7 @@ public class CDestructableData {
 
 		final CDestructable destructable = new CDestructable(handleId, x, y, life, unitTypeInstance, pathingInstance,
 				pathingInstanceDeath);
+		destructable.setScriptHandleId(scriptHandleId);
 		return destructable;
 	}
 

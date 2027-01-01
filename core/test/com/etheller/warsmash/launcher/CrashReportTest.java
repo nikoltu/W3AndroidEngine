@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Files;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,6 +17,7 @@ import java.util.Collections;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** The crash log's file names, how many are kept and the text the player was told it holds. */
 class CrashReportTest {
@@ -47,6 +53,16 @@ class CrashReportTest {
 		assertEquals("crash-20261117-100000.txt", CrashReport.newest(names));
 		assertTrue(CrashReport.expired(names, 10).isEmpty());
 		assertNull(CrashReport.newest(Collections.singletonList("other.txt")));
+	}
+
+	/** A clock that was ahead, or lost its battery, leaves logs of a time to come. */
+	@Test
+	void aLogMadeAfterTheClockWasSetBackStaysAndThoseOfTheTimeToComeGoFirst() {
+		final List<String> names = Arrays.asList("crash-20260101-100000.txt", "crash-20260102-100000.txt",
+				"crash-20310101-100000.txt", "crash-20310102-100000.txt", "crash-20310103-100000.txt");
+		assertEquals(Arrays.asList("crash-20310101-100000.txt", "crash-20310102-100000.txt"),
+				CrashReport.expired(names, 3, "crash-20260102-100000.txt"));
+		assertEquals("crash-20260102-100000.txt", CrashReport.newest(names, "crash-20260102-100000.txt"));
 	}
 
 	@Test
@@ -137,5 +153,109 @@ class CrashReportTest {
 		assertEquals("abcde\n", CrashReport.traceText(bytes, bytes.length));
 		final byte[] plain = "hello".getBytes();
 		assertEquals("hello", CrashReport.traceText(plain, plain.length));
+	}
+
+	@Test
+	void anExceptionWhoseMessageFailsStillHasItsStackAndItsCause() {
+		final Throwable error = new RuntimeException("x", new IllegalStateException("the cause")) {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public String getMessage() {
+				throw new NullPointerException();
+			}
+		};
+		final String trace = CrashReport.trace(error);
+		assertTrue(trace.contains("anExceptionWhoseMessageFails"), trace);
+		assertTrue(trace.contains("Caused by: java.lang.IllegalStateException: the cause"), trace);
+	}
+
+	/** The machine leaves the stack out of an exception it throws often; the log told it with its stack before. */
+	@Test
+	void anExceptionWithoutAStackIsToldWithTheLastStackOfItsKind() {
+		final ArrayStoreException bare = new ArrayStoreException("bare");
+		bare.setStackTrace(new StackTraceElement[0]);
+		final ByteArrayOutputStream out = new ByteArrayOutputStream();
+		final PrintStream before = System.err;
+		System.setErr(new PrintStream(out, true));
+		try {
+			assertTrue(CrashReport.trace(bare).contains("none was logged with its stack before"));
+			com.etheller.warsmash.util.Log.warn("one", new ArrayStoreException("whole"));
+			out.reset();
+			com.etheller.warsmash.util.Log.warn("two", bare);
+			assertTrue(out.toString().contains("anExceptionWithoutAStackIsTold"), out.toString());
+			out.reset();
+			com.etheller.warsmash.util.Log.warn("three", bare);
+			assertFalse(out.toString().contains("anExceptionWithoutAStackIsTold"), "told once: " + out);
+		}
+		finally {
+			System.setErr(before);
+		}
+		final String trace = CrashReport.trace(new RuntimeException("outer", bare));
+		assertTrue(trace.contains("java.lang.ArrayStoreException: whole"), trace);
+		assertTrue(trace.contains("anExceptionWithoutAStackIsTold"), trace);
+	}
+
+	@Test
+	void aStackOverflowIsToldWithItsStack() {
+		try {
+			deeper(0);
+		}
+		catch (final StackOverflowError e) {
+			final String trace = CrashReport.trace(e);
+			assertTrue(trace.contains("CrashReportTest.deeper"), trace);
+			return;
+		}
+		throw new AssertionError("no overflow");
+	}
+
+	private static int deeper(final int depth) {
+		return deeper(depth + 1) + 1;
+	}
+
+	@Test
+	void aFullStorageMakesRoomByTheOldestLogAndKeepsTheShortOneUntilThen(@TempDir final File folder) throws Exception {
+		for (int day = 1; day <= 4; day++) {
+			Files.write(new File(folder, "crash-2026010" + day + "-000000.txt").toPath(), new byte[] { 'x' });
+		}
+		final String name = "crash-20260105-000000.txt";
+		CrashReport.store(folder, name, "short");
+		final int[] refused = { 2 };
+		CrashReport.store(folder, name, "whole", (file, bytes) -> {
+			assertEquals("short", new String(Files.readAllBytes(file.toPath())));
+			if (refused[0]-- > 0) {
+				throw new IOException("No space left on device");
+			}
+			Files.write(file.toPath(), bytes);
+		});
+		assertEquals("whole", new String(Files.readAllBytes(new File(folder, name).toPath())));
+		assertEquals(3, CrashReport.logs(folder).size());
+		assertFalse(new File(folder, "crash-20260102-000000.txt").exists());
+		assertTrue(new File(folder, "crash-20260103-000000.txt").exists());
+		org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> CrashReport.store(folder, name, "more", (file, bytes) -> {
+			throw new IOException("No space left on device");
+		}));
+		assertEquals("whole", new String(Files.readAllBytes(new File(folder, name).toPath())));
+	}
+
+	@Test
+	void aLogOfAnExitHoldsTheLastLinesOfItsSession(@TempDir final File folder) throws Exception {
+		final File session = new File(folder, "session.log");
+		Files.write(session.toPath(), "early\nCRASH on thread GLThread\n\tat a.B.c(B.java:1)\n".getBytes());
+		final CrashReport.Details details = new CrashReport.Details();
+		details.exit = "Reason: CRASH";
+		details.log = SessionLog.lastLines(session, 50);
+		final String text = CrashReport.text(details, UTC);
+		assertTrue(text.contains("App log (newest last)\nCRASH on thread GLThread\n\tat a.B.c(B.java:1)\n"), text);
+		assertFalse(text.contains("early"), text);
+		assertFalse(text.contains("no exception was caught"), text);
+	}
+
+	@Test
+	void theLastThingsDoneAreInTheLog() {
+		final CrashReport.Details details = new CrashReport.Details();
+		details.error = new IllegalStateException("x");
+		details.deeds = "10:00:00.000 loading a.w3x\n";
+		assertTrue(CrashReport.text(details, UTC).contains("Last things done (newest last)\n10:00:00.000 loading a.w3x\n"));
 	}
 }

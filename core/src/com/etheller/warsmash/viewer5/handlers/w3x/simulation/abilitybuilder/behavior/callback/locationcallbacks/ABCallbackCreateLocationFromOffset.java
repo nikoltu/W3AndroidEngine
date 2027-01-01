@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.beh
 import java.util.Map;
 
 import com.etheller.warsmash.parsers.jass.JassTextGenerator;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -25,7 +26,7 @@ public class ABCallbackCreateLocationFromOffset extends ABLocationCallback {
 		final float a = this.angle.callback(game, caster, localStore, castId);
 		
 		if (angleInDegrees != null && angleInDegrees.callback(game, caster, localStore, castId)) {
-			return new AbilityPointTarget((float) (orig.x + (d * StrictMath.cos(StrictMath.toRadians(a)))), (float) (orig.y + (d * StrictMath.sin(StrictMath.toRadians(a)))));
+			return new AbilityPointTarget((float) (orig.x + (d * StrictMath.cos(Angles.toRadians(a)))), (float) (orig.y + (d * StrictMath.sin(Angles.toRadians(a)))));
 		}
 		return new AbilityPointTarget((float) (orig.x + (d * StrictMath.cos(a))), (float) (orig.y + (d * StrictMath.sin(a))));
 	}

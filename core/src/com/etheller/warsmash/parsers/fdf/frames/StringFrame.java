@@ -65,6 +65,8 @@ public class StringFrame extends AbstractRenderableFrame {
 	private float layoutWidth;
 	private boolean wrapToAnchors;
 	private float layoutLineSpacing;
+	private int lastLines;
+	private int layoutLastLines;
 	private TextJustify layoutJustifyH;
 	private TextJustify layoutLineJustifyH;
 	private TextJustify layoutJustifyV;
@@ -72,6 +74,8 @@ public class StringFrame extends AbstractRenderableFrame {
 	/** Where the frame was when its lines were last placed in it; none while new lines have no place yet. */
 	private final Rectangle placedBounds = new Rectangle();
 	private boolean linesPlaced;
+	/** The only point that places the frame, as it was found last; whether it still is one is asked on each use. */
+	private SetPoint onlyPoint;
 
 	public StringFrame(final String name, final UIFrame parent, final Color color, final TextJustify justifyH,
 			final TextJustify justifyV, final BitmapFont frameFont, final String text, final Color fontHighlightColor,
@@ -147,12 +151,14 @@ public class StringFrame extends AbstractRenderableFrame {
 
 	/**
 	 * A scaled text between two points stays at the side it is set against and grows away from it: maps place a title
-	 * by two corners and scale it to fill them.
+	 * by two corners and scale it to fill them. One hung by a single point from another frame has its distance from
+	 * that frame's point scaled with it.
 	 */
 	@Override
 	public float getScalePivotX() {
 		if (!isPlacedBySeveralPoints()) {
-			return super.getScalePivotX();
+			final SetPoint point = getOnlyRelativePoint();
+			return point == null ? super.getScalePivotX() : super.getScalePivotX() - point.getX();
 		}
 		final float fraction = this.justifyH == TextJustify.LEFT ? 0 : this.justifyH == TextJustify.RIGHT ? 1 : 0.5f;
 		return this.renderBounds.x + (this.renderBounds.width * fraction);
@@ -161,10 +167,30 @@ public class StringFrame extends AbstractRenderableFrame {
 	@Override
 	public float getScalePivotY() {
 		if (!isPlacedBySeveralPoints()) {
-			return super.getScalePivotY();
+			final SetPoint point = getOnlyRelativePoint();
+			return point == null ? super.getScalePivotY() : super.getScalePivotY() - point.getY();
 		}
 		final float fraction = this.justifyV == TextJustify.TOP ? 1 : this.justifyV == TextJustify.BOTTOM ? 0 : 0.5f;
 		return this.renderBounds.y + (this.renderBounds.height * fraction);
+	}
+
+	/** The point that alone places the frame by another frame; null for more points, none or one of the screen. */
+	private SetPoint getOnlyRelativePoint() {
+		if (isPlacedOnlyBy(null)) {
+			return null;
+		}
+		// The list of the points is made anew by each call, and a scaled text asks several times a frame.
+		if ((this.onlyPoint == null) || !isPlacedOnlyBy(this.onlyPoint)) {
+			final List<FramePointAssignment> points = getFramePointAssignments();
+			this.onlyPoint = (points.size() == 1) && (points.get(0) instanceof SetPoint) ? (SetPoint) points.get(0)
+					: null;
+		}
+		if (this.onlyPoint == null) {
+			return null;
+		}
+		// An absolute point is a kind of ScriptPoint too, whose distance is a place on the screen.
+		final Class<?> kind = this.onlyPoint.getClass();
+		return (kind == SetPoint.class) || (kind == ScriptPoint.class) ? this.onlyPoint : null;
 	}
 
 	public void setColor(final Color color) {
@@ -288,6 +314,20 @@ public class StringFrame extends AbstractRenderableFrame {
 		this.linesPlaced = true;
 	}
 
+	/** Of a text with more lines only this many are shown, its last ones; 0 for all. Laid out by the next setText. */
+	public void setLastLines(final int lastLines) {
+		this.lastLines = lastLines;
+	}
+
+	private void takeLinesAway(final float height) {
+		final float slack = getLineSpacing() / 2;
+		this.internalFrames.removeIf(frame -> (frame.getLineY() + height) > slack);
+		for (final SingleStringFrame internalFrame : this.internalFrames) {
+			internalFrame.addAnchor(new AnchorDefinition(FramePoint.TOPLEFT, internalFrame.getLineX(),
+					internalFrame.getLineY() + height));
+		}
+	}
+
 	/**
 	 * Centered text centers each of its lines, not only the block of them. A line of several colors is several frames
 	 * at the same height.
@@ -321,7 +361,8 @@ public class StringFrame extends AbstractRenderableFrame {
 				&& (this.layoutFontScale == fontScale) && (this.layoutFontLineHeight == fontLineHeight)
 				&& (this.layoutWidth == wrapWidth) && (this.layoutLineSpacing == lineSpacing)
 				&& (this.layoutJustifyH == this.justifyH) && (this.layoutLineJustifyH == this.lineJustifyH)
-				&& (this.layoutJustifyV == this.justifyV) && (this.layoutColor == this.color)) {
+				&& (this.layoutJustifyV == this.justifyV) && (this.layoutColor == this.color)
+				&& (this.layoutLastLines == this.lastLines)) {
 			return;
 		}
 		this.linesPlaced = false;
@@ -331,6 +372,7 @@ public class StringFrame extends AbstractRenderableFrame {
 		this.layoutFontLineHeight = fontLineHeight;
 		this.layoutWidth = wrapWidth;
 		this.layoutLineSpacing = lineSpacing;
+		this.layoutLastLines = this.lastLines;
 		this.layoutJustifyH = this.justifyH;
 		this.layoutLineJustifyH = this.lineJustifyH;
 		this.layoutJustifyV = this.justifyV;
@@ -380,6 +422,13 @@ public class StringFrame extends AbstractRenderableFrame {
 			}
 		}
 		line.finish();
+		if (this.lastLines > 0) {
+			final int above = (Math.round(pen.lineTop / lineSpacing) + 1) - this.lastLines;
+			if (above > 0) {
+				takeLinesAway(above * lineSpacing);
+				pen.lineTop -= above * lineSpacing;
+			}
+		}
 		final float usedWidthMax = pen.usedWidthMax;
 		final float usedHeight = pen.lineTop + this.frameFont.getCapHeight();
 

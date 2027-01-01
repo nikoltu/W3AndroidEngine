@@ -71,13 +71,17 @@ public final class ItemPickupChooser {
 		return null;
 	}
 
-	/** The candidate a unit makes for the item, given the inventory that {@link #takingInventory} found. */
+	/**
+	 * The candidate a unit makes for the item, given the inventory that {@link #takingInventory} found. An illusion
+	 * cannot pick up items, so it counts as one without room.
+	 */
 	public static Candidate candidate(final CSimulation simulation, final CUnit unit,
 			final CAbilityInventory inventory, final CItem item) {
 		final double dx = unit.getX() - item.getX();
 		final double dy = unit.getY() - item.getY();
-		return new Candidate(unit.isHero(), unit.isHero() ? unit.getUnitType().getPrimaryAttribute() : null,
-				inventory.hasRoomFor(simulation, unit, item), inventory.canStackWith(simulation, item), (dx * dx) + (dy * dy));
+		return new Candidate(unit.isHero(), unit.isHero() ? unit.getPrimaryAttribute() : null,
+				!unit.isIllusion() && inventory.hasRoomFor(simulation, unit, item),
+				inventory.canStackWith(simulation, item), (dx * dx) + (dy * dy));
 	}
 
 	/** Strength, agility and intelligence the abilities of the item give, from their data fields. */

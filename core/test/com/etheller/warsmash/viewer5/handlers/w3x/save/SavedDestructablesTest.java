@@ -63,7 +63,7 @@ class SavedDestructablesTest {
 	/** The game forgets a made one when it is removed: only the last is known. */
 	private static void makeKnown(final OldSaveWorld world, final CDestructable destructable) {
 		final Object created = TestObjects.allocate(War3MapViewer.CreatedDestructable.class);
-		TestObjects.set(created, "savedHandleId", destructable.getHandleId());
+		TestObjects.set(created, "savedHandleId", destructable.getScriptHandleId());
 		final Map<CDestructable, Object> made = new LinkedHashMap<>();
 		made.put(destructable, created);
 		TestObjects.set(world.viewer, "createdDestructables", made);
@@ -74,16 +74,16 @@ class SavedDestructablesTest {
 		for (int order = 0; order < 2; order++) {
 			final OldSaveWorld world = world();
 			final CDestructable placed = gate(world.game, 1000);
-			final int id = placed.getHandleId();
+			final int id = placed.getScriptHandleId();
 			world.game.removeDestructable(placed);
 			world.step(2);
 			final CDestructable removed = gate(world.game, 2000);
-			assertEquals(id, removed.getHandleId());
+			assertEquals(id, removed.getScriptHandleId());
 			makeKnown(world, removed);
 			world.game.removeDestructable(removed);
 			world.step(2);
 			final CDestructable made = gate(world.game, 3000);
-			assertEquals(id, made.getHandleId());
+			assertEquals(id, made.getScriptHandleId());
 			makeKnown(world, made);
 			made.setLife(world.game, 123);
 			final List<CDestructable> held = order == 0 ? List.of(made, placed) : List.of(placed, made);
@@ -111,7 +111,7 @@ class SavedDestructablesTest {
 			assertFalse(madeAgain.isRemovedFromGame());
 			assertEquals(123, madeAgain.getLife());
 			assertEquals(3000, madeAgain.getX());
-			assertSame(madeAgain, other.game.getDestructable(id));
+			assertSame(madeAgain, other.game.getDestructable(made.getHandleId()));
 			final PathingGrid grid = other.game.getPathingGrid();
 			assertTrue(grid.isPathable(1000, 1000, PathingGrid.PathingType.WALKABLE));
 			assertFalse(grid.isPathable(3000, 1000, PathingGrid.PathingType.WALKABLE));

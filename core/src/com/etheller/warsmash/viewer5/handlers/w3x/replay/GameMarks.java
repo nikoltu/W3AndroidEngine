@@ -1,12 +1,16 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.replay;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Locale;
 
 import com.badlogic.gdx.files.FileHandle;
+import com.etheller.warsmash.util.AtomicFileWrite;
+import com.etheller.warsmash.util.Log;
 
 /**
  * The moments a player captured with Capture a Bug, for a problem report: a text file beside the game's replay (moved
@@ -53,6 +57,44 @@ public final class GameMarks {
 	/** The marks file kept beside a replay file. */
 	public static FileHandle of(final FileHandle replay) {
 		return replay.sibling(replay.nameWithoutExtension() + EXTENSION);
+	}
+
+	private static File of(final File replay) {
+		final String name = replay.getName();
+		return new File(replay.getParentFile(), name.substring(0, name.lastIndexOf('.')) + EXTENSION);
+	}
+
+	/**
+	 * After a replay was copied or moved to another file: its marks go there too, and those of a replay that was there
+	 * before are gone. The replay has its place by now, so marks that cannot be written do not undo it.
+	 */
+	public static void follow(final File replay, final File to, final boolean moved) {
+		if (!to.getName().toLowerCase(Locale.ROOT).endsWith(GameReplays.EXTENSION)) {
+			return;
+		}
+		final File marks = of(replay);
+		final File target = of(to);
+		try {
+			if (!marks.exists()) {
+				Files.deleteIfExists(target.toPath());
+			}
+			else if (moved) {
+				AtomicFileWrite.replace(marks, target);
+			}
+			else {
+				AtomicFileWrite.copy(marks, target);
+			}
+		}
+		catch (final IOException e) {
+			Log.error("The marks of " + replay + " could not be kept beside " + to + ": " + e.getMessage());
+		}
+	}
+
+	/** After a replay was deleted. */
+	public static void forget(final File replay) {
+		if (replay.getName().toLowerCase(Locale.ROOT).endsWith(GameReplays.EXTENSION)) {
+			of(replay).delete();
+		}
 	}
 
 	/** Where the marks of a game without a replay go. */

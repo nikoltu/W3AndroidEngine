@@ -11,7 +11,6 @@ import java.util.function.DoubleSupplier;
 
 import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.datasources.DataSource;
@@ -21,6 +20,7 @@ import com.etheller.warsmash.util.DataSourceFileHandle;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.viewer5.AudioBufferSource;
 import com.etheller.warsmash.viewer5.AudioContext;
 import com.etheller.warsmash.viewer5.AudioPanner;
@@ -44,9 +44,9 @@ public final class UnitSound {
 	private final List<Float> durations = new ArrayList<>();
 	// The lengths being read off this thread, by file index.
 	private final Map<Integer, Future<Float>> durationsRead = new HashMap<>();
-	// A sound device has a few dozen voices, which this many plays of one file would not leave to the rest.
-	private static final int MAX_SIMULTANEOUS_PLAYS = 6;
 	private static final int MAX_LINE_REDRAWS = 10;
+	/** How long an answer still being read keeps the unit from another one. */
+	private static final long MAX_RESPONSE_WAIT_MILLIS = 2000;
 	private static final int MAX_TRACKED_VOICES = 64;
 	private final List<PlayLimit> limits = new ArrayList<>();
 	// The decoded files, which other labels may name too, by file index.
@@ -87,7 +87,8 @@ public final class UnitSound {
 		final String fileNames = row.hasFieldValue("FileNames") ? row.getField("FileNames") : "";
 		final String directoryBase = row.hasFieldValue("DirectoryBase") ? row.getField("DirectoryBase") : "";
 		final float volume = row.getFieldFloatValue("Volume") / 127f;
-		final float pitch = row.getFieldFloatValue("Pitch");
+		// dialogue labels carry only a volume
+		final float pitch = row.hasFieldValue("Pitch") ? row.getFieldFloatValue("Pitch") : 1;
 		final float minDistance = row.getFieldFloatValue("MinDistance");
 		final float maxDistance = row.getFieldFloatValue("MaxDistance");
 		// Reforged leaves the cutoff of unit responses blank, which means none beyond the maximum distance.
@@ -172,12 +173,10 @@ public final class UnitSound {
 	private Sound getSound(final int index) {
 		Sound sound = this.sounds.get(index);
 		if (sound == null) {
-			final long start = PerfStats.ENABLED ? System.nanoTime() : 0;
+			final long start = System.nanoTime();
 			try {
 				sound = file(index).hold(handle(index));
-				if (PerfStats.ENABLED) {
-					PerfStats.loaded(this.soundPaths.get(index), System.nanoTime() - start);
-				}
+				PerfStats.loaded(this.soundPaths.get(index), System.nanoTime() - start);
 			}
 			catch (final Exception exc) {
 				Log.error(exc);
@@ -190,7 +189,7 @@ public final class UnitSound {
 
 	private void setSound(final int index, final Sound sound) {
 		this.sounds.set(index, sound);
-		this.usedUntilMillis.put(index, TimeUtils.millis());
+		this.usedUntilMillis.put(index, SteadyClock.millis());
 	}
 
 	/**
@@ -200,7 +199,7 @@ public final class UnitSound {
 	 * @return how many are gone, which those of files that another label still holds are not
 	 */
 	public int releaseUnplayedFor(final long idleMillis) {
-		final long before = TimeUtils.millis() - idleMillis;
+		final long before = SteadyClock.millis() - idleMillis;
 		int released = 0;
 		for (int i = 0; i < this.sounds.size(); i++) {
 			final Sound sound = this.sounds.get(i);
@@ -385,28 +384,59 @@ public final class UnitSound {
 		return line;
 	}
 
+	/** What became of a unit's answer. */
+	public enum Answer {
+		/** The unit says nothing: it speaks already, is not seen or has no such voice. */
+		SILENT,
+		/** The unit speaks now. */
+		SPOKEN,
+		/** The unit speaks as soon as the file is read. */
+		COMING
+	}
+
 	public boolean playUnitResponse(final AudioContext audioContext, final RenderUnit unit, final int index) {
+		return answer(audioContext, unit, index, null) == Answer.SPOKEN;
+	}
+
+	/** @param whenSpoken run when an answer that is {@link Answer#COMING} begins, or null */
+	public Answer answer(final AudioContext audioContext, final RenderUnit unit, final int index,
+			final Runnable whenSpoken) {
 		if ((audioContext != null) && (audioContext.visibility != null)
 				&& !audioContext.visibility.isHeardAt(unit.location[0], unit.location[1])) {
-			return false;
+			return Answer.SILENT;
 		}
-		return playResponse(audioContext, unit, index);
+		return playResponse(audioContext, unit, index, whenSpoken);
 	}
 
 	/** What the interface says about an order to a unit, in place of the unit's answer; the fog has no part in it. */
 	public boolean playInterfaceResponse(final AudioContext audioContext, final RenderUnit unit) {
-		return playResponse(audioContext, unit, randomLine());
+		return playResponse(audioContext, unit, randomLine(), null) == Answer.SPOKEN;
 	}
 
-	private boolean playResponse(final AudioContext audioContext, final RenderUnit unit, final int index) {
-		final long millisTime = TimeUtils.millis();
+	private Answer playResponse(final AudioContext audioContext, final RenderUnit unit, final int index,
+			final Runnable whenSpoken) {
+		final long millisTime = SteadyClock.millis();
 		if (millisTime < unit.lastUnitResponseEndTimeMillis) {
-			return false;
+			return Answer.SILENT;
 		}
 		this.lastLine = index;
+		if ((audioContext != null) && (fileCount() > 0) && (this.sounds.get(index) == null)
+				&& decodeLater(index, () -> {
+					if (startResponse(audioContext, unit, index) && (whenSpoken != null)) {
+						whenSpoken.run();
+					}
+				})) {
+			// the next click must not add a second answer to the one being read
+			unit.lastUnitResponseEndTimeMillis = millisTime + MAX_RESPONSE_WAIT_MILLIS;
+			return Answer.COMING;
+		}
+		return startResponse(audioContext, unit, index) ? Answer.SPOKEN : Answer.SILENT;
+	}
+
+	private boolean startResponse(final AudioContext audioContext, final RenderUnit unit, final int index) {
 		if (play(audioContext, unit.location[0], unit.location[1], unit.location[2], index) != -1) {
 			final float duration = getDuration(this.lastPlayedIndex);
-			unit.lastUnitResponseEndTimeMillis = millisTime + (long) (1000 * duration);
+			unit.lastUnitResponseEndTimeMillis = SteadyClock.millis() + (long) (1000 * duration);
 			return true;
 		}
 		return false;
@@ -438,11 +468,44 @@ public final class UnitSound {
 		return play(audioContext, x, y, z, (int) (Math.random() * fileCount()), loopOverride, follow);
 	}
 
+	/** What a script's sound of the label is heard with where the script changed what the label says. */
+	public static final class Settings {
+		public float volume;
+		public float pitch;
+		public float pitchVariance;
+		public int channel;
+		public float minDistance;
+		public float distanceCutoff;
+	}
+
+	/** A copy of what the label says. */
+	public Settings getSettings() {
+		final Settings settings = new Settings();
+		settings.volume = this.volume;
+		settings.pitch = this.pitch;
+		settings.pitchVariance = this.pitchVariance;
+		settings.channel = this.channel;
+		settings.minDistance = this.minDistance;
+		settings.distanceCutoff = this.distanceCutoff;
+		return settings;
+	}
+
+	/** Whether the label is cut off nearer than, or not at, its maximum distance. */
+	public boolean hasOwnCutoff() {
+		return this.distanceCutoff != this.maxDistance;
+	}
+
 	/**
 	 * @param follow a live position that a loop moves with (a unit's), or null for the given place
 	 */
 	public long play(final AudioContext audioContext, final float x, final float y, final float z, final int index,
 			final Boolean loopOverride, final float[] follow) {
+		return play(audioContext, x, y, z, index, loopOverride, follow, null);
+	}
+
+	/** @param settings what a script made of the label, or null for the label as it is */
+	public long play(final AudioContext audioContext, final float x, final float y, final float z, final int index,
+			final Boolean loopOverride, final float[] follow, final Settings settings) {
 		if (fileCount() == 0) {
 			return -1;
 		}
@@ -452,7 +515,7 @@ public final class UnitSound {
 		}
 		final boolean loop = loopOverride == null ? this.looping : loopOverride;
 		if (!loop && (this.sounds.get(index) == null)
-				&& playWhenDecoded(audioContext, x, y, z, index, loopOverride, follow)) {
+				&& playWhenDecoded(audioContext, x, y, z, index, loopOverride, follow, settings)) {
 			return -1;
 		}
 		final AudioPanner panner = audioContext.createPanner();
@@ -460,7 +523,8 @@ public final class UnitSound {
 
 		// Panner settings
 		panner.setPosition(x, y, z);
-		panner.setDistances(this.distanceCutoff, this.minDistance);
+		panner.setDistances(settings == null ? this.distanceCutoff : settings.distanceCutoff,
+				settings == null ? this.minDistance : settings.minDistance);
 		panner.setWants3D(this.wants3D);
 		panner.followLocation = follow;
 		panner.connect(audioContext.destination);
@@ -473,20 +537,32 @@ public final class UnitSound {
 		source.connect(panner);
 
 		// Make a sound.
-		final float pitchNow = (this.pitch + ((float) Math.random() * this.pitchVariance * 2)) - this.pitchVariance;
+		final float variance = settings == null ? this.pitchVariance : settings.pitchVariance;
+		final float pitchNow = ((settings == null ? this.pitch : settings.pitch)
+				+ ((float) Math.random() * variance * 2)) - variance;
+		final float volumeNow = settings == null ? this.volume : settings.volume;
+		final int channelNow = settings == null ? this.channel : settings.channel;
 		final long soundId;
 		if (loop) {
 			// The original plays nothing of a place the player does not see, and a loop follows the player's sight.
-			soundId = source.startLoop(this.volume, this.channel, pitchNow, true);
+			soundId = source.startLoop(volumeNow, channelNow, pitchNow, true);
 			this.usedUntilMillis.put(index, Long.MAX_VALUE);
 			started(source.buffer, soundId, Long.MAX_VALUE);
 		}
 		else {
-			if (!limitFor(index).tryStart(TimeUtils.millis(), (long) (1000 * getDuration(index)), MAX_SIMULTANEOUS_PLAYS)) {
+			if (pitchNow <= 0) {
+				// at no pitch it would hold a voice of the sound device for good
 				return -1;
 			}
-			soundId = source.start(0, this.volume * CSoundMixer.audible().channelScale(this.channel), pitchNow, false);
-			final long end = TimeUtils.millis() + (long) (1000 * getDuration(index));
+			// one that is not heard must not count for the limit, or a far battle silences a near one
+			if (panner.isPositional() && !panner.isWithinListenerDistance()) {
+				return -1;
+			}
+			if (!limitFor(index).tryStart(SteadyClock.millis(), (long) (1000 * getDuration(index)), PlayLimit.MAX_PLAYS_OF_A_FILE)) {
+				return -1;
+			}
+			soundId = source.start(0, volumeNow * CSoundMixer.audible().channelScale(channelNow), pitchNow, false);
+			final long end = SteadyClock.millis() + (long) (1000 * getDuration(index));
 			this.usedUntilMillis.merge(index, end, Math::max);
 			started(source.buffer, soundId, end);
 		}
@@ -503,8 +579,8 @@ public final class UnitSound {
 	 * @return whether the play is waiting for the sound; false when the sound is made now by the caller
 	 */
 	private boolean playWhenDecoded(final AudioContext audioContext, final float x, final float y, final float z,
-			final int index, final Boolean loopOverride, final float[] follow) {
-		return decodeLater(index, () -> play(audioContext, x, y, z, index, loopOverride, follow));
+			final int index, final Boolean loopOverride, final float[] follow, final Settings settings) {
+		return decodeLater(index, () -> play(audioContext, x, y, z, index, loopOverride, follow, settings));
 	}
 
 	/**
@@ -607,6 +683,44 @@ public final class UnitSound {
 		return this.looping;
 	}
 
+	float getDistanceCutoff() {
+		return this.distanceCutoff > 0 ? this.distanceCutoff : Float.MAX_VALUE;
+	}
+
+	int getChannel() {
+		return this.channel;
+	}
+
+	/**
+	 * Loops a random file of the sound at a live place, in range while that is near enough to the centre.
+	 *
+	 * @return the id to stop it by, -1 when there is nothing to play
+	 */
+	long playWorldLoop(final AudioContext audioContext, final float[] at, final float[] centre, final float gain) {
+		if (fileCount() == 0) {
+			return -1;
+		}
+		final int index = (int) (Math.random() * fileCount());
+		final AudioPanner panner = audioContext.createPanner();
+		panner.setPosition(at[0], at[1], at[2]);
+		panner.setDistances(this.distanceCutoff, this.minDistance);
+		panner.setWants3D(this.wants3D);
+		panner.followLocation = at;
+		panner.rangeCentre = centre;
+		panner.connect(audioContext.destination);
+		final AudioBufferSource source = audioContext.createBufferSource();
+		source.buffer = getSound(index);
+		if (source.buffer == null) {
+			return -1;
+		}
+		source.connect(panner);
+		final float pitchNow = (this.pitch + ((float) Math.random() * this.pitchVariance * 2)) - this.pitchVariance;
+		final long soundId = source.startLoop(this.volume, this.channel, pitchNow, true, gain);
+		this.usedUntilMillis.put(index, Long.MAX_VALUE);
+		started(source.buffer, soundId, Long.MAX_VALUE);
+		return soundId;
+	}
+
 	public int getSoundCount() {
 		return fileCount();
 	}
@@ -647,7 +761,7 @@ public final class UnitSound {
 		if (id == -1) {
 			return;
 		}
-		final long now = TimeUtils.millis();
+		final long now = SteadyClock.millis();
 		this.voices.removeIf(voice -> (voice.endMillis < now) || !SoundLoops.isLive(voice.id));
 		if (this.voices.size() >= MAX_TRACKED_VOICES) {
 			// a loop heard from a place goes on until it is stopped, so it is never dropped

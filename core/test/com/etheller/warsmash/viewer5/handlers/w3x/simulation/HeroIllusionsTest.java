@@ -88,7 +88,10 @@ class HeroIllusionsTest extends HeroTestWorld {
 		}
 		if (living == 0) {
 			for (final CItem item : this.game.getItems()) {
-				if (!this.items.contains(item.getHandleId())) {
+				// Measured on 1.29: a dead illusion holds its copies until it is gone.
+				final CUnit holder = item.getContainedUnit();
+				if (!this.items.contains(item.getHandleId())
+						&& ((holder == null) || !holder.isIllusion() || (at(holder.getHandleId()) == null))) {
 					wrong.append(" item ").append(item.getHandleId()).append(" is left over");
 				}
 			}

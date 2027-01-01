@@ -289,7 +289,7 @@ public final class GameSetup {
 			catch (final Failed e) {
 				failed(mine, e);
 			}
-			catch (final RuntimeException e) {
+			catch (final RuntimeException | OutOfMemoryError e) {
 				failed(mine, new Failed(false, String.valueOf(e), e));
 			}
 		}, "GameSetupInspect");
@@ -340,7 +340,7 @@ public final class GameSetup {
 			catch (final Failed e) {
 				failed(mine, e);
 			}
-			catch (final RuntimeException e) {
+			catch (final RuntimeException | OutOfMemoryError e) {
 				failed(mine, new Failed(false, String.valueOf(e), e));
 			}
 		}, "GameSetupCheck");
@@ -363,7 +363,7 @@ public final class GameSetup {
 			catch (final Failed e) {
 				failed(mine, e);
 			}
-			catch (final RuntimeException e) {
+			catch (final RuntimeException | OutOfMemoryError e) {
 				failed(mine, new Failed(false, String.valueOf(e), e));
 			}
 		}, "GameSetupCheck");

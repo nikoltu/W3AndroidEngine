@@ -90,6 +90,11 @@ class TouchHudPictureTest {
 							assertEquals(inGame.attack[2] / inGame.block[2], circle[2], 0.001f, "Attack" + where);
 							assertEquals((inGame.attack[0] - inGame.block[0]) / inGame.block[2], circle[0], 0.001f,
 									"Attack" + where);
+							places.button(places.buttons() - 1, circle);
+							assertEquals((inGame.attribute[0] - inGame.block[0]) / inGame.block[2], circle[0], 0.001f,
+									"the Attribute Bonus button" + where);
+							assertEquals((inGame.attribute[1] - inGame.block[1]) / inGame.block[2], circle[1], 0.001f,
+									"the Attribute Bonus button" + where);
 						}
 					}
 				}

@@ -5,6 +5,7 @@ import java.util.Arrays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CStartLocPrio;
 
 public class War3MapConfigStartLoc {
+	private static final int MOST_SLOTS = 1024;
 	private static final int[] NO_INDICES = new int[0];
 	private static final CStartLocPrio[] NO_PRIORITIES = new CStartLocPrio[0];
 
@@ -76,14 +77,19 @@ public class War3MapConfigStartLoc {
 	 * Measured on 1.29: a new count keeps the slots it still covers, and a slot never set names start location -1.
 	 */
 	private static int[] resize(final int[] old, final int count) {
-		final int[] resized = new int[Math.max(0, count)];
+		final int[] resized = new int[slots(count)];
 		Arrays.fill(resized, -1);
 		System.arraycopy(old, 0, resized, 0, Math.min(old.length, resized.length));
 		return resized;
 	}
 
+	/** Room for every start location a map can have; a script may ask for as many as a number can say. */
+	private static int slots(final int count) {
+		return Math.max(0, Math.min(count, MOST_SLOTS));
+	}
+
 	private static CStartLocPrio[] resize(final CStartLocPrio[] old, final int count) {
-		final CStartLocPrio[] resized = new CStartLocPrio[Math.max(0, count)];
+		final CStartLocPrio[] resized = new CStartLocPrio[slots(count)];
 		System.arraycopy(old, 0, resized, 0, Math.min(old.length, resized.length));
 		return resized;
 	}

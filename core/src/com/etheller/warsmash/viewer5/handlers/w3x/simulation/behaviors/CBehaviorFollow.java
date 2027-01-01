@@ -7,6 +7,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 
 public class CBehaviorFollow extends CAbstractRangedBehavior {
 
@@ -43,6 +45,15 @@ public class CBehaviorFollow extends CAbstractRangedBehavior {
 				&& ((CUnit) target).isUnitAlly(simulation.getPlayer(this.unit.getPlayerIndex()));
 	}
 
+	private boolean isEnemyMovedTo(final CSimulation simulation) {
+		if ((this.higlightOrderId != OrderIds.move) || !(this.target instanceof CUnit)
+				|| simulation.isNeutralPlayer(((CUnit) this.target).getPlayerIndex())) {
+			return false;
+		}
+		final COrder order = this.unit.getCurrentOrder();
+		return (order == null) || (order.getOrderId() != OrderIds.smart);
+	}
+
 	@Override
 	public int getHighlightOrderId() {
 		return this.higlightOrderId;
@@ -51,10 +62,9 @@ public class CBehaviorFollow extends CAbstractRangedBehavior {
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
 		// Measured on 1.29: a unit following another never looks for targets on the way.
-		// Measured on 1.29: a unit following one of its own or an ally stops FollowRange away; any other unit is
-		// followed up to touching it.
-		final boolean ally = (this.target instanceof CUnit)
-				&& ((CUnit) this.target).isUnitAlly(simulation.getPlayer(this.unit.getPlayerIndex()));
+		// Measured on 1.29: a unit following one of its own, an ally or, by a move order, a unit of an enemy player stops
+		// FollowRange away; any other unit is followed up to touching it.
+		final boolean keepsAway = isAllyTarget(simulation, this.target) || isEnemyMovedTo(simulation);
 		if (this.approachStop > 0f) {
 			if (StrictMath.hypot(this.target.getX() - this.unit.getX(),
 					this.target.getY() - this.unit.getY()) > this.approachStop) {
@@ -62,7 +72,7 @@ public class CBehaviorFollow extends CAbstractRangedBehavior {
 			}
 			this.approachStop = 0f;
 		}
-		return this.unit.canReach(this.target, ally ? simulation.getGameplayConstants().getFollowRange() : 0f);
+		return this.unit.canReach(this.target, keepsAway ? simulation.getGameplayConstants().getFollowRange() : 0f);
 	}
 
 	@Override
@@ -70,13 +80,18 @@ public class CBehaviorFollow extends CAbstractRangedBehavior {
 		// Measured on 1.29: a unit that has come up to an ally it follows looks for targets as an idle unit does and
 		// fights what it finds, its order still the follow; it goes back to following once the fight is over. An ally
 		// that walks on is followed without a look around.
-		if (isAllyTarget(simulation, this.target) && !((CUnit) this.target).isMoving()
-				&& this.unit.autoAcquireIdleTargets(simulation, false)) {
+		if (looksForEnemies(simulation)) {
 			return this.unit.getCurrentBehavior();
 		}
 
 		this.unit.getUnitAnimationListener().playAnimation(false, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, false);
 		return this;
+	}
+
+	/** The look round of a unit that has come up to an ally that stands, or finds no way on to it. */
+	boolean looksForEnemies(final CSimulation simulation) {
+		return isAllyTarget(simulation, this.target) && !((CUnit) this.target).isMoving()
+				&& this.unit.autoAcquireIdleTargets(simulation, false);
 	}
 
 	@Override

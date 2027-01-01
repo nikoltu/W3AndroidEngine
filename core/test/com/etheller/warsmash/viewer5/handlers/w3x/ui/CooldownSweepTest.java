@@ -69,7 +69,7 @@ class CooldownSweepTest {
 		TestObjects.set(this.viewer, "scriptDialogPause", (BooleanSupplier) () -> false);
 		TestObjects.set(this.viewer, "timeScale", 1f);
 		TestObjects.set(this.viewer, "replaySpeed", 1f);
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "war3MapViewer", this.viewer);
 		final CommandCardIcon[][] card = new CommandCardIcon[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH];
 		card[1][2] = this.icon;

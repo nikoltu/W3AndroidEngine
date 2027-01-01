@@ -11,6 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
@@ -63,9 +64,11 @@ public class CAbilityUnsummon extends CAbilityTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if ((targetUnit != null) && !targetUnit.isDead()
 				&& (targetUnit.getFirstAbilityOfType(CBuffUnsummoning.class) == null)) {
+			simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
 			targetUnit.add(simulation, new CBuffUnsummoning(simulation.getHandleIdAllocator().createId(),
 					(this.buffId == null) || War3ID.NONE.equals(this.buffId) ? UNSUMMON_BUFF_ID : this.buffId,
 					this.salvageCostRatio, this.lifePerSecond));

@@ -205,7 +205,7 @@ final class MenuSkirmish {
 		if (selectedItem != null) {
 			final Preferences preferences = Gdx.app.getPreferences("WarsmashWC3Engine");
 			preferences.putString(SKIRMISH_MAP_PREFERENCE, selectedItem);
-			preferences.flush();
+			PlayerProfileManager.write(preferences);
 			// A custom game is no campaign's, whatever mission was played before it in this session.
 			this.menu.mapStart.setCampaign(-1, false);
 			this.menu.campaigns.hideScreens();

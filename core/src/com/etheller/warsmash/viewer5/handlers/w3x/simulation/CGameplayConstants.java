@@ -4,6 +4,10 @@ import java.util.Arrays;
 
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.Angles;
+import com.etheller.warsmash.util.DataErrors;
+import com.etheller.warsmash.util.SafeParse;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABDataText;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType;
@@ -13,6 +17,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDefenseType
  * maybe be faster than a map.
  */
 public class CGameplayConstants {
+	private static final int HIGHEST_LEVEL = 100000;
+
 	private final float attackHalfAngle;
 	private final float[][] damageBonusTable;
 	private final float maxCollisionRadius;
@@ -74,6 +80,9 @@ public class CGameplayConstants {
 	private final boolean webIsMagic;
 	private final boolean displayEnemyInventory;
 	private final boolean displayBuildingStatus;
+	/** UpgradeInProgressIdChange; -1 when neither the game's data nor the map sets it. */
+	@SavedDefault("-1")
+	private final int upgradeInProgressIdChange;
 	private final boolean itemStackingEnabled;
 	private final boolean illusionsBestowAuras;
 	private final float unitSaleAggroRange;
@@ -102,6 +111,14 @@ public class CGameplayConstants {
 	private final float etherealHealBonus;
 	private final float reactionDelay;
 	private final boolean massTeleportCluster;
+	@SavedDefault("true")
+	private final boolean townPortalCluster;
+	@SavedDefault("true")
+	private final boolean amuletOfRecallCluster;
+	@SavedDefault("true")
+	private final boolean darkSummoningCluster;
+	@SavedDefault("1500")
+	private final int lowGoldAmount;
 
 	private final int heroMaxAwakenCostGold;
 	private final int heroMaxAwakenCostLumber;
@@ -194,7 +211,7 @@ public class CGameplayConstants {
 	public CGameplayConstants(final DataTable parsedDataTable) {
 		final Element miscData = parsedDataTable.get("Misc");
 		// TODO use radians for half angle
-		this.attackHalfAngle = (float) StrictMath.toDegrees(miscData.getFieldFloatValue("AttackHalfAngle"));
+		this.attackHalfAngle = (float) Angles.toDegrees(miscData.getFieldFloatValue("AttackHalfAngle"));
 		this.maxCollisionRadius = miscData.getFieldFloatValue("MaxCollisionRadius");
 		this.decayTime = miscData.getFieldFloatValue("DecayTime");
 		this.callForHelp = miscData.getFieldFloatValue("CallForHelp");
@@ -235,15 +252,11 @@ public class CGameplayConstants {
 			}
 			final String damageBonus = miscData.getField(fieldName);
 			final String[] damageComponents = damageBonus.split(",");
-			for (int j = 0; j < damageComponents.length; j++) {
+			for (int j = 0; j < Math.min(damageComponents.length, defenseTypeOrder.length); j++) {
 				if (damageComponents[j].length() > 0) {
 					final CDefenseType defenseType = defenseTypeOrder[j];
-					try {
-						this.damageBonusTable[i][defenseType.ordinal()] = Float.parseFloat(damageComponents[j]);
-//						System.out.println(attackType + ":" + defenseType + ": " + damageComponents[j]);
-					} catch (final NumberFormatException e) {
-						throw new RuntimeException(fieldName, e);
-					}
+					this.damageBonusTable[i][defenseType.ordinal()] = parseDamageBonus(fieldName, damageComponents[j]);
+//					System.out.println(attackType + ":" + defenseType + ": " + damageComponents[j]);
 				}
 			}
 		}
@@ -252,8 +265,9 @@ public class CGameplayConstants {
 
 		final String damageBonus = miscData.getField("EtherealDamageBonus");
 		final String[] damageComponents = damageBonus.split(",");
-		this.etherealDamageBonus = new float[damageComponents.length + 1];
-		this.etherealDamageBonus[this.etherealDamageBonus.length - 1] = 1;
+		// A map's list may be shorter than the attack types, which take their entry by their number.
+		this.etherealDamageBonus = new float[Math.max(damageComponents.length + 1, CAttackType.VALUES.length)];
+		Arrays.fill(this.etherealDamageBonus, damageComponents.length, this.etherealDamageBonus.length, 1);
 		for (int j = 0; j < damageComponents.length; j++) {
 			int iter = 0;
 			if (j < 5) {
@@ -273,11 +287,7 @@ public class CGameplayConstants {
 			 * Spells,Normal,Pierce,Siege,Magic,Chaos,Hero
 			 */
 			if (damageComponents[j].length() > 0) {
-				try {
-					this.etherealDamageBonus[iter] = Float.parseFloat(damageComponents[j]);
-				} catch (final NumberFormatException e) {
-					throw new RuntimeException("EtherealDamageBonus", e);
-				}
+				this.etherealDamageBonus[iter] = parseDamageBonus("EtherealDamageBonus", damageComponents[j]);
 			} else {
 				this.etherealDamageBonus[iter] = 0;
 			}
@@ -332,6 +342,9 @@ public class CGameplayConstants {
 				|| (miscData.getFieldValue("DisplayEnemyInventory") != 0);
 
 		this.displayBuildingStatus = miscData.getFieldValue("DisplayBuildingStatus") != 0;
+		this.upgradeInProgressIdChange = miscData.hasFieldValue("UpgradeInProgressIdChange")
+				? miscData.getFieldValue("UpgradeInProgressIdChange")
+				: -1;
 		// A Reforged key: stacking charges is on unless a map's constants turn it off.
 		this.itemStackingEnabled = !miscData.hasFieldValue("ItemStackingEnabled")
 				|| (miscData.getFieldValue("ItemStackingEnabled") != 0);
@@ -384,8 +397,15 @@ public class CGameplayConstants {
 				? miscData.getFieldFloatValue("EtherealHealBonus")
 				: 1.0f;
 		this.reactionDelay = miscData.hasFieldValue("ReactionDelay") ? miscData.getFieldFloatValue("ReactionDelay") : 0.25f;
+		this.lowGoldAmount = miscData.hasFieldValue("LowGoldAmount") ? miscData.getFieldValue("LowGoldAmount") : 1500;
 		this.massTeleportCluster = !miscData.hasFieldValue("MassTeleportCluster")
 				|| (miscData.getFieldValue("MassTeleportCluster") != 0);
+		this.townPortalCluster = !miscData.hasFieldValue("TownPortalCluster")
+				|| (miscData.getFieldValue("TownPortalCluster") != 0);
+		this.amuletOfRecallCluster = !miscData.hasFieldValue("AmuletOfRecallCluster")
+				|| (miscData.getFieldValue("AmuletOfRecallCluster") != 0);
+		this.darkSummoningCluster = !miscData.hasFieldValue("DarkSummoningCluster")
+				|| (miscData.getFieldValue("DarkSummoningCluster") != 0);
 
 		this.heroMaxAwakenCostGold = capField(miscData, "HeroMaxAwakenCostGold");
 		this.heroMaxAwakenCostLumber = capField(miscData, "HeroMaxAwakenCostLumber");
@@ -413,8 +433,8 @@ public class CGameplayConstants {
 		this.awakenLumberLevelFactor = miscData.getFieldFloatValue("AwakenLumberLevelFactor");
 		this.awakenMaxFactor = miscData.getFieldFloatValue("AwakenMaxFactor");
 
-		this.maxHeroLevel = miscData.getFieldValue("MaxHeroLevel");
-		this.maxUnitLevel = miscData.getFieldValue("MaxUnitLevel");
+		this.maxHeroLevel = parseMaxLevel(miscData, "MaxHeroLevel");
+		this.maxUnitLevel = parseMaxLevel(miscData, "MaxUnitLevel");
 
 		this.needHeroXPFormulaA = miscData.getFieldFloatValue("NeedHeroXPFormulaA");
 		this.needHeroXPFormulaB = miscData.getFieldFloatValue("NeedHeroXPFormulaB");
@@ -737,6 +757,27 @@ public class CGameplayConstants {
 		return this.agiMoveBonus;
 	}
 
+	/** What is no number leaves the damage as it is. */
+	private static float parseDamageBonus(final String field, final String text) {
+		final float bonus = SafeParse.parseFloat(text, Float.NaN);
+		if (Float.isNaN(bonus)) {
+			DataErrors.report(DataErrors.BAD_ENTRY, field, "The gameplay constant " + field + " has \"" + text
+					+ "\", which is no number");
+			return 1;
+		}
+		return bonus;
+	}
+
+	/** The experience tables have an entry for each level, so a level out of all reason is not taken at its word. */
+	private static int parseMaxLevel(final Element miscData, final String field) {
+		final int level = miscData.getFieldValue(field);
+		if ((level < 0) || (level > HIGHEST_LEVEL)) {
+			DataErrors.report(DataErrors.BAD_ENTRY, field, "The gameplay constant " + field + " is " + level);
+			return Math.max(0, Math.min(HIGHEST_LEVEL, level));
+		}
+		return level;
+	}
+
 	public float getAgiAttackSpeedBonus() {
 		return this.agiAttackSpeedBonus;
 	}
@@ -784,6 +825,10 @@ public class CGameplayConstants {
 
 	public float getNeutralBuildingPollPeriod() {
 		return this.neutralBuildingPollPeriod;
+	}
+
+	public float getFollowItemRange() {
+		return this.followItemRange;
 	}
 
 	public float getFollowRange() {
@@ -869,6 +914,13 @@ public class CGameplayConstants {
 
 	public boolean isItemStackingEnabled() {
 		return this.itemStackingEnabled;
+	}
+
+	/** Whether scripts read the new type of a building from the start of its upgrade. */
+	public boolean isUpgradeInProgressIdChange(final boolean meleeMap) {
+		// Measured on 1.29 without the constant: on a map that is not a melee map a building has its new type for
+		// scripts from the start of its upgrade, on a melee map only from its end.
+		return this.upgradeInProgressIdChange < 0 ? !meleeMap : this.upgradeInProgressIdChange != 0;
 	}
 
 	public boolean isDisplayBuildingStatus() {
@@ -985,8 +1037,25 @@ public class CGameplayConstants {
 	}
 
 	/** Off makes every Mass Teleport keep the units' places round the caster, whatever the ability's own data says. */
+	/** A gold mine with this much left is running low. */
+	public int getLowGoldAmount() {
+		return this.lowGoldAmount;
+	}
+
 	public boolean isMassTeleportCluster() {
 		return this.massTeleportCluster;
+	}
+
+	public boolean isTownPortalCluster() {
+		return this.townPortalCluster;
+	}
+
+	public boolean isAmuletOfRecallCluster() {
+		return this.amuletOfRecallCluster;
+	}
+
+	public boolean isDarkSummoningCluster() {
+		return this.darkSummoningCluster;
 	}
 
 	public int getHeroAwakenGoldCost(final int originalCost, final int level) {
@@ -1072,7 +1141,7 @@ public class CGameplayConstants {
 	}
 
 	private static int getTableValue(final int[] table, int level) {
-		if (level <= 0) {
+		if ((level <= 0) || (table.length == 0)) {
 			return 0;
 		}
 		if (level > table.length) {
@@ -1102,7 +1171,9 @@ public class CGameplayConstants {
 			if (i < splitTxt.length) {
 				result[i] = ABDataText.parseInt(splitTxt[i]);
 			} else {
-				result[i] = (formulaA * result[i - 1]) + (formulaB * (i + firstLevel)) + formulaC;
+				// a list of nothing but commas has no first entry
+				final int before = i == 0 ? 0 : result[i - 1];
+				result[i] = (formulaA * before) + (formulaB * (i + firstLevel)) + formulaC;
 			}
 		}
 		return result;
@@ -1121,7 +1192,8 @@ public class CGameplayConstants {
 				result[i] = ABDataText.parseInt(splitTxt[i]);
 			} else {
 				// the first entry is level 2
-				result[i] = (int) ((float) ((float) (formulaA * result[i - 1]) + (float) (formulaB * (i + 2)))
+				final int before = i == 0 ? 0 : result[i - 1];
+				result[i] = (int) ((float) ((float) (formulaA * before) + (float) (formulaB * (i + 2)))
 						+ formulaC);
 			}
 		}

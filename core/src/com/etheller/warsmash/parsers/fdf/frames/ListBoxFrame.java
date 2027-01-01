@@ -95,6 +95,12 @@ public class ListBoxFrame extends ControlFrame
 		}
 	}
 
+	/** How many items are shown of a list that has more of them, or 0 when nothing can be scrolled. */
+	public int getScrolledItems() {
+		return (this.scrollBarFrame != null) && (this.listItems.size() > this.listFrames.size())
+				? this.listFrames.size() : 0;
+	}
+
 	/** The shown list box under the point, searched from the frontmost frame down, or null. */
 	public static ListBoxFrame findUnder(final UIFrame frame, final float screenX, final float screenY) {
 		if (!frame.isVisible()) {
@@ -194,6 +200,16 @@ public class ListBoxFrame extends ControlFrame
 		this.selectedIndex = -1;
 		this.mouseOverIndex = -1;
 		refreshItems(gameUI, viewport);
+	}
+
+	/** Another look for an item of the same name; seen after {@link #showChangedItems}. */
+	public void setItem(final int index, final AbstractListItemProperty item) {
+		this.listItems.set(index, item);
+	}
+
+	/** The rows as their items are now; the selection and the scroll bar stay. */
+	public void showChangedItems() {
+		refreshItems(this.gameUI, this.viewport);
 	}
 
 	public void removeItem(final String item, final GameUI gameUI, final Viewport viewport) {

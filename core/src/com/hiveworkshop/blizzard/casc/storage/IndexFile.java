@@ -20,6 +20,11 @@ public class IndexFile {
 	 */
 	private static final int ENTRY_BLOCK_ALIGNMENT = 16;
 
+	/**
+	 * Bytes of a whole encoding key; an index has its first ones.
+	 */
+	private static final int KEY_LENGTH_MAXIMUM = 16;
+
 	private int bucketIndex;
 
 	private int fileSizeLength;
@@ -80,11 +85,20 @@ public class IndexFile {
 		} catch (final BufferUnderflowException e) {
 			throw new MalformedCASCStructureException("header block too small");
 		}
+		if ((fileSizeLength < 1) || (fileSizeLength > Long.BYTES) || (dataOffsetLength < 1)
+				|| (dataOffsetLength > Long.BYTES) || (encodingKeyLength < 1) || (encodingKeyLength > KEY_LENGTH_MAXIMUM)
+				|| (dataFileSizeBits >= Long.SIZE)) {
+			throw new MalformedCASCStructureException("header block corrupt");
+		}
 
 		// decode entries
 
 		final int entriesAlignmentMask = ENTRY_BLOCK_ALIGNMENT - 1;
-		sourceBuffer.position((sourceBuffer.position() + entriesAlignmentMask) & ~entriesAlignmentMask);
+		final int entriesPosition = (sourceBuffer.position() + entriesAlignmentMask) & ~entriesAlignmentMask;
+		if (entriesPosition > sourceBuffer.limit()) {
+			throw new MalformedCASCStructureException("entries block missing");
+		}
+		sourceBuffer.position(entriesPosition);
 
 		final ByteBuffer entryBuffer;
 		try {
@@ -137,6 +151,33 @@ public class IndexFile {
 				stores.set(getStoreIndex(this.dataOffsets[i]));
 			}
 		}
+	}
+
+	/**
+	 * Whether there are keys and they come in their order, by which they are looked up: what was never written of a file
+	 * is zeros, which are no key.
+	 */
+	public boolean isWhole() {
+		final int length = this.encodingKeyLength;
+		boolean named = false;
+		for (int at = Math.max(0, this.keyBytes.length - length); at < this.keyBytes.length; at += 1) {
+			named |= this.keyBytes[at] != 0;
+		}
+		if (!named) {
+			return false;
+		}
+		for (int at = length; at < this.keyBytes.length; at += length) {
+			for (int i = 0; i < length; i += 1) {
+				final int cmp = (this.keyBytes[at + i] & 0xff) - (this.keyBytes[(at - length) + i] & 0xff);
+				if (cmp < 0) {
+					return false;
+				}
+				if (cmp > 0) {
+					break;
+				}
+			}
+		}
+		return true;
 	}
 
 	public int getBucketIndex() {

@@ -62,14 +62,15 @@ class OtherDataTest {
 
 	@Test
 	void aGameStartedAtOnceDoesNotCostTheVersionOfItsData() throws Exception {
-		final Class<?>[] types = { DataSource.class, BytesFile.class, boolean.class, String.class };
+		final Class<?>[] types = { DataSource.class, BytesFile.class, boolean.class, String.class,
+			DataFacts.class };
 		final DataSource data = new SharedDataSource(null);
 		TestObjects.set(this.screen, "data", data);
 		// A game's start reads the settings anew.
 		TestObjects.set(this.screen, "ini", new DataTable(StringBundle.EMPTY));
-		call("takeFacts", types, data, null, true, "2.0");
+		call("takeFacts", types, data, null, true, "2.0", null);
 		assertEquals("2.0", TestObjects.get(this.screen, "dataVersion"));
-		call("takeFacts", types, new SharedDataSource(null), null, true, "1.27");
+		call("takeFacts", types, new SharedDataSource(null), null, true, "1.27", null);
 		assertEquals("2.0", TestObjects.get(this.screen, "dataVersion"));
 	}
 

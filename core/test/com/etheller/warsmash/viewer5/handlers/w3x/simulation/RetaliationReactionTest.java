@@ -56,6 +56,9 @@ class RetaliationReactionTest {
 					processor.update(game);
 				}
 			}
+			if (game.getTwoStagePathing() != null) {
+				game.getTwoStagePathing().update(game);
+			}
 			if ((this.unit.getCooldownEndTime() > game.getGameTurnTick()) || (this.unit.getX() != x)) {
 				return step;
 			}

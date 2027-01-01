@@ -37,8 +37,12 @@ class LanDiscoveryTest {
 		waitFor("network threads to end", 3000, () -> LanTestSupport.liveLanThreads().isEmpty());
 	}
 
-	private static int freeUdpPort() throws Exception {
-		try (DatagramSocket s = new DatagramSocket(0)) {
+	private DatagramSocket socket() throws java.io.IOException {
+		return this.env.network().datagramSocket(0, null);
+	}
+
+	private int freeUdpPort() throws Exception {
+		try (DatagramSocket s = socket()) {
 			return s.getLocalPort();
 		}
 	}
@@ -121,7 +125,7 @@ class LanDiscoveryTest {
 		searchDisc.searchAt(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }));
 
 		// no change, no new socket; the lock is taken once and kept
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		assertEquals(2, hostDisc.bindCount());
 		assertEquals(1, hostNet.acquired);
 		assertEquals(0, hostNet.released);
@@ -245,10 +249,10 @@ class LanDiscoveryTest {
 		final byte[] picture = noise(20000);
 		try (Pair pair = announced(crc, picture)) {
 			assertEquals(null, pair.game().picture, "nobody asked");
-			final long start = System.nanoTime();
+			final long start = LanTestSupport.nanos();
 			pair.searcher.requestPicture(pair.game().info.gameId);
 			waitFor("the picture", () -> pair.game().picture != null);
-			System.out.println("picture of 20000 bytes after " + ((System.nanoTime() - start) / 1000000) + " ms");
+			System.out.println("picture of 20000 bytes after " + ((LanTestSupport.nanos() - start) / 1000000) + " ms");
 			assertArrayEquals(picture, pair.game().picture);
 			// it stays while the same map is announced
 			final int before = pair.l.found.size();
@@ -271,7 +275,7 @@ class LanDiscoveryTest {
 	void thePictureOfAnotherMapIsNotGiven() throws Exception {
 		try (Pair pair = announced(LanTestSupport.hostConfig().map.crc32 + 1, noise(3000))) {
 			pair.searcher.requestPicture(pair.game().info.gameId);
-			Thread.sleep(700);
+			LanTestSupport.sleep(700);
 			assertEquals(null, pair.game().picture);
 		}
 	}
@@ -307,7 +311,7 @@ class LanDiscoveryTest {
 				}
 			}, "raw-host");
 			t.setDaemon(true);
-			t.start();
+			LanTestSupport.start(t);
 		}
 
 		private void send(final LanCodec.Datagram d, final java.net.DatagramPacket to)
@@ -341,13 +345,13 @@ class LanDiscoveryTest {
 
 	@Test
 	void aHostThatDoesNotKnowTheQuestionIsLeftAloneAfterAWhile() throws Exception {
-		final DatagramSocket socket = new DatagramSocket(0);
+		final DatagramSocket socket = socket();
 		try (RawHost host = new RawHost(socket, info(), r -> new LanCodec.PicturePart[0]);
 				Pair pair = searching(socket)) {
 			for (int i = 0; i < 10; i++) {
 				pair.searcher.requestPicture(77);
 			}
-			Thread.sleep(1300);
+			LanTestSupport.sleep(1300);
 			assertTrue(host.asked.get() >= 2 && host.asked.get() <= 4, "asked " + host.asked);
 			assertEquals(null, pair.game().picture);
 		}
@@ -355,7 +359,7 @@ class LanDiscoveryTest {
 
 	@Test
 	void partsThatDoNotAddUpAreNotShown() throws Exception {
-		final DatagramSocket socket = new DatagramSocket(0);
+		final DatagramSocket socket = socket();
 		final byte[] whole = new byte[LanProtocol.PICTURE_PART_BYTES];
 		try (RawHost host = new RawHost(socket, info(), r -> new LanCodec.PicturePart[] {
 				// of another map, a short one in the middle, one behind the end, then all of them with a wrong sum
@@ -370,7 +374,7 @@ class LanDiscoveryTest {
 
 	@Test
 	void lostPartsAreAskedForAgain() throws Exception {
-		final DatagramSocket socket = new DatagramSocket(0);
+		final DatagramSocket socket = socket();
 		final byte[] picture = noise(9000);
 		final java.util.zip.CRC32 crc = new java.util.zip.CRC32();
 		crc.update(picture);
@@ -440,7 +444,7 @@ class LanDiscoveryTest {
 		waitFor("the game is taken back", () -> l.lost.contains(this.env.host.gameId()));
 		final int before = l.found.size();
 		searchDisc.search();
-		Thread.sleep(400);
+		LanTestSupport.sleep(400);
 		assertEquals(before, l.found.size(), "a dead game is announced");
 		assertTrue(l.found.stream().allMatch(f -> f.info.tcpPort != 0));
 		searchDisc.close();
@@ -471,7 +475,7 @@ class LanDiscoveryTest {
 
 		// A has taken the game over for B and itself, and both are gone as soon as this host has given way to it
 		final int id = a.client.participantId();
-		final java.net.ServerSocket nobody = new java.net.ServerSocket(0);
+		final java.net.ServerSocket nobody = this.env.network().serverSocket(0);
 		final int port = nobody.getLocalPort();
 		nobody.close();
 		own.loop.connect(new java.net.InetSocketAddress("127.0.0.1", this.env.port), 2000,
@@ -527,7 +531,7 @@ class LanDiscoveryTest {
 		hostDisc.open();
 		otherDisc.open();
 		this.env.host.setDiscovery(hostDisc);
-		try (java.net.ServerSocket elsewhere = new java.net.ServerSocket(0)) {
+		try (java.net.ServerSocket elsewhere = this.env.network().serverSocket(0)) {
 			final net.warsmash.lan.protocol.LanData.GameInfo info = new net.warsmash.lan.protocol.LanData.GameInfo();
 			info.gameId = this.env.host.gameId();
 			info.hostId = a.client.participantId();
@@ -540,7 +544,7 @@ class LanDiscoveryTest {
 			elsewhere.setSoTimeout((int) LanTestSupport.scaled(5000));
 			elsewhere.accept().close();
 			// where the player was known to listen it may be found again as well
-			try (java.net.ServerSocket known = new java.net.ServerSocket(listenPort)) {
+			try (java.net.ServerSocket known = this.env.network().serverSocket(listenPort)) {
 				known.setSoTimeout((int) LanTestSupport.scaled(5000));
 				known.accept().close();
 				elsewhere.accept().close();
@@ -563,14 +567,14 @@ class LanDiscoveryTest {
 		final int listenPort = listenPortOf(a, id);
 		a.loop.shutdown();
 		// the machine is there and does not say anything, so A may still come back
-		try (java.net.ServerSocket known = new java.net.ServerSocket(listenPort)) {
-			final java.net.ServerSocket nobody = new java.net.ServerSocket(0);
+		try (java.net.ServerSocket known = this.env.network().serverSocket(listenPort)) {
+			final java.net.ServerSocket nobody = this.env.network().serverSocket(0);
 			final java.net.InetSocketAddress announced = new java.net.InetSocketAddress("127.0.0.1",
 					nobody.getLocalPort());
 			nobody.close();
 			for (int i = 0; i < 15; i++) {
 				this.env.host.announcedElsewhere(announced);
-				Thread.sleep(100);
+				LanTestSupport.sleep(100);
 			}
 			final LanTestSupport.Node back = this.env.join("X");
 			waitFor("X", () -> back.rec.welcome != null);
@@ -596,7 +600,8 @@ class LanDiscoveryTest {
 				public void onFailed(final java.io.IOException error) {
 				}
 			});
-			final LanMessage answer = heard.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+			waitFor("an answer", 5000, () -> !heard.isEmpty());
+			final LanMessage answer = heard.poll();
 			assertTrue(answer instanceof LanMessages.Welcome, "its seat is kept: " + answer);
 		}
 	}
@@ -624,7 +629,7 @@ class LanDiscoveryTest {
 		info.tcpPort = 1234;
 		final byte[] announce = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
 				new net.warsmash.lan.protocol.LanCodec.GameAnnounce(info));
-		try (DatagramSocket s = new DatagramSocket()) {
+		try (DatagramSocket s = socket()) {
 			s.send(new DatagramPacket(announce, announce.length, InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }),
 					searchUdp));
 		}
@@ -656,20 +661,67 @@ class LanDiscoveryTest {
 				new net.warsmash.lan.protocol.LanCodec.GameGone(42));
 		final InetAddress here = InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 });
 		final InetAddress there = InetAddress.getByAddress(new byte[] { 127, 0, 0, 2 });
-		try (DatagramSocket old = new DatagramSocket(0, here); DatagramSocket next = new DatagramSocket(0, there)) {
+		try (DatagramSocket old = this.env.network().datagramSocket(0, here);
+				DatagramSocket next = this.env.network().datagramSocket(0, there)) {
 			for (final byte[] data : new byte[][] { first, first, gone, gone, first }) {
 				old.send(new DatagramPacket(data, data.length, here, searchUdp));
 			}
-			Thread.sleep(200);
+			LanTestSupport.sleep(200);
 			assertTrue(searchDisc.games().isEmpty(), "a game that is gone is listed");
 			next.send(new DatagramPacket(second, second.length, here, searchUdp));
 			old.send(new DatagramPacket(gone, gone.length, here, searchUdp));
-			Thread.sleep(200);
+			LanTestSupport.sleep(200);
 			assertEquals(1, searchDisc.games().size(), "the game goes on at another host");
 			assertEquals(5678, searchDisc.games().get(0).info.tcpPort);
 			next.send(new DatagramPacket(gone, gone.length, here, searchUdp));
 			waitFor("the end", () -> searchDisc.games().isEmpty());
 		}
+	}
+
+	/** The picture is asked for at the host's address alone, or by broadcast when that is this machine's own. */
+	@Test
+	void whichAddressIsThisMachinesOwnIsAskedAgainAfterAChangeOfTheNetwork() throws Exception {
+		final java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+		final class Net extends DefaultLanNetwork {
+			volatile int broadcasts;
+
+			void changeNetwork() {
+				networkChanged();
+			}
+
+			@Override
+			public List<InetAddress> broadcastAddresses() {
+				this.broadcasts++;
+				return new java.util.ArrayList<InetAddress>();
+			}
+
+			@Override
+			public boolean isThisMachine(final InetAddress address) {
+				return asked.incrementAndGet() > 1;
+			}
+		}
+		final Net net = new Net();
+		final int hostUdp = freeUdpPort();
+		final int searchUdp = freeUdpPort();
+		this.env.startHost();
+		final LanDiscovery hostDisc = new LanDiscovery(this.env.hostLoop, new LoopbackNetwork(), hostUdp, searchUdp);
+		final LanDiscovery searchDisc = new LanDiscovery(this.env.newLoop("searcher"), net, searchUdp, hostUdp);
+		final Listener l = new Listener();
+		searchDisc.setListener(l);
+		hostDisc.open();
+		searchDisc.open();
+		this.env.host.setDiscovery(hostDisc);
+		waitFor("announcement", () -> !l.found.isEmpty());
+		// the host has no picture to give, so the question is repeated
+		searchDisc.requestPicture(this.env.host.gameId());
+		waitFor("the first question", () -> asked.get() == 1);
+		assertEquals(0, net.broadcasts);
+		net.changeNetwork();
+		waitFor("the socket on the new network", () -> searchDisc.bindCount() == 2);
+		waitFor("a question to everybody", () -> net.broadcasts > 0);
+		assertEquals(2, asked.get());
+		searchDisc.close();
+		hostDisc.close();
 	}
 
 	/** A player with nothing of the game left, who knows only an address the host has no more. */
@@ -745,13 +797,13 @@ class LanDiscoveryTest {
 		final InetAddress here = InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 });
 		final byte[] search = net.warsmash.lan.protocol.LanCodec.encodeDatagram(
 				new net.warsmash.lan.protocol.LanCodec.Search(LanProtocol.PROTOCOL_VERSION));
-		try (DatagramSocket s = new DatagramSocket(0, here); DatagramSocket other = new DatagramSocket(0,
-				InetAddress.getByAddress(new byte[] { 127, 0, 0, 2 }))) {
+		try (DatagramSocket s = this.env.network().datagramSocket(0, here);
+				DatagramSocket other = this.env.network().datagramSocket(0, InetAddress.getByAddress(new byte[] { 127, 0, 0, 2 }))) {
 			s.setSoTimeout(300);
 			for (int i = 0; i < 5000; i++) {
 				s.send(new DatagramPacket(search, search.length, here, udp));
 				if (i % 50 == 0) {
-					Thread.sleep(1);
+					LanTestSupport.sleep(1);
 				}
 			}
 			int answers = 0;
@@ -779,7 +831,7 @@ class LanDiscoveryTest {
 					s.send(new DatagramPacket(gone, gone.length, here, udp));
 				}
 				if (i % 20 == 0) {
-					Thread.sleep(1);
+					LanTestSupport.sleep(1);
 				}
 			}
 			final net.warsmash.lan.protocol.LanData.GameInfo sound = new net.warsmash.lan.protocol.LanData.GameInfo();
@@ -818,20 +870,20 @@ class LanDiscoveryTest {
 				new net.warsmash.lan.protocol.LanCodec.GameGone(1));
 		junk.add(Arrays.copyOf(almost, almost.length - 3));
 		junk.add(new byte[1500]);
-		try (DatagramSocket s = new DatagramSocket()) {
+		try (DatagramSocket s = socket()) {
 			for (final byte[] b : junk) {
 				s.send(new DatagramPacket(b, b.length, InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), udp));
 			}
 		}
-		Thread.sleep(200);
+		LanTestSupport.sleep(200);
 		assertTrue(d.games().isEmpty());
 		assertTrue(l.found.isEmpty());
 		// still alive afterwards
 		final byte[] good = net.warsmash.lan.protocol.LanCodec.encodeDatagram(new net.warsmash.lan.protocol.LanCodec.Search(1));
-		try (DatagramSocket s = new DatagramSocket()) {
+		try (DatagramSocket s = socket()) {
 			s.send(new DatagramPacket(good, good.length, InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), udp));
 		}
-		Thread.sleep(50);
+		LanTestSupport.sleep(50);
 		assertTrue(d.games().isEmpty());
 	}
 

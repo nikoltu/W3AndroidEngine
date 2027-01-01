@@ -121,6 +121,10 @@ public final class ArenaHudModel {
 	public int itemCapacity;
 	/** The local player's gold, for the shop window. */
 	public int gold;
+	/** The unit that carries items for the player (a handle), 0 for none, with its type and name. */
+	public int courier;
+	public War3ID courierType;
+	public String courierName;
 	/** Which items the hero the console acts for carries, as a number that changes when they do. */
 	public long buyerItems = 17;
 
@@ -135,6 +139,9 @@ public final class ArenaHudModel {
 	/** Handles of the unit's abilities in the order its ability list holds them. */
 	public int abilityCount;
 	public final int[] abilityHandle = new int[MAX_ABILITIES];
+	public static final int ON_EVERY_ORDER = -1;
+	/** Of each ability that is switched on, the order whose button shows it or {@link #ON_EVERY_ORDER}; else 0. */
+	public final int[] abilitySwitchedOn = new int[MAX_ABILITIES];
 
 	public int selectedCount;
 	public final int[] selectedUnit = new int[UiFrameState.MAX_SELECTED];
@@ -199,6 +206,9 @@ public final class ArenaHudModel {
 		this.itemCapacity = 0;
 		this.gold = 0;
 		this.buyerItems = 17;
+		this.courier = 0;
+		this.courierType = null;
+		this.courierName = null;
 		this.skillCount = 0;
 		this.abilityCount = 0;
 		this.selectedCount = 0;
@@ -330,6 +340,9 @@ public final class ArenaHudModel {
 		this.itemCapacity = other.itemCapacity;
 		this.gold = other.gold;
 		this.buyerItems = other.buyerItems;
+		this.courier = other.courier;
+		this.courierType = other.courierType;
+		this.courierName = other.courierName;
 		this.skillCount = other.skillCount;
 		System.arraycopy(other.skill, 0, this.skill, 0, other.skillCount);
 		System.arraycopy(other.skillLevel, 0, this.skillLevel, 0, other.skillCount);
@@ -339,6 +352,7 @@ public final class ArenaHudModel {
 		System.arraycopy(other.skillAbility, 0, this.skillAbility, 0, other.skillCount);
 		this.abilityCount = other.abilityCount;
 		System.arraycopy(other.abilityHandle, 0, this.abilityHandle, 0, other.abilityCount);
+		System.arraycopy(other.abilitySwitchedOn, 0, this.abilitySwitchedOn, 0, other.abilityCount);
 		this.selectedCount = other.selectedCount;
 		System.arraycopy(other.selectedUnit, 0, this.selectedUnit, 0, other.selectedCount);
 		System.arraycopy(other.selectedType, 0, this.selectedType, 0, other.selectedCount);

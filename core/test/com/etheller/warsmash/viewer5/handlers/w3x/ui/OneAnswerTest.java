@@ -12,21 +12,26 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.input.touch.ScreenEdges;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog;
@@ -38,6 +43,11 @@ class OneAnswerTest {
 
 	@TempDir
 	Path saves;
+
+	@AfterEach
+	void wholeScreen() {
+		ScreenEdges.show(ScreenEdges.NONE);
+	}
 
 	private interface Check {
 		void on(GameFingers fingers, HudStage.Part part, float[] at, String what);
@@ -88,6 +98,57 @@ class OneAnswerTest {
 			fingers.pressed.clear();
 			fingers.ui.mouseDownUIFrame = null;
 		}
+	}
+
+	/** On the usual console of any screen, with a hole or round corners, at any size: each button answers all over its picture. */
+	@Test
+	void aButtonAnswersAllOverItsPicture() throws IOException {
+		final Random random = new Random(41);
+		final Set<String> faults = new TreeSet<>();
+		int tapped = 0;
+		for (int i = 0; i < 400; i++) {
+			final int h = 720 + (20 * random.nextInt(50));
+			final int w = Math.round(h * (random.nextInt(5) == 0 ? 0.9f + (random.nextFloat() * 0.4f)
+					: 1.3f + (random.nextFloat() * (random.nextInt(4) == 0 ? 2.25f : 1.05f))));
+			final int percent = 80 + random.nextInt(71);
+			final HudStage.Data data = HudStage.Data.values()[random.nextInt(HudStage.Data.values().length)];
+			final int hole = h / 12;
+			final int down = random.nextInt(h - hole);
+			final int left = random.nextBoolean() ? 0 : w - hole;
+			ScreenEdges.show(ScreenEdges.of(w, h, random.nextInt(h / 11), left, down,
+					random.nextInt(3) == 0 ? 0 : left + hole, down + hole));
+			final HudStage hud = new HudStage(w, h, percent, data, false, 3, WindowFrames.all(0.4f));
+			try (GameFingers fingers = new GameFingers(new GameWindows(hud, 4, this.saves),
+					random.nextBoolean() ? TouchLayout.CLASSIC : TouchLayout.SMART)) {
+				for (final HudStage.Part part : hud.parts()) {
+					if (!part.touchable || part.name.startsWith("group") || part.name.equals("shift")
+							|| part.name.equals("minimap") || part.name.equals("portrait")) {
+						continue;
+					}
+					final List<String> middle = tap(fingers, fingers.middle(part.at));
+					final float in = 0.06f;
+					for (final float x : new float[] { in, 1 - in }) {
+						for (final float y : new float[] { in, 1 - in }) {
+							final List<String> there = tap(fingers, fingers.point(part.at, x, y));
+							tapped++;
+							if (!there.equals(middle) || middle.isEmpty()) {
+								faults.add(part.name + " at " + x + "," + y + " has " + there + " not " + middle + " at " + w + "x" + h
+										+ ", " + percent + " %, " + data);
+							}
+						}
+					}
+				}
+			}
+		}
+		none(faults);
+		assertTrue(tapped > 20000, tapped + " taps");
+	}
+
+	private static List<String> tap(final GameFingers fingers, final float[] at) {
+		fingers.down(0, at);
+		fingers.up(0, at);
+		fingers.pass(600);
+		return new ArrayList<>(fingers.answered());
 	}
 
 	@Test
@@ -329,6 +390,172 @@ class OneAnswerTest {
 			}
 		}
 		none(faults);
+	}
+
+	/** Lit up in the frame of the touch; slid onto another button or off the screen, neither of the two is clicked. */
+	@Test
+	void aPressIsSeenAtOnceAndSlidingAwayCallsItOff() throws IOException {
+		final Set<String> faults = new TreeSet<>();
+		onEveryPart((fingers, part, at, what) -> {
+			if (!part.name.equals("minimap")) {
+				fingers.answered();
+				seenAtOnce(fingers, at, what, faults);
+				// an item that is slid is dragged out
+				if (!part.name.startsWith("item")) {
+					slides(fingers, at, other(fingers, at), what, faults);
+				}
+			}
+		});
+		for (final Map.Entry<String, Window> window : windows().entrySet()) {
+			for (final int[] screen : SHAPES) {
+				final int count;
+				try (GameFingers fingers = fingers(screen, HudStage.Data.WIDE, TouchLayout.SMART)) {
+					count = window.getValue().open(fingers.windows).size();
+				}
+				for (int i = 0; i < count; i++) {
+					try (GameFingers fingers = fingers(screen, HudStage.Data.WIDE, TouchLayout.SMART)) {
+						final List<GameWindows.Control> all = window.getValue().open(fingers.windows);
+						final GameWindows.Control control = all.get(i);
+						if (control.name.contains("Slider") || control.name.contains("ScrollBar")) {
+							continue;
+						}
+						final String what = control.name + " of the " + window.getKey() + " at " + screen[0] + "x" + screen[1];
+						final float[] at = fingers.middle(control.at);
+						fingers.answered();
+						seenAtOnce(fingers, at, what, faults);
+						slides(fingers, at, fingers.middle(all.get((i + 1) % count).at), what, faults);
+					}
+				}
+			}
+		}
+		none(faults);
+	}
+
+	private static float[] other(final GameFingers fingers, final float[] at) {
+		for (final HudStage.Part part : fingers.windows.hud.parts()) {
+			final float[] middle = fingers.middle(part.at);
+			if (part.touchable && part.name.startsWith("command") && (Math.hypot(middle[0] - at[0], middle[1] - at[1]) > 100)) {
+				return middle;
+			}
+		}
+		throw new IllegalStateException();
+	}
+
+	private static void seenAtOnce(final GameFingers fingers, final float[] at, final String what, final Set<String> faults) {
+		if (!(fingers.under(at[0], at[1]) instanceof ClickableFrame)) {
+			return;
+		}
+		fingers.down(0, at);
+		if ((fingers.ui.mouseDownUIFrame == null) && (fingers.ui.mouseOverUIFrame == null)) {
+			faults.add("no press is seen on " + what);
+		}
+		fingers.cancel(0);
+		fingers.pass(600);
+		only(fingers, 0, false, "a cancelled press on " + what, faults);
+	}
+
+	private static void slides(final GameFingers fingers, final float[] at, final float[] other, final String what,
+			final Set<String> faults) {
+		final float[][] ends = { other, { -3, at[1] }, { at[0], Gdx.graphics.getHeight() + 3 }, { at[0], -3 } };
+		for (int i = 0; i < ends.length; i++) {
+			// a finger that hardly moves taps
+			if (Math.hypot(ends[i][0] - at[0], ends[i][1] - at[1]) < (24 * Gdx.graphics.getDensity())) {
+				continue;
+			}
+			fingers.down(0, at);
+			fingers.glide(0, at, ends[i]);
+			fingers.up(0, ends[i]);
+			fingers.pass(600);
+			only(fingers, 0, false, "slide " + i + " from " + what, faults);
+		}
+	}
+
+	/** A finger covers 7 mm: what is smaller in a window answers up to there, also while a map has the control. */
+	@Test
+	void theSmallButtonsOfAWindowAnswerAFingerBesideThem() throws IOException {
+		final Set<String> faults = new TreeSet<>();
+		int tapped = 0;
+		for (final Map.Entry<String, Window> window : windows().entrySet()) {
+			for (final int[] screen : SHAPES) {
+				for (final boolean control : new boolean[] { true, false }) {
+					if (!control && window.getKey().equals("dialog")) {
+						continue;
+					}
+					final int count;
+					try (GameFingers fingers = fingers(screen, HudStage.Data.WIDE, TouchLayout.SMART)) {
+						count = window.getValue().open(fingers.windows).size();
+					}
+					for (int i = 0; i < count; i++) {
+						for (int side = 0; side < 4; side++) {
+							try (GameFingers fingers = fingers(screen, HudStage.Data.WIDE, TouchLayout.SMART)) {
+								final List<GameWindows.Control> all = window.getValue().open(fingers.windows);
+								fingers.windows.stackWindows();
+								final GameWindows.Control button = all.get(i);
+								final Rectangle at = fingers.pixels(button.at);
+								final float finger = 21 * Gdx.graphics.getDensity();
+								final float[] middle = fingers.middle(button.at);
+								final float x = middle[0] + (side == 0 ? -finger : side == 1 ? finger : 0);
+								final float y = middle[1] + (side == 2 ? -finger : side == 3 ? finger : 0);
+								if (away(at, x, y) <= 0 || (fingers.under(middle[0], middle[1]) == null)
+										|| (fingers.under(x, y) != null) || !inside(fingers, all, x, y) || button.name.contains("Slider")
+										|| button.name.contains("ScrollBar") || !isNearest(fingers, all, button, x, y)) {
+									continue;
+								}
+								fingers.ui.userControlEnabled = control;
+								fingers.answered();
+								fingers.down(0, new float[] { x, y });
+								fingers.up(0, new float[] { x, y });
+								fingers.pass(600);
+								final List<String> answered = fingers.answered();
+								tapped++;
+								if ((answered.size() != 1) || !answered.get(0).equals(window.getKey().equals("dialog")
+										? "ScriptDialogButton" : button.name) || !fingers.atRest()) {
+									faults.add(button.name + " of the " + window.getKey() + " answers " + answered + " on side " + side
+											+ " at " + screen[0] + "x" + screen[1] + (control ? "" : " in a scene"));
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		assertTrue(tapped > 100, "tapped " + tapped);
+		none(faults);
+	}
+
+	private static float away(final Rectangle at, final float x, final float y) {
+		return (float) Math.hypot(Math.max(0, Math.max(at.x - x, x - at.x - at.width)),
+				Math.max(0, Math.max(at.y - y, y - at.y - at.height)));
+	}
+
+	/** Among the buttons and not beside the window they are in. */
+	private static boolean inside(final GameFingers fingers, final List<GameWindows.Control> all, final float x,
+			final float y) {
+		boolean left = false;
+		boolean right = false;
+		boolean above = false;
+		boolean below = false;
+		for (final GameWindows.Control control : all) {
+			final Rectangle at = fingers.pixels(control.at);
+			left |= at.x < x;
+			right |= (at.x + at.width) > x;
+			above |= at.y < y;
+			below |= (at.y + at.height) > y;
+		}
+		return left && right && above && below;
+	}
+
+	private static boolean isNearest(final GameFingers fingers, final List<GameWindows.Control> all,
+			final GameWindows.Control button, final float x, final float y) {
+		final float own = away(fingers.pixels(button.at), x, y);
+		for (final GameWindows.Control other : all) {
+			// a slider is grabbed from a little beside it too
+			final float grab = other.name.contains("Slider") ? 14 * Gdx.graphics.getDensity() : 3;
+			if ((other != button) && (away(fingers.pixels(other.at), x, y) <= (own + grab))) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static final String[] GESTURES = { "a tap on ", "a long press on ", "a drag from ", "a pinch on ",

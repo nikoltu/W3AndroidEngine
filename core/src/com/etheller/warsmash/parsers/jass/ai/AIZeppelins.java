@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityDrop;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilitySellUnits;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
@@ -140,7 +141,7 @@ final class AIZeppelins {
 				final AIZepWave wave = new AIZepWave(unit, x, y);
 				int free = unit.getCargoData().getCargoCapacity() - unit.getCargoData().getCargoSlotsUsed();
 				for (int i = 0; (free > 0) && (i < waiting.size());) {
-					final int size = waiting.get(i).getUnitType().getCargoSize();
+					final int size = waiting.get(i).getCargoSize();
 					if ((size > 0) && (size <= free)) {
 						free -= size;
 						wave.cargo.add(waiting.remove(i));
@@ -192,8 +193,12 @@ final class AIZeppelins {
 					wave.flying = true;
 					flyToLanding(ai, wave);
 				}
+				else if (isIdle(next) && !isIdle(zeppelin) && isFetching(ai, zeppelin, next)) {
+					// It found no way through the others that wait and stopped: the zeppelin would hover there for ever.
+					zeppelin.order(ai.simulation, OrderIds.move, new AbilityPointTarget(next.getX(), next.getY()));
+				}
 				else if (isIdle(zeppelin)
-						&& (!zeppelin.getCargoData().hasCapacity(next.getUnitType().getCargoSize())
+						&& (!zeppelin.getCargoData().hasCapacity(next.getCargoSize())
 								|| !zeppelin.order(ai.simulation, OrderIds.load, next))) {
 					// It went into a mine, changed its form, or somebody else took its place: the others go without it.
 					wave.cargo.remove(next);
@@ -208,6 +213,11 @@ final class AIZeppelins {
 				flyToLanding(ai, wave);
 			}
 		}
+	}
+
+	private static boolean isFetching(final AIController ai, final CUnit zeppelin, final CUnit passenger) {
+		final COrder order = zeppelin.getCurrentOrder();
+		return (order != null) && (order.getOrderId() == OrderIds.load) && (order.getTarget(ai.simulation) == passenger);
 	}
 
 	/**

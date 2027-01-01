@@ -66,6 +66,7 @@ final class CUnitOwnership {
 				}
 			}
 		}
+		final boolean change = CUnitStats.beginUpgradeChange(self);
 		simulation.getUnitData().unapplyPlayerUpgradesToUnit(simulation, previousPlayerIndex, self.unitType, self);
 		// before the food changes: the previous owner's food no longer starts what it has queued
 		final Runnable foodRetry = previousPlayer.removeFoodWaiter(self);
@@ -90,6 +91,9 @@ final class CUnitOwnership {
 			simulation.getPlayerHeroes(newPlayerIndex).add(self);
 		}
 		simulation.getUnitData().applyPlayerUpgradesToUnit(simulation, newPlayerIndex, self.unitType, self);
+		if (change) {
+			CUnitStats.endUpgradeChange(self, simulation);
+		}
 		self.notifyUpgradesChanged();
 		if (self.getHeroData() != null) {
 			self.getHeroData().updateAttributeRegen(simulation, self);

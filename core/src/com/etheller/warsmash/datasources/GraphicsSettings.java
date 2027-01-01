@@ -155,21 +155,24 @@ public final class GraphicsSettings {
 	 */
 	public enum MemoryTier {
 		/** About 4 GB: every texture a level smaller (above 128 pixels), and the least recently drawn let go past 192 MB. */
-		LOW(1, 192L << 20, 3584),
+		LOW(1, 192L << 20, 24L << 20, 3584),
 		/** Phones up to 6 GB: textures let go past 384 MB. */
-		MEDIUM(0, 384L << 20, 5632),
+		MEDIUM(0, 384L << 20, 48L << 20, 5632),
 		/** 6 GB and more. */
-		HIGH(0, 0, 8192),
+		HIGH(0, 0, 96L << 20, 8192),
 		/** A desktop, or a device that did not tell its memory. */
-		UNLIMITED(0, 0, 0);
+		UNLIMITED(0, 0, 256L << 20, 0);
 
 		private final int skippedLevels;
 		private final long textureBudget;
+		private final long soundBudget;
 		private final long typicalMemoryMb;
 
-		MemoryTier(final int skippedLevels, final long textureBudget, final long typicalMemoryMb) {
+		MemoryTier(final int skippedLevels, final long textureBudget, final long soundBudget,
+				final long typicalMemoryMb) {
 			this.skippedLevels = skippedLevels;
 			this.textureBudget = textureBudget;
+			this.soundBudget = soundBudget;
 			this.typicalMemoryMb = typicalMemoryMb;
 		}
 
@@ -204,6 +207,11 @@ public final class GraphicsSettings {
 		/** The bytes of model textures above which those not drawn for a while are let go, 0 for no budget. */
 		public long textureBudget() {
 			return this.textureBudget;
+		}
+
+		/** The bytes of decoded sounds above which those not played for a while are let go. */
+		public long soundBudget() {
+			return this.soundBudget;
 		}
 
 		/** The device's own memory when it is of this tier, else that of a typical device of the tier. */

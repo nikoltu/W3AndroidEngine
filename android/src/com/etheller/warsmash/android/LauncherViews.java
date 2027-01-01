@@ -28,6 +28,7 @@ import android.text.TextWatcher;
 import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -55,7 +56,7 @@ import com.etheller.warsmash.launcher.SmallCaps;
  */
 abstract class LauncherViews {
 	static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
-	static final int ERROR = Color.rgb(0xE0, 0x56, 0x4E);
+	static final int ERROR = SkinArt.Palette.ERROR;
 
 	final LauncherActivity activity;
 
@@ -401,6 +402,7 @@ abstract class LauncherViews {
 
 	/** The chosen row of a list carries the skin's row highlight. */
 	void markRow(final View row, final boolean chosen) {
+		Spoken.choice(row, () -> chosen);
 		if (!chosen) {
 			row.setBackground(null);
 			return;
@@ -486,6 +488,8 @@ abstract class LauncherViews {
 					final View row = mapRows.apply(line.map);
 					onTap(row, false, v -> {
 						list.choose(place);
+						// A map found by a search stays in view once the search is over, as after a game.
+						this.activity.preferences.edit().putString(key, MapFolders.idOf(line.map.path)).apply();
 						chosenMaps.accept(line.map);
 					});
 					return row;
@@ -501,7 +505,11 @@ abstract class LauncherViews {
 			}
 			else {
 				addFolderRow(list, line, open.id, key, rowH,
-						() -> fillFolderList(list, top, key, chosenMap, rowH, mapRows, chosenMaps, skippedRows));
+						() -> {
+							fillFolderList(list, top, key, chosenMap, rowH, mapRows, chosenMaps, skippedRows);
+							list.reveal(MapFolders.rowToward(this.activity.mapFilter.rows(top, MapFolders.open(top,
+									this.activity.preferences.getString(key, null), chosenMap.get())), open.id));
+						});
 			}
 		}
 		if (this.activity.mapFilter.isActive() && !MapFilter.hasMaps(lines)) {
@@ -564,7 +572,7 @@ abstract class LauncherViews {
 	void addFolderRow(final RowList list, final MapFolders.Row line, final String open, final String key,
 			final float rowH, final Runnable fill) {
 		final boolean way = line.kind == MapFolders.Kind.PATH;
-		list.add(px(way ? rowH * 0.55f : rowH), () -> folderRow(line, way && line.target.equals(open), rowH, id -> {
+		list.addFolder(px(way ? rowH * 0.55f : rowH), line, () -> folderRow(line, way && line.target.equals(open), rowH, id -> {
 			this.activity.preferences.edit().putString(key, id).apply();
 			fill.run();
 			toTop(list);
@@ -596,7 +604,31 @@ abstract class LauncherViews {
 		button.setTone(LauncherKit.GlueButton.TONE_DANGER);
 		button.setGlyph(LauncherKit.GlueButton.GLYPH_CROSS);
 		button.setContentDescription(description);
+		fingerRoom(button);
 		return button;
+	}
+
+	final float markTouch(final float drawn, final float rowH) {
+		return LauncherBoard.markTouch(drawn, rowH, this.activity.getResources().getDisplayMetrics().density,
+				this.activity.scale);
+	}
+
+	/** A tap beside a small button is the button's as well, 48 dp each way as far as what it lies in reaches. */
+	void fingerRoom(final View button) {
+		button.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> giveRoom(button));
+	}
+
+	private void giveRoom(final View button) {
+		final View holder = (View) button.getParent();
+		if ((holder == null) || (holder.getWidth() <= 0) || (holder.getHeight() <= 0)) {
+			return;
+		}
+		final int finger = Math.round(48 * this.activity.getResources().getDisplayMetrics().density);
+		final int w = Math.min(holder.getWidth(), Math.max(button.getWidth(), finger));
+		final int h = Math.min(holder.getHeight(), Math.max(button.getHeight(), finger));
+		final int x = LauncherBoard.touchStart(button.getLeft(), button.getWidth(), w, holder.getWidth());
+		final int y = LauncherBoard.touchStart(button.getTop(), button.getHeight(), h, holder.getHeight());
+		holder.setTouchDelegate(new TouchDelegate(new Rect(x, y, x + w, y + h), button));
 	}
 
 	/**
@@ -616,6 +648,7 @@ abstract class LauncherViews {
 			button.setGlyph(LauncherKit.GlueButton.GLYPH_PENCIL);
 		}
 		button.setContentDescription(description);
+		fingerRoom(button);
 		return button;
 	}
 
@@ -744,6 +777,7 @@ abstract class LauncherViews {
 			arrowParams.rightMargin = px((arrowBox * 0.75f) - arrowSize);
 			box.addView(arrow, arrowParams);
 		}
+		Spoken.menu(box, null);
 		box.setEnabled(enabled);
 		box.setContentDescription(LauncherKit.glueText(items[selected]).toString());
 		// A long item that the button had to shrink is read in full on a long press.
@@ -764,6 +798,12 @@ abstract class LauncherViews {
 					}));
 		}
 		return box;
+	}
+
+	/** A drop-down whose own text does not say what it chooses, as the number of a team or the name of a colour. */
+	static View captioned(final CharSequence caption, final View menu) {
+		Spoken.menu(menu, LauncherKit.glueText(caption.toString()));
+		return menu;
 	}
 
 	/** A check box row of the given width: the whole row is the touch target. A long label goes on two lines. */
@@ -793,6 +833,7 @@ abstract class LauncherViews {
 			changed.accept(on[0]);
 		});
 		row.setContentDescription(label.toString());
+		Spoken.check(row, () -> on[0], true);
 		return row;
 	}
 
@@ -926,6 +967,7 @@ abstract class LauncherViews {
 		this.activity.root.addView(tip, params);
 		this.hint = tip;
 		// A longer tip stays long enough to be read.
+		tip.announceForAccessibility(note);
 		tip.postDelayed(this::hideHint, Math.min(HINT_MAX_MILLIS, HINT_MILLIS + (note.length() * HINT_MILLIS_PER_LETTER)));
 	}
 
@@ -968,6 +1010,7 @@ abstract class LauncherViews {
 				scroll.smoothScrollTo(0, bottom - scroll.getHeight());
 			}
 		});
+		tip.announceForAccessibility(note);
 		tip.postDelayed(this::hideHint, Math.min(HINT_MAX_MILLIS, HINT_MILLIS + (note.length() * HINT_MILLIS_PER_LETTER)));
 		return true;
 	}

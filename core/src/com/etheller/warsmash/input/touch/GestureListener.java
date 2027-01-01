@@ -9,6 +9,11 @@ public interface GestureListener {
 	default void pressed(final float x, final float y, final long timeMillis) {
 	}
 
+	/** The gesture is that of a finger again which came down earlier and has rested since, beside another one. */
+	default void pressedBefore(final float x, final float y, final long timeMillis) {
+		pressed(x, y, timeMillis);
+	}
+
 	/** The finger or pen moved while still undecided, so hover effects can follow it. */
 	void pointerAt(float x, float y);
 
@@ -60,6 +65,14 @@ public interface GestureListener {
 		return true;
 	}
 
+	/**
+	 * Whether a finger that came down at this point and lies still is only the hand resting on the field, so that what
+	 * another finger taps meanwhile counts as if that one were alone.
+	 */
+	default boolean restsOnField(final float x, final float y) {
+		return false;
+	}
+
 	/** The finger of a camera-or-box press has rested long enough that moving it now draws a selection box. */
 	default void boxReady() {
 	}
@@ -75,6 +88,10 @@ public interface GestureListener {
 	 * whole step is the finger distance changing by the pinch step ratio.
 	 */
 	void zoom(float steps);
+
+	/** One of two fingers that zoomed has lifted; the other may go on moving the camera. */
+	default void zoomEnd() {
+	}
 
 	void twoFingerTap(float x, float y);
 

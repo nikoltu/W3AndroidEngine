@@ -217,14 +217,23 @@ public class StepBenchWorld {
 
 	/** The same with one more type that fights, or none, and more kinds of abilities, as rows of their data. */
 	StepBenchWorld(final String moreFighter, final String moreAbilities) throws IOException {
+		this(moreFighter.isEmpty() ? "" : row(moreFighter), moreAbilities, 2);
+	}
+
+	/** The row of one more type that fights, with what is different in it. */
+	static String row(final String fighter, final String... more) {
+		return "[" + fighter + "]\nName=Bench Other\n" + FIGHTER + "\n" + String.join("\n", more) + "\n";
+	}
+
+	/** The same with rows of more types and so many players, those with an even number against the others. */
+	StepBenchWorld(final String moreUnits, final String moreAbilities, final int playing) throws IOException {
 		final Files before = Gdx.files;
 		// The spells read their descriptions from the engine's own assets.
 		Gdx.files = (Files) Proxy.newProxyInstance(StepBenchWorld.class.getClassLoader(),
 				new Class<?>[] { Files.class }, (proxy, method, args) -> new FileHandle(
 						new File("assets", (String) args[0])));
 		try {
-			this.game = createSimulation(moreFighter.isEmpty() ? "" : "[" + moreFighter + "]\nName=Bench Other\n" + FIGHTER,
-					moreAbilities);
+			this.game = createSimulation(moreUnits, moreAbilities, playing);
 		}
 		finally {
 			Gdx.files = before;
@@ -259,18 +268,20 @@ public class StepBenchWorld {
 		return data;
 	}
 
-	private CSimulation createSimulation(final String moreUnits, final String moreAbilities) throws IOException {
+	private CSimulation createSimulation(final String moreUnits, final String moreAbilities, final int playing)
+			throws IOException {
+		final int players = Math.max(PLAYERS, playing + 4);
 		final CRaceManager races = new CRaceManager();
 		this.races = races;
 		races.addRace("Human", 1, 1);
 		races.addRace("Orc", 2, 2);
 		races.build();
-		final War3MapConfig config = new War3MapConfig(PLAYERS);
-		for (int i = 0; i < 2; i++) {
+		final War3MapConfig config = new War3MapConfig(players);
+		for (int i = 0; i < playing; i++) {
 			final CBasePlayer player = config.getPlayer(i);
 			player.setController(CMapControl.USER);
 			player.setSlotState(CPlayerSlotState.PLAYING);
-			player.setTeam(i);
+			player.setTeam(i & 1);
 		}
 		final War3MapWpm wpm = new War3MapWpm(null);
 		wpm.getSize()[0] = CELLS;
@@ -281,9 +292,10 @@ public class StepBenchWorld {
 		@SuppressWarnings("unchecked")
 		final Map<String, ArgbImage> known = (Map<String, ArgbImage>) TestObjects.get(textures, "textures");
 		known.put("own4", this.footprint);
-		BehaviorsAhead.handToNextWorld();
+		// without rows of its own the world is asked which spells there are
+		BehaviorsAhead.handToNextWorld(moreAbilities.isEmpty() ? null : ABILITIES + "\n" + moreAbilities);
 		return new CSimulation(config, 25, 1,
-				new GameDataConstants(1, races, PLAYERS, null, false, false, false, 0, false, false), table(MISC),
+				new GameDataConstants(1, races, players, null, false, false, false, 0, false, false), table(MISC),
 				objects(UNITS + "\n" + moreUnits), objects(""), objects(TREES), objects(ABILITIES + "\n" + moreAbilities), objects(""),
 				new DataTable(StringBundle.EMPTY), new NoRenderController(world()), textures, this.pathing, terrain(),
 				new Rectangle(0, 0, SIZE, SIZE), new Random(7), proxy(CommandErrorListener.class));
@@ -456,7 +468,7 @@ public class StepBenchWorld {
 		}
 	}
 
-	CDestructable tree(final float x, final float y) {
+	public CDestructable tree(final float x, final float y) {
 		final RemovablePathingMapInstance standing = this.pathing.blitRemovablePathingOverlayTexture(x, y, 0,
 				this.footprint);
 		return this.game.internalCreateDestructable(TREE, x, y, standing, null);

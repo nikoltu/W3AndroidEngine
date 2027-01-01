@@ -180,6 +180,22 @@ class MineLifeTest extends SimulationTestWorld {
 	}
 
 	@Test
+	void whoEmptiesTheMineBringsItsLastGoldHome() throws IOException {
+		for (int steps = 5 * SECOND; steps < (7 * SECOND); steps += 3) {
+			makeGame();
+			fivePeasants(steps);
+			this.mine.getGoldMineData().setGold(15);
+			run(20 * SECOND);
+			int carried = 0;
+			for (final CUnit unit : this.game.getUnits()) {
+				final CAbilityHarvest harvest = unit.getFirstAbilityOfType(CAbilityHarvest.class);
+				carried += harvest == null ? 0 : harvest.getCarriedResourceAmount();
+			}
+			assertEquals(0, carried, "after " + steps);
+		}
+	}
+
+	@Test
 	void theMineIsEntangledWhileTheyWork() throws IOException {
 		theMineEnds((mineUnit) -> {
 			final CUnit tree = create(TREE, OWNER, MINE_X + 500, HALL_Y);

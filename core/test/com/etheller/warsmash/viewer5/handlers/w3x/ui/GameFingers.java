@@ -1,7 +1,10 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -25,20 +28,26 @@ import com.etheller.warsmash.input.touch.TouchSettings;
 import com.etheller.warsmash.input.touch.TouchTarget;
 import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.input.touch.VirtualCursorAccess;
+import com.etheller.warsmash.launcher.CustomKeys;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraPanControls;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraPreset;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityView;
@@ -96,6 +105,7 @@ final class GameFingers implements AutoCloseable {
 		TestObjects.set(camera, "cameraPanControls", new CameraPanControls());
 		TestObjects.set(camera, "presets", new CameraPreset[ZOOM * 2]);
 		TestObjects.set(camera, "zoomPosition", (float) ZOOM);
+		TestObjects.set(camera, "camera", new Camera());
 		for (final String text : new String[] { "Gold", "Lumber", "Supply", "Upkeep" }) {
 			final UIFrame value = TestObjects.allocate(StringFrame.class);
 			TestObjects.set(value, "renderBounds", new Rectangle());
@@ -126,6 +136,22 @@ final class GameFingers implements AutoCloseable {
 
 			@Override
 			public void mouseLeave(final UIFrame frame) {
+			}
+
+			@Override
+			public void pointerAt(final UIFrame under, final float x, final float y) {
+			}
+
+			@Override
+			public void fingerDown(final UIFrame frame) {
+			}
+
+			@Override
+			public void fingerUp() {
+			}
+
+			@Override
+			public void pointerGone() {
 			}
 
 			@Override
@@ -180,6 +206,44 @@ final class GameFingers implements AutoCloseable {
 						: method.getReturnType() == int.class ? (Object) 0
 								: method.getReturnType() == boolean.class ? (Object) false : null);
 		SimThreadGuard.renderHoldsSimulation(true);
+	}
+
+	/** Fingers on everything a running game has: the menu, all windows, the console and the score screen. */
+	static GameFingers ofAWholeGame(final int[] screen, final int percent, final HudStage.Data data, final int players,
+			final Path saves, final Runnable onLeft) throws IOException {
+		final HudStage hud = new HudStage(screen[0], screen[1], percent, data, false, 3, WindowFrames.all(0.4f));
+		final GameFingers fingers = new GameFingers(new GameWindows(hud, players, saves), TouchLayout.SMART);
+		fingers.windows.menu();
+		for (final String part : new String[] { "consoleUI", "resourceBar", "timeIndicator", "minimapButtonBar",
+				"smashSimpleInfoPanel", "smashCommandButtons", "upperButtonBar", "cursorFrame" }) {
+			if (TestObjects.get(fingers.ui, part) == null) {
+				TestObjects.set(fingers.ui, part, part.endsWith("Indicator") || part.startsWith("cursor")
+						? TestObjects.allocate(SpriteFrame.class) : new SimpleFrame(part, null));
+			}
+			final Object frame = TestObjects.get(fingers.ui, part);
+			if ((frame instanceof AbstractUIFrame) && (((AbstractUIFrame) frame).getChildFrames() == null)) {
+				TestObjects.set(frame, "childFrames", new ArrayList<>());
+			}
+		}
+		fingers.windows.hud.portrait();
+		TestObjects.set(fingers.ui, "cineFilter", new CineFilter());
+		final AbilityDataUI abilities = TestObjects.allocate(AbilityDataUI.class);
+		TestObjects.set(abilities, "customKeys", TestObjects.allocate(CustomKeys.class));
+		TestObjects.set(fingers.windows.hud.stage.viewer, "abilityDataUI", abilities);
+		TestObjects.set(fingers.windows.hud.stage.viewer, "pendingSaves", new ArrayDeque<>());
+		TestObjects.set(fingers.ui, "commandCardGridHotkeys", new int[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH]);
+		fingers.windows.closedScoreScreen(onLeft);
+		fingers.ui.heroPanels.create();
+		for (final String tip : new String[] { "tooltipFrame", "hovertipFrame" }) {
+			if (TestObjects.get(fingers.ui, tip) == null) {
+				final SimpleFrame frame = new SimpleFrame(tip, null);
+				frame.setVisible(false);
+				fingers.windows.hud.stage.root.add(frame);
+				TestObjects.set(fingers.ui, tip, frame);
+			}
+		}
+		fingers.ui.stackWindows();
+		return fingers;
 	}
 
 	/** A command on every button of the card and an item in every slot, heroes and a worker, all without the game. */
@@ -293,6 +357,19 @@ final class GameFingers implements AutoCloseable {
 		CapturedMouse.post(0, 0, buttons, 0, 0);
 		CapturedMouse.drain();
 		pass(FRAME_MS);
+	}
+
+	/** The system takes the mouse away with its buttons as they are, as for another window. */
+	void mouseTaken() {
+		CapturedMouse.setActive(false);
+		CapturedMouse.drain();
+		CapturedMouse.setActive(true);
+		CapturedMouse.drain();
+		this.mouseAt = new float[] { VirtualCursor.getMouseX(), VirtualCursor.getMouseY() };
+		if (!VirtualCursor.isMouseOver()) {
+			this.mouseAt = new float[] { Gdx.graphics.getWidth() / 2f, Gdx.graphics.getHeight() / 2f };
+		}
+		this.mouseButtons = 0;
 	}
 
 	private void send(final int finger, final PointerEvent.Action action, final float[] at) {

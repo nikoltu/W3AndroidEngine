@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
@@ -26,7 +27,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.abil
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderGenericActive;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.BehaviorTargetUnitVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorApproachEnemy;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
@@ -126,7 +126,7 @@ final class CUnitAcquisition {
 	 * its clock. A caster that is hit itself waits for the clock.
 	 */
 	static void callHealers(final CUnit hit, final CSimulation game, final CUnit attacker) {
-		if (hit.getLife() >= hit.getMaximumLife()) {
+		if ((hit.getLife() >= hit.getMaximumLife()) || game.getAutocasters().isEmpty()) {
 			return;
 		}
 		for (final CUnit healer : game.getAutocasters()) {
@@ -177,68 +177,15 @@ final class CUnitAcquisition {
 			// Measured (1.29): only a target it would have to walk to waits; one within its attack range is taken at once.
 			return true;
 		}
-		return autoAcquireTargets(self, game, disableMove, due, disableMove)
-				|| (due && !disableMove && approachEnemy(self, game));
-	}
-
-	private static final War3ID GHOST = War3ID.fromString("Agho");
-
-	/**
-	 * A ghost without a weapon (a Shade) goes for enemies all the same: its ability leaves it the look for targets, or
-	 * takes it away, by its first field.
-	 */
-	private static boolean approachEnemy(final CUnit self, final CSimulation game) {
-		if (!self.getCurrentAttacks().isEmpty() || !self.auto.autoAttack || self.hidden || self.isMovementDisabled()
-				|| (self.getCurrentBehavior() != self.stopBehavior) || !isGhost(self)) {
-			return false;
+		if (autoAcquireTargets(self, game, disableMove, due, disableMove)) {
+			return true;
 		}
-		final CUnit enemy = findEnemyToApproach(self, game);
-		if (enemy == null) {
-			return false;
-		}
-		self.beginBehavior(game, new CBehaviorApproachEnemy(self).reset(game, enemy), true);
-		return true;
-	}
-
-	private static boolean isGhost(final CUnit unit) {
-		final List<CAbility> abilities = unit.getAbilities();
-		for (int i = 0, n = abilities.size(); i < n; i++) {
-			if (GHOST.equals(abilities.get(i).getCode())) {
-				return true;
-			}
+		if (due && (self.acquisition.unreachableUnits != null) && self.auto.autoAttack && !self.hidden
+				&& !self.isBuildQueueActive() && !waitsForUnreachable(self, game)) {
+			// Measured: a look round that finds nothing ends what the unit knows of the enemies it did not get to.
+			self.acquisition.unreachableUnits = null;
 		}
 		return false;
-	}
-
-	static CUnit findEnemyToApproach(final CUnit self, final CSimulation game) {
-		if (self.acquisition.ghostApproachOff) {
-			return null;
-		}
-		final CPlayer owner = game.getPlayer(self.playerIndex);
-		final float range = self.acquisitionRange;
-		final CUnit[] best = new CUnit[1];
-		final int[] bestRank = new int[1];
-		final double[] bestDistance = new double[1];
-		game.getWorldCollision().enumUnitsInRange(self.getX(), self.getY(), range, (unit) -> {
-			if (owner.hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE) || !unit.isAutoTargetable()
-					|| unit.isHidden() || unit.isDead() || unit.isInvulnerable()
-					// a ward new enough to be seen still does not draw it
-					|| unit.getClassifications().contains(CUnitClassification.WARD)
-					|| unit.isUnitType(CUnitTypeJass.SLEEPING) || !self.canReach(unit, range)
-					|| !unit.isVisible(game, self.playerIndex)) {
-				return false;
-			}
-			final int rank = acquireRank(game, self, unit);
-			final double distance = self.distanceSquaredNoCollision(unit.getX(), unit.getY());
-			if ((best[0] == null) || (rank > bestRank[0]) || ((rank == bestRank[0]) && ((distance < bestDistance[0])
-					|| ((distance == bestDistance[0]) && takenFirstOnTie(unit, best[0]))))) {
-				best[0] = unit;
-				bestRank[0] = rank;
-				bestDistance[0] = distance;
-			}
-			return false;
-		});
-		return best[0];
 	}
 
 	// A crowd round a unit only some can stand at takes it again and again: the search, the costly part, is made anew
@@ -277,7 +224,7 @@ final class CUnitAcquisition {
 		final CUnit target = (CUnit) self.getAttackBehavior().getTarget();
 		final CUnitAcquisitionState.UnreachableUnit known = findUnreachable(self, target);
 		return (known != null) && haveStayed(known, self, target) && !target.isDead() && !target.isHidden()
-				&& !target.isRemovedFromGame() && !target.isInvulnerable() && target.isAutoTargetable()
+				&& !target.isRemovedFromGame() && !isProof(self, target) && target.isAutoTargetable()
 				&& !game.getPlayer(self.playerIndex).hasAlliance(target.playerIndex, CAllianceType.PASSIVE)
 				&& self.canReach(target, self.acquisitionRange) && target.isVisible(game, self.playerIndex)
 				&& (CUnitAggro.distanceFromGuardSpot(self) <= game.getGameplayConstants().getGuardDistance());
@@ -737,12 +684,14 @@ final class CUnitAcquisition {
 		return autoAttackTargetFinderEnum.nearestTarget != null;
 	}
 
-	// Measured (1.29): a unit that attacks what it took on its own looks again every half second, between swings, and
-	// turns to an enemy of a better rank (see acquireRank) that stands within a range that follows its default
-	// acquisition range as RETARGET_SLOPE * (range - RETARGET_BASE), counted between the edges (Footman 500: 315 between
-	// centers, Rifleman 600: 450, Archer 800: 725). Attack orders keep their target; the range does not follow
-	// SetUnitAcquireRange.
-	static final int RETARGET_SCAN_TICKS = CTimer.wholeSteps(0.5f);
+	// Measured (1.29): a unit that attacks what it took on its own looks again on a fixed beat, half a second after it
+	// took it and then every second, on its way and during a swing too, and turns to an enemy of a better rank (see
+	// acquireRank) that stands within a range that follows its default acquisition range as
+	// RETARGET_SLOPE * (range - RETARGET_BASE), counted between the edges (Footman 500: 315 between centers, Rifleman
+	// 600: 450, Archer 800: 725). A swing it leaves before the damage point is dropped and costs no cooldown. Attack
+	// orders keep their target; the range does not follow SetUnitAcquireRange.
+	static final int FIRST_RETARGET_TICKS = CTimer.wholeSteps(0.5f);
+	static final int RETARGET_SCAN_TICKS = CTimer.wholeSteps(1.0f);
 	static final float RETARGET_BASE = 315f;
 	static final float RETARGET_SLOPE = 1.37f;
 
@@ -792,10 +741,48 @@ final class CUnitAcquisition {
 				(currentRank << PREFERENCE_BITS) | ALL_PREFERENCES);
 	}
 
+	/**
+	 * The look of a unit that cannot come on to the target it took itself: until its way is found it strikes a fighter it
+	 * reaches from where it stands, as it would once the walk had ended there. It knows then of no way to the other one,
+	 * or the next look would send it back.
+	 */
+	static boolean strikeWhereHeldUp(final CUnit self, final CSimulation game, final CUnit current) {
+		final int stood = game.getGameTurnTick() - self.getLastWalkTick();
+		if ((stood < IDLE_ACQUIRE_SCAN_TICKS) || ((stood % IDLE_ACQUIRE_SCAN_TICKS) != 0) || self.hidden
+				|| !self.auto.autoAttack || !goesForEnemies(self) || isSentAtHeroes(game, self)) {
+			return false;
+		}
+		float range = 0;
+		final List<CUnitAttack> attacks = self.getCurrentAttacks();
+		for (int i = 0, n = attacks.size(); i < n; i++) {
+			range = Math.max(range, attacks.get(i).getRange());
+		}
+		if (self.placement.collisionRectangle != null) {
+			CWidget.tempRect.set(self.placement.collisionRectangle);
+		}
+		else {
+			CWidget.tempRect.set(self.getX(), self.getY(), 0, 0);
+		}
+		CWidget.tempRect.x -= range;
+		CWidget.tempRect.y -= range;
+		CWidget.tempRect.width += range * 2;
+		CWidget.tempRect.height += range * 2;
+		autoAttackTargetFinderEnum.reset(game, self, false, null, true).minRank = (RANK_FIGHTER << PREFERENCE_BITS) - 1;
+		game.getWorldCollision().enumUnitsInRectReadOnly(CWidget.tempRect, autoAttackTargetFinderEnum,
+				CUnitAggro.passiveOwners(game, game.getPlayer(self.playerIndex)));
+		if (autoAttackTargetFinderEnum.nearestTarget == null) {
+			return false;
+		}
+		rememberUnreachable(self, game, current);
+		return autoAttackTargetFinderEnum.attackNearest();
+	}
+
 	private static boolean reacquireTarget(final CUnit self, final CSimulation game, final CUnit current,
 			final boolean disableMove, final boolean heroesOnly, final int minRank) {
 		final int tick = game.getGameTurnTick();
-		self.acquisition.nextRetargetScanTick = tick + RETARGET_SCAN_TICKS;
+		// a look that nothing asked for is over, the next one comes at the same beat
+		self.acquisition.nextRetargetScanTick = (tick + RETARGET_SCAN_TICKS)
+				- ((tick - self.acquisition.nextRetargetScanTick) % RETARGET_SCAN_TICKS);
 		if (self.hidden || current.isDead() || self.getCurrentAttacks().isEmpty()
 				|| self.classifications.contains(CUnitClassification.PEON) || !self.auto.autoAttack) {
 			return false;
@@ -1118,7 +1105,7 @@ final class CUnitAcquisition {
 		}
 
 		private boolean isAttackable(final CUnit unit) {
-			if (!isPassive(unit) && !unit.isDead() && !unit.isInvulnerable()
+			if (!isPassive(unit) && !unit.isDead() && !isProof(this.source, unit)
 					&& !unit.isUnitType(CUnitTypeJass.SLEEPING)
 					// one that holds its position still minds the range a script set
 					&& (!this.centerReach || this.source.canReach(unit, this.source.acquisitionRange))
@@ -1150,11 +1137,11 @@ final class CUnitAcquisition {
 				}
 				break;
 			case OrderIds.faeriefire:
+			case OrderIds.curse:
 				if (unit.isPaused() || unit.isUnitType(CUnitTypeJass.SLEEPING)) {
 					return false;
 				}
 				break;
-			case OrderIds.curse:
 			case OrderIds.parasite:
 				if (unit.isUnitType(CUnitTypeJass.SLEEPING)) {
 					return false;
@@ -1275,6 +1262,9 @@ final class CUnitAcquisition {
 		private boolean picky;
 		/** A picky unit whose own attack poisons, which of equal enemies takes one not yet poisoned. */
 		private boolean poisoner;
+		/** Not of those a computer player sends at heroes. */
+		@SavedDefault("false")
+		private boolean mindsLifeAndSpeed;
 
 		/** The unit walks back from a target it lost; it does not turn round again for one it just found no way to. */
 		private boolean wayBack;
@@ -1304,6 +1294,7 @@ final class CUnitAcquisition {
 			this.heroesFirst = isSentAtHeroes(game, source);
 			this.picky = game.isNeutralAggressive(source.getPlayerIndex())
 					|| CUnitFlight.isComputerControlled(game, source);
+			this.mindsLifeAndSpeed = this.picky && !this.heroesFirst;
 			this.poisoner = this.picky && CUnitTypes.hasPoisonAttack(source);
 			return this;
 		}
@@ -1332,6 +1323,9 @@ final class CUnitAcquisition {
 				// fight: the switch follows the look by the same time whatever the look's phase.
 				final CBehavior attack = this.retarget ? reset : attackBehavior.delayFirstSwing(game, reset);
 				attackBehavior.markAutoAcquired();
+				if (!this.retarget) {
+					source.acquisition.nextRetargetScanTick = game.getGameTurnTick() + FIRST_RETARGET_TICKS;
+				}
 				source.beginBehavior(game, attack, true);
 				CUnitAggro.beginPostFight(source, fromIdle);
 				this.foundAnyTarget = true;
@@ -1357,7 +1351,9 @@ final class CUnitAcquisition {
 				return false;
 			}
 			// Taking a target it has no way to again at once would only be another search.
-			if ((this.wayBack || this.source.aggro.guarding) && isKnownUnreachable(this.source, this.game, unit)) {
+			if ((this.wayBack || this.source.aggro.guarding || this.retarget)
+					&& isKnownUnreachable(this.source, this.game, unit)
+					&& !(this.retarget && canAttackFromHere(this.source, this.game, unit))) {
 				return false;
 			}
 			if (hasGivenUp(this.source, unit)) {
@@ -1369,11 +1365,17 @@ final class CUnitAcquisition {
 				// TODO this "attack behavior null" check was added for some weird Root edge
 				// case with NE, maybe
 				// refactor it later
-				if (!unit.isDead() && !unit.isInvulnerable() && !unit.isUnitType(CUnitTypeJass.SLEEPING)) {
-					final int rank = ((this.heroesFirst && isRealHero(unit) ? HERO_RANK
-							: acquireRank(this.game, this.source, unit)) << PREFERENCE_BITS)
-							| (this.picky ? preferences(unit, this.poisoner) : 0);
-					if ((rank <= this.minRank) || (rank < this.nearestTargetRank)) {
+				if (!unit.isDead() && !isProof(this.source, unit) && !unit.isUnitType(CUnitTypeJass.SLEEPING)) {
+					final int acquireRank = this.heroesFirst && isRealHero(unit) ? HERO_RANK
+							: acquireRank(this.game, this.source, unit);
+					final int preferences = this.picky ? preferences(unit, this.poisoner) : 0;
+					if (((acquireRank << PREFERENCE_BITS) | preferences) <= this.minRank) {
+						return false;
+					}
+					final int rank = this.mindsLifeAndSpeed
+							? pickyRank(acquireRank, preferences, this.source, unit)
+							: (acquireRank << PREFERENCE_BITS) | preferences;
+					if (rank < this.nearestTargetRank) {
 						return false;
 					}
 					final double distance = StrictMath
@@ -1460,9 +1462,14 @@ final class CUnitAcquisition {
 	private static final int RANK_FIGHTER = 5 << 2;
 	private static final int RANK_ATTACKER = 6 << 2;
 	// Below the ranks: what only a creep or a computer player's unit minds.
-	private static final int NOT_POISONED = 1 << 1;
-	private static final int NOT_HELD_FAST = 1;
-	private static final int PREFERENCE_BITS = 2;
+	private static final int NOT_POISONED = 1 << 5;
+	private static final int NOT_HELD_FAST = 1 << 4;
+	/** How little life the target has left, 0 to 3. */
+	private static final int HURT = 1 << 2;
+	/** Tells a unit that cannot fight from a building, which a hurt one of either comes before. */
+	private static final int NO_BUILDING = 1 << 1;
+	private static final int SLOWER = 1;
+	private static final int PREFERENCE_BITS = 6;
 	private static final int ALL_PREFERENCES = (1 << PREFERENCE_BITS) - 1;
 	/** That of a hero for the units a computer player sends at heroes. */
 	private static final int HERO_RANK = 7 << 2;
@@ -1472,7 +1479,7 @@ final class CUnitAcquisition {
 	 * acquisition range takes, before any nearer one, a unit that is attacking it or one of its allies (a Neutral
 	 * Hostile creep does not) while the one it attacks can be reached within the unit's acquisition range, then the
 	 * nearest other unit that can fight; a hero, a unit it could hit from where it stands or one that could hit it has no lead. After these come workers,
-	 * then a tower that can hit it, then units that cannot fight (unarmed, paused), then other buildings, and last a
+	 * then a tower that can hit it (also a paused one), then units that cannot fight (unarmed, paused), then other buildings, and last a
 	 * unit busy attacking another of its enemies.
 	 */
 	private static boolean isSentAtHeroes(final CSimulation game, final CUnit unit) {
@@ -1496,6 +1503,22 @@ final class CUnitAcquisition {
 		return preferences | NOT_HELD_FAST;
 	}
 
+	/**
+	 * The rank with all that a creep or a computer player's unit minds. Measured on 1.29: of targets of one class (units
+	 * that cannot fight and buildings are one here) one with less than 100 life left comes before one with less than 200,
+	 * that before one with less than 300 and that before the rest; the last thing before the distance is whether the
+	 * target can walk and is slower than the unit. Neither heroes nor casters as such have a lead.
+	 */
+	private static int pickyRank(final int acquireRank, final int preferences, final CUnit source, final CUnit target) {
+		final float life = target.getLife();
+		int rank = preferences | ((life < 100 ? 3 : life < 200 ? 2 : life < 300 ? 1 : 0) * HURT);
+		if (!target.isMovementDisabled() && (target.getSpeed() < source.getSpeed())) {
+			rank |= SLOWER;
+		}
+		return acquireRank == RANK_HARMLESS ? (RANK_BUILDING << PREFERENCE_BITS) | NO_BUILDING | rank
+				: (acquireRank << PREFERENCE_BITS) | rank;
+	}
+
 	/** Entangling Roots, the hero's and the creeps'. */
 	private static boolean isRootsBuff(final War3ID buff) {
 		return ROOTS.equals(buff) || CREEP_ROOTS.equals(buff) || SEAWEED_ROOTS.equals(buff);
@@ -1507,7 +1530,7 @@ final class CUnitAcquisition {
 
 	static int acquireRank(final CSimulation game, final CUnit source, final CUnit target) {
 		if (target.isBuilding()) {
-			return !target.isConstructingOrUpgrading() && target.canAttackFromHere(game, source) ? RANK_TOWER
+			return !target.isConstructingOrUpgrading() && hasWeaponFor(target, game, source) ? RANK_TOWER
 					: RANK_BUILDING;
 		}
 		if (target.isPaused() || (target.getAttackBehavior() == null) || target.getCurrentAttacks().isEmpty()) {
@@ -1538,7 +1561,12 @@ final class CUnitAcquisition {
 	}
 
 	static boolean canAttackFromHere(final CUnit self, final CSimulation game, final CUnit target) {
-		if (self.paused || self.isDisableAttacks() || (self.attackBehavior == null)) {
+		return !self.paused && hasWeaponFor(self, game, target);
+	}
+
+	/** As canAttackFromHere, also of a paused unit. */
+	private static boolean hasWeaponFor(final CUnit self, final CSimulation game, final CUnit target) {
+		if (self.isDisableAttacks() || (self.attackBehavior == null)) {
 			return false;
 		}
 		for (final CUnitAttack attack : self.getCurrentAttacks()) {
@@ -1549,4 +1577,17 @@ final class CUnitAcquisition {
 		return false;
 	}
 
+	/** Measured on 1.29: a weapon whose targets name "invulnerable" is turned on invulnerable units unasked, too. */
+	static boolean isProof(final CUnit source, final CUnit target) {
+		if (!target.isInvulnerable()) {
+			return false;
+		}
+		final List<CUnitAttack> attacks = source.getCurrentAttacks();
+		for (int i = 0; i < attacks.size(); i++) {
+			if (attacks.get(i).getTargetsAllowed().contains(CTargetType.INVULNERABLE)) {
+				return false;
+			}
+		}
+		return true;
+	}
 }

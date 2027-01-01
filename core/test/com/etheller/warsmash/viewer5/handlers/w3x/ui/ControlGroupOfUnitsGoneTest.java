@@ -36,10 +36,10 @@ class ControlGroupOfUnitsGoneTest {
 	void aUnitThatIsGoneIsNoLongerOfTheGroup() {
 		final RenderUnit gone = member(400, true);
 		final RenderUnit here = member(100, false);
-		assertSame(here.getSimulationUnit(), MeleeUIControlGroups.strongestUnit(List.of(gone, here)));
-		assertNull(MeleeUIControlGroups.strongestUnit(List.of(gone)));
+		assertSame(here.getSimulationUnit(), MeleeUIControlGroups.strongestUnit(List.of(gone, here), 0));
+		assertNull(MeleeUIControlGroups.strongestUnit(List.of(gone), 0));
 
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "scriptUiState", new ScriptUiState());
 		TestObjects.set(ui, "war3MapViewer", viewer);

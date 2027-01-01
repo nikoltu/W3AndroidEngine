@@ -8,6 +8,7 @@ import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -54,6 +55,12 @@ public final class CCampaignProgress {
 		private final Set<Integer> customCampaignButtons = new HashSet<>();
 		/** A custom campaign's won missions by their maps, each with the button it was then and its difficulty. */
 		private final Map<String, MapWin> wonMaps = new TreeMap<>();
+
+		private boolean isEmpty() {
+			return this.missions.isEmpty() && this.wonMissions.isEmpty() && this.wonMaps.isEmpty()
+					&& this.campaigns.isEmpty() && this.customCampaignButtons.isEmpty()
+					&& this.openingCinematics.isEmpty() && this.endingCinematics.isEmpty();
+		}
 
 		private void write(final DataOutputStream out) throws IOException {
 			writeMissions(out, this.missions);
@@ -235,6 +242,16 @@ public final class CCampaignProgress {
 		customCampaign = key;
 	}
 
+	/** {@link #setCustomCampaign} for a custom campaign about to be played, whose game caches are its own, too. */
+	public static void startCustomCampaign(final String key) {
+		setCustomCampaign(key);
+		startCustomCaches();
+	}
+
+	static void startCustomCaches() {
+		CGameCache.startCampaign(customCampaign, !current().isEmpty());
+	}
+
 	public static String getCustomCampaign() {
 		return customCampaign;
 	}
@@ -401,6 +418,30 @@ public final class CCampaignProgress {
 			snapshots.put(entry.getKey(), new Snapshot(entry.getValue()));
 		}
 		return snapshots;
+	}
+
+	/** The files of a campaign's progress that a profile's folder has and whose copy cannot be read either. */
+	public static List<String> unreadableFiles(final File profileFolder) {
+		CSaveStorage.finishSmallWrites();
+		final List<String> names = new ArrayList<>();
+		addUnreadable(names, new File(profileFolder, STORE_FILE), in -> parse(in, campaignList));
+		addUnreadable(names, new File(profileFolder, CUSTOM_STORE_FILE), CCampaignProgress::parseCustom);
+		addUnreadable(names, new File(profileFolder, CGameCache.STORE_FILE), CGameCache::check);
+		final String[] campaigns = profileFolder.list((folder, name) -> name.startsWith(CGameCache.CUSTOM_STORE_PREFIX)
+				&& name.endsWith(".w3v"));
+		if (campaigns != null) {
+			Arrays.sort(campaigns);
+			for (final String campaign : campaigns) {
+				addUnreadable(names, new File(profileFolder, campaign), CGameCache::check);
+			}
+		}
+		return names;
+	}
+
+	private static void addUnreadable(final List<String> names, final File file, final KeptFile.Reader<?> reader) {
+		if (file.isFile() && (KeptFile.read(file, reader) == null)) {
+			names.add(file.getName());
+		}
 	}
 
 	public static void writeAll(final DataOutputStream out) throws IOException {
@@ -726,6 +767,11 @@ public final class CCampaignProgress {
 		final int before = earlier != null ? earlier.difficulty
 				: isButtonsWinUntold(progress, mission) ? progress.wonDifficulties.getOrDefault(key, -1) : -1;
 		progress.wonMaps.put(mapKey(map), new MapWin(mission, Math.max(before, difficulty)));
+		if ((earlier != null) && (earlier.button != mission) && isButtonsWinUntold(progress, earlier.button)) {
+			// The win of its former button was this map's, too, and not that of the map which has the button now.
+			progress.wonMissions.remove(missionKey(campaign, earlier.button));
+			progress.wonDifficulties.remove(missionKey(campaign, earlier.button));
+		}
 		save();
 		setMissionWon(campaign, mission, difficulty);
 	}

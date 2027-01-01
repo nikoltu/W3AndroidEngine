@@ -20,6 +20,7 @@ final class EmitterLocations {
 	final int unshaded;
 	final int unfogged;
 	final int tailKeepsWidth;
+	final int headAxes;
 	final int fogColor;
 	final int fogParams;
 	final int fogHeight;
@@ -33,16 +34,21 @@ final class EmitterLocations {
 	final int[] vertices = new int[4];
 	final int cameraZ;
 	final int intervalTimes;
+	/** Of the program of soft particles alone, see {@link com.etheller.warsmash.viewer5.SceneDepth}. */
+	final int sceneDepth;
+	final int sceneTexel;
+	final int sceneLinear;
+	final int softness;
+	final int cut;
 
 	final int position;
-	final int p0;
-	final int p1;
-	final int p2;
-	final int p3;
+	/** The four places of a particle, one after another in three attributes. */
+	final int places0;
+	final int places1;
+	final int places2;
 	final int health;
 	final int color;
-	final int tail;
-	final int leftRightTop;
+	final int tailAndCell;
 
 	/** The pass over the scene whose fog, lights and camera the program has. */
 	int pass;
@@ -65,6 +71,7 @@ final class EmitterLocations {
 		this.unshaded = uniform(shader, "u_unshaded");
 		this.unfogged = uniform(shader, "u_unfogged");
 		this.tailKeepsWidth = uniform(shader, "u_tailKeepsWidth");
+		this.headAxes = uniform(shader, "u_headAxes");
 		this.fogColor = uniform(shader, "u_fogColor");
 		this.fogParams = uniform(shader, "u_fogParams");
 		this.fogHeight = uniform(shader, "u_fogHeight");
@@ -84,15 +91,18 @@ final class EmitterLocations {
 		}
 		this.cameraZ = uniform(shader, "u_cameraZ");
 		this.intervalTimes = uniform(shader, "u_intervalTimes");
+		this.sceneDepth = uniform(shader, "u_sceneDepth");
+		this.sceneTexel = uniform(shader, "u_sceneTexel");
+		this.sceneLinear = uniform(shader, "u_sceneLinear");
+		this.softness = uniform(shader, "u_softness");
+		this.cut = uniform(shader, "u_cut");
 		this.position = shader.getAttributeLocation("a_position");
-		this.p0 = shader.getAttributeLocation("a_p0");
-		this.p1 = shader.getAttributeLocation("a_p1");
-		this.p2 = shader.getAttributeLocation("a_p2");
-		this.p3 = shader.getAttributeLocation("a_p3");
+		this.places0 = shader.getAttributeLocation("a_places0");
+		this.places1 = shader.getAttributeLocation("a_places1");
+		this.places2 = shader.getAttributeLocation("a_places2");
 		this.health = shader.getAttributeLocation("a_health");
 		this.color = shader.getAttributeLocation("a_color");
-		this.tail = shader.getAttributeLocation("a_tail");
-		this.leftRightTop = shader.getAttributeLocation("a_leftRightTop");
+		this.tailAndCell = shader.getAttributeLocation("a_tailAndCell");
 	}
 
 	private static int uniform(final ShaderProgram shader, final String name) {

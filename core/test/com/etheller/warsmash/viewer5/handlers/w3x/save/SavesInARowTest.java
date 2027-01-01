@@ -5,12 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -20,15 +24,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.badlogic.gdx.files.FileHandle;
+import com.etheller.warsmash.parsers.w3x.War3Campaign;
+import com.etheller.warsmash.testing.TestArchive;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CheckpointSaves;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
 /** Saves and loads asked for faster than the files are written, by the player, the script and as checkpoints. */
 class SavesInARowTest {
 	@TempDir
 	Path folder;
+	private int saves;
 
 	private FileHandle file(final String name) {
 		return new FileHandle(this.folder.resolve(name).toFile());
@@ -101,6 +109,61 @@ class SavesInARowTest {
 		game.close();
 	}
 
+	private File campaign(final String name) throws IOException {
+		final ByteArrayOutputStream info = new ByteArrayOutputStream();
+		info.write(new byte[] { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 });
+		info.write(name.getBytes(StandardCharsets.UTF_8));
+		info.write(new byte[4 + 8 + 2 + 4 + 1 + 16 + 4 + 4]);
+		info.write("\1\0\0\0\1\0\0\0One\0Start\0Bench.w3x\0".getBytes(StandardCharsets.UTF_8));
+		info.write(new byte[4]);
+		final File file = this.folder.resolve(name).toFile();
+		file.getParentFile().mkdirs();
+		Files.write(file.toPath(),
+				TestArchive.archive(Collections.singletonMap("war3campaign.w3f", info.toByteArray())));
+		return file;
+	}
+
+	private SavedGame.Loadability savedIn(final File campaign, final SavingViewer running) throws IOException {
+		final FileHandle save = file("saved" + this.saves++ + ".w3z");
+		final SavedGame.Header header = new SavedGame.Header();
+		header.mapFile = "Maps/Bench.w3x";
+		header.customCampaign = campaign == null ? null : campaign.getAbsolutePath();
+		header.positions = new SavedScriptPositions.Table();
+		for (int i = 0; i < 2; i++) {
+			header.positions.scopes.add(new LinkedHashMap<>());
+			header.positions.globalTypes.add(new LinkedHashMap<>());
+		}
+		SaveFile.write(save.file(), header);
+		return SavedGame.loadability(save, running);
+	}
+
+	/** The scripts of the running game tell nothing of a map of the same name in another campaign. */
+	@Test
+	void aSaveOfAnotherCampaignsMapOfTheSameNameCanBeLoaded() throws IOException {
+		final ContinuedGame game = SavedGameLoadTest.game();
+		final SavingViewer viewer = viewer(game);
+		final File played = campaign("Tale.w3n");
+		final File other = campaign("Saga.w3n");
+		final File alike = campaign("more/Tale.w3n");
+		War3Campaign.play(played);
+		try {
+			viewer.setCampaign(CampaignCatalog.CUSTOM_CAMPAIGN, false);
+			assertEquals(SavedGame.Loadability.OTHER_SCRIPTS, savedIn(played, viewer));
+			assertEquals(SavedGame.Loadability.OTHER_SCRIPTS,
+					savedIn(this.folder.resolve("before/Tale.w3n").toFile(), viewer));
+			assertEquals(SavedGame.Loadability.LOADABLE, savedIn(other, viewer));
+			assertEquals(SavedGame.Loadability.LOADABLE, savedIn(alike, viewer));
+			assertEquals(SavedGame.Loadability.LOADABLE, savedIn(null, viewer));
+			viewer.setCampaign(-1, false);
+			assertEquals(SavedGame.Loadability.LOADABLE, savedIn(played, viewer));
+			assertEquals(SavedGame.Loadability.OTHER_SCRIPTS, savedIn(null, viewer));
+		}
+		finally {
+			War3Campaign.stopPlaying();
+		}
+		game.close();
+	}
+
 	@Test
 	void theLastOfManySavesOfOneNameStays() throws IOException {
 		final ContinuedGame game = SavedGameLoadTest.game();
@@ -122,6 +185,30 @@ class SavesInARowTest {
 		for (final String name : names) {
 			assertEquals(SavedGame.Loadability.LOADABLE, SavedGame.wholeLoadability(file(name), null), name);
 		}
+		game.close();
+	}
+
+	@Test
+	void theGameIsToldOnceTheFileIsWrittenAndWhyWhenItIsNot() throws IOException {
+		final ContinuedGame game = SavedGameLoadTest.game();
+		game.playTo(50);
+		final SavingViewer viewer = viewer(game);
+		final List<String> told = new ArrayList<>();
+		viewer.setSaveGameListener((file, written) -> told.add(file.name() + " " + written));
+		final CountDownLatch latch = new CountDownLatch(1);
+		holdWriting(latch);
+		final FileHandle good = file("good.w3z");
+		viewer.requestSaveGame(good);
+		// A folder of that name stands where the file is to go.
+		viewer.requestSaveGame(good.child("bad.w3z"));
+		viewer.makeRequests();
+		viewer.tellFinishedSaves();
+		assertEquals(new ArrayList<>(), told, "nothing is on the disk yet");
+		latch.countDown();
+		SavingViewer.finishWriting();
+		viewer.tellFinishedSaves();
+		assertEquals(Arrays.asList("good.w3z DONE", "bad.w3z NOT_WRITABLE"), told);
+		assertEquals(SavedGame.Loadability.LOADABLE, SavedGame.wholeLoadability(good, null));
 		game.close();
 	}
 

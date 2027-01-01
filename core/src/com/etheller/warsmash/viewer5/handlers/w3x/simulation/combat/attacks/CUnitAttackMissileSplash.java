@@ -86,8 +86,14 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 		return this.areaOfEffectSmallDamage;
 	}
 
+	@Override
 	public EnumSet<CTargetType> getAreaOfEffectTargets() {
 		return this.areaOfEffectTargets;
+	}
+
+	@Override
+	public void setAreaOfEffectTargets(final EnumSet<CTargetType> areaOfEffectTargets) {
+		this.areaOfEffectTargets = areaOfEffectTargets;
 	}
 
 	public float getDamageFactorMedium() {
@@ -126,7 +132,7 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 	public void doDamage(final CSimulation cSimulation, final CUnit source, final AbilityTarget target,
 			final float damage, final float x, final float y, final int bounceIndex,
 			final CUnitAttackListener attackListener, final CUnitAttackSettings settings) {
-		SplashDamageConsumer.INSTANCE.doDamage(cSimulation, source, target, this, x, y, damage, attackListener,
+		SplashDamageConsumer.INSTANCE.doDamage(cSimulation, source, target, null, this, x, y, damage, attackListener,
 				settings);
 		if (!SplashDamageConsumer.INSTANCE.hitTarget && this.isProjectileHomingEnabled()) {
 			final CWidget widget = target.visit(AbilityTargetWidgetVisitor.INSTANCE);
@@ -135,6 +141,17 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 				SplashDamageConsumer.INSTANCE.hitOwnTarget(widget);
 			}
 		}
+		else if (!SplashDamageConsumer.INSTANCE.hitTarget) {
+			SplashDamageConsumer.INSTANCE.hitAimedTarget(target.visit(AbilityTargetWidgetVisitor.INSTANCE));
+		}
+	}
+
+	@Override
+	public void landWithoutTarget(final CSimulation cSimulation, final CUnit source, final CUnit lostTarget,
+			final float damage, final float x, final float y, final CUnitAttackListener attackListener,
+			final CUnitAttackSettings settings, final float fromX, final float fromY) {
+		SplashDamageConsumer.INSTANCE.doDamage(cSimulation, source, new AbilityPointTarget(x, y), lostTarget, this, x, y,
+				damage, attackListener, settings);
 	}
 
 	public static void releaseStaticReferences() {
@@ -149,6 +166,8 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 		private CSimulation simulation;
 		private CUnit source;
 		private AbilityTarget target;
+		@SavedTransient
+		private CUnit lostTarget;
 		private float x;
 		private float y;
 		private float damage;
@@ -162,6 +181,7 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 			this.simulation = null;
 			this.source = null;
 			this.target = null;
+			this.lostTarget = null;
 			this.attack = null;
 			this.attackListener = null;
 			this.settings = null;
@@ -169,11 +189,12 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 		}
 
 		public void doDamage(final CSimulation simulation, final CUnit source, final AbilityTarget target,
-				final CUnitAttackMissileSplash attack, final float x, final float y, final float damage,
+				final CUnit lostTarget, final CUnitAttackMissileSplash attack, final float x, final float y, final float damage,
 				final CUnitAttackListener attackListener, final CUnitAttackSettings settings) {
 			this.simulation = simulation;
 			this.source = source;
 			this.target = target;
+			this.lostTarget = lostTarget;
 			this.attack = attack;
 			this.settings = settings;
 			this.x = x;
@@ -183,7 +204,7 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 			this.hitTarget = false;
 			final float doubleMaxArea = Math.max(
 					Math.max(settings.getAreaOfEffectFullDamage(), settings.getAreaOfEffectMediumDamage()),
-					settings.getAreaOfEffectSmallDamage()) * 2;
+					settings.getAreaOfEffectSmallDamage()) * 2f;
 			final float maxArea = doubleMaxArea / 2;
 			this.rect.set(x - maxArea, y - maxArea, doubleMaxArea, doubleMaxArea);
 			this.result = this.attack.runPreDamageListeners(simulation,
@@ -200,7 +221,7 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 
 		@Override
 		public boolean call(final CUnit enumUnit) {
-			if (!isSpared(enumUnit)
+			if ((enumUnit != this.lostTarget) && !isSpared(enumUnit)
 					&& enumUnit.canBeAreaTargetedBy(this.simulation, this.source, CAreaTargetVisibility.ANY,
 							this.attack.areaOfEffectTargets)) {
 				if ((enumUnit == this.target) && this.attack.isProjectileHomingEnabled()) {
@@ -259,13 +280,27 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 		private void hitOwnTarget(final CWidget widget) {
 			this.hitTarget = true;
 			final float damageDealt = damageFully(widget);
-			this.attack.runPostDamageListeners(this.simulation, this.source, this.target, damageDealt, this.settings);
+			this.attack.runAfterHit(this.simulation, this.source, this.target, damageDealt, this.settings, this.result);
+		}
+
+		/**
+		 * The area fields say whom the splash hits; what the missile was aimed at is hit whatever they say, also with
+		 * empty areas, if it still is where the missile lands.
+		 */
+		private void hitAimedTarget(final CWidget widget) {
+			if ((widget == null) || widget.isDead() || !isReached(widget)
+					|| ((widget instanceof CUnit) && (((CUnit) widget).isHidden() || ((CUnit) widget).isInvulnerable()))) {
+				return;
+			}
+			this.hitTarget = true;
+			this.attack.runAfterHit(this.simulation, this.source, this.target, damageTarget(widget), this.settings,
+					this.result);
 		}
 
 		private float damageFully(final CWidget widget) {
-			final float damageDealt = widget.damage(this.simulation, this.source, this.attack.damageFlags,
-					this.attack.getAttackType(), this.attack.getWeaponType().getDamageType(),
-					this.attack.getWeaponSound(), this.damage, this.bonusDamage);
+			final float damageDealt = strike(this.simulation, this.source, widget, this.attack.damageFlags,
+					this.attack, this.attack.getWeaponSound(), this.damage, this.bonusDamage,
+					this.result.isCritical());
 			this.attackListener.onHit(widget, this.damage + this.bonusDamage);
 			return damageDealt;
 		}
@@ -284,16 +319,14 @@ public class CUnitAttackMissileSplash extends CUnitAttackMissile {
 			if (distance <= (this.settings.getAreaOfEffectFullDamage())) {
 				damageDealt = damageFully(enumUnit);
 			} else if (distance <= (this.settings.getAreaOfEffectMediumDamage())) {
-				damageDealt = enumUnit.damage(this.simulation, this.source, this.attack.damageFlags,
-						this.attack.getAttackType(), this.attack.getWeaponType().getDamageType(),
+				damageDealt = strike(this.simulation, this.source, enumUnit, this.attack.damageFlags, this.attack,
 						this.attack.getWeaponSound(), this.damage * this.settings.getDamageFactorMedium(),
-						this.bonusDamage * this.settings.getDamageFactorMedium());
+						this.bonusDamage * this.settings.getDamageFactorMedium(), this.result.isCritical());
 				this.attackListener.onHit(enumUnit, this.damage + this.bonusDamage);
 			} else if (distance <= (this.settings.getAreaOfEffectSmallDamage())) {
-				damageDealt = enumUnit.damage(this.simulation, this.source, this.attack.damageFlags,
-						this.attack.getAttackType(), this.attack.getWeaponType().getDamageType(),
+				damageDealt = strike(this.simulation, this.source, enumUnit, this.attack.damageFlags, this.attack,
 						this.attack.getWeaponSound(), this.damage * this.settings.getDamageFactorSmall(),
-						this.bonusDamage * this.settings.getDamageFactorSmall());
+						this.bonusDamage * this.settings.getDamageFactorSmall(), this.result.isCritical());
 				this.attackListener.onHit(enumUnit, this.damage + this.bonusDamage);
 			}
 			return damageDealt;

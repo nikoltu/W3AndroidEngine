@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -29,6 +30,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
+
+import net.warsmash.lan.OneLine;
+import net.warsmash.lan.protocol.LanProtocol;
 
 /**
  * In-game chat: the line Enter opens above the console, the Chat dialog (F12) with the default recipient and the
@@ -92,6 +96,9 @@ public final class MeleeChat {
 	private Recipient entryRecipient;
 	private float entryBottom;
 
+	/** As many as the Message Log keeps. */
+	static final int MAX_HISTORY_LINES = 128;
+
 	private final SimpleFrame dialogHolder;
 	private final UIFrame dialog;
 	private final CheckBoxFrame playerRadio;
@@ -107,7 +114,7 @@ public final class MeleeChat {
 	private CPlayer privatePlayer;
 	private Recipient shownPreference;
 	private CPlayer shownPrivatePlayer;
-	private final List<String> history = new ArrayList<>();
+	private final ArrayDeque<String> history = new ArrayDeque<>();
 	/** What this player said and no turn has brought back yet, oldest first. */
 	private final List<String> underway = new ArrayList<>();
 	/** The name a LAN referee or observer speaks under (it has no player of its own), or null for a player. */
@@ -156,6 +163,7 @@ public final class MeleeChat {
 		this.entryBox.addSetPoint(new SetPoint(FramePoint.RIGHT, this.entryHolder, FramePoint.RIGHT, 0, 0));
 		this.entryBox.setHeight(this.entryHolder.getAssignedHeight());
 		this.entryBox.setFilterAllowAny();
+		this.entryBox.setMaxLength(LanProtocol.MAX_CHAT);
 		this.entryBox.setOnEnter(this::send);
 		this.entryHolder.add(this.entryBox);
 		this.entryHolder.setVisible(false);
@@ -313,8 +321,16 @@ public final class MeleeChat {
 	}
 
 	private void addToHistory(final String line) {
-		this.history.add(line);
-		this.historyDisplay.prepareText(historyText(), this.rootFrame);
+		this.history.addLast(line);
+		if (this.history.size() > MAX_HISTORY_LINES) {
+			this.history.removeFirst();
+		}
+		if (isDialogVisible()) {
+			this.historyDisplay.continueText(historyText(), this.rootFrame, this.uiViewport);
+		}
+		else {
+			this.historyDisplay.prepareLine(line, this.rootFrame);
+		}
 	}
 
 	private String historyText() {
@@ -328,7 +344,7 @@ public final class MeleeChat {
 	/** A line a LAN referee or observer said, shown to whoever it was meant for. */
 	void showWatcherLine(final String name, final Recipient recipient, final String message) {
 		final String line = this.rootFrame.getTemplates().getDecoratedString(recipient.tagKey) + " |cff959697" + name
-				+ "|r: " + message;
+				+ "|r: " + OneLine.of(message);
 		addToHistory(line);
 		this.host.showChatMessage(line);
 	}
@@ -347,7 +363,7 @@ public final class MeleeChat {
 	/** A line a player sent, as it reaches this one: in the history and on the screen. */
 	void showReceived(final CPlayer sender, final Recipient recipient, final String message) {
 		final String line = this.rootFrame.getTemplates().getDecoratedString(recipient.tagKey) + " "
-				+ coloredName(sender) + ": " + message;
+				+ coloredName(sender) + ": " + OneLine.of(message);
 		addToHistory(line);
 		this.host.showChatMessage(line);
 	}
@@ -361,7 +377,7 @@ public final class MeleeChat {
 		}
 		if ((this.watcherName != null) || !this.host.isChatReturned()) {
 			final String line = this.rootFrame.getTemplates().getDecoratedString(recipient.tagKey) + " "
-					+ speakerName() + ": " + message;
+					+ speakerName() + ": " + OneLine.of(message);
 			addToHistory(line);
 			this.host.showChatMessage(line);
 		}

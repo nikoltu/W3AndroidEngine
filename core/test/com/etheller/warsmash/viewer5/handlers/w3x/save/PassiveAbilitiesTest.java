@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.ut
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CLevelingAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 
@@ -49,11 +52,30 @@ class PassiveAbilitiesTest {
 	private static final List<String> LATER = Arrays.asList("AUss", "AIap", "AIcr", "AIlv", "AIme", "AIsc", "AIxr", "AIss",
 			"AIsv", "AIvx", "AHes", "AHss", "Ahem", "Aoas", "Asas", "Atds");
 
+	/** What the unit is ordered to do or carries without an order, none of it ordered here. */
+	private static final List<String> OTHERS = Arrays.asList("ACdv", "AEim", "ANms", "AEfn", "AEqu", "AHas", "AHgr", "AHmc", "AIcb", "AIcf", "AIdc", "AIdg", "AIfb", "AIfe", "AIfl",
+			"AIfm", "AIfn", "AIfo", "AIgo", "AIhe", "AIhu", "AIlb", "AIlu", "AIma", "AIni", "AInv", "AInx", "AIob",
+			"AIpb", "AIsb", "AIsi", "AItp", "AIzb", "ANdc", "ANfy", "ANpr", "ANsa", "ANsu", "ARal", "ASde", "ATal",
+			"ATap", "ATar", "AThg", "AThi", "AThl", "ATua", "ATug", "ATul", "AUdb", "AUdp", "AUdr", "Aaha", "Aall",
+			"Aast", "Aatp", "Aawa", "Abgm", "Abli", "Abtl", "Abun", "Acar", "Acmg", "Acoa", "Acoh", "Acoi", "Adef",
+			"Adev", "Adri", "Adro", "Advc", "Aeat", "Aegm", "Aenc", "Aent", "Aesn", "Aexh", "Agl2", "Agld", "Agra",
+			"Agyd", "Ahar", "Ahid", "Ahrl", "Alam", "Aloa", "Ambt", "Amda", "Amdf", "Amed", "Amel", "Amic", "Amil",
+			"Amin", "Amtc", "Aneu", "Apit", "Apoi", "Aren", "Arep", "Aret", "Aroo", "Arst", "Artn", "Asac", "Ashm",
+			"Aspb", "Aspi", "Aspo", "Asps", "Astd", "Atwa", "Auns", "Awan", "Awha", "Awrp");
+
+	/** Those that are switched on, with a state of their own while they are. */
+	private static final List<String> SWITCHES = Arrays.asList("AEim", "Adef", "ANms", "Amdf");
+	private static final int SWITCHED_ON = 20;
+	/** What switches them off, so that the plain unit never has them on. */
+	private static final Set<Happening> SWITCHED_OFF = EnumSet.of(Happening.RAISED, Happening.TYPE_AND_BACK, Happening.LEARNED_AGAIN,
+			Happening.ENABLED, Happening.LEARNED, Happening.LEARNED_TWICE, Happening.TAKEN);
+
 	/** What happens late, and the plain way to the same end. */
 	private enum Happening {
 		LEARNED, LEVELLED, LEVELLED_DOWN, UNLEARNED, LEARNED_AGAIN, DISABLED, ENABLED, HEXED, TYPE, TYPE_AND_BACK, GIVEN,
 		GIVEN_AND_BACK, KILLED, RAISED, REMOVED, HIDDEN, SHOWN, PAUSED, GOES_ON, LOADED, UNLOADED, ILLUSION, STUNNED, TAKEN,
-		DROPPED, SOLD, SWAPPED, SECOND_GOES, STRONG_GOES, WEAK_GOES, SECOND_ITEM_GOES, ITEM_BESIDE_GOES, STRONG_ITEM_GOES
+		DROPPED, SOLD, SWAPPED, SECOND_GOES, STRONG_GOES, WEAK_GOES, SECOND_ITEM_GOES, ITEM_BESIDE_GOES, STRONG_ITEM_GOES,
+		LEARNED_TWICE
 	}
 
 	/** The world of one ability; told by the step alone, so that a loaded game goes on with it. */
@@ -70,6 +92,13 @@ class PassiveAbilitiesTest {
 			this.id = id;
 			this.happening = happening;
 			this.plain = plain;
+		}
+
+		private boolean isSwitchedOff() {
+			return SWITCHED_OFF.contains(this.happening)
+					|| ((this.happening == Happening.HEXED) && (this.id.equals("Adef") || this.id.equals("ANms")))
+					// the computer player who has it for a while puts it out
+					|| ((this.happening == Happening.GIVEN_AND_BACK) && this.id.equals("AEim"));
 		}
 
 		private String strong() {
@@ -247,6 +276,14 @@ class PassiveAbilitiesTest {
 				start(game);
 			}
 			final CUnit carrier = unit(game, 0);
+			if (SWITCHES.contains(this.id) && (carrier != null) && !carrier.isDead()) {
+				carrier.setMana(carrier.getMaximumMana());
+				final String own = ability(carrier, this.id) != null ? this.id : strong();
+				if ((step == SWITCHED_ON) && (ability(carrier, own) != null) && !(this.plain && isSwitchedOff())) {
+					game.order(carrier, own, KINDS.containsKey(this.id)
+							? ((AbilityBuilderActiveAbility) ability(carrier, own)).getUICastOrderId() : OrderIds.immolation, false);
+				}
+			}
 			if (step == (this.plain ? EARLY : LATE)) {
 				late(game, carrier);
 			}
@@ -337,6 +374,10 @@ class PassiveAbilitiesTest {
 				break;
 			case LEVELLED_DOWN:
 				level(game, carrier, 1);
+				break;
+			case LEARNED_TWICE:
+				learn(game, carrier);
+				carrier.remove(game.game, ability(carrier, this.id));
 				break;
 			case UNLEARNED:
 			case LEARNED_AGAIN:
@@ -431,6 +472,12 @@ class PassiveAbilitiesTest {
 				final Map<String, String> state = (unit == null) || unit.isDead() || unit.isRemovedFromGame() ? new TreeMap<>() : BehaviorSpells.state(unit);
 				state.replaceAll((key, value) -> value.replace(strong(), this.id));
 				state.remove("typeId");
+				// A unit's number counts all that was made before it, which the two ways of the same case do not share.
+				state.remove("handleId");
+				if ((i > 0) || (this.happening == Happening.SWAPPED)) {
+					// A Cloak of Flames marks those around it anew with each pulse, a step after the last mark is gone.
+					state.computeIfPresent("abilities", (key, value) -> value.replace(", BIcf", ""));
+				}
 				// Made when they are first needed, or only what a unit placed by a script does not count.
 				state.keySet().removeAll(Arrays.asList("itemAbilityArt", "food.foodUsed", "orders.currentBehavior", "orders.interruptedBehavior", "orders.interruptedDefaultBehavior"));
 				state.computeIfPresent("stateModBuffs", (key, value) -> {
@@ -480,22 +527,30 @@ class PassiveAbilitiesTest {
 		});
 		ids.addAll(BUILT_IN);
 		ids.addAll(LATER);
+		ids.addAll(OTHERS);
 		return ids;
 	}
 
 	/** Played every time: what once was left behind or lost. */
 	private static final List<String> KNOWN = Arrays.asList("Aetl HEXED", "Aetl RAISED", "Apig RAISED", "ANpi RAISED",
-			"AIdd LEVELLED", "AIdd LEVELLED_DOWN", "Apiv DISABLED", "Apiv ENABLED");
+			"AIdd LEVELLED", "AIdd LEVELLED_DOWN", "Apiv DISABLED", "Apiv ENABLED",
+			"AHas GIVEN", "Aatp ITEM_BESIDE_GOES", "Abun LEARNED_TWICE", "AEim LEVELLED", "Adef HEXED");
+
+	private static final List<String> ELSEWHERE = Arrays.asList("AEim DISABLED", "Adef LEVELLED",
+			"Amdf LEVELLED", "Ashm PAUSED", "Abgm RAISED", "Aegm RAISED", "Agl2 RAISED");
 
 	/** The bonuses of items do not follow a level that a script sets. */
 	private static final List<String> BONUSES = Arrays.asList("AIat", "AIab", "AIde", "AIml", "AImm");
 
 	/**
 	 * Chaos makes its unit another one for good, the spin of a tornado and the fire of a phoenix come and go, a unit held
-	 * from the start does not fade, and a transport takes no invulnerable unit.
+	 * from the start does not fade, and a transport takes no invulnerable unit. A mine ends its unit, what has no gold left
+	 * and an ancient that has lost its roots are something else, and the talents of a hero stay with any type.
 	 */
 	private static boolean isElsewhere(final String id, final Happening happening) {
-		return id.equals("Acha") || id.equals("Atsp") || id.equals("Apxf")
+		return ELSEWHERE.contains(id + " " + happening) || id.equals("Amin") || id.equals("Aroo") || id.equals("Asac")
+				|| ((happening == Happening.ILLUSION) && SWITCHES.contains(id))
+				|| ((happening == Happening.TYPE) && id.matches("ATal|ATh.|ATu.")) || id.equals("Acha") || id.equals("Atsp") || id.equals("Apxf")
 				|| (id.equals("Apiv") && ((happening == Happening.PAUSED) || (happening == Happening.LOADED) || (happening == Happening.UNLOADED)))
 				|| ((id.equals("Aloc") || id.equals("Avul")) && (happening == Happening.UNLOADED))
 				|| (BONUSES.contains(id) && ((happening == Happening.LEVELLED) || (happening == Happening.LEVELLED_DOWN)));
@@ -509,6 +564,9 @@ class PassiveAbilitiesTest {
 		final Map<String, List<String>> wrong = new TreeMap<>();
 		int number = 0;
 		for (final String id : ids()) {
+			if ((System.getenv("ODD_ONLY") != null) && !id.matches(System.getenv("ODD_ONLY"))) {
+				continue;
+			}
 			number++;
 			for (final Happening happening : Happening.values()) {
 				if ((!all && ((number++ % 8) != 0) && !KNOWN.contains(id + " " + happening)) || isElsewhere(id, happening)) {

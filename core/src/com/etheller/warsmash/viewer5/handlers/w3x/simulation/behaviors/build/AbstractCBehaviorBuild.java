@@ -101,6 +101,18 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 		return this.unit.distanceSquaredNoCollision(this.target) <= (START_DISTANCE * START_DISTANCE);
 	}
 
+	/**
+	 * The arrival is decided at the worker's own ticks, so it stands no more than one of them inside the 100. Looked at
+	 * once in a game step only, it stood about 90 from the middle and was put down a cell off the measured one.
+	 */
+	@Override
+	public boolean stopsWalkAt(final CSimulation simulation, final float x, final float y) {
+		final double dx = this.target.getX() - x;
+		final double dy = this.target.getY() - y;
+		return (((dx * dx) + (dy * dy)) <= (START_DISTANCE * START_DISTANCE))
+				&& !simulation.getUnitData().getUnitType(this.orderId).isCanBeBuiltOnThem();
+	}
+
 	private boolean isTouchingSite(final CSimulation simulation, final ArgbImage buildingPathingPixelMap) {
 		return this.unit.canReachToPathingTouching(simulation.getGameplayConstants().getBuildingAngle(),
 				buildingPathingPixelMap, this.target.getX(), this.target.getY());
@@ -250,6 +262,8 @@ public abstract class AbstractCBehaviorBuild extends CAbstractRangedBehavior {
 		// Measured on 1.29: the start event sees the full life; the starting life is applied after it, over any
 		// life the event's triggers set.
 		CUnitProduction.setStartingLife(constructedStructure, simulation);
+		// The worker goes on with this building: one a script sent it to in the start events is not built.
+		refundUnbuilt(simulation);
 		return constructedStructure;
 	}
 

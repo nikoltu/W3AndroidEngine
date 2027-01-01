@@ -1,6 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -9,9 +12,12 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Random;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -26,13 +32,16 @@ import com.badlogic.gdx.utils.viewport.FitViewport;
 import com.etheller.warsmash.launcher.StorageRoot;
 import com.etheller.warsmash.networking.GameTurnManager;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplaySession;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayStates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameExit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -54,7 +63,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  * to end in the same state and the scripts have to see the same.
  */
 class ReplayedGameTest {
-	private static final int CHECKSUM_INTERVAL = 16;
+	static final int CHECKSUM_INTERVAL = 16;
 
 	/** A frame's time in seconds, one after another and from the start again. */
 	private static final float[] FAST = { 1 / 144f };
@@ -64,16 +73,27 @@ class ReplayedGameTest {
 	/** The simulation's thread runs beside so many frames, then they wait for it. */
 	private static final int STEPS_FINISHED = 25;
 	private static final int MOST_FRAMES = 20000;
+	private static final int MOST_FRAMES_OF_A_STEP = 10;
 
 	private static final class Recorded {
 		private final int[] checksums;
 		private final List<String> said;
+		/** How much was said by the end of each step. */
+		private final int[] saidBy;
 		private final CReplay replay;
+		private final byte[] file;
 
-		private Recorded(final int[] checksums, final List<String> said, final CReplay replay) {
+		private Recorded(final int[] checksums, final List<String> said, final int[] saidBy, final byte[] file) throws IOException {
 			this.checksums = checksums;
 			this.said = said;
-			this.replay = replay;
+			this.saidBy = saidBy;
+			this.file = file;
+			this.replay = CReplay.read(new ByteArrayInputStream(file));
+		}
+
+		/** As a program that was stopped, or a full disk, leaves it. */
+		private Recorded cutOff(final int bytes) throws IOException {
+			return new Recorded(this.checksums, this.said, this.saidBy, Arrays.copyOf(this.file, this.file.length - bytes));
 		}
 	}
 
@@ -120,10 +140,12 @@ class ReplayedGameTest {
 		});
 		CGameCache.setDisk(recorder.recordingDisk(CGameCache.profileDisk()));
 		final int[] checksums = new int[end + 1];
+		final int[] saidBy = new int[end + 1];
 		for (int step = 1; step <= end; step++) {
 			game.playTo(step);
 			recorder.afterStep();
 			checksums[step] = game.checksum();
+			saidBy[step] = game.said.size();
 			if ((step % stepsToSave) == 0) {
 				game.save();
 			}
@@ -131,7 +153,7 @@ class ReplayedGameTest {
 		CGameCache.setDisk(null);
 		recorder.finish();
 		game.close();
-		return new Recorded(checksums, game.said, CReplay.read(new ByteArrayInputStream(bytes.toByteArray())));
+		return new Recorded(checksums, game.said, saidBy, bytes.toByteArray());
 	}
 
 	/** Tells the map's part of the story before the replay's commands and compares the game after each step. */
@@ -174,6 +196,11 @@ class ReplayedGameTest {
 		public void framesSkipped(final float skippedCount) {
 			this.playback.framesSkipped(skippedCount);
 		}
+
+		@Override
+		public void whilePaused() {
+			this.playback.whilePaused();
+		}
 	}
 
 	private static String play(final ContinuedGame.Story story, final Recorded recorded, final SimThreadMode mode,
@@ -190,8 +217,8 @@ class ReplayedGameTest {
 				if ((frame % STEPS_FINISHED) == (STEPS_FINISHED - 1)) {
 					game.frames.finishSteps();
 				}
-				if (frame > MOST_FRAMES) {
-					return "stopped at step " + game.game.getGameTurnTick();
+				if (frame > Math.max(MOST_FRAMES, recorded.checksums.length * MOST_FRAMES_OF_A_STEP)) {
+					return "stopped at step " + turns.lastStep;
 				}
 			}
 			for (int frame = 0; turns.playback.isEnded() && (frame < 5); frame++) {
@@ -216,6 +243,501 @@ class ReplayedGameTest {
 		return player.getDesyncTick() < 0 ? "" : player.report();
 	}
 
+	/** The replay's room and distance of the points it can go back to, for games of a few hundred steps. */
+	private static ReplayStates states(final Path dir) {
+		return new ReplayStates(new FileHandle(dir.resolve(CSaveStorage.REPLAY_STATES).toFile()), 2 * CHECKSUM_INTERVAL,
+				Long.MAX_VALUE);
+	}
+
+	/** Plays to the end from the last point kept before the step, or from the beginning. */
+	private static String playFrom(final ContinuedGame.Story story, final Recorded recorded, final SimThreadMode mode,
+			final ReplayStates states, final int startTick, final float... frameTimes) throws IOException {
+		return playFrom(story, recorded, mode, states, startTick, (game, playback) -> {
+		}, frameTimes);
+	}
+
+	/** What a watcher does before a frame. */
+	private interface Hand {
+		void beforeFrame(ContinuedGame game, ReplayPlayback playback);
+	}
+
+	private static String playFrom(final ContinuedGame.Story story, final Recorded recorded, final SimThreadMode mode,
+			final ReplayStates states, final int startTick, final Hand hand, final float... frameTimes)
+			throws IOException {
+		final ReplayStates.State from = states.nearest(startTick);
+		final ContinuedGame game = new ContinuedGame(story, mode);
+		final Turns turns;
+		final int savedAt;
+		try {
+			game.localValue = 1000;
+			turns = new Turns(game, recorded, new ReplayPlayback(recorded.replay, null, game.viewer(), startTick));
+			turns.playback.keepStates(states, from);
+			if (from == null) {
+				game.start();
+			}
+			else {
+				game.goesOn();
+				((SavingViewer) game.viewer()).loadFrom(from.getFile().file());
+			}
+			savedAt = game.game.getGameTurnTick();
+			assertEquals(from == null ? 0 : from.getTick(), savedAt);
+			game.frames.start(turns);
+			for (int frame = 0; !turns.playback.isEnded() && (turns.differentStep < 0); frame++) {
+				hand.beforeFrame(game, turns.playback);
+				game.frames.frame(frameTimes[frame % frameTimes.length]);
+				if ((frame % STEPS_FINISHED) == (STEPS_FINISHED - 1)) {
+					game.frames.finishSteps();
+				}
+				if (frame > MOST_FRAMES) {
+					return "stopped at step " + turns.lastStep;
+				}
+			}
+			turns.playback.handOverStates();
+		}
+		finally {
+			game.close();
+			game.viewer().setReplaySession(null);
+		}
+		if (turns.differentStep >= 0) {
+			return "other from step " + turns.differentStep + difference(story, turns);
+		}
+		final List<String> said = recorded.said.subList(recorded.saidBy[savedAt], recorded.said.size());
+		if (!game.said.equals(said)) {
+			return "what the script saw" + ContinuedGame.rowDifference(said, game.said);
+		}
+		final CReplayPlayer player = turns.playback.getPlayer();
+		assertEquals(recorded.replay.getCommands().size(), player.getCommandsApplied());
+		assertEquals(recorded.replay.getChecksums().size() + (recorded.replay.getFinalChecksum() == null ? 0 : 1),
+				player.getChecksumsCompared());
+		return player.getDesyncTick() < 0 ? "" : player.report();
+	}
+
+	private static void goesBackTheSame(final ContinuedGame.Story story, final int end, final Path dir)
+			throws IOException {
+		goesBackTheSame(story, end, Integer.MAX_VALUE, dir);
+	}
+
+	/** @param stepsToSave the recorded game is saved each time so many steps went by */
+	static void goesBackTheSame(final ContinuedGame.Story story, final int end, final int stepsToSave, final Path dir)
+			throws IOException {
+		final Recorded recorded = record(story, end, stepsToSave);
+		final StringBuilder report = new StringBuilder();
+		for (final SimThreadMode mode : new SimThreadMode[] { SimThreadMode.OFF, SimThreadMode.ON }) {
+			for (final boolean skipping : new boolean[] { false, true }) {
+				final ReplayStates states = states(dir);
+				final String way = mode + (skipping ? ", kept in a skip" : ", kept while watched");
+				add(report, way, playFrom(story, recorded, mode, states, skipping ? end - 5 : 0, UNEVEN));
+				for (int step = end; step > (3 * CHECKSUM_INTERVAL); step -= 3 * CHECKSUM_INTERVAL) {
+					assertTrue(states.nearest(step) != null, way + ": nothing kept before step " + step);
+					add(report, way + ", back to " + step, playFrom(story, recorded, mode, states, step, UNEVEN));
+				}
+				states.removeAll();
+			}
+		}
+		assertEquals("", report.toString());
+	}
+
+	/** What a watcher did in one sitting with a replay. */
+	static final class Watched {
+		int jumpsBack;
+		int jumpsAhead;
+		int pauses;
+		int speeds;
+		int openedAgain;
+		/** From the press to the step asked for: nanoseconds, those of them it took to load, and steps played. */
+		long longestJump;
+		long loadOfLongest;
+		int stepsOfLongest;
+		int statesKept;
+		long bytesKept;
+		long steps;
+	}
+
+	/**
+	 * Watches the whole game at changing speeds with pauses, jumps both ways, and left and opened again. Every step
+	 * shown on the way has to be the recorded one.
+	 */
+	static Watched watchByChance(final ContinuedGame.Story story, final int end, final int stepsToSave,
+			final int apart, final int seed, final SimThreadMode mode, final Path dir) throws IOException {
+		final Recorded recorded = record(story, end, stepsToSave);
+		final Random random = new Random(seed * 0x9E3779B97F4A7C15L);
+		final Watched watched = new Watched();
+		final FileHandle folder = new FileHandle(dir.resolve(CSaveStorage.REPLAY_STATES).toFile());
+		ReplayStates states = new ReplayStates(folder, apart, Long.MAX_VALUE);
+		int startTick = 0;
+		for (int sitting = 0; startTick >= 0; sitting++) {
+			final ReplayStates.State from = states.nearest(startTick);
+			final ContinuedGame game = new ContinuedGame(story, mode);
+			try {
+				game.localValue = 1000;
+				final long opened = System.nanoTime();
+				final Turns turns = new Turns(game, recorded, new ReplayPlayback(recorded.replay, null, game.viewer(), startTick));
+				turns.playback.keepStates(states, from);
+				turns.playback.wantStates();
+				if (from == null) {
+					game.start();
+				}
+				else {
+					game.goesOn();
+					((SavingViewer) game.viewer()).loadFrom(from.getFile().file());
+				}
+				final int savedAt = game.game.getGameTurnTick();
+				final long loaded = System.nanoTime();
+				game.frames.start(turns);
+				float speed = 1;
+				boolean arrived = startTick == 0;
+				int next = -1;
+				boolean left = false;
+				for (int frame = 0; !turns.playback.isEnded() && (turns.differentStep < 0) && (next < 0); frame++) {
+					game.frames.frame(UNEVEN[frame % UNEVEN.length] * speed);
+					if ((frame % STEPS_FINISHED) != (STEPS_FINISHED - 1)) {
+						continue;
+					}
+					game.frames.finishSteps();
+					if (game.viewer().isFastForwarding() || turns.playback.isEnded()) {
+						continue;
+					}
+					if (!arrived) {
+						arrived = true;
+						final long took = System.nanoTime() - opened;
+						if ((from != null) && (took > watched.longestJump)) {
+							watched.longestJump = took;
+							watched.loadOfLongest = loaded - opened;
+							watched.stepsOfLongest = startTick - savedAt;
+						}
+					}
+					final int now = turns.lastStep;
+					switch (random.nextInt(8)) {
+					case 0:
+						if (sitting < 12) {
+							next = random.nextInt(now + 1);
+							watched.jumpsBack++;
+						}
+						break;
+					case 1:
+						if (random.nextBoolean()) {
+							turns.playback.skipTo(now + 1 + random.nextInt(Math.max(1, (end - now) / 8)));
+							watched.jumpsAhead++;
+						}
+						break;
+					case 2:
+						game.viewer().setGamePaused(War3MapViewer.PauseSource.REPLAY, true);
+						game.frames.frame(0.1f);
+						game.frames.finishSteps();
+						for (int i = 0; i < 5; i++) {
+							game.frames.frame(0.1f);
+						}
+						game.frames.finishSteps();
+						game.viewer().setGamePaused(War3MapViewer.PauseSource.REPLAY, false);
+						watched.pauses++;
+						break;
+					case 3:
+						if ((sitting < 12) && (random.nextInt(4) == 0)) {
+							left = true;
+							next = random.nextBoolean() ? 0 : random.nextInt(end - 1);
+							watched.openedAgain++;
+						}
+						break;
+					default:
+						speed = sitting < 12 ? new float[] { 0.5f, 1, 2, 4, 8, 16 }[random.nextInt(6)] : 16;
+						game.viewer().setReplaySpeed(speed);
+						watched.speeds++;
+						break;
+					}
+				}
+				watched.steps += turns.lastStep - savedAt;
+				assertEquals(-1, turns.differentStep, "sitting " + sitting + " from " + savedAt + " in " + startTick
+						+ (turns.differentStep < 0 ? "" : difference(story, turns)));
+				assertEquals(recorded.said.subList(recorded.saidBy[savedAt], recorded.saidBy[turns.lastStep]), game.said,
+						"sitting " + sitting);
+				assertEquals(-1, turns.playback.getPlayer().getDesyncTick(), "sitting " + sitting);
+				if (next < 0) {
+					assertEquals(end, turns.lastStep);
+					assertEquals(recorded.replay.getCommands().size(), turns.playback.getPlayer().getCommandsApplied());
+				}
+				startTick = next;
+				if (left) {
+					game.close();
+					turns.playback.close();
+					states = new ReplayStates(folder, apart, Long.MAX_VALUE);
+				}
+				else {
+					turns.playback.handOverStates();
+				}
+			}
+			finally {
+				game.close();
+				game.viewer().setReplaySession(null);
+			}
+		}
+		for (final FileHandle state : folder.list()) {
+			watched.statesKept++;
+			watched.bytesKept += state.length();
+		}
+		states.removeAll();
+		return watched;
+	}
+
+	/** Only once the watcher has gone somewhere, and where the picture stands still anyway. */
+	@Test
+	void aPauseKeepsAStateThatTheReplayGoesOnFromTheSame(@TempDir final Path dir) throws IOException {
+		final ContinuedGame.Story story = new ContinuedGameTest.Fight();
+		final int end = 80;
+		final Recorded recorded = record(story, end);
+		for (final SimThreadMode mode : new SimThreadMode[] { SimThreadMode.OFF, SimThreadMode.ON }) {
+			for (final boolean wanted : new boolean[] { false, true }) {
+				final ReplayStates states = new ReplayStates(
+						new FileHandle(dir.resolve(CSaveStorage.REPLAY_STATES).toFile()), 20, Long.MAX_VALUE,
+						Long.MAX_VALUE, Long.MAX_VALUE, 1000);
+				final int[] paused = new int[1];
+				final int[] pausedAt = new int[1];
+				final int[] framesLeft = new int[1];
+				assertEquals("", playFrom(story, recorded, mode, states, 0, (game, playback) -> {
+					if (wanted) {
+						playback.wantStates();
+					}
+					// one step in sixteen has no checksum under way here: step after step is paused at
+					if (game.viewer().getPresentedTick() < 20) {
+						return;
+					}
+					if (game.viewer().getPresentedTick() != pausedAt[0]) {
+						pausedAt[0] = game.viewer().getPresentedTick();
+						framesLeft[0] = 7;
+					}
+					final boolean pause = framesLeft[0]-- > 0;
+					paused[0]++;
+					game.viewer().setGamePaused(War3MapViewer.PauseSource.REPLAY, pause);
+					if (pause && (mode == SimThreadMode.ON)) {
+						// its thread looks after a pause so often
+						LockSupport.parkNanos(4_000_000L);
+					}
+				}, FAST), mode + " " + wanted);
+				assertTrue(paused[0] > 100);
+				final ReplayStates.State kept = states.nearest(end);
+				assertEquals(wanted, kept != null, mode.toString());
+				if (wanted) {
+					assertEquals("", playFrom(story, recorded, mode, states, end, UNEVEN), mode.toString());
+				}
+				states.removeAll();
+			}
+		}
+	}
+
+	@Test
+	void aStateThatCannotBeReadIsFollowedByTheReplayFromItsBeginning(@TempDir final Path dir) throws IOException {
+		final ContinuedGame.Story story = new ContinuedGameTest.Fight();
+		final Recorded recorded = record(story, 60);
+		final ReplayStates states = states(dir);
+		assertEquals("", playFrom(story, recorded, SimThreadMode.OFF, states, 0, FAST));
+		final ReplayStates.State from = states.nearest(50);
+		from.getFile().writeBytes(new byte[100], false);
+		final ContinuedGame game = new ContinuedGame(story, SimThreadMode.OFF);
+		try {
+			final CGameExit exit = new CGameExit();
+			TestObjects.set(game.viewer(), "gameExit", exit);
+			final FileHandle replay = new FileHandle("some.w3r");
+			final ReplayPlayback playback = new ReplayPlayback(recorded.replay, replay, game.viewer(), 50);
+			assertFalse(playback.startOver(), "a game from the beginning has nothing to start over");
+			playback.keepStates(states, from);
+			game.goesOn();
+			assertThrows(IOException.class, () -> ((SavingViewer) game.viewer()).loadFrom(from.getFile().file()));
+			assertTrue(playback.startOver());
+			assertEquals(replay, exit.getNextReplay());
+			assertEquals(50, exit.getNextReplayStartTick());
+			assertNull(exit.getNextReplayStates());
+			assertNull(states.nearest(50));
+		}
+		finally {
+			game.close();
+			game.viewer().setReplaySession(null);
+		}
+	}
+
+	/** What a watcher was told. */
+	private static final class Watcher implements ReplayPlayback.WatchListener {
+		private final List<String> heard = new ArrayList<>();
+		@Override
+		public void differs() {
+			this.heard.add("differs");
+		}
+
+		@Override
+		public void brokeOff() {
+			this.heard.add("broke off");
+		}
+	}
+
+	/** Watches a replay to its end and a while longer; its map tells another story than the recorded one when it differs. */
+	private static List<String> watch(final ContinuedGame.Story story, final Recorded recorded, final SimThreadMode mode,
+			final int skipTo) throws IOException {
+		final ContinuedGame game = new ContinuedGame(story, mode);
+		try {
+			game.localValue = 1000;
+			final Watcher watcher = new Watcher();
+			final boolean[] scoreScreen = new boolean[1];
+			game.viewer().setGameEndScreen(() -> scoreScreen[0] = true);
+			final Turns turns = new Turns(game, recorded, new ReplayPlayback(recorded.replay, null, game.viewer(), skipTo));
+			turns.playback.setWatchListener(watcher);
+			turns.differentStep = 0;
+			game.frames.start(turns);
+			game.start();
+			for (int frame = 0; !turns.playback.isEnded(); frame++) {
+				game.frames.frame(0.05f);
+				if ((frame % STEPS_FINISHED) == (STEPS_FINISHED - 1)) {
+					game.frames.finishSteps();
+				}
+				assertTrue(frame <= MOST_FRAMES, "waits at step " + turns.lastStep);
+			}
+			for (int frame = 0; frame < 5; frame++) {
+				game.frames.frame(0.2f);
+			}
+			assertEquals(recorded.replay.getLastTick(), turns.lastStep);
+			if (scoreScreen[0]) {
+				watcher.heard.add("score screen");
+			}
+			return watcher.heard;
+		}
+		finally {
+			game.close();
+			game.viewer().setReplaySession(null);
+		}
+	}
+
+	@Test
+	void theGameOfARecordingThatBreaksOffStaysToBeLookedAt() throws IOException {
+		final ContinuedGame.Story story = new ContinuedGameTest.Fight();
+		final Recorded whole = record(story, 120);
+		final Recorded cut = whole.cutOff(whole.file.length / 8);
+		final int last = cut.replay.getLastTick();
+		assertFalse(cut.replay.isComplete());
+		assertTrue((last > 0) && (last < 120), "cut off at " + last);
+		for (final SimThreadMode mode : new SimThreadMode[] { SimThreadMode.OFF, SimThreadMode.ON }) {
+			assertEquals(Arrays.asList("score screen"), watch(story, whole, mode, 0));
+			assertEquals(Arrays.asList("broke off"), watch(story, cut, mode, 0));
+			assertEquals(Arrays.asList("broke off"), watch(story, cut, mode, 115));
+		}
+	}
+
+	/** The recorded fight in a game where it goes another way. */
+	private static final class OtherFight extends ContinuedGameTest.Fight {
+		@Override
+		void before(final int step, final ContinuedGame game) {
+			super.before(step, game);
+			if (step == 30) {
+				game.unit("x001", 0, 0).setLife(game.game, 40);
+			}
+		}
+	}
+
+	@Test
+	void aGameThatIsAnotherOneIsToldOfOnceAndPlaysToTheEnd() throws IOException {
+		final Recorded recorded = record(new ContinuedGameTest.Fight(), 120);
+		for (final SimThreadMode mode : new SimThreadMode[] { SimThreadMode.OFF, SimThreadMode.ON }) {
+			assertEquals(Arrays.asList("differs", "score screen"), watch(new OtherFight(), recorded, mode, 0));
+			assertEquals(Arrays.asList("differs", "score screen"), watch(new OtherFight(), recorded, mode, 100));
+		}
+	}
+
+	/** The recorded commands reach units that are gone, or others under their numbers. */
+	static void goesOnApart(final ContinuedGame.Story recorded, final ContinuedGame.Story other, final int end)
+			throws IOException {
+		final Recorded replay = record(recorded, end);
+		for (final SimThreadMode mode : new SimThreadMode[] { SimThreadMode.OFF, SimThreadMode.ON }) {
+			final List<String> heard = watch(other, replay, mode, 0);
+			assertEquals("differs", heard.get(0));
+			assertEquals(1, Collections.frequency(heard, "differs"));
+		}
+	}
+
+	/** @return how many steps after {@code apartFrom} the player of the replay finds that the game is another one */
+	static int noticedAfter(final ContinuedGame.Story recorded, final ContinuedGame.Story other, final int end,
+			final int apartFrom) throws IOException {
+		final CReplay replay = record(recorded, end).replay;
+		final ContinuedGame game = new ContinuedGame(other);
+		try {
+			final CReplayPlayer player = new CReplayPlayer(replay, game.game, SimulationChecksum.sliced(CHECKSUM_INTERVAL));
+			while (player.canStep()) {
+				player.beforeStep();
+				game.playTo(game.game.getGameTurnTick() + 1);
+				player.afterStep();
+			}
+			assertTrue(player.getDesyncTick() > apartFrom, player.report());
+			return player.getDesyncTick() - apartFrom;
+		}
+		finally {
+			game.close();
+		}
+	}
+
+	/** Blizzard.j's victory dialog of a single player game does this; a click goes on with the game. */
+	private static final class PausedByScript extends ContinuedGameTest.Scripted {
+		PausedByScript() {
+			super("native PauseGame takes boolean b returns nothing", "type playerevent extends eventid",
+					"native ConvertPlayerEvent takes integer i returns playerevent",
+					"native TriggerRegisterPlayerEvent takes trigger t, player p, playerevent e returns event",
+					"function Stop takes nothing returns nothing", "call PauseGame(true)", "call Say(\"stopped\")",
+					"endfunction", "function GoOn takes nothing returns nothing", "call PauseGame(false)",
+					"call Say(\"goes on\")", "endfunction", "function main takes nothing returns nothing",
+					"local trigger t = CreateTrigger()",
+					"call TriggerRegisterPlayerEvent(t, Player(0), ConvertPlayerEvent("
+							+ JassGameEventsWar3.EVENT_PLAYER_MOUSE_DOWN.getEventId() + "))",
+					"call TriggerAddAction(t, function GoOn)",
+					"call TimerStart(CreateTimer(), 0.5, false, function Stop)", "endfunction");
+		}
+
+		@Override
+		void before(final int step, final ContinuedGame game) {
+			if (step == 11) {
+				game.command(0, player -> player
+						.mouseEvent(JassGameEventsWar3.EVENT_PLAYER_MOUSE_DOWN.getEventId(), 10, 20, 1));
+			}
+		}
+	}
+
+	@Test
+	void aScriptsPauseDoesNotStopTheReplay() throws IOException {
+		playsTheSame(new PausedByScript(), 40);
+	}
+
+	@Test
+	void goesBackInAFight(@TempDir final Path dir) throws IOException {
+		goesBackTheSame(new ContinuedGameTest.Fight(), 120, dir);
+	}
+
+	@Test
+	void goesBackAmongTheCommandsOfPlayers(@TempDir final Path dir) throws IOException {
+		goesBackTheSame(new EveryCommand(), 140, dir);
+	}
+
+	@Test
+	void goesBackAmongLocalValuesAndChat(@TempDir final Path dir) throws IOException {
+		goesBackTheSame(new Commands(), 100, dir);
+	}
+
+	@Test
+	void goesBackAmongSpells(@TempDir final Path dir) throws IOException {
+		goesBackTheSame(new ContinuedGameTest.Spells(), 120, dir);
+	}
+
+	@Test
+	void goesBackAmongValuesOfGameCaches(@TempDir final Path dir) throws IOException {
+		final File rootBefore = StorageRoot.root();
+		final Files filesBefore = Gdx.files;
+		Gdx.files = (Files) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { Files.class },
+				(proxy, method, args) -> new FileHandle((String) args[0]));
+		StorageRoot.set(dir.toFile());
+		CGameCache.dropUnsaved();
+		try {
+			goesBackTheSame(new CountedGames(), 120, dir);
+		}
+		finally {
+			CGameCache.dropUnsaved();
+			CSaveStorage.finishSmallWrites();
+			StorageRoot.set(rootBefore);
+			Gdx.files = filesBefore;
+		}
+	}
+
 	private static String difference(final ContinuedGame.Story story, final Turns turns)
 			throws IOException {
 		final ContinuedGame again = new ContinuedGame(story);
@@ -225,7 +747,7 @@ class ReplayedGameTest {
 		return text;
 	}
 
-	private static void playsTheSame(final ContinuedGame.Story story, final int end) throws IOException {
+	static void playsTheSame(final ContinuedGame.Story story, final int end) throws IOException {
 		final Recorded recorded = record(story, end);
 		assertEquals(end, recorded.replay.getLastTick());
 		final StringBuilder report = new StringBuilder();
@@ -303,7 +825,7 @@ class ReplayedGameTest {
 	}
 
 	/** What players do beside ordering units, and a value of the player's own program. */
-	private static class Commands extends ContinuedGameTest.Scripted {
+	static class Commands extends ContinuedGameTest.Scripted {
 		Commands() {
 			super("type playerevent extends eventid", "native LocalValue takes nothing returns real",
 					"native ConvertPlayerEvent takes integer i returns playerevent",
@@ -491,7 +1013,7 @@ class ReplayedGameTest {
 	}
 
 	/** Every command a player's program sends that no other story here has. */
-	private static final class EveryCommand extends ContinuedGameTest.Scripted {
+	static class EveryCommand extends ContinuedGameTest.Scripted {
 		private final ContinuedGameTest.Items items = new ContinuedGameTest.Items();
 
 		EveryCommand() {

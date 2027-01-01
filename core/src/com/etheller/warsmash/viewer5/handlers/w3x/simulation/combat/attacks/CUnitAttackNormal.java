@@ -47,9 +47,9 @@ public class CUnitAttackNormal extends CUnitAttack {
 					target.visit(AbilityTargetVisitor.POINT) != null ? target.visit(AbilityTargetVisitor.POINT)
 							: new AbilityPointTarget(target.getX(), target.getY()),
 					damage, this.attackModifier);
-			float damageDealt = widget.damage(simulation, unit, ATTACK_FLAGS, getAttackType(),
-					getWeaponType().getDamageType(), modDamage.isMiss() ? null : getWeaponSound(),
-					modDamage.computeFinalDamage(), modDamage.getBonusDamage());
+			float damageDealt = strike(simulation, unit, widget, ATTACK_FLAGS, this,
+					modDamage.isMiss() ? null : getWeaponSound(), modDamage.computeFinalDamage(),
+					modDamage.getBonusDamage(), modDamage.isCritical());
 			runAfterHit(simulation, unit, target, damageDealt, this.attackModifier, modDamage);
 			attackListener.onHit(target, damage);
 		}

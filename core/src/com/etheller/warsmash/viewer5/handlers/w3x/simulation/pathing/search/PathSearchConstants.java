@@ -27,8 +27,12 @@ public final class PathSearchConstants {
 	public static final int LOCAL_DIAGONAL_COST = 21;
 	public static final int LOCAL_LIMIT = 700;
 
-	/** Assumed: how far ahead on the long way the local search aims. */
-	public static final float WALK_AHEAD = 512f;
+	/** The local search aims at the first point of the long way that lies at least so far ahead. */
+	public static final float WALK_AHEAD = 640f;
+	/** A unit this near to a point of its way has come to it. */
+	public static final float ON_VERTEX_DISTANCE = 15.68f;
+	/** The side of the nodes that count as wide open ground, in smallest squares. */
+	public static final int WIDE_OPEN_SQUARES = 4;
 
 	/** A walk tick is 0.03 seconds; the least time between two searches of a kind by one unit. */
 	public static final int SEARCH_GAP_TICKS = 10;

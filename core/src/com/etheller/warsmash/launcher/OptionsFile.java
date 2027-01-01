@@ -21,6 +21,8 @@ import com.etheller.warsmash.util.ProgramLock;
 public final class OptionsFile {
 	private final File file;
 	private Map<String, Integer> known = new LinkedHashMap<>();
+	/** Changes the disk did not take; they go along with the next ones. */
+	private final Map<String, Integer> unwritten = new LinkedHashMap<>();
 
 	public OptionsFile(final File file) {
 		this.file = file;
@@ -50,18 +52,34 @@ public final class OptionsFile {
 					merged.put(key, value);
 				}
 			}
-			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-			final DataOutputStream out = new DataOutputStream(bytes);
-			out.writeInt(merged.size());
-			for (final Map.Entry<String, Integer> entry : merged.entrySet()) {
-				out.writeUTF(entry.getKey());
-				out.writeInt(entry.getValue());
-			}
-			KeptFile.write(this.file, bytes.toByteArray(), in -> parse(in, new LinkedHashMap<>()));
+			write(merged);
 			this.known = merged;
 			values.keySet().retainAll(merged.keySet());
 			values.putAll(merged);
 		}
+	}
+
+	/** Writes only these settings, null for one that is gone; for a thread beside the one that has the values. */
+	public synchronized void change(final Map<String, Integer> changes) throws IOException {
+		this.unwritten.putAll(changes);
+		try (ProgramLock lock = KeptFile.lock(this.file)) {
+			final Map<String, Integer> merged = load();
+			merged.putAll(this.unwritten);
+			merged.values().removeIf(Objects::isNull);
+			write(merged);
+			this.unwritten.clear();
+		}
+	}
+
+	private void write(final Map<String, Integer> settings) throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final DataOutputStream out = new DataOutputStream(bytes);
+		out.writeInt(settings.size());
+		for (final Map.Entry<String, Integer> entry : settings.entrySet()) {
+			out.writeUTF(entry.getKey());
+			out.writeInt(entry.getValue());
+		}
+		KeptFile.write(this.file, bytes.toByteArray(), in -> parse(in, new LinkedHashMap<>()));
 	}
 
 	private Map<String, Integer> load() {

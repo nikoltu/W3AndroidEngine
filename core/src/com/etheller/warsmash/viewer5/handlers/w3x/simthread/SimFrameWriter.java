@@ -7,7 +7,6 @@ import java.util.function.BiConsumer;
 import java.util.function.ToIntFunction;
 
 import com.etheller.warsmash.util.Log;
-import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
@@ -22,11 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityEntangledMine;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityGoldMinable;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityOverlayedMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
@@ -81,6 +76,10 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 
 	private long[] keys = new long[64];
 	private CUnit[] unitRows = new CUnit[64];
+	/** The handle and the place in the list of each unit as the game lists them, and the same by handle. */
+	private long[] unitKeys = new long[64];
+	private long[] unitOrder = new long[64];
+	private int orderedUnits;
 	private CItem[] itemRows = new CItem[64];
 	private final DestructableRows destructableRows = new DestructableRows();
 
@@ -99,6 +98,18 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 	private UnitFrameState lastUnits;
 	private int unitFrames;
 	private long wholeUnitRows;
+
+	private final UnitAbilityFacts abilityFacts = new UnitAbilityFacts();
+	/** What the players are to the local one in this frame, a row of {@code IS_} flags for each. */
+	private int[] playerFlags = new int[0];
+	private int[] playerColors = new int[0];
+	private byte[] playerRelations = new byte[0];
+	/** The local player counts it an ally (passive). */
+	private static final int IS_ALLY = 1;
+	/** It shares control with the local player. */
+	private static final int IS_SHARING_CONTROL = 1 << 1;
+	private static final int IS_CREEP = 1 << 2;
+	private static final int IS_NEUTRAL = 1 << 3;
 
 	private byte[] lastFog = new byte[0];
 	private int lastFogLength = -1;
@@ -336,6 +347,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		this.visionPending = false;
 		final PathingGrid grid = game.getPathingGrid();
 		final CPlayerFogOfWar fog = viewedFog(game, local, grid);
+		readPlayers(game, local);
 		writeUnits(game, frame.units, local, fog, grid);
 		writeProjectiles(game, frame.projectiles);
 		writeItems(game, frame.items, fog, grid);
@@ -344,6 +356,38 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (this.uiPart != null) {
 			this.uiPart.accept(game, frame);
 			frame.uiWritten = true;
+		}
+	}
+
+	/** Reads once what every unit of a player has in common; nothing changes it while a frame is written. */
+	private void readPlayers(final CSimulation game, final CPlayer local) {
+		final int count = game.getPlayers().size();
+		if (this.playerFlags.length < count) {
+			this.playerFlags = new int[count];
+			this.playerColors = new int[count];
+			this.playerRelations = new byte[count];
+		}
+		for (int i = 0; i < count; i++) {
+			final CPlayer player = game.getPlayer(i);
+			int flags = 0;
+			if (local != null) {
+				if (local.hasAlliance(i, CAllianceType.PASSIVE)) {
+					flags |= IS_ALLY;
+				}
+				if (player.hasAlliance(this.localPlayerIndex, CAllianceType.SHARED_CONTROL)) {
+					flags |= IS_SHARING_CONTROL;
+				}
+			}
+			if (game.isNeutralAggressive(i)) {
+				flags |= IS_CREEP;
+			}
+			if (game.isNeutralPlayer(i)) {
+				flags |= IS_NEUTRAL;
+			}
+			this.playerFlags[i] = flags;
+			this.playerColors[i] = player.getColor();
+			this.playerRelations[i] = (byte) (local == null ? 0
+					: AllyColorFilter.relation(game, this.localPlayerIndex, i));
 		}
 	}
 
@@ -362,25 +406,32 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		final int total = unitCount + pending.size();
 		if (this.unitRows.length < total) {
 			this.unitRows = new CUnit[Math.max(total, this.unitRows.length * 2)];
-		}
-		if (this.keys.length < total) {
-			this.keys = new long[Math.max(total, this.keys.length * 2)];
+			this.unitKeys = new long[this.unitRows.length];
+			this.unitOrder = new long[this.unitRows.length];
+			this.orderedUnits = 0;
 		}
 		boolean sorted = true;
+		boolean listed = this.orderedUnits == total;
 		int previous = Integer.MIN_VALUE;
 		for (int i = 0; i < total; i++) {
 			final CUnit unit = i < unitCount ? units.get(i) : pending.get(i - unitCount);
 			this.unitRows[i] = unit;
 			final int handle = unit.getHandleId();
-			this.keys[i] = (((long) handle) << 32) | i;
+			final long key = (((long) handle) << 32) | i;
+			if (this.unitKeys[i] != key) {
+				this.unitKeys[i] = key;
+				listed = false;
+			}
 			if (handle <= previous) {
 				sorted = false;
 			}
 			previous = handle;
 		}
-		if (!sorted) {
-			Arrays.sort(this.keys, 0, total);
+		if (!listed && !sorted) {
+			System.arraycopy(this.unitKeys, 0, this.unitOrder, 0, total);
+			Arrays.sort(this.unitOrder, 0, total);
 		}
+		this.orderedUnits = sorted ? 0 : total;
 		final UnitFrameState last = (local != null) && (this.visionPlayer == VISION_NONE) && (this.lastUnits != state)
 				? this.lastUnits
 				: null;
@@ -391,8 +442,9 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			state.clear();
 		}
 		int lastRow = 0;
+		this.abilityFacts.begin(total);
 		for (int i = 0; i < total; i++) {
-			final CUnit unit = this.unitRows[sorted ? i : (int) this.keys[i]];
+			final CUnit unit = this.unitRows[sorted ? i : (int) this.unitOrder[i]];
 			final int row = state.addRow();
 			if (last != null) {
 				final int handle = unit.getHandleId();
@@ -406,8 +458,10 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 				}
 			}
 			this.wholeUnitRows++;
+			this.abilityFacts.next(unit);
 			writeUnit(game, state, row, unit, local, fog, grid);
 		}
+		this.abilityFacts.end();
 		this.lastUnits = (this.visionPlayer == VISION_NONE) ? state : null;
 		if (local != null) {
 			countMineWorkers(game, state, total);
@@ -430,8 +484,8 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		}
 		final int owner = unit.getPlayerIndex();
 		if ((last.serial[lastRow] != unit.getCreationSerial()) || (last.owner[lastRow] != owner)
-				|| (last.typeId[lastRow] != unit.getTypeId().getValue()) || local.hasAlliance(owner, CAllianceType.PASSIVE)
-				|| sharesControl(game, owner)) {
+				|| (last.typeId[lastRow] != unit.getTypeId().getValue())
+				|| ((this.playerFlags[owner] & (IS_ALLY | IS_SHARING_CONTROL)) != 0)) {
 			return false;
 		}
 		final boolean dead = unit.isDead() && !unit.isMadeWithoutLife();
@@ -480,11 +534,6 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		}
 	}
 
-	/** The unit's owner shares control with the local player (1.29: the green circle, as for the player's own). */
-	private boolean sharesControl(final CSimulation game, final int ownerIndex) {
-		return game.getPlayer(ownerIndex).hasAlliance(this.localPlayerIndex, CAllianceType.SHARED_CONTROL);
-	}
-
 	private void writeUnit(final CSimulation game, final UnitFrameState state, final int row, final CUnit unit,
 			final CPlayer local, final CPlayerFogOfWar fog, final PathingGrid grid) {
 		final int owner = unit.getPlayerIndex();
@@ -492,6 +541,15 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		final float y = unit.getY();
 		final boolean dead = unit.isDead() && !unit.isMadeWithoutLife();
 		final MovementType movementType = unit.getMovementType();
+		final CUnitType type = unit.getUnitType();
+		final int teamPlayer = unit.getFakePlayerIndex();
+		final int ownerFlags = this.playerFlags[owner];
+		final int teamFlags = this.playerFlags[teamPlayer];
+		final boolean ownerAllied = (ownerFlags & IS_ALLY) != 0;
+		final boolean teamAllied = (teamFlags & IS_ALLY) != 0;
+		// 1.29: the green circle, as for the player's own
+		final boolean controlShared = (ownerFlags & IS_SHARING_CONTROL) != 0;
+		final boolean teamControlShared = ((ownerFlags | teamFlags) & IS_SHARING_CONTROL) != 0;
 		int flags = 0;
 		if (unit.isHidden()) {
 			flags |= UnitFrameState.HIDDEN;
@@ -512,7 +570,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			}
 		}
 		final int queueFirst = unit.getQueueFirstTypeId();
-		final CAbilityHero heroData = unit.getHeroData();
+		final CAbilityHero heroData = this.abilityFacts.hero();
 		final boolean hero = (heroData != null) && !heroData.isDisabled();
 		if (unit.getBuildQueueTypes()[0] != null) {
 			flags |= UnitFrameState.BUSY;
@@ -520,8 +578,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (hero) {
 			flags |= UnitFrameState.HERO;
 		}
-		if (UnitFrameState.showsHeroBar(hero, unit.isIllusion(),
-				(local == null) || local.hasAlliance(owner, CAllianceType.PASSIVE))) {
+		if (UnitFrameState.showsHeroBar(hero, unit.isIllusion(), (local == null) || ownerAllied)) {
 			flags |= UnitFrameState.HERO_BAR;
 		}
 		if (unit.isPaused()) {
@@ -547,7 +604,7 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (unit.isTeamGlowShown()) {
 			flags |= UnitFrameState.TEAM_GLOW;
 		}
-		if (unit.isIllusion() && (local != null) && local.hasAlliance(owner, CAllianceType.PASSIVE)) {
+		if (unit.isIllusion() && ownerAllied) {
 			flags |= UnitFrameState.ILLUSION_ALLY;
 		}
 		final CTimer fadeTimer = unit.getFadeTimer();
@@ -563,18 +620,17 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			flags |= UnitFrameState.RISING;
 		}
 		if (local != null) {
-			final int fakePlayer = unit.getFakePlayerIndex();
-			if (!local.hasAlliance(fakePlayer, CAllianceType.PASSIVE)) {
+			if (!teamAllied) {
 				flags |= UnitFrameState.SELECT_ENEMY;
 			}
-			else if (sharesControl(game, owner) || sharesControl(game, fakePlayer)) {
+			else if (teamControlShared) {
 				flags |= UnitFrameState.SELECT_FRIEND;
 			}
 		}
 		if (RenderUnit.isSelectionCircleAboveWater(unit)) {
 			flags |= UnitFrameState.ABOVE_WATER;
 		}
-		if (game.isNeutralAggressive(owner)) {
+		if ((ownerFlags & IS_CREEP) != 0) {
 			flags |= UnitFrameState.CREEP;
 		}
 		if (unit.isAlarmActive()) {
@@ -586,7 +642,8 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		if (unit.isUsesAltMinimapIcon()) {
 			flags |= UnitFrameState.ALT_MINIMAP_ICON;
 		}
-		if (unit.getMaximumMana() > 0) {
+		final int maxMana = unit.getMaximumMana();
+		if (maxMana > 0) {
 			flags |= UnitFrameState.HAS_MANA;
 		}
 		if (local != null) {
@@ -596,20 +653,18 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 			if (unit.isUntargetableBy(this.localPlayerIndex)) {
 				flags |= UnitFrameState.UNTARGETABLE_BY_LOCAL;
 			}
-			if (local.hasAlliance(unit.getFakePlayerIndex(), CAllianceType.PASSIVE)) {
+			if (teamAllied) {
 				flags |= UnitFrameState.TEAM_ALLIED;
 			}
-			final boolean ownerShared = sharesControl(game, owner);
-			if (ownerShared) {
+			if (controlShared) {
 				flags |= UnitFrameState.CONTROL_SHARED;
 			}
-			if (ownerShared || sharesControl(game, unit.getFakePlayerIndex())) {
+			if (teamControlShared) {
 				flags |= UnitFrameState.TEAM_CONTROL_SHARED;
 			}
 		}
 		final int maxLife = unit.getMaximumLife();
-		final int maxMana = unit.getMaximumMana();
-		final CPlayer ownerPlayer = game.getPlayer(owner);
+		final float life = unit.getLife();
 		state.handle[row] = unit.getHandleId();
 		state.serial[row] = unit.getCreationSerial();
 		state.typeId[row] = unit.getTypeId().getValue();
@@ -621,74 +676,60 @@ public final class SimFrameWriter implements CSimulation.StepEndListener {
 		state.speed[row] = unit.isMoving() ? unit.getSpeed() : 0;
 		state.scale[row] = 1f;
 		// the type's own: a unit keeps floating or flying whatever its pathing is turned off to
-		state.movementType[row] = (byte) unit.getUnitType().getMovementType().ordinal();
+		state.movementType[row] = (byte) type.getMovementType().ordinal();
 		state.flags[row] = flags;
 		state.invisLevels[row] = unit.getInvisLevels();
-		state.targetClass[row] = (byte) targetClass(game, unit, owner, local);
-		state.hpFraction[row] = maxLife > 0 ? unit.getLife() / maxLife : 0f;
-		state.life[row] = unit.getLife();
+		state.targetClass[row] = (byte) targetClass(unit, ownerFlags, local != null, owner == this.localPlayerIndex);
+		state.hpFraction[row] = maxLife > 0 ? life / maxLife : 0f;
+		state.life[row] = life;
 		state.manaFraction[row] = maxMana > 0 ? unit.getMana() / maxMana : 0f;
-		state.playerColor[row] = ownerPlayer == null ? owner : ownerPlayer.getColor();
+		state.playerColor[row] = this.playerColors[owner];
 		state.vertexColor[row] = packColor(unit.getShownVertexColor());
 		state.orderId[row] = unit.getCurrentOrderId();
 		state.queueFirstType[row] = queueFirst;
 		state.pathCount[row] = (byte) unit.copyPathPoints(state.path, row * UnitFrameState.PATH_POINTS * 2,
 				UnitFrameState.PATH_POINTS);
-		state.teamPlayer[row] = unit.getFakePlayerIndex();
+		state.teamPlayer[row] = teamPlayer;
 		state.fadeRemaining[row] = fading ? Math.max(0f, fadeTimer.getTimeoutTime() - fadeTimer.getElapsed(game)) : 0f;
 		state.fadeTimeout[row] = fading ? fadeTimer.getTimeoutTime() : 0f;
 		float constructRatio = 0f;
 		if (constructing) {
-			final War3ID upgradeIdType = unit.getUpgradeIdType();
-			final CUnitType constructedType = upgradeIdType != null ? game.getUnitData().getUnitType(upgradeIdType)
-					: unit.getUnitType();
-			constructRatio = unit.getConstructionProgress() / constructedType.getBuildTime();
+			constructRatio = unit.getConstructionProgress() / unit.getConstructionDuration(game);
 		}
 		state.constructRatio[row] = constructRatio;
 		state.decayTime[row] = boneCorpse ? unit.getEndingDecayTime(game)
 				: (corpse ? unit.getFleshDecayTime(game) : 0f);
-		state.landmark[row] = (byte) landmarkKind(unit);
-		state.relation[row] = (byte) (local == null ? 0
-				: AllyColorFilter.relation(game, this.localPlayerIndex, state.teamPlayer[row]));
-		state.level[row] = unit.getUnitType().getLevel();
+		state.landmark[row] = (byte) landmarkKind(game, this.abilityFacts.mine(), unit, owner);
+		state.relation[row] = this.playerRelations[teamPlayer];
+		state.level[row] = type.getLevel();
 		state.heroLevel[row] = heroData != null ? heroData.getHeroLevel() : 0;
 		state.mineWorkers[row] = 0;
-		state.collisionSize[row] = unit.getUnitType().getCollisionSize();
+		state.collisionSize[row] = type.getCollisionSize();
 	}
 
-	/** The minimap landmark the unit is (see {@code RenderUnit.LANDMARK_*}), from its abilities and type. */
-	private static int landmarkKind(final CUnit unit) {
-		final List<CAbility> abilities = unit.getAbilities();
-		CAbility overlayed = null;
-		for (int i = 0, n = abilities.size(); i < n; i++) {
-			final CAbility ability = abilities.get(i);
-			if (CAbilityGoldMinable.isGoldMinable(ability)) {
-				return 1;
-			}
-			if ((overlayed == null) && (ability instanceof CAbilityOverlayedMine)) {
-				overlayed = ability;
-			}
+	/** The minimap landmark the unit is (see {@code RenderUnit.LANDMARK_*}), from its abilities, type and owner. */
+	private static int landmarkKind(final CSimulation game, final int mine, final CUnit unit,
+			final int owner) {
+		if (mine != 0) {
+			return mine;
 		}
-		if (overlayed != null) {
-			return overlayed instanceof CAbilityEntangledMine ? 2 : 3;
-		}
-		return unit.getUnitType().isNeutralBuildingShowMinimapIcon() ? 4 : 0;
+		return unit.isNeutralBuildingShowMinimapIcon() && game.isNeutralPlayer(owner) ? 4 : 0;
 	}
 
-	private static int targetClass(final CSimulation game, final CUnit unit, final int owner, final CPlayer local) {
+	private static int targetClass(final CUnit unit, final int ownerFlags, final boolean seenByPlayer, final boolean own) {
 		int result = 0;
-		if (local != null) {
-			if (owner == local.getId()) {
+		if (seenByPlayer) {
+			if (own) {
 				result |= UnitFrameState.TARGET_OWN | UnitFrameState.TARGET_ALLY;
 			}
-			else if (unit.isUnitAlly(local)) {
+			else if ((ownerFlags & IS_ALLY) != 0) {
 				result |= UnitFrameState.TARGET_ALLY;
 			}
 			else {
 				result |= UnitFrameState.TARGET_ENEMY;
 			}
 		}
-		if (game.isNeutralPlayer(owner)) {
+		if ((ownerFlags & IS_NEUTRAL) != 0) {
 			result |= UnitFrameState.TARGET_NEUTRAL;
 		}
 		if (unit.getTargetedAs().contains(CTargetType.MECHANICAL)) {

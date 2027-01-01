@@ -68,7 +68,7 @@ public class CAbilityChargeGoldAndLumber extends AbstractCAbilityItemInstantUse 
 	}
 
 	// Measured on 1.29: the ability acts the moment the order is issued (every order of a burst pays), and only its
-	// effect event fires.
+	// effect event fires; that of a power up is told to no script.
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
@@ -78,7 +78,9 @@ public class CAbilityChargeGoldAndLumber extends AbstractCAbilityItemInstantUse 
 		if (this.chargeOwningPlayer) {
 			game.getPlayer(caster.getPlayerIndex()).charge(this.goldCost, this.lumberCost);
 		}
-		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this, null);
+		if ((getItem() == null) || isCarriedUse()) {
+			caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this, null);
+		}
 		return false;
 	}
 

@@ -54,6 +54,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.utils.FloatArray;
 import com.badlogic.gdx.utils.GdxRuntimeException;
+import com.etheller.warsmash.util.DataErrors;
 
 /** @author Nathan Sweet */
 public abstract class OpenALMusic implements Music {
@@ -62,6 +63,9 @@ public abstract class OpenALMusic implements Music {
 	static private final int bytesPerSample = 2;
 	static private final byte[] tempBytes = new byte[bufferSize];
 	static private final ByteBuffer tempBuffer = BufferUtils.createByteBuffer(bufferSize);
+
+	/** How long a change of the position decodes on the thread that asks: a longer way goes on on one of its own. */
+	static private final long SEEK_ON_CALLER_NANOS = 2_000_000;
 
 	private final FloatArray renderedSecondsQueue = new FloatArray(bufferCount);
 
@@ -74,10 +78,40 @@ public abstract class OpenALMusic implements Music {
 	private float pan = 0;
 	private float renderedSeconds, maxSecondsPerBuffer;
 
+	/** Without a device: whether it is to play once there is one, and from where. */
+	private boolean waiting;
+	private float resumeAt;
+	/** While it is there the track's stream belongs to it, and nothing of the track is heard. */
+	private Seek seek;
+
 	protected final FileHandle file;
 	protected int bufferOverhead = 0;
 
 	private OnCompletionListener onCompletionListener;
+
+	/** Decodes the track up to a place: that takes the longer the further in it is. */
+	private final class Seek extends Thread {
+		private final float position;
+		private final boolean fromStart;
+		private volatile boolean cancelled;
+
+		private Seek(final float position, final boolean fromStart) {
+			super("Music position");
+			this.position = position;
+			this.fromStart = fromStart;
+			setDaemon(true);
+		}
+
+		@Override
+		public void run() {
+			final byte[] bytes = new byte[bufferSize];
+			if (this.fromStart) {
+				reset();
+			}
+			while (!this.cancelled && decodeTowards(this.position, bytes)) {
+			}
+		}
+	}
 
 	public OpenALMusic(final OpenALAudio audio, final FileHandle file) {
 		this.audio = audio;
@@ -95,10 +129,14 @@ public abstract class OpenALMusic implements Music {
 	@Override
 	public void play() {
 		if (this.audio.noDevice) {
+			this.waiting = true;
+			if (!this.audio.music.contains(this, true)) {
+				this.audio.music.add(this);
+			}
 			return;
 		}
 		if (this.sourceID == -1) {
-			this.sourceID = this.audio.obtainSource(true);
+			this.sourceID = this.audio.obtainSource();
 			if (this.sourceID == -1) {
 				return;
 			}
@@ -107,6 +145,8 @@ public abstract class OpenALMusic implements Music {
 
 			if (this.buffers == null) {
 				this.buffers = BufferUtils.createIntBuffer(bufferCount);
+				// an error some sound left behind is not this track's
+				alGetError();
 				alGenBuffers(this.buffers);
 				final int errorCode = alGetError();
 				if (errorCode != AL_NO_ERROR) {
@@ -125,8 +165,9 @@ public abstract class OpenALMusic implements Music {
 				filled = true;
 				alSourceQueueBuffers(this.sourceID, bufferID);
 			}
-			if (!filled && (this.onCompletionListener != null)) {
-				this.onCompletionListener.onCompletion(this);
+			if (!filled) {
+				end();
+				return;
 			}
 
 			if (alGetError() != AL_NO_ERROR) {
@@ -135,19 +176,61 @@ public abstract class OpenALMusic implements Music {
 			}
 		}
 		if (!this.isPlaying) {
-			alSourcePlay(this.sourceID);
+			if (this.seek == null) {
+				alSourcePlay(this.sourceID);
+			}
 			this.isPlaying = true;
 		}
+		if (this.resumeAt > 0) {
+			final float position = this.resumeAt;
+			this.resumeAt = 0;
+			setPosition(position);
+		}
+	}
+
+	/** Before the device is closed: keeps where the track is. */
+	void deviceLost() {
+		this.resumeAt = getPosition();
+		cancelSeek();
+		this.waiting = this.isPlaying;
+		this.isPlaying = false;
+		this.sourceID = -1;
+		this.buffers = null;
+		this.renderedSeconds = 0;
+		this.renderedSecondsQueue.clear();
+		reset();
+	}
+
+	void deviceFound() {
+		if (this.waiting) {
+			this.waiting = false;
+			try {
+				play();
+			}
+			catch (final RuntimeException e) {
+				DataErrors.report(DataErrors.MISSING_SOUND, String.valueOf(this.file),
+						"Music file damaged: " + this.file + " (" + e + ")");
+			}
+		}
+	}
+
+	private void forgetWaiting() {
+		this.waiting = false;
+		this.resumeAt = 0;
+		this.audio.music.removeValue(this, true);
 	}
 
 	@Override
 	public void stop() {
 		if (this.audio.noDevice) {
+			forgetWaiting();
 			return;
 		}
+		this.resumeAt = 0;
 		if (this.sourceID == -1) {
 			return;
 		}
+		cancelSeek();
 		this.audio.music.removeValue(this, true);
 		reset();
 		this.audio.freeSource(this.sourceID);
@@ -160,6 +243,7 @@ public abstract class OpenALMusic implements Music {
 	@Override
 	public void pause() {
 		if (this.audio.noDevice) {
+			this.waiting = false;
 			return;
 		}
 		if (this.sourceID != -1) {
@@ -171,7 +255,7 @@ public abstract class OpenALMusic implements Music {
 	@Override
 	public boolean isPlaying() {
 		if (this.audio.noDevice) {
-			return false;
+			return this.waiting;
 		}
 		if (this.sourceID == -1) {
 			return false;
@@ -223,28 +307,73 @@ public abstract class OpenALMusic implements Music {
 	@Override
 	public void setPosition(final float position) {
 		if (this.audio.noDevice) {
+			this.resumeAt = position;
 			return;
 		}
 		if (this.sourceID == -1) {
 			return;
 		}
-		final boolean wasPlaying = this.isPlaying;
-		this.isPlaying = false;
+		cancelSeek();
 		alSourceStop(this.sourceID);
 		alSourceUnqueueBuffers(this.sourceID, this.buffers);
 		while (this.renderedSecondsQueue.size > 0) {
 			this.renderedSeconds = this.renderedSecondsQueue.pop();
 		}
-		if (position <= this.renderedSeconds) {
-			reset();
+		final boolean fromStart = position <= this.renderedSeconds;
+		if (fromStart) {
 			this.renderedSeconds = 0;
 		}
-		while (this.renderedSeconds < (position - this.maxSecondsPerBuffer)) {
-			if (read(tempBytes) <= 0) {
-				break;
+		else {
+			final long start = System.nanoTime();
+			boolean further;
+			do {
+				further = decodeTowards(position, tempBytes);
 			}
-			this.renderedSeconds += this.maxSecondsPerBuffer;
+			while (further && ((System.nanoTime() - start) < SEEK_ON_CALLER_NANOS));
+			if (!further) {
+				goOnFrom(position);
+				return;
+			}
 		}
+		this.seek = new Seek(position, fromStart);
+		this.seek.start();
+	}
+
+	/** @return whether there is more to decode before the place */
+	private boolean decodeTowards(final float position, final byte[] bytes) {
+		if ((this.renderedSeconds >= (position - this.maxSecondsPerBuffer)) || (readOn(bytes) <= 0)) {
+			return false;
+		}
+		this.renderedSeconds += this.maxSecondsPerBuffer;
+		return true;
+	}
+
+	/** Lets go of the stream at once: at most the one piece that is being decoded is waited for. */
+	private void cancelSeek() {
+		if (this.seek != null) {
+			this.seek.cancelled = true;
+			awaitSeek();
+		}
+	}
+
+	private void awaitSeek() {
+		boolean interrupted = false;
+		while (this.seek != null) {
+			try {
+				this.seek.join();
+				this.seek = null;
+			}
+			catch (final InterruptedException e) {
+				interrupted = true;
+			}
+		}
+		if (interrupted) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	/** The stream is at the piece with the place in it. */
+	private void goOnFrom(final float position) {
 		this.renderedSecondsQueue.add(this.renderedSeconds);
 		boolean filled = false;
 		for (int i = 0; i < bufferCount; i++) {
@@ -257,25 +386,22 @@ public abstract class OpenALMusic implements Music {
 		}
 		this.renderedSecondsQueue.pop();
 		if (!filled) {
-			stop();
-			if (this.onCompletionListener != null) {
-				this.onCompletionListener.onCompletion(this);
-			}
+			end();
+			return;
 		}
 		alSourcef(this.sourceID, AL11.AL_SEC_OFFSET, position - this.renderedSeconds);
-		if (wasPlaying) {
+		if (this.isPlaying) {
 			alSourcePlay(this.sourceID);
-			this.isPlaying = true;
 		}
 	}
 
 	@Override
 	public float getPosition() {
-		if (this.audio.noDevice) {
-			return 0;
+		if (this.audio.noDevice || (this.sourceID == -1)) {
+			return this.resumeAt;
 		}
-		if (this.sourceID == -1) {
-			return 0;
+		if (this.seek != null) {
+			return this.seek.position;
 		}
 		return this.renderedSeconds + alGetSourcef(this.sourceID, AL11.AL_SEC_OFFSET);
 	}
@@ -313,6 +439,16 @@ public abstract class OpenALMusic implements Music {
 			return;
 		}
 
+		if (this.seek != null) {
+			if (this.seek.isAlive()) {
+				return;
+			}
+			final float position = this.seek.position;
+			awaitSeek();
+			goOnFrom(position);
+			return;
+		}
+
 		boolean end = false;
 		int buffers = alGetSourcei(this.sourceID, AL_BUFFERS_PROCESSED);
 		while (buffers-- > 0) {
@@ -332,10 +468,8 @@ public abstract class OpenALMusic implements Music {
 			}
 		}
 		if (end && (alGetSourcei(this.sourceID, AL_BUFFERS_QUEUED) == 0)) {
-			stop();
-			if (this.onCompletionListener != null) {
-				this.onCompletionListener.onCompletion(this);
-			}
+			end();
+			return;
 		}
 
 		// A buffer underflow will cause the source to stop.
@@ -344,13 +478,33 @@ public abstract class OpenALMusic implements Music {
 		}
 	}
 
+	/** The track is over, or there is nothing of it to play. */
+	private void end() {
+		stop();
+		if (this.onCompletionListener != null) {
+			this.onCompletionListener.onCompletion(this);
+		}
+	}
+
+	/** A track damaged part way ends there: thrown out of {@link #update()} the error would end the program. */
+	private int readOn(final byte[] bytes) {
+		try {
+			return read(bytes);
+		}
+		catch (final RuntimeException e) {
+			DataErrors.report(DataErrors.MISSING_SOUND, String.valueOf(this.file),
+					"Music file damaged: " + this.file + " (" + e + ")");
+			return 0;
+		}
+	}
+
 	private boolean fill(final int bufferID) {
 		tempBuffer.clear();
-		int length = read(tempBytes);
+		int length = readOn(tempBytes);
 		if (length <= 0) {
 			if (this.isLooping) {
 				loop();
-				length = read(tempBytes);
+				length = readOn(tempBytes);
 				if (length <= 0) {
 					return false;
 				}

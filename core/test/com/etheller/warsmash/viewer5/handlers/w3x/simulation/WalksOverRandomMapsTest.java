@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
@@ -18,14 +19,16 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
  * walled off ground, terrain that changes meanwhile. With the two-stage search off each place of each unit in each step
  * is what it was before that search was built into the walk, but for the chasers, which since then search again at once
  * after a cheap search, for units shut in by standing ones, which no longer take themselves for a unit that holds
- * them up, for units sent far to a point that others have taken, which find a way as good with fewer points, and for
- * the turns the searches of the three players take; the number stands for all of them.
+ * them up, for units sent far to a point that others have taken, which find a way as good with fewer points, for units in a crowd, which strike who stands beside them, for
+ * units that go for an enemy others stand close to, which look less far past them, for
+ * followers, which walk past the enemies that hit them (measured on 1.29), and for the turns the searches of the three players take, among them
+ * those of units that go for an enemy near by, which come first; the number stands for all of them.
  */
 class WalksOverRandomMapsTest extends SimulationTestWorld {
 	private static final int MAPS = 60;
 	private static final int UNITS = 45;
 	private static final int STEPS = 360;
-	private static final long PLACES = 1378892564857160513L;
+	private static final long PLACES = 6904602366003534669L;
 
 	private void randomMap(final Random random) {
 		final int blocks = 100 + random.nextInt(400);
@@ -98,6 +101,8 @@ class WalksOverRandomMapsTest extends SimulationTestWorld {
 	}
 
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "the walks with the switch off")
 	void switchedOffTheWalksAreThoseOfBefore() throws Exception {
 		long sum = 1;
 		for (int seed = 0; seed < MAPS; seed++) {

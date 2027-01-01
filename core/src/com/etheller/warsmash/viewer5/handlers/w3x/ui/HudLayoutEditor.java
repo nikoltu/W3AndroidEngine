@@ -137,7 +137,7 @@ final class HudLayoutEditor implements TouchInputRouter.Interceptor {
 		}
 		HudScreen.bounds(this.uiViewport, this.packageInterface.getAsBoolean(), this.screen);
 		this.editor = new TouchHudEditor(TouchHudLayout.installed(), this.screen[7], this.screen[8], this.screen[2],
-				this.screen[3], this.screen[4]);
+				this.screen[3], this.screen[9]);
 		final boolean stickOnly = this.host.stickOnly();
 		this.shown = stickOnly ? this.stickButtons : this.allButtons;
 		if (stickOnly) {

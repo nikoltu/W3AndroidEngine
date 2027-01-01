@@ -31,6 +31,17 @@ public interface CUnitStateListener {
 
 	void upgradesChanged();
 
+	/**
+	 * A listener is told of nothing before the unit's next step begins. When the unit died or was hidden until then,
+	 * the listener learns it here.
+	 */
+	default void lostBeforeListening() {
+	}
+
+	/** Whether a hidden unit stays selected depends on who controls it. */
+	default void ownerChangedWhileHidden() {
+	}
+
     public static final class CUnitStateNotifier extends SubscriberSetNotifier<CUnitStateListener>
 			implements CUnitStateListener {
 		@Override
@@ -114,6 +125,13 @@ public interface CUnitStateListener {
 		public void hideStateChanged() {
 			for (final CUnitStateListener listener : set) {
 				listener.hideStateChanged();
+			}
+		}
+
+		@Override
+		public void ownerChangedWhileHidden() {
+			for (final CUnitStateListener listener : set) {
+				listener.ownerChangedWhileHidden();
 			}
 		}
 

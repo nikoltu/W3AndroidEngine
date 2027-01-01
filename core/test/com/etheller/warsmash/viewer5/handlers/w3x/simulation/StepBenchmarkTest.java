@@ -1,18 +1,26 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.parsers.jass.ScriptBenchWorld;
+import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff.ABGenericAuraBuff;
 
 /**
  * Times the simulation step in the battle of {@link StepBenchWorld}. The test only sees that the battle has all its
@@ -144,6 +152,29 @@ class StepBenchmarkTest {
 		}
 	}
 
+	@Test
+	void theBigFightsHaveAllTheirPartsAndAreTheSameEachTime() throws IOException {
+		for (final String kind : new String[] { "races+", "crowd", "heroes+" }) {
+			final BigFightScenes first = new BigFightScenes(kind);
+			final BigFightScenes second = new BigFightScenes(kind);
+			for (int i = 0; i < 200; i++) {
+				first.step();
+				second.step();
+				assertEquals(SimulationChecksum.compute(first.game), SimulationChecksum.compute(second.game),
+						kind + " step " + i);
+			}
+			final String state = first.describe();
+			assertEquals(state, second.describe());
+			assertTrue(state.matches(kind.equals("heroes+")
+					? ".* summoned [1-9].* of \\[BEsh, .*BHtc, BHwe, BOws, Bblo, Bfae\\].* hits [1-9]\\d+ found -?\\d+"
+					: "alive " + (kind.equals("crowd") ? "2400" : "300")
+							+ " moving \\d+ attacking [1-9]\\d\\d .* missiles [1-9].*BEah, BEar, BHab, BHad.*Bblo, Bcrs, Bfae, Bhea.*"),
+					kind + ": " + state);
+			SimulationChecksum.gameClosed(first.game);
+			SimulationChecksum.gameClosed(second.game);
+		}
+	}
+
 	private static StepBenchWorld world(final int units, final String map) throws IOException {
 		switch (map) {
 		case "fight":
@@ -157,7 +188,7 @@ class StepBenchmarkTest {
 		case "":
 			return new StepBenchWorld(units);
 		default:
-			return FightScenes.KINDS.contains(map) ? new FightScenes(map) : new StepBenchWorld(units);
+			return BigFightScenes.KINDS.contains(map) ? new BigFightScenes(map) : FightScenes.KINDS.contains(map) ? new FightScenes(map) : new StepBenchWorld(units);
 		}
 	}
 
@@ -165,7 +196,7 @@ class StepBenchmarkTest {
 	 * Run in the core folder: "time units steps rounds" plays the battle that many times and prints the time of a step,
 	 * the shortest of the rounds for each (every round does the same work), and what it allocates; "sum units steps
 	 * file" writes the checksum of every step, to compare two builds. A last word "fight", "towers" or "luafight" takes one of the
-	 * maps of {@link ScriptBenchWorld} instead of the battle, "timers" another, and the kinds of {@link FightScenes} theirs. "long units steps part" plays once, puts new units in the
+	 * maps of {@link ScriptBenchWorld} instead of the battle, "timers" another, and the kinds of {@link FightScenes} and {@link BigFightScenes} theirs. "long units steps part" plays once, puts new units in the
 	 * place of the dead and prints each part of so many steps by itself, to see whether a long game gets slower.
 	 */
 	public static void main(final String[] args) throws IOException {
@@ -185,7 +216,7 @@ class StepBenchmarkTest {
 				}
 			}
 			System.out.println(units + " units: " + world.describe()
-					+ (map.isEmpty() || (world instanceof FightScenes) ? "" : ScriptBenchWorld.describe(world)));
+					+ (map.isEmpty() || (world instanceof FightScenes) || (world instanceof BigFightScenes) ? "" : ScriptBenchWorld.describe(world)));
 			return;
 		}
 		final com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) ManagementFactory
@@ -224,5 +255,47 @@ class StepBenchmarkTest {
 		System.out.printf("%d units: mean %.0f us, median %.0f us, 99%% %.0f us, longest %.0f us, %.1f KB a step%n",
 				units, Arrays.stream(best).average().getAsDouble() / 1000, sorted[steps / 2] / 1000.0,
 				sorted[(steps * 99) / 100] / 1000.0, sorted[steps - 1] / 1000.0, allocated / 1024.0 / steps);
+	}
+
+	@Test
+	void unitWhoseAuraBuffIsTakenHasItAgainAtTheNextLookOfTheAura() throws IOException {
+		final BigFightScenes world = new BigFightScenes("races");
+		for (int i = 0; i < 62; i++) {
+			world.game.update();
+		}
+		int taken = 0;
+		final List<CUnit> units = new ArrayList<>(world.game.getUnits());
+		final Map<CUnit, War3ID> without = new LinkedHashMap<>();
+		for (final CUnit unit : units) {
+			for (final CAbility ability : new ArrayList<>(unit.getAbilities())) {
+				if ((ability instanceof ABGenericAuraBuff) && !without.containsKey(unit)) {
+					CUnitStats.leaveAuras(unit, world.game, (ABGenericAuraBuff) ability);
+					without.put(unit, ability.getAlias());
+					assertFalse(has(unit, ability.getAlias()));
+					taken++;
+				}
+			}
+		}
+		assertTrue(taken > 200, taken + " units");
+		// the next look comes within ten steps, before the next check for those that leave
+		for (int i = 0; i < 10; i++) {
+			world.game.update();
+		}
+		int back = 0;
+		for (final Map.Entry<CUnit, War3ID> entry : without.entrySet()) {
+			if (has(entry.getKey(), entry.getValue())) {
+				back++;
+			}
+		}
+		assertTrue(back > ((taken * 9) / 10), back + " of " + taken);
+	}
+
+	private static boolean has(final CUnit unit, final War3ID buff) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability instanceof ABGenericAuraBuff) && buff.equals(ability.getAlias())) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

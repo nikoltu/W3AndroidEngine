@@ -1,15 +1,18 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
+import java.util.List;
+
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.datamodel.Vector4Definition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
-public class SimpleStatusBarFrame extends AbstractUIFrame {
+public class SimpleStatusBarFrame extends AbstractUIFrame implements LayeredFrame {
 	private final boolean decorateFileNames;
 	private final TextureFrame barFrame;
 	private final TextureFrame borderFrame;
@@ -24,6 +27,7 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 	private float placedWidth;
 	private float placedHeight;
 	private float placedValue = Float.NaN;
+	private int drawnLayer = ALL_LAYERS;
 
 	public SimpleStatusBarFrame(final String name, final UIFrame parent, final boolean decorateFileNames,
 			final boolean borderBelow, final float barInset) {
@@ -70,6 +74,35 @@ public class SimpleStatusBarFrame extends AbstractUIFrame {
 			this.barFrame.setWidth(((this.renderBounds.width - (this.inset * 2)) * this.lastValue));
 		}
 		super.innerPositionBounds(gameUI, viewport);
+	}
+
+	@Override
+	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
+		if (this.drawnLayer == ALL_LAYERS) {
+			super.internalRender(batch, baseFont, glyphLayout);
+			return;
+		}
+		final List<UIFrame> children = getChildFrames();
+		final int end = this.drawnLayer == 0 ? Math.min(1, children.size()) : children.size();
+		for (int i = this.drawnLayer; i < end; i++) {
+			children.get(i).render(batch, baseFont, glyphLayout);
+		}
+	}
+
+	/** The lower of the border and the bar, then what is over it. */
+	@Override
+	public int getLayerCount() {
+		return 2;
+	}
+
+	@Override
+	public void setDrawnLayer(final int layer) {
+		this.drawnLayer = layer;
+	}
+
+	@Override
+	public Rectangle getDrawnBounds() {
+		return this.renderBounds;
 	}
 
 	public boolean isDecorateFileNames() {

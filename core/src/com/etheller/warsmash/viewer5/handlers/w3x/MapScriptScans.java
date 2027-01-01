@@ -24,6 +24,7 @@ final class MapScriptScans {
 	final CompletableFuture<List<String>> preloaders;
 	final CompletableFuture<Set<String>> preloadedFiles;
 	final CompletableFuture<List<String>> skyModels;
+	final CompletableFuture<Set<String>> dayNightModels;
 	final CompletableFuture<Set<String>> effectModels;
 	final CompletableFuture<List<War3ID>> units;
 	final CompletableFuture<List<War3ID>> items;
@@ -59,6 +60,15 @@ final class MapScriptScans {
 		}, executor);
 		this.skyModels = CompletableFuture.supplyAsync(
 				() -> groups(MapViewerPrewarm.SCRIPT_SKY_MODEL, script, true), executor);
+		this.dayNightModels = CompletableFuture.supplyAsync(() -> {
+			final Set<String> found = new LinkedHashSet<>();
+			final ScriptCallPattern.Matches matcher = MapViewerPrewarm.SCRIPT_DAY_NIGHT_MODELS.matcher(script);
+			while (matcher.find()) {
+				found.add(MapViewerPrewarm.unescape(matcher.group(1)));
+				found.add(MapViewerPrewarm.unescape(matcher.group(2)));
+			}
+			return found;
+		}, executor);
 		this.effectModels = CompletableFuture.supplyAsync(() -> {
 			final Set<String> found = new LinkedHashSet<>();
 			MapViewerPrewarm.addMatches(found, MapViewerPrewarm.SCRIPT_EFFECT_MODEL, script);

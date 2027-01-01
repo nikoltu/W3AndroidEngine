@@ -147,6 +147,7 @@ class StillNodesTest extends WorldFrameRig {
 			this.map.frame++;
 			assertNotNull(settled(instance));
 			assertEquals(expected[sequence], updated(instance));
+			assertEquals(expected[sequence] == 0, instance.isSequenceStill());
 		}
 		instance.setLocation(5, 0, 0);
 		this.map.worldScene.update(1 / 60f);

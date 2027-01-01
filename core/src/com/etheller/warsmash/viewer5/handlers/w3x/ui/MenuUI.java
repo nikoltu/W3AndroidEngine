@@ -27,6 +27,7 @@ import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.input.PointerHolder;
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.launcher.DatedNames;
 import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapIssue;
@@ -65,6 +66,7 @@ import com.etheller.warsmash.viewer5.gl.Extensions;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayStates;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
@@ -526,6 +528,26 @@ public class MenuUI {
 		this.mapStart.setMapLoadFailureListener(listener);
 	}
 
+	/** The script of the map to start, which is compiled while the menu is built; null for none. */
+	public void setScriptAhead(final MapScriptAhead scriptAhead) {
+		this.mapStart.setScriptAhead(scriptAhead);
+	}
+
+	/** See {@link MenuMapStart#setLeaveListener(Predicate)}. */
+	public void setLeaveListener(final Predicate<String> listener) {
+		this.mapStart.setLeaveListener(listener);
+	}
+
+	/** Back while a game loads: the loading ends, unless other players start the same game. */
+	public void leaveLoading() {
+		this.mapStart.askToLeave();
+	}
+
+	/** The map being loaded or set up, or null. */
+	public String loadingMap() {
+		return this.mapStart.loadingMap();
+	}
+
 	/** The menu with the error dialog, for a map that could not be started or loaded. */
 	public int mapLoadErrorCount() {
 		return this.mapStart.mapLoadErrorCount();
@@ -742,16 +764,28 @@ public class MenuUI {
 	 * engine version or map is refused with the reason.
 	 */
 	public boolean startReplay(final FileHandle file) {
-		return this.mapStart.startReplay(file, 0, false);
+		return this.mapStart.startReplay(file, 0, false, null);
 	}
 
 	/**
 	 * @param startTick the step the replay plays on to without drawing before it is shown
 	 * @param forced    play it although this engine would refuse it (another version, map or game data); it may
 	 *                  desync
+	 * @param states    what was kept of the replay while it was watched, or null
 	 */
-	public boolean startReplay(final FileHandle file, final int startTick, final boolean forced) {
-		return this.mapStart.startReplay(file, startTick, forced);
+	public boolean startReplay(final FileHandle file, final int startTick, final boolean forced,
+			final ReplayStates states) {
+		return this.mapStart.startReplay(file, startTick, forced, states);
+	}
+
+	/** The game to start again on the menu that takes this one's place, or null when none is loading. */
+	public GameToStartAgain gameToStartAgain() {
+		return this.mapStart.gameToStartAgain();
+	}
+
+	public boolean startAgain(final GameToStartAgain again) {
+		clearStartFailure();
+		return this.mapStart.startAgain(again);
 	}
 
 	/** Starts a LAN game the lobby agreed on; see {@link LanGameStart}. */
@@ -1041,14 +1075,21 @@ public class MenuUI {
 				screenCoordsVector.y));
 	}
 
+	private float scrolledRows;
+
 	public boolean scrolled(final int screenX, final int screenY, final float amountY) {
 		screenCoordsVector.set(screenX, screenY);
 		this.uiViewport.unproject(screenCoordsVector);
 		final ListBoxFrame listBox = ListBoxFrame.findUnder(this.rootFrame, screenCoordsVector.x, screenCoordsVector.y);
 		if (listBox == null) {
+			this.scrolledRows = 0;
 			return false;
 		}
-		listBox.scrollItems(this.rootFrame, this.uiViewport, Math.round(amountY));
+		// A fine wheel and a touchpad turn by parts of a row, which add up.
+		this.scrolledRows += amountY;
+		final int rows = (int) this.scrolledRows;
+		this.scrolledRows -= rows;
+		listBox.scrollItems(this.rootFrame, this.uiViewport, rows);
 		return true;
 	}
 
@@ -1222,7 +1263,7 @@ public class MenuUI {
 						public void playReplay(final String name, final boolean forced) {
 							holder.setVisible(false);
 							if (!MenuUI.this.startReplay(GameReplays.folder().child(name + GameReplays.EXTENSION), 0,
-									forced)) {
+									forced, null)) {
 								MenuUI.this.showMapLoadError();
 							}
 						}
@@ -1241,16 +1282,19 @@ public class MenuUI {
 
 	/** The replays of the Replay folder: the last game's first, then the newest first. */
 	private List<String> replayNames() {
+		CSaveStorage.finishBackgroundWrites();
 		final List<FileHandle> files = new ArrayList<>();
 		for (final FileHandle file : GameReplays.folder().list(GameReplays.EXTENSION)) {
 			if (!HiddenFiles.isHidden(file.name())) {
 				files.add(file);
 			}
 		}
+		final long now = System.currentTimeMillis();
 		files.sort((a, b) -> {
 			final boolean lastA = a.nameWithoutExtension().equalsIgnoreCase(GameReplays.LAST_REPLAY);
 			final boolean lastB = b.nameWithoutExtension().equalsIgnoreCase(GameReplays.LAST_REPLAY);
-			return lastA != lastB ? (lastA ? -1 : 1) : Long.compare(b.lastModified(), a.lastModified());
+			return lastA != lastB ? (lastA ? -1 : 1)
+					: DatedNames.newerFirst(a.lastModified(), b.lastModified(), now);
 		});
 		final List<String> names = new ArrayList<>();
 		for (final FileHandle file : files) {
@@ -1283,6 +1327,11 @@ public class MenuUI {
 	 */
 	public boolean startSavedGame(final String name) {
 		return startSavedGame(CSaveStorage.savedGame(name));
+	}
+
+	/** See {@link MenuMapStart#playCampaignOf(FileHandle)}. */
+	public boolean playCampaignOf(final FileHandle savedGame) {
+		return this.mapStart.playCampaignOf(savedGame);
 	}
 
 	/** A save outside the profile's folder. */
@@ -1448,6 +1497,7 @@ public class MenuUI {
 	}
 
 	public void dispose() {
+		setFocusFrame(null);
 		this.mapStart.dispose();
 		this.loadingScreen.clearReforgedLoading();
 		if (this.rootFrame != null) {
@@ -1457,6 +1507,10 @@ public class MenuUI {
 
 	public boolean keyDown(final int keycode) {
 		if (this.loadingScreen.isWaitingForTap()) {
+			return true;
+		}
+		if ((keycode == Input.Keys.ESCAPE) && (this.beginGameInformation != null)) {
+			leaveLoading();
 			return true;
 		}
 		if ((this.optionsDialog != null) && this.optionsDialog.isShowing()) {
@@ -1530,7 +1584,7 @@ public class MenuUI {
 		this.loadingScreen.hide();
 		final SavedGame.Loadability loadFailure = SavedGame.consumeLoadFailure();
 		if (loadFailure != null) {
-			this.dialog.showError(SavedGameDialog.reasonKey(loadFailure), null);
+			this.dialog.showError(SavedGameDialog.reason(this.rootFrame, loadFailure), null);
 		}
 		if (nextGameStarts) {
 			this.returnUnfinished = true;

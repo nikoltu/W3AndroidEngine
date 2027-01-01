@@ -13,6 +13,7 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CBuildingPlaceSearch;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -306,19 +307,31 @@ public class CAbilityEntangleGoldMine extends CAbilityTargetSpellBase {
 				this.mineDeathTrigger.reset();
 				this.mineDeathEvent = this.entangledMine.addDeathEvent(simulation.getGlobalScope(),
 						this.mineDeathTrigger);
-				this.mineDeathTrigger.addAction(new JassFunction() {
-					@Override
-					public JassValue call(final List<JassValue> arguments, final GlobalScope globalScope,
-							final TriggerExecutionScope triggerScope) {
-						unentangle(simulation);
-						return null;
-					}
-				});
+				this.mineDeathTrigger.addAction(new MineDeath(this, simulation));
 				countFood(simulation, this.entangledMine);
 			}
 
 		}
 		return false;
+	}
+
+	private static final class MineDeath implements JassFunction {
+		@SavedFormerly("this$0")
+		private final CAbilityEntangleGoldMine entangle;
+		@SavedFormerly("val$simulation")
+		private final CSimulation simulation;
+
+		private MineDeath(final CAbilityEntangleGoldMine entangle, final CSimulation simulation) {
+			this.entangle = entangle;
+			this.simulation = simulation;
+		}
+
+		@Override
+		public JassValue call(final List<JassValue> arguments, final GlobalScope globalScope,
+				final TriggerExecutionScope triggerScope) {
+			this.entangle.unentangle(this.simulation);
+			return null;
+		}
 	}
 
 	/** Each of the two runs events of the player, whose scripts may end the mine or give it away. */

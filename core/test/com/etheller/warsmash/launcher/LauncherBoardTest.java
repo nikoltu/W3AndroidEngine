@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.input.touch.ScreenEdges;
+
 /** The places of the options radio choices on the device boards and in a narrow window. */
 class LauncherBoardTest {
 	private static float rowWidth(final LauncherBoard board) {
@@ -151,6 +153,27 @@ class LauncherBoardTest {
 		final LauncherBoard tablet = LauncherBoard.device(2960, 1848);
 		final ScenePlacement placed = ScenePlacement.onBoard("roc_prologue", tablet, 16f / 9f);
 		assertTrue(placed.w > (Math.max(tablet.width - tablet.railW, (tablet.height * 16f) / 9f) * 1.05f));
+	}
+
+	@Test
+	void theBoardOfAScreenIsWholeInEveryWindowOfIt() {
+		// the screen the launcher was opened on, and what the window became
+		for (final int[] size : new int[][] { { 2400, 1080, 1190, 1080 }, { 2400, 1080, 790, 1080 },
+				{ 2400, 1080, 1600, 1080 }, { 2048, 1536, 1014, 1536 }, { 2316, 904, 2208, 1840 },
+				{ 2208, 1840, 2316, 904 }, { 2960, 1848, 2960, 910 }, { 2400, 1080, 2400, 1080 } }) {
+			final LauncherBoard board = LauncherBoard.device(size[0], size[1]);
+			final float shown = board.sizeIn(size[2], size[3], ScreenEdges.of(size[2], size[3], 0)) * board.scale;
+			final String at = size[0] + "x" + size[1] + " in " + size[2] + "x" + size[3];
+			assertTrue((shown * board.width) <= (size[2] * 1.002f), at + ": " + (shown * board.width) + " wide");
+			assertTrue((shown * board.height) <= (size[3] * 1.002f), at + ": " + (shown * board.height) + " high");
+			assertEquals(Math.min(size[2] / board.width, size[3] / board.height), shown, shown * 0.002f, at);
+			// a camera at the left side, as in the test of the screen's edges
+			final float beside = board.sizeIn(size[2], size[3], ScreenEdges.of(size[2], size[3], 0, 0,
+					(size[3] / 2) - 60, 120, (size[3] / 2) + 60)) * board.scale;
+			assertTrue((((size[2] - (beside * board.width)) / 2) + (beside * 66)) >= 119, at + " under the camera");
+		}
+		final LauncherBoard whole = LauncherBoard.device(2340, 1080);
+		assertEquals(1, whole.sizeIn(2340, 1080, ScreenEdges.of(2340, 1080, 0)), 0, "nothing is scaled on its own screen");
 	}
 
 	@Test

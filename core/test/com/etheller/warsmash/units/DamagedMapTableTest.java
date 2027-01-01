@@ -36,8 +36,8 @@ class DamagedMapTableTest {
 	}
 
 	private static final String GAME = table("hfoo", "human") + "E\r\n";
-	/** Its first row reads, a later one names a column that the table does not have. */
-	private static final String DAMAGED = table("hxxx", "damaged") + "C;Y3;X1;K\"hyyy\"\r\nC;X900;K\"cut\"\r\nE\r\n";
+	/** Its first row reads, a later one names a column that no table has. */
+	private static final String DAMAGED = table("hxxx", "damaged") + "C;Y3;X1;K\"hyyy\"\r\nC;X0;K\"cut\"\r\nE\r\n";
 
 	private DataSource folder(final String name, final String... pathsAndTexts) throws IOException {
 		final Path folder = Files.createDirectories(this.temp.resolve(name));

@@ -319,6 +319,20 @@ class UnitBonusTest extends SpellCastWorld {
 	}
 
 	@Test
+	void onlyTheCriticalHitsOfAnIllusionShowANumber() {
+		final Object illusion = TestObjects.get(this.caster, "illusionState");
+		TestObjects.set(illusion, "illusion", true);
+		TestObjects.set(illusion, "illusionDamageDealtFactor", 0.5f);
+		final float plain = plainAttack();
+		this.seen.clear();
+		assertEquals(plain * 0.5f, attack(this.caster, this.enemy), 0.01);
+		assertFalse(this.seen.toString().contains("CRITICAL_STRIKE"), this.seen.toString());
+		give(this.caster, "AIxr", "100", "0");
+		assertEquals(plain, attack(this.caster, this.enemy), 0.01);
+		assertTrue(this.seen.toString().contains("spawnTextTag caster CRITICAL_STRIKE"), this.seen.toString());
+	}
+
+	@Test
 	void aChanceOfHalfIsHalf() {
 		final float plain = plainAttack();
 		give(this.caster, "AIxr", "50", "0");

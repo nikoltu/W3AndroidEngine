@@ -127,11 +127,11 @@ public class SingleStringFrame extends AbstractRenderableFrame {
 			if (this.shadowLayout == null) {
 				this.shadowLayout = new KeptTextLayout();
 			}
-			this.frameFont.draw(batch, this.shadowLayout.of(this.frameFont, this.text), x + this.fontShadowOffsetX,
+			this.shadowLayout.draw(batch, this.frameFont, this.text, x + this.fontShadowOffsetX,
 					y + this.fontShadowOffsetY);
 			this.frameFont.setColor(this.color.r, this.color.g, this.color.b, this.color.a * this.alpha);
 		}
-		this.frameFont.draw(batch, textLayout, x, y);
+		this.textLayout.draw(batch, this.frameFont, this.text, x, y);
 	}
 
 	@Override

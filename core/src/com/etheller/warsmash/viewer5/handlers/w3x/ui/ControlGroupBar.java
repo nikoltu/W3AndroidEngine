@@ -29,6 +29,7 @@ import com.etheller.warsmash.parsers.fdf.frames.KeptTextLayout;
  * group shows its key, the icon of its strongest unit and how many units it holds. The touch Shift button is not part
  * of the column: it sits at the left, right of the idle worker button's slot, and looks pressed while it is held.
  * With a mouse and keyboard the column is the same without the Shift button, as the keyboard has one.
+ * Whoever only watches has neither the Shift button nor the plus button.
  * Buttons that are chosen larger than usual go on in further columns towards the middle of the screen where one column
  * has no room for all of them, and grow only as far as they stay clear of the console and the buttons beside them.
  */
@@ -67,6 +68,8 @@ final class ControlGroupBar {
 	private final float[] column = new float[4];
 	private final float[] shift = new float[4];
 	private boolean growsUp;
+	/** The player made the column longer than the height over the console: it ends there. */
+	private boolean cutShort;
 	/** The height from the bottom of a column that grows upward to the top bar. */
 	private float roomToTopBar;
 	private float groupScale = 1;
@@ -96,6 +99,8 @@ final class ControlGroupBar {
 	private float under = Float.MAX_VALUE;
 	private int draggedSlot = -1;
 	private boolean draggedOff;
+	/** Watching a replay or a game without playing in it: there is nothing to give orders to or to make groups of. */
+	private boolean watching;
 
 	/**
 	 * @param fromBottom whether the column stands on the console and grows upward, as in the Hero Arena scheme
@@ -116,6 +121,14 @@ final class ControlGroupBar {
 		this.shiftFont = shiftFont;
 	}
 
+	void setWatching(final boolean watching) {
+		this.watching = watching;
+	}
+
+	private boolean shiftShown() {
+		return !this.watching && TouchInputRouter.shiftShown();
+	}
+
 	/** Puts the column and Shift where the touch layout has them; every question below reads the result. */
 	private void measure() {
 		HudScreen.bounds(this.uiViewport, this.packageInterface.getAsBoolean(), this.screen);
@@ -126,6 +139,12 @@ final class ControlGroupBar {
 		}
 		else {
 			place(layout, Element.GROUPS, this.column);
+			final float lowest = GameUI.convertY(this.uiViewport, this.screen[3]);
+			this.cutShort = this.column[1] < lowest;
+			if (this.cutShort) {
+				this.column[3] = columnTop() - lowest;
+				this.column[1] = lowest;
+			}
 			if (isAtRight() && (columnTop() > this.under)) {
 				this.column[3] = Math.max(this.column[2], this.under - this.column[1]);
 			}
@@ -165,7 +184,7 @@ final class ControlGroupBar {
 
 	private void place(final TouchHudLayout layout, final Element element, final float[] out) {
 		TouchHudGeometry.usual(element, this.screen[7], this.screen[8], this.screen[2], this.usualRect);
-		layout.place(element, this.usualRect, this.screen[7], this.screen[8], this.screen[3], this.screen[4], out);
+		layout.place(element, this.usualRect, this.screen[7], this.screen[8], this.screen[3], this.screen[9], out);
 		out[0] = GameUI.convertX(this.uiViewport, out[0]);
 		out[1] = GameUI.convertY(this.uiViewport, out[1]);
 		out[2] = GameUI.convertX(this.uiViewport, out[2]);
@@ -183,11 +202,12 @@ final class ControlGroupBar {
 
 	private float rowSize(final int rows) {
 		final float size = TouchHudGeometry.groupRowSize(this.column[2], this.column[3], rowGap(), rows);
-		if (!this.growsUp) {
+		if (!this.growsUp && !this.cutShort) {
 			return size;
 		}
-		// Above high round buttons even the smallest usual size may not fit: the top buttons would leave the screen.
-		final float fits = (this.roomToTopBar - (rowGap() * (rows - 1))) / rows;
+		// Above high round buttons, or in a column cut short, even the smallest usual size may not fit: the last buttons
+		// would leave the screen.
+		final float fits = ((this.growsUp ? this.roomToTopBar : this.column[3]) - (rowGap() * (rows - 1))) / rows;
 		return Math.max(Math.min(size, this.column[2] / 3), Math.min(size, fits));
 	}
 
@@ -224,6 +244,28 @@ final class ControlGroupBar {
 				}
 			}
 		}
+	}
+
+	/**
+	 * The box round the buttons as they were drawn last, the plus among them, in viewport units: left, bottom, right
+	 * and top, then how much higher every further button would reach. Before the first drawing it is the plus alone.
+	 */
+	void shownBox(final float[] out) {
+		final int rows = Math.max(1, this.rowCount);
+		final float size = rowHeight();
+		out[0] = Float.POSITIVE_INFINITY;
+		out[1] = Float.POSITIVE_INFINITY;
+		out[2] = Float.NEGATIVE_INFINITY;
+		out[3] = Float.NEGATIVE_INFINITY;
+		for (int row = 0; row < rows; row++) {
+			final float x = rowX(row);
+			final float bottom = rowBottom(row);
+			out[0] = Math.min(out[0], x);
+			out[1] = Math.min(out[1], bottom);
+			out[2] = Math.max(out[2], x + size);
+			out[3] = Math.max(out[3], bottom + size);
+		}
+		out[4] = size + rowGap();
 	}
 
 	/** What the column stayed under when it was placed last, in viewport units, NaN for nothing. */
@@ -372,7 +414,7 @@ final class ControlGroupBar {
 		final float size = rowHeight();
 		final float shiftBottom = shiftBottom();
 		final float shiftX = shiftX();
-		if (TouchInputRouter.shiftShown() && (this.temp.x >= shiftX) && (this.temp.x <= (shiftX + shiftWidth()))
+		if (shiftShown() && (this.temp.x >= shiftX) && (this.temp.x <= (shiftX + shiftWidth()))
 				&& (this.temp.y >= shiftBottom)
 				&& (this.temp.y <= (shiftBottom + shiftHeight()))) {
 			return SHIFT_SLOT;
@@ -427,7 +469,7 @@ final class ControlGroupBar {
 				used++;
 			}
 		}
-		arrange(Math.min(SLOT_COUNT, used + 1));
+		arrange(Math.max(1, Math.min(SLOT_COUNT, this.watching ? used : used + 1)));
 		final float fontScaleX = font.getData().scaleX;
 		final float fontScaleY = font.getData().scaleY;
 		// The numbers keep their size on crowded buttons and grow with those that are chosen larger than usual.
@@ -472,7 +514,7 @@ final class ControlGroupBar {
 			drawShadowed(batch, font, this.numberTexts[group], this.numberLayouts[group],
 					this.numberShadows[group], x + inset, (bottom + size) - inset);
 		}
-		if (this.rowCount < SLOT_COUNT) {
+		if ((this.rowCount < SLOT_COUNT) && !this.watching) {
 			final float x = rowX(this.rowCount);
 			final float bottom = rowBottom(this.rowCount);
 			this.rowSlots[this.rowCount++] = PLUS_SLOT;
@@ -484,7 +526,7 @@ final class ControlGroupBar {
 	}
 
 	private void renderShift(final SpriteBatch batch, final BitmapFont font) {
-		if (!TouchInputRouter.shiftShown()) {
+		if (!shiftShown()) {
 			font.setColor(Color.WHITE);
 			return;
 		}
@@ -520,16 +562,16 @@ final class ControlGroupBar {
 	private void drawShadowed(final SpriteBatch batch, final BitmapFont font, final String text,
 			final KeptTextLayout layout, final KeptTextLayout shadow, final float x, final float y) {
 		font.setColor(Color.BLACK);
-		font.draw(batch, shadow.of(font, text), x + 1, y - 1);
+		shadow.draw(batch, font, text, x + 1, y - 1);
 		font.setColor(TEXT);
-		font.draw(batch, layout.of(font, text), x, y);
+		layout.draw(batch, font, text, x, y);
 	}
 
 	private void drawCentered(final SpriteBatch batch, final BitmapFont font, final String text, final Color color,
 			final float x, final float y, final float width, final float height) {
 		font.setColor(color);
 		final GlyphLayout layout = this.shiftLayout.of(font, text);
-		font.draw(batch, layout, x + ((width - layout.width) / 2), y + ((height + layout.height) / 2));
+		this.shiftLayout.draw(batch, font, text, x + ((width - layout.width) / 2), y + ((height + layout.height) / 2));
 	}
 
 	private void drawRegion(final SpriteBatch batch, final float[] region, final float x, final float y,

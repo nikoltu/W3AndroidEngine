@@ -25,6 +25,21 @@ class ThumbRingViewTest {
 		}
 	}
 
+	/** The round buttons of the Hero Arena scheme take the angles of their pictures from one made before. */
+	@Test
+	void theRoundButtonsAreCutAsAnyOtherRoundPicture() {
+		final float[] unit = ThumbRingView.unitFan(32, 0.44f);
+		final float[] fan = new float[unit.length];
+		final float[] expected = new float[32 * 20];
+		ThumbRingView.fillFan(expected, 300f, 200f, 40f, 7f, 0.44f);
+		for (final float stretch : new float[] { 1f, 1.3f, 0.8f }) {
+			ThumbRingView.placeFan(fan, unit, 300f, 200f, 40f * stretch, 40f, 7f);
+			for (int i = 0; i < fan.length; i++) {
+				assertEquals((i % 5) == 0 ? 300f + ((expected[i] - 300f) * stretch) : expected[i], fan[i], 1e-4f);
+			}
+		}
+	}
+
 	private static float[] direction(final float dx, final float dy, final double yawDegrees) {
 		// A camera that looks to the north at yaw 0 and turns to the left: right and forward on the ground.
 		final double yaw = Math.toRadians(yawDegrees);

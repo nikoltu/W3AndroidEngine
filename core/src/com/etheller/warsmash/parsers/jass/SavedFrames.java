@@ -83,6 +83,8 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 	private static final int SHOWN = 1;
 	/** By the script, before it took the frame into its own. */
 	private static final int SHOWN_HIDDEN_BEFORE = 2;
+	/** One of the game's frames that the script showed by itself after it had hidden them all. */
+	private static final int SHOWN_AGAIN = 4;
 
 	private static final int VALUE_NULL = 0;
 	private static final int VALUE_INTEGER = 1;
@@ -138,6 +140,11 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 	@Override
 	public void addGone(final UIFrame frame) {
 		this.natives.keep().addGone(frame);
+	}
+
+	@Override
+	public boolean isShownAgain(final UIFrame frame) {
+		return this.natives.keep().shownAgain.contains(frame);
 	}
 
 	@Override
@@ -328,6 +335,7 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				if (ref >= 0) {
 					final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 					final DataOutputStream step = new DataOutputStream(bytes);
+					writeOutlived(step, destroyed);
 					step.writeByte(STEP_DESTROY);
 					step.writeInt(ref);
 					steps.put(destroyed.order, bytes.toByteArray());
@@ -349,16 +357,34 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 			for (final UIFrame part : made.parts) {
 				if ((this.keep.journal.partOf.get(part) == made)
 						&& this.keep.journal.isMovedAfter(part, made.goneOrder)) {
-					step.writeByte(STEP_SET);
-					writeString(step, Setting.PARENT.name());
-					step.writeInt(ref(part));
-					step.writeByte(1);
-					writeValue(step, null);
+					writeTakenOut(step, part);
 				}
 			}
 			step.writeByte(STEP_DESTROY);
 			step.writeInt(ref(made.parts[0]));
 			return bytes.toByteArray();
+		}
+
+		private void writeTakenOut(final DataOutputStream step, final UIFrame frame) throws IOException {
+			step.writeByte(STEP_SET);
+			writeString(step, Setting.PARENT.name());
+			step.writeInt(ref(frame));
+			step.writeByte(1);
+			writeValue(step, null);
+		}
+
+		/** Takes what outlived a part of the interface out of it; only its last move is kept, which comes later. */
+		private void writeOutlived(final DataOutputStream step, final Destroyed destroyed) throws IOException {
+			if (destroyed.made != null) {
+				return;
+			}
+			for (final UIFrame frame : this.set) {
+				final Made made = this.keep.journal.partOf.get(frame);
+				if (((made == null) || (made.order < destroyed.order)) && !this.keep.isGone(frame)
+						&& this.keep.journal.isMovedAfter(frame, destroyed.order) && (ref(frame) > 0)) {
+					writeTakenOut(step, frame);
+				}
+			}
 		}
 
 		/** The texts a player types or chooses are kept as they are; the game may have written over the others. */
@@ -452,7 +478,10 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 			}
 			if (assignment instanceof SetPoint) {
 				final SetPoint point = (SetPoint) assignment;
-				final int other = point.getOther() == null ? -1 : ref(point.getOther());
+				// A part of a window that a loaded game makes and destroys again is there to be placed by.
+				final boolean gone = (point.getOther() != null) && this.keep.isGone(point.getOther())
+						&& !this.parts.containsKey(point.getOther());
+				final int other = gone || (point.getOther() == null) ? -1 : ref(point.getOther());
 				if (other > 0) {
 					out.writeByte(filled ? POINT_FILLED : POINT_SET);
 					out.writeInt(other);
@@ -461,7 +490,7 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 					out.writeFloat(point.getY());
 					return;
 				}
-				if ((point.getOther() != null) && this.keep.isGone(point.getOther())) {
+				if (gone) {
 					// The frame stays where the destroyed one was.
 					out.writeByte(POINT_SCREEN);
 					out.writeFloat(point.getX(this.gameUI, null));
@@ -477,12 +506,13 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				if (this.keep.journal.settings.get(frame).shown && (frame instanceof AbstractRenderableFrame)) {
 					final AbstractRenderableFrame shown = (AbstractRenderableFrame) frame;
 					out.writeInt(ref(frame));
+					final int again = this.keep.shownAgain.contains(frame) ? SHOWN_AGAIN : 0;
 					if (SavedFrames.this.natives.isScriptOwned(frame)) {
-						out.writeByte((shown.isShownByGame() && (frame != this.keep.hoveredTooltip) ? SHOWN : 0)
+						out.writeByte(again | (shown.isShownByGame() && (frame != this.keep.hoveredTooltip) ? SHOWN : 0)
 								| (shown.isScriptHidden() ? SHOWN_HIDDEN_BEFORE : 0));
 					}
 					else {
-						out.writeByte(shown.isScriptHidden() ? 0 : SHOWN);
+						out.writeByte(again | (shown.isScriptHidden() ? 0 : SHOWN));
 					}
 				}
 			}
@@ -815,9 +845,14 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 							frame.removeFramePoint(point);
 						}
 					}
-					frame.setWidth(width);
-					frame.setHeight(height);
+					if ((frame != this.natives.gameUI()) || (width != 0) || (height != 0)) {
+						// the interface itself has no size of its own but that of the screen
+						frame.setWidth(width);
+						frame.setHeight(height);
+					}
 					this.keep.journal.settingsOf(frame).placed = true;
+					frame.sizedByScript();
+					this.natives.follow(frame);
 					this.natives.markDirty(frame);
 				}
 			}
@@ -856,6 +891,9 @@ final class SavedFrames implements ScriptUiState.FrameSaver {
 				final UIFrame frame = frame(ref);
 				final int shown = this.in.readByte();
 				if (frame != null) {
+					if ((shown & SHOWN_AGAIN) != 0) {
+						this.natives.showAgain(frame);
+					}
 					this.natives.show(frame, (shown & SHOWN) != 0);
 					if ((shown & SHOWN_HIDDEN_BEFORE) != 0) {
 						((AbstractRenderableFrame) frame).setScriptHidden(true);

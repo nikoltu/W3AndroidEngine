@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -28,6 +29,9 @@ public class ABActionTransformUnit implements ABAction {
 	private ABIDCallback alternateUnitId;
 	/** Heroes of another type keep it and get only what the actions give; without it every unit changes. */
 	private ABIDCallback normalUnitId;
+	/** A unit that is in neither of the two forms stays as it is; only the cast and its events take place. */
+	@SavedDefault("null")
+	private ABBooleanCallback onlyOwnForms;
 
 	private ABBooleanCallback keepRatios;
 
@@ -80,6 +84,9 @@ public class ABActionTransformUnit implements ABAction {
 				&& !TransformationHandler.getOwnTypeId(u1)
 						.equals(this.normalUnitId.callback(game, caster, localStore, castId));
 
+		final boolean leavesAlone = (this.onlyOwnForms != null) && !altId.equals(u1.getTypeId())
+				&& !baseId.equals(u1.getTypeId()) && this.onlyOwnForms.callback(game, caster, localStore, castId);
+
 		final CUnitType baseType = game.getUnitData().getUnitType(baseId);
 		CUnitType targetType = null;
 
@@ -95,6 +102,9 @@ public class ABActionTransformUnit implements ABAction {
 				// No need to do anything
 				return;
 			}
+		} else if (leavesAlone) {
+			targetType = u1.getUnitType();
+			charge = false;
 		} else if (keepsType) {
 			addAlternateTagAfter = !localStore.containsKey(ABLocalStoreKeys.FORMWITHOUTTYPE);
 			targetType = u1.getUnitType();
@@ -136,7 +146,7 @@ public class ABActionTransformUnit implements ABAction {
 		}
 		OnTransformationActions actions = new OnTransformationActions(goldCost, lumberCost, foodCost,
 				onTransformActions, onUntransformActions, castId);
-		actions.setKeepsType(keepsType);
+		actions.setKeepsType(keepsType || leavesAlone);
 
 		boolean perm = false;
 		boolean isKeepRatios = true;
@@ -150,7 +160,7 @@ public class ABActionTransformUnit implements ABAction {
 		War3ID theBuffId = null;
 		boolean instant = false;
 		if (permanent != null) {
-			perm = permanent.callback(game, caster, localStore, castId);
+			perm = !leavesAlone && permanent.callback(game, caster, localStore, castId);
 		}
 		if (keepRatios != null) {
 			isKeepRatios = keepRatios.callback(game, caster, localStore, castId);
@@ -189,11 +199,11 @@ public class ABActionTransformUnit implements ABAction {
 			return;
 		}
 
-		if (transTime > 0) {
+		if ((transTime > 0) || leavesAlone) {
 			int orderId = -1;
 			if (abil instanceof AbilityBuilderActiveAbility) {
 				AbilityBuilderActiveAbility activeabil = (AbilityBuilderActiveAbility) abil;
-				orderId = addAlternateTagAfter ? activeabil.getBaseOrderId() : activeabil.getOffOrderId();
+				orderId = addAlternateTagAfter || leavesAlone ? activeabil.getBaseOrderId() : activeabil.getOffOrderId();
 			}
 
 			localStore.put(ABLocalStoreKeys.TRANSFORMINGTOALT + castId, addAlternateTagAfter);

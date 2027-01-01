@@ -159,19 +159,23 @@ class SavedGameListTest {
 		save("Player/mission", "Two.w3x", tale.getPath(), 1_000_000, 0);
 		save("Player/campaign", "One.w3x", "/before/Other.w3n", 1_000_000, 0);
 		write(new File(this.temp, "Save/Player/cut.w3z"), new byte[20]);
+		write(new File(this.temp, "Save/Player/later.w3z"), java.nio.ByteBuffer.allocate(20).putInt(0x57534D53).putInt(9999).array());
+		write(new File(this.temp, "Save/Player/early.w3z"), java.nio.ByteBuffer.allocate(20).putInt(0x57534D53).putInt(1).array());
 		final List<GameCatalog.SaveEntry> saves = list();
 		final LauncherText.Source words = (name, values) -> name + Arrays.toString(values);
-		assertEquals("map_issue_missing[]", named(saves, "data").reasonText(words));
-		assertEquals("map_issue_missing[]", named(saves, "human").reasonText(words));
+		assertEquals("game_save_data_missing[]", named(saves, "data").reasonText(words));
+		assertEquals("game_save_data_missing[]", named(saves, "human").reasonText(words));
 		assertEquals("game_save_map_missing[Mine.w3x]", named(saves, "custom").reasonText(words));
 		assertEquals("game_save_map_missing[(4)Mine too.w3x]", named(saves, "numbered").reasonText(words));
 		assertEquals("game_save_map_missing[(4)Received.w3x]", named(saves, "received").reasonText(words));
 		assertEquals("game_save_map_missing[Loose.w3x]", named(saves, "loose").reasonText(words));
 		assertEquals("game_save_map_missing[My map.w3x]", named(saves, "mine").reasonText(words));
 		assertEquals("game_save_map_missing[Theirs.w3m]", named(saves, "windows").reasonText(words));
-		assertEquals("map_issue_missing[]", named(saves, "mission").reasonText(words));
+		assertEquals("game_save_data_missing[]", named(saves, "mission").reasonText(words));
 		assertEquals("game_save_map_missing[Other.w3n]", named(saves, "campaign").reasonText(words));
 		assertEquals("game_save_damaged[]", named(saves, "cut").reasonText(words));
+		assertEquals("game_save_newer_version[]", named(saves, "later").reasonText(words));
+		assertEquals("game_save_other_version[]", named(saves, "early").reasonText(words));
 	}
 
 	@Test

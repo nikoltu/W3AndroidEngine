@@ -16,6 +16,7 @@ import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.SoftReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -29,6 +30,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.types.impl.CAbilityTypeAbilityBuilder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SimSound;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.zip.CRC32;
 import java.util.zip.CheckedInputStream;
@@ -54,6 +58,7 @@ import com.etheller.warsmash.parsers.jass.Jass2;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.lua.LuaContinuation;
 import com.etheller.warsmash.parsers.lua.LuaEnvironment;
+import com.etheller.warsmash.util.LastDeeds;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -79,6 +84,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerGameResult;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
@@ -99,9 +105,9 @@ public final class SavedGame {
 	 * types of the saved globals, 5 the game's random seed, 6 came with the handle table (the map's destructables,
 	 * which are found again by id, are numbered differently), 7 the campaign and difficulty the game is played in, 8 the
 	 * authorship line closing the header, 10 the custom campaign file, 11 the players' lobby setup, 12 the frames of a
-	 * map's script; 2 is still read, its script positions then need the very same scripts.
+	 * map's script, 13 large arrays as runs of equal values; 2 is still read, its script positions then need the very same scripts.
 	 */
-	private static final int FORMAT_VERSION = 12;
+	private static final int FORMAT_VERSION = 13;
 	/** The first format whose header says the campaign and difficulty of the game. */
 	public static final int CAMPAIGN_FORMAT_VERSION = 7;
 	/** The first format whose header closes with the authorship line. */
@@ -114,6 +120,8 @@ public final class SavedGame {
 	public static final int PLAYER_SLOTS_FORMAT_VERSION = 11;
 	/** Since then a save ends with the frames a map's script made and the checksum of its header. */
 	static final int FRAMES_FORMAT_VERSION = 12;
+	/** Since then large arrays of equal values are saved as runs of them, see {@link SavedRuns}. */
+	static final int RUNS_FORMAT_VERSION = 13;
 	/** Every game used this seed before the seed was saved. */
 	public static final int SEED_BEFORE_FORMAT_5 = 1337;
 	private static final int OLDEST_FORMAT_VERSION = 2;
@@ -436,9 +444,40 @@ public final class SavedGame {
 		}
 	}
 
+	/** The header read last: the start of a loaded game asks for it half a dozen times, and it can be a megabyte. */
+	private static volatile SoftReference<ReadHeader> lastHeader = new SoftReference<>(null);
+
+	private static final class ReadHeader {
+		private final String path;
+		private final long time;
+		private final long length;
+		private Header header;
+
+		ReadHeader(final FileHandle file) {
+			this.path = file.path();
+			this.time = file.lastModified();
+			this.length = file.length();
+		}
+
+		/** A file that tells no length cannot be known again: another one in its place looks the same. */
+		boolean isOf(final FileHandle file) {
+			return (this.length > 0) && this.path.equals(file.path()) && (this.time == file.lastModified())
+					&& (this.length == file.length());
+		}
+	}
+
+	/** To be left unchanged: the next to ask for that file's may get the same one. */
 	public static Header readHeader(final FileHandle file) throws IOException {
+		final ReadHeader last = lastHeader.get();
+		if ((last != null) && last.isOf(file)) {
+			return last.header;
+		}
+		// What the file is now, as another may take its place while it is read.
+		final ReadHeader read = new ReadHeader(file);
 		try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.read()))) {
-			return Header.read(in);
+			read.header = Header.read(in);
+			lastHeader = new SoftReference<>(read);
+			return read.header;
 		}
 	}
 
@@ -518,6 +557,8 @@ public final class SavedGame {
 		final String customCampaign;
 		String state;
 		File file;
+		/** In a format that a later version of this engine writes. */
+		boolean newer;
 
 		Checked(final Loadability reason) {
 			this(reason, null, null);
@@ -544,10 +585,13 @@ public final class SavedGame {
 	public static final class Described {
 		public final Loadability loadability;
 		public final Header header;
+		/** Whether a later version of this engine wrote it, so that an update can load it. */
+		public final boolean newer;
 
-		Described(final Loadability loadability, final Header header) {
+		Described(final Loadability loadability, final Header header, final boolean newer) {
 			this.loadability = loadability;
 			this.header = header;
+			this.newer = newer;
 		}
 	}
 
@@ -561,7 +605,7 @@ public final class SavedGame {
 		final Header[] header = new Header[1];
 		final Checked checked = checkFile(file, length, header);
 		return (checked.reason == Loadability.DAMAGED) && (header[0] == null) && !file.exists() ? null
-				: new Described(checked.reason, header[0]);
+				: new Described(checked.reason, header[0], checked.newer);
 	}
 
 	/** @param read takes the header as soon as it is read, also of a save that is then found damaged; may be null */
@@ -576,7 +620,9 @@ public final class SavedGame {
 			}
 			final int version = in.readInt();
 			if ((version < OLDEST_FORMAT_VERSION) || (version > FORMAT_VERSION)) {
-				return new Checked(Loadability.OTHER_VERSION);
+				final Checked other = new Checked(Loadability.OTHER_VERSION);
+				other.newer = version > FORMAT_VERSION;
+				return other;
 			}
 			opened.reset();
 			final CRC32 headerSum = new CRC32();
@@ -687,7 +733,8 @@ public final class SavedGame {
 		if (failed != null) {
 			return failed;
 		}
-		if ((running != null) && (running.simulation != null) && sameMap(checked.mapFile, running.getMapFileName())) {
+		if ((running != null) && (running.simulation != null) && sameMap(checked.mapFile, running.getMapFileName())
+				&& sameCampaign(checked.customCampaign, customCampaignOf(running))) {
 			try {
 				final String mismatch = scriptsMismatch(readHeader(file), running);
 				if (mismatch != null) {
@@ -707,6 +754,24 @@ public final class SavedGame {
 	public static MapIssue mapIssue(final FileHandle file, final SavedMaps maps) {
 		final Checked checked = checked(file);
 		return maps.issue(checked.customCampaign, checked.mapFile);
+	}
+
+	/** The custom campaign a game is a mission of, null for none. */
+	private static File customCampaignOf(final War3MapViewer viewer) {
+		final War3Campaign customCampaign = War3Campaign.playing();
+		return (customCampaign != null) && (viewer.getCampaign() == CampaignCatalog.CUSTOM_CAMPAIGN)
+				? customCampaign.getFile()
+				: null;
+	}
+
+	/** Campaigns name their maps alike (Chapter01.w3x); one moved to another folder since is still the same. */
+	private static boolean sameCampaign(final String saved, final File running) {
+		if ((saved == null) || (running == null)) {
+			return (saved == null) && (running == null);
+		}
+		final File file = new File(saved.replace('\\', '/'));
+		return War3Campaign.keyOf(file).equals(War3Campaign.keyOf(running))
+				&& (!file.isFile() || file.getAbsoluteFile().equals(running.getAbsoluteFile()));
 	}
 
 	private static boolean sameMap(final String saved, final String running) {
@@ -772,7 +837,16 @@ public final class SavedGame {
 		return scopes;
 	}
 
+	/** @return whether the game was taken apart; it is written after that, beside the game */
 	public static boolean save(final War3MapViewer viewer, final FileHandle file) {
+		return save(viewer, file, written -> {
+		});
+	}
+
+	/** @param ended told how it ended once the file is written, on the writer's thread, or here if it comes to none */
+	public static boolean save(final War3MapViewer viewer, final FileHandle file,
+			final Consumer<CSaveStorage.Written> ended) {
+		LastDeeds.note("saving the game");
 		final CSimulation simulation = viewer.simulation;
 		final CheckpointSaves checkpoints = viewer.scriptUiState.getCheckpointSaves();
 		final List<JassAIEnvironment> aiEnvironments = new ArrayList<>();
@@ -784,10 +858,8 @@ public final class SavedGame {
 		header.campaign = viewer.getCampaign();
 		header.reforgedCampaignMaps = viewer.isReforgedCampaignMaps();
 		header.campaignGame = viewer.isCampaignGame();
-		final War3Campaign customCampaign = War3Campaign.playing();
-		header.customCampaign = (customCampaign != null) && (viewer.getCampaign() == CampaignCatalog.CUSTOM_CAMPAIGN)
-				? customCampaign.getFile().getAbsolutePath()
-				: null;
+		final File customCampaign = customCampaignOf(viewer);
+		header.customCampaign = customCampaign == null ? null : customCampaign.getAbsolutePath();
 		header.difficulty = viewer.getMapConfig() == null ? null : viewer.getMapConfig().getGameDifficulty();
 		for (int i = 0; i < simulation.getGameData().getMaxPlayers(); i++) {
 			header.playerSlots.add(PlayerSlot.of(simulation.getPlayer(i)));
@@ -891,7 +963,8 @@ public final class SavedGame {
 				header.write(out);
 			}
 			writeFile(file, headerBytes.toByteArray(), table::writeToAndRelease,
-					out -> bodyPipe.finish().writeToAndRelease(out), frames == null ? new byte[0] : frames, checkpoints);
+					out -> bodyPipe.finish().writeToAndRelease(out), frames == null ? new byte[0] : frames, checkpoints,
+					ended);
 			final StringBuilder report = new StringBuilder("Saved game ").append(file.name()).append(": ")
 					.append(writer.objectCount()).append(" objects, ")
 					.append(bodySize + tableSize).append(" bytes before compression, ")
@@ -902,9 +975,11 @@ public final class SavedGame {
 			Log.warn(report);
 			return true;
 		}
-		catch (final Exception exc) {
+		catch (final Exception | OutOfMemoryError exc) {
+			// a game the memory is too short to save plays on
 			Log.error(exc);
 			checkpoints.finished(file, false);
+			ended.accept(CSaveStorage.Written.FAILED);
 			return false;
 		}
 	}
@@ -912,10 +987,17 @@ public final class SavedGame {
 	/** Writes the parts of a save beside the game and tells the checkpoint saves how that ended. */
 	static void writeFile(final FileHandle file, final byte[] header, final Content table, final Content packedBodies,
 			final byte[] frames, final CheckpointSaves checkpoints) {
+		writeFile(file, header, table, packedBodies, frames, checkpoints, written -> {
+		});
+	}
+
+	private static void writeFile(final FileHandle file, final byte[] header, final Content table,
+			final Content packedBodies, final byte[] frames, final CheckpointSaves checkpoints,
+			final Consumer<CSaveStorage.Written> ended) {
 		// The lengths come before the data they count, so they are filled in once the data is written.
 		final long[] lengthAt = new long[3];
 		final int[] length = new int[3];
-		CSaveStorage.writeInBackground(file, out -> {
+		CSaveStorage.writeAndTell(file, out -> {
 			out.write(header);
 			lengthAt[0] = out.size();
 			out.writeInt(0);
@@ -935,7 +1017,10 @@ public final class SavedGame {
 				patched.seek(lengthAt[i]);
 				patched.writeInt(length[i]);
 			}
-		}, written -> checkpoints.finished(file, written));
+		}, written -> {
+			checkpoints.finished(file, written == CSaveStorage.Written.DONE);
+			ended.accept(written);
+		});
 	}
 
 	interface Content {
@@ -990,106 +1075,23 @@ public final class SavedGame {
 						| ((compressed[n - 1] & 0xFFL) << 24));
 	}
 
-	/**
-	 * Replaces the state of a map just started, whose main function has not run, with the saved one.
-	 *
-	 * @param aiStarter sets up the AI script of a player, without running it
-	 */
-	public static void load(final War3MapViewer viewer, final FileHandle file, final AiScriptStarter aiStarter)
-			throws IOException {
-		final Loading loading = new Loading(viewer, file, aiStarter);
-		while (!loading.next()) {
-		}
-	}
-
-	/**
-	 * {@link #load} in slices, so that a loading screen can draw between them: reading and checking the file, the
-	 * AI scripts and the checks that can still refuse the save, the objects' read, the scripts' and game's
-	 * restore, and what is shown again. Every slice does what the one call did at that point, in the same order.
-	 */
-	public static final class Loading {
-		private static final int SLICE_READ_FILE = 0;
-		private static final int SLICE_START_SCRIPTS = 1;
-		private static final int SLICE_CHECK_SCRIPTS = 2;
-		private static final int SLICE_BEGIN_OBJECTS = 3;
-		private static final int SLICE_READ_OBJECTS = 4;
-		private static final int SLICE_FINISH_OBJECTS = 5;
-		private static final int SLICE_RESTORE = 6;
-		private static final int SLICE_SHOW = 7;
-		/** What the read of the objects takes of a frame, before the next one is let in. */
-		private static final long READ_SLICE_NANOS = 8_000_000L;
+	/** What is in the file of a save, checked. */
+	private static final class Contents {
 		/** The unpacked objects are held when they are not more than this part of the free memory. */
 		private static final int UNPACKED_SHARE = 16;
-		private final War3MapViewer viewer;
-		private final FileHandle file;
-		private final AiScriptStarter aiStarter;
-		private int slice;
-		private Header header;
+		private final Header header;
 		/** The packed objects, or null when there was room to unpack them while the file was checked. */
 		private byte[] bodyBytes;
 		private byte[] unpackedBodies;
-		private long bodySize;
-		private SavedObjectGraph.Table table;
+		private final long bodySize;
+		private final SavedObjectGraph.Table table;
 		private byte[] frames;
-		private List<JassAIEnvironment> aiEnvironments;
-		private Map<Integer, CDestructable> placedDestructables;
-		/** Those the loaded game may not have, whose peers go then. */
-		private List<CDestructable> preparedDestructables;
-		private List<GlobalScope> loadedScopes;
-		private List<SavedScriptPositions.Program> programs;
-		private SavedScriptPositions.Mapping mapping;
-		private Root root;
-		private InputStream bodies;
-		private SavedObjectGraph.Reader reader;
-		private List<LuaContinuation> luaContinuations = Collections.emptyList();
-		private List<Object> frameRegistrations = Collections.emptyList();
-		private List<CSound> sounds = Collections.emptyList();
-		private List<SimSound> restoredSounds = Collections.emptyList();
 
-		public Loading(final War3MapViewer viewer, final FileHandle file, final AiScriptStarter aiStarter) {
-			this.viewer = viewer;
-			this.file = file;
-			this.aiStarter = aiStarter;
-		}
-
-		/** @return whether the save is loaded */
-		public boolean next() throws IOException {
-			switch (this.slice) {
-			case SLICE_READ_FILE:
-				readFile();
-				break;
-			case SLICE_START_SCRIPTS:
-				startScripts();
-				break;
-			case SLICE_CHECK_SCRIPTS:
-				checkScripts();
-				break;
-			case SLICE_BEGIN_OBJECTS:
-				beginObjects();
-				break;
-			case SLICE_READ_OBJECTS:
-				if (!readObjects()) {
-					return false;
-				}
-				break;
-			case SLICE_FINISH_OBJECTS:
-				finishObjects();
-				break;
-			case SLICE_RESTORE:
-				restoreScriptsAndGame();
-				break;
-			default:
-				showAgain();
-				break;
-			}
-			return ++this.slice > SLICE_SHOW;
-		}
-
-		private void readFile() throws IOException {
-			try (DataInputStream in = new DataInputStream(new BufferedInputStream(this.file.read(), 1 << 16))) {
+		Contents(final FileHandle file) throws IOException {
+			try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.read(), 1 << 16))) {
 				final CRC32 headerSum = new CRC32();
 				this.header = Header.read(new DataInputStream(new CheckedInputStream(in, headerSum)));
-				final long fileLength = this.file.length();
+				final long fileLength = file.length();
 				final byte[] tableBytes = readBlock(in, fileLength);
 				this.bodyBytes = readBlock(in, fileLength);
 				this.bodySize = unpackedSize(this.bodyBytes);
@@ -1125,6 +1127,207 @@ public final class SavedGame {
 				throw new IOException("Damaged save", e);
 			}
 		}
+	}
+
+	/** The file of a save, read by a thread of its own while the start of its map goes on. */
+	public static final class ReadAhead {
+		private final FileHandle file;
+		private final FutureTask<Contents> read;
+
+		private ReadAhead(final FileHandle file) {
+			this.file = file;
+			this.read = new FutureTask<>(() -> {
+				CSaveStorage.finishBackgroundWrites();
+				return new Contents(file);
+			});
+		}
+
+		/** Reads it here if the thread has not begun. */
+		private Contents get() throws IOException {
+			this.read.run();
+			try {
+				return this.read.get();
+			}
+			catch (final ExecutionException e) {
+				if (e.getCause() instanceof IOException) {
+					throw (IOException) e.getCause();
+				}
+				throw new IllegalStateException(e.getCause());
+			}
+			catch (final InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IOException(e);
+			}
+		}
+	}
+
+	/** For a save whose map is about to start. */
+	public static ReadAhead readAhead(final FileHandle file) {
+		final ReadAhead ahead = new ReadAhead(file);
+		final Thread thread = new Thread(ahead.read, "Saved game read ahead");
+		thread.setDaemon(true);
+		thread.setPriority(Thread.NORM_PRIORITY - 1);
+		thread.start();
+		return ahead;
+	}
+
+	/**
+	 * Replaces the state of a map just started, whose main function has not run, with the saved one.
+	 *
+	 * @param aiStarter sets up the AI script of a player, without running it
+	 */
+	public static void load(final War3MapViewer viewer, final FileHandle file, final AiScriptStarter aiStarter)
+			throws IOException {
+		final Loading loading = new Loading(viewer, file, aiStarter);
+		while (!loading.next()) {
+		}
+	}
+
+	/**
+	 * {@link #load} in slices, so that a loading screen can draw between them: reading and checking the file, the
+	 * AI scripts and the checks that can still refuse the save, the objects' read, the scripts' and game's
+	 * restore, and what is shown again. Every slice does what the one call did at that point, in the same order.
+	 */
+	public static final class Loading {
+		private static final int SLICE_READ_FILE = 0;
+		private static final int SLICE_START_SCRIPTS = 1;
+		private static final int SLICE_CHECK_SCRIPTS = 2;
+		private static final int SLICE_BEGIN_OBJECTS = 3;
+		private static final int SLICE_READ_OBJECTS = 4;
+		private static final int SLICE_FINISH_OBJECTS = 5;
+		private static final int SLICE_FINISH_HANDLES = 6;
+		private static final int SLICE_RESTORE = 7;
+		private static final int SLICE_PEERS = 8;
+		private static final int SLICE_RESTORE_SURFACES = 9;
+		private static final int SLICE_SHOW = 10;
+		/** What the read of the objects takes at a time, so that a frame of the loading screen ends about when it should. */
+		private static final long READ_SLICE_NANOS = 8_000_000L;
+		private static final float OBJECTS_SHARE = 0.7f;
+		private static final float PEERS_END = 0.9f;
+		private final War3MapViewer viewer;
+		private final FileHandle file;
+		private final AiScriptStarter aiStarter;
+		private ReadAhead ahead;
+		private int slice;
+		private Header header;
+		/** The packed objects, or null when there was room to unpack them while the file was checked. */
+		private byte[] bodyBytes;
+		private byte[] unpackedBodies;
+		private long bodySize;
+		private SavedObjectGraph.Table table;
+		private byte[] frames;
+		private List<JassAIEnvironment> aiEnvironments;
+		private Map<Integer, CDestructable> placedDestructables;
+		/** Those the loaded game may not have, whose peers go then. */
+		private List<CDestructable> preparedDestructables;
+		private List<GlobalScope> loadedScopes;
+		private List<SavedScriptPositions.Program> programs;
+		private SavedScriptPositions.Mapping mapping;
+		private Root root;
+		private InputStream bodies;
+		private SavedObjectGraph.Reader reader;
+		private List<LuaContinuation> luaContinuations = Collections.emptyList();
+		private List<Object> frameRegistrations = Collections.emptyList();
+		private List<CSound> sounds = Collections.emptyList();
+		private List<SimSound> restoredSounds = Collections.emptyList();
+
+		public Loading(final War3MapViewer viewer, final FileHandle file, final AiScriptStarter aiStarter) {
+			this(viewer, new ReadAhead(file), aiStarter);
+		}
+
+		public Loading(final War3MapViewer viewer, final ReadAhead ahead, final AiScriptStarter aiStarter) {
+			this.viewer = viewer;
+			this.file = ahead.file;
+			this.ahead = ahead;
+			this.aiStarter = aiStarter;
+		}
+
+		/**
+		 * As many slices as fit in the time: a frame for each would leave most of the time of a load unused.
+		 *
+		 * @return whether the save is loaded
+		 */
+		public boolean nextFor(final long nanos) throws IOException {
+			final long end = System.nanoTime() + nanos;
+			boolean loaded;
+			do {
+				loaded = next();
+			}
+			while (!loaded && (System.nanoTime() < end));
+			return loaded;
+		}
+
+		/** @return whether the save is loaded */
+		public boolean next() throws IOException {
+			switch (this.slice) {
+			case SLICE_READ_FILE:
+				readFile();
+				break;
+			case SLICE_START_SCRIPTS:
+				startScripts();
+				break;
+			case SLICE_CHECK_SCRIPTS:
+				checkScripts();
+				break;
+			case SLICE_BEGIN_OBJECTS:
+				beginObjects();
+				break;
+			case SLICE_READ_OBJECTS:
+				if (!readObjects()) {
+					return false;
+				}
+				break;
+			case SLICE_FINISH_OBJECTS:
+				finishObjects();
+				break;
+			case SLICE_FINISH_HANDLES:
+				finishHandles();
+				break;
+			case SLICE_RESTORE:
+				restoreScriptsAndGame();
+				break;
+			case SLICE_PEERS:
+				if (!this.viewer.loadedPeersNext(READ_SLICE_NANOS)) {
+					return false;
+				}
+				break;
+			case SLICE_RESTORE_SURFACES:
+				this.viewer.finishLoadingSavedGame();
+				this.viewer.restoreSoundVoices(this.restoredSounds);
+				this.restoredSounds = Collections.emptyList();
+				break;
+			default:
+				showAgain();
+				break;
+			}
+			return ++this.slice > SLICE_SHOW;
+		}
+
+		/** The part of the load done, for the loading bar: the objects take most of it, then what is drawn of them. */
+		public float getRatio() {
+			if (this.slice < SLICE_READ_OBJECTS) {
+				return 0;
+			}
+			if (this.slice == SLICE_READ_OBJECTS) {
+				return OBJECTS_SHARE * this.reader.getRatio();
+			}
+			if (this.slice < SLICE_PEERS) {
+				return OBJECTS_SHARE;
+			}
+			return this.slice == SLICE_PEERS ? OBJECTS_SHARE + ((PEERS_END - OBJECTS_SHARE) * this.viewer.getLoadedPeersRatio())
+					: this.slice > SLICE_SHOW ? 1 : PEERS_END;
+		}
+
+		private void readFile() throws IOException {
+			final Contents contents = this.ahead.get();
+			this.ahead = null;
+			this.header = contents.header;
+			this.bodyBytes = contents.bodyBytes;
+			this.unpackedBodies = contents.unpackedBodies;
+			this.bodySize = contents.bodySize;
+			this.table = contents.table;
+			this.frames = contents.frames;
+		}
 
 		private void startScripts() throws IOException {
 			for (final AiEntry entry : this.header.loadedScripts) {
@@ -1152,7 +1355,7 @@ public final class SavedGame {
 			for (final CDestructable destructable : simulation.getDestructables()) {
 				// Before format 6 one counter numbered everything, and the map's destructables came first.
 				this.placedDestructables.put(
-						this.header.formatVersion < 6 ? legacyHandleId++ : destructable.getHandleId(), destructable);
+						this.header.formatVersion < 6 ? legacyHandleId++ : destructable.getScriptHandleId(), destructable);
 			}
 			for (final War3MapViewer.CreatedDestructable created : this.header.createdDestructables) {
 				this.placedDestructables.put(created.savedHandleId, this.viewer.createDestructableForSavedGame(created));
@@ -1218,12 +1421,15 @@ public final class SavedGame {
 		}
 
 		private void finishObjects() {
+			this.root = (Root) this.reader.root();
+			for (final JassAIEnvironment ai : this.aiEnvironments) {
+				ai.getController().finishLoad();
+			}
+			restoreConstants(this.reader, this.viewer);
+		}
+
+		private void finishHandles() {
 			try (InputStream bodies = this.bodies) {
-				this.root = (Root) this.reader.root();
-				for (final JassAIEnvironment ai : this.aiEnvironments) {
-					ai.getController().finishLoad();
-				}
-				restoreConstants(this.reader, this.viewer);
 				restoreHandleIds(this.reader, this.viewer.simulation, this.header.formatVersion);
 				this.viewer.simulation.renewSightHeights();
 				this.viewer.simulation.keepLoadedSettingsIn(this.viewer.getMapConfig());
@@ -1265,9 +1471,8 @@ public final class SavedGame {
 			}
 			this.viewer.scriptUiState.restoreFrameRegistrations(this.frameRegistrations);
 			this.frameRegistrations = Collections.emptyList();
-			this.viewer.finishLoadingSavedGame(this.preparedDestructables);
-			this.viewer.restoreSoundVoices(this.restoredSounds);
-			this.restoredSounds = Collections.emptyList();
+			this.viewer.beginLoadedPeers(this.preparedDestructables);
+			this.preparedDestructables = null;
 		}
 
 		private void showAgain() {
@@ -1300,13 +1505,24 @@ public final class SavedGame {
 			simulation.getTerrainDeformations().restore(simulation);
 			simulation.getTerrainTypeChanges().restore(simulation);
 			this.viewer.setGamePaused(War3MapViewer.PauseSource.SCRIPT, this.root.scriptPaused);
-			this.viewer.setGamePaused(War3MapViewer.PauseSource.PLAYER, this.root.playerPaused);
+			// in a replay it was the watcher's own pause, pressed while the state was kept, which nothing would end
+			this.viewer.setGamePaused(War3MapViewer.PauseSource.PLAYER,
+					this.root.playerPaused && !this.viewer.isReplayPlayback());
+			showObserversView(this.viewer);
 			this.viewer.restoreInterfaceState(this.root.interfaceState);
 			for (final CSound sound : this.sounds) {
 				sound.resumeAfterLoad(simulation.getGameTurnTick());
 			}
 			this.sounds = Collections.emptyList();
 			announceLoad(this.viewer, this.file);
+		}
+	}
+
+	/** The defeat that opened the map to the player is not told again; a script's observer state alone opens nothing. */
+	static void showObserversView(final War3MapViewer viewer) {
+		final CPlayer player = viewer.simulation.getPlayer(viewer.getLocalPlayerIndex());
+		if (player.isObserver() && (player.getRemovedResult() == CPlayerGameResult.DEFEAT)) {
+			viewer.startObserverView();
 		}
 	}
 
@@ -1384,7 +1600,8 @@ public final class SavedGame {
 
 	/**
 	 * A buff renews one that is there when both have the very same id object of the ability data. The saved buffs and
-	 * abilities have copies of those, and one of an ability the unit got later would stand beside them.
+	 * abilities have copies of those, and one of an ability the unit got later would stand beside them. The conditions
+	 * of a cast are renewed on the way.
 	 */
 	private static void restoreBuffIds(final SavedObjectGraph.Reader reader, final CSimulation simulation) {
 		final Map<War3ID, War3ID> originals = new IdentityHashMap<>();
@@ -1393,6 +1610,7 @@ public final class SavedGame {
 			final CAbilityType<?> type = simulation.getAbilityData().getAbilityType(ability.getAlias());
 			if (type instanceof CAbilityTypeAbilityBuilder) {
 				((CAbilityTypeAbilityBuilder) type).replaceCopiedIds(ability, originals);
+				((CAbilityTypeAbilityBuilder) type).renewCastConditions(ability);
 			}
 		}
 		// A spell can pick its buff when it is learned and keep the id for later.

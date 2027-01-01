@@ -9,6 +9,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannelPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.channel.CAbilityChannelUnitOrPointTarget;
@@ -44,7 +45,8 @@ public class CAbilityTypeDefinitionChannel implements CAbilityTypeDefinition {
 			public void setLevel(final CSimulation game, final CUnit unit, final CLevelingAbility existingAbility,
 					final int level) {
 				existingAbility.setLevel(game, unit, level);
-				((CAbilitySpell) existingAbility).populate(abilityEditorData, level);
+				((CAbilitySpell) existingAbility).populate(ScriptFieldOverlay.of(existingAbility, abilityEditorData),
+						level);
 			}
 		};
 	}

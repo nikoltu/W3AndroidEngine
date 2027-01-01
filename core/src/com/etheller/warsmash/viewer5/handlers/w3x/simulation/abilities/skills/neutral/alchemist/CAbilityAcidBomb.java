@@ -21,6 +21,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetV
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 /**
@@ -73,6 +74,7 @@ public class CAbilityAcidBomb extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
 				(float) caster.angleTo(targetUnit), this.projectileSpeed, this.projectileHomingEnabled, targetUnit,
 				new CAbilityProjectileListener() {
@@ -86,6 +88,7 @@ public class CAbilityAcidBomb extends CAbilityTargetSpellBase {
 							final AbilityTarget target) {
 						final CUnit hitUnit = target.visit(AbilityTargetUnitVisitor.INSTANCE);
 						if (hitUnit != null) {
+							game.createTemporarySpellEffectOnUnit(hitUnit, getAlias(), CEffectType.TARGET);
 							splash(game, caster, hitUnit);
 						}
 					}

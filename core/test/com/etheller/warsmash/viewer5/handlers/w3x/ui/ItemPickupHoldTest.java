@@ -35,7 +35,7 @@ class ItemPickupHoldTest {
 
 	@BeforeEach
 	void aButtonOverAnItem() {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "war3MapViewer", this.viewer);
 		this.hud = new ItemPickupHud(ui);
 		((int[]) TestObjects.get(this.hud, "itemHandle"))[0] = 77;

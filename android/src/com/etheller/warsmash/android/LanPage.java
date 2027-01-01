@@ -20,6 +20,8 @@ import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.LaunchGuard;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherLanguage;
+import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
 import com.etheller.warsmash.launcher.lan.LanPortraitId;
@@ -38,6 +40,10 @@ final class LanPage extends LauncherViews {
 	private static boolean notificationsAsked;
 
 	private List<GameCatalog.MapEntry> maps;
+	/** The folders of {@link #maps}: the catalog's own change when it reads its files again. */
+	private MapFolders.Folder folders;
+	/** The map files changed since {@link #maps} was read. */
+	private boolean outdated;
 	private GameCatalog.MapDetails mapDetails;
 	private int shownVersion = -1;
 	private LinearLayout gameRows;
@@ -83,6 +89,17 @@ final class LanPage extends LauncherViews {
 		}
 	}
 
+	/** The maps are read again the next time they are listed; what is listed meanwhile stays usable. */
+	void forget() {
+		this.outdated = true;
+	}
+
+	private void read(final List<GameCatalog.MapEntry> found) {
+		this.maps = found;
+		this.folders = this.activity.catalog.mapFolders();
+		this.outdated = false;
+	}
+
 	boolean hasMapNamed(final String name) {
 		if (this.maps == null) {
 			return true;
@@ -103,9 +120,14 @@ final class LanPage extends LauncherViews {
 			this.activity.lobbyPage.showLobby();
 			return;
 		}
-		if ((this.shownVersion != model.version()) && (model.mode() == LanLauncherModel.Mode.JOIN)
-				&& (this.gameRows != null)) {
-			fillGames();
+		if ((this.shownVersion != model.version()) && (model.mode() == LanLauncherModel.Mode.JOIN)) {
+			if (this.gameRows != null) {
+				fillGames();
+			}
+			else {
+				// made without a network, and the search has found one since
+				showJoin();
+			}
 		}
 		final String error = model.takeError();
 		if (error != null) {
@@ -199,7 +221,7 @@ final class LanPage extends LauncherViews {
 		this.joinButton = t ? topAction(content, LauncherText.get("lan_join_game"), v -> joinSelected())
 				: action(view, 2, LauncherText.get("lan_join_game"), v -> joinSelected());
 		this.joinButton.setEnabled(false);
-		this.shownVersion = -1;
+		this.shownVersion = net ? -1 : model.version();
 		this.activity.setPage(view, LauncherActivity.PAGE_LAN);
 		if (net) {
 			fillGames();
@@ -272,11 +294,13 @@ final class LanPage extends LauncherViews {
 		final FrameLayout square = new FrameLayout(activity);
 		square.setBackgroundColor(argb);
 		final TextView initial = new TextView(activity);
-		initial.setText(name == null || name.isEmpty() ? "" : name.substring(0, 1).toUpperCase());
+		initial.setText(name == null || name.isEmpty() ? "" : name.substring(0, 1).toUpperCase(LauncherLanguage.locale(LauncherLanguage.current())));
 		initial.setGravity(Gravity.CENTER);
 		initial.setTextColor(Color.WHITE);
 		initial.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size * activity.scale * 0.5f);
 		initial.setTypeface(activity.art != null ? activity.art.font() : null);
+		// The name it begins stands beside it.
+		Spoken.silent(initial);
 		square.addView(initial, new FrameLayout.LayoutParams(MATCH, MATCH));
 		return square;
 	}
@@ -412,10 +436,11 @@ final class LanPage extends LauncherViews {
 
 	/** The host picks another map for the lobby it made. */
 	void showChangeMapDialog() {
-		if (this.maps == null) {
+		if ((this.maps == null) || this.outdated) {
+			final int generation = this.activity.generation;
 			this.activity.catalog.maps(found -> {
-				if (found != null) {
-					this.maps = found;
+				if ((found != null) && (generation == this.activity.generation)) {
+					read(found);
 					showChangeMapDialog();
 				}
 			});
@@ -451,7 +476,7 @@ final class LanPage extends LauncherViews {
 	}
 
 	private void fillChangeList(final RowList rows, final LauncherKit.GlueButton ok, final float rowH) {
-		fillFolderList(rows, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER, () -> this.changeChosen, rowH,
+		fillFolderList(rows, this.folders, KEY_LAN_MAP_FOLDER, () -> this.changeChosen, rowH,
 				entry -> mapRow(entry, rowH), entry -> {
 					this.changeChosen = entry.path;
 					ok.setEnabled(true);
@@ -492,7 +517,7 @@ final class LanPage extends LauncherViews {
 		this.activity.lobbyPage.hide();
 		final LanLauncherModel model = this.activity.lan();
 		model.showCreate();
-		if (this.maps == null) {
+		if ((this.maps == null) || this.outdated) {
 			final int generation = loadingPage(LauncherActivity.RAIL_LAN, LauncherActivity.PAGE_LAN);
 			this.activity.catalog.maps(found -> {
 				if (generation != this.activity.generation) {
@@ -502,7 +527,7 @@ final class LanPage extends LauncherViews {
 					unreadable();
 					return;
 				}
-				this.maps = found;
+				read(found);
 				showCreate();
 			});
 			return;
@@ -555,7 +580,7 @@ final class LanPage extends LauncherViews {
 	}
 
 	private int fillCreateList(final RowList list, final float rowH) {
-		return fillFolderList(list, this.activity.catalog.mapFolders(), KEY_LAN_MAP_FOLDER,
+		return fillFolderList(list, this.folders, KEY_LAN_MAP_FOLDER,
 				() -> CampaignChoice.chosenMap(this.activity.preferences.getString(KEY_MAP, null), this.maps), rowH,
 				entry -> mapRow(entry, rowH), entry -> {
 					this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
@@ -595,7 +620,7 @@ final class LanPage extends LauncherViews {
 			}
 			this.mapDetails = details;
 			fillMapSummary(details);
-			this.createButton.setEnabled(!this.creating && this.activity.lan().networkAvailable());
+			allowCreate();
 		});
 	}
 
@@ -701,9 +726,9 @@ final class LanPage extends LauncherViews {
 			place(panel, fitWidth(text(LauncherText.get("lan_game_name"), 28, this.activity.art.text()), 0.6f), frame + 8, frame + (66 * k), 300, -1);
 			place(panel, name, fx, frame + (48 * k), fw, 80);
 			place(panel, fitWidth(text(LauncherText.get("lan_game_speed"), 28, this.activity.art.text()), 0.6f), frame + 8, frame + (166 * k), 300, -1);
-			place(panel, dropdown(speeds, this.speed, true, 80, 28, c -> this.speed = c), fx, frame + (146 * k), 420, 80);
+			place(panel, captioned(LauncherText.get("lan_game_speed"), dropdown(speeds, this.speed, true, 80, 28, c -> this.speed = c)), fx, frame + (146 * k), 420, 80);
 			place(panel, fitWidth(text(LauncherText.get("lan_observers"), 28, this.activity.art.text()), 0.6f), frame + 8, frame + (258 * k), 300, -1);
-			place(panel, dropdown(observerModes, this.observers, true, 80, 28, c -> this.observers = c), fx,
+			place(panel, captioned(LauncherText.get("lan_observers"), dropdown(observerModes, this.observers, true, 80, 28, c -> this.observers = c)), fx,
 					frame + (238 * k), 420, 80);
 			place(panel, text(glueLabel("ADVANCED_OPTIONS"), 28, this.activity.art.gold()), frame + 8, frame + (340 * k), 600, -1);
 			final String[] labels = { LauncherText.get("lan_option_lock_teams"), LauncherText.get("lan_option_teams_together"), LauncherText.get("lan_option_full_shared_control"), LauncherText.get("lan_option_random_races") };
@@ -718,9 +743,9 @@ final class LanPage extends LauncherViews {
 			place(panel, fitWidth(text(LauncherText.get("lan_game_name"), 18, this.activity.art.gold()), 0.6f), frame + 6, frame + 4, 140, -1);
 			place(panel, name, frame + 150, frame - 8, w - (2 * frame) - 160, 56);
 			place(panel, fitWidth(text(LauncherText.get("lan_speed"), 18, this.activity.art.gold()), 0.6f), frame + 6, frame + 72, 140, -1);
-			place(panel, dropdown(speeds, this.speed, true, 56, 20, c -> this.speed = c), frame + 150, frame + 54, 200, 56);
+			place(panel, captioned(LauncherText.get("lan_speed"), dropdown(speeds, this.speed, true, 56, 20, c -> this.speed = c)), frame + 150, frame + 54, 200, 56);
 			place(panel, fitWidth(text(LauncherText.get("lan_observers"), 18, this.activity.art.gold()), 0.6f), frame + 372, frame + 72, 110, -1);
-			place(panel, dropdown(observerModes, this.observers, true, 56, 20, c -> this.observers = c), frame + 480,
+			place(panel, captioned(LauncherText.get("lan_observers"), dropdown(observerModes, this.observers, true, 56, 20, c -> this.observers = c)), frame + 480,
 					frame + 54, w - (2 * frame) - 490, 56);
 			place(panel, text(glueLabel("ADVANCED_OPTIONS"), 20, this.activity.art.gold()), frame + 6, frame + 130, 600, -1);
 			final String[] labels = { LauncherText.get("lan_option_lock_teams"), LauncherText.get("lan_option_teams_together"), LauncherText.get("lan_option_full_shared_control"), LauncherText.get("lan_option_random_races") };
@@ -745,6 +770,7 @@ final class LanPage extends LauncherViews {
 			this.creating = false;
 			final String notShared = GameCatalog.LanMap.notShared(shared);
 			if (notShared != null) {
+				allowCreate();
 				this.activity.dialogs.showMessage(LauncherText.get("lan_create_game"), notShared);
 				return;
 			}
@@ -765,9 +791,14 @@ final class LanPage extends LauncherViews {
 			settings.randomRaces = this.options[3];
 			final String problem = model.create(settings);
 			if (problem != null) {
+				allowCreate();
 				this.activity.dialogs.showMessage(LauncherText.get("lan_create_game"), problem);
 			}
 		});
+	}
+
+	private void allowCreate() {
+		this.createButton.setEnabled((this.mapDetails != null) && !this.creating && this.activity.lan().networkAvailable());
 	}
 
 	// --------------------------------------------------------------- join by IP

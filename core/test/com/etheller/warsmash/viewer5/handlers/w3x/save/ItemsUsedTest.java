@@ -61,7 +61,7 @@ class ItemsUsedTest {
 		ILLUSION("AIil", Aim.FRIEND, "DataA1=0\nDataB1=2"), SOUL("AIso", Aim.ENEMY, ""), COMMAND("AIco", Aim.ENEMY, "DataA1=5"),
 		PURGE("AIlp", Aim.ENEMY, "DataA1=5\nDataB1=1"),
 		DISPEL("AIdi", Aim.POINT, ""), SHIELDING("ANse", Aim.POINT, "DataA1=1"), SHIELD("Alsh", Aim.FRIEND, "DataA1=5"),
-		PAIN("ANfd", Aim.ENEMY, "DataC1=20"), SLOW("Aslo", Aim.ENEMY, "DataA1=0.5\nDataB1=0.2"),
+		PAIN("ANfd", Aim.ENEMY, "DataC1=20"), CRIPPLE("Acri", Aim.ENEMY, "DataA1=0.5\nDataB1=0.2\nDataC1=0.5"),
 		SILENCE("ANsi", Aim.POINT, "DataA1=1"), DRAIN("ANdr", Aim.ENEMY, "DataA1=5\nDataC1=0.5"),
 		CHANGE_ITEM("AIri", Aim.ITEM, ""), TRANSMUTE_GOLD("AIgo", Aim.NONE, "DataA1=30"), LUMBER("AIlu", Aim.NONE, "DataA1=30"),
 		TOME("AIxm", Aim.NONE, "DataA1=1\nDataB1=1\nDataC1=1"), LIFE("AImi", Aim.NONE, "DataA1=50"),
@@ -122,6 +122,9 @@ class ItemsUsedTest {
 		int hero;
 		int target;
 		int item;
+		/** The numbers a script knows the hero and the item by. */
+		int heroTold;
+		int itemTold;
 		String issued = "";
 		int orderBefore;
 		int orderAfter;
@@ -209,11 +212,11 @@ class ItemsUsedTest {
 		void whileSaid(final String what, final ContinuedGame game) {
 			final String[] said = what.split(" ");
 			if (!what.startsWith("EVENT_PLAYER_UNIT_") || (this.item == 0) || (game.game.getGameTurnTick() < 50)
-					|| !said[1].equals("" + this.hero)) {
+					|| !said[1].equals("" + this.heroTold)) {
 				return;
 			}
 			if (said[0].contains("SPELL") ? !said[2].equals("" + War3ID.fromString("AIuu").getValue())
-					: !said[2].equals("" + this.item)) {
+					: !said[2].equals("" + this.itemTold)) {
 				return;
 			}
 			final String name = said[0].substring(18);
@@ -298,6 +301,7 @@ class ItemsUsedTest {
 			if (step == 1) {
 				final CUnit unit = game.place(this.state == State.UNIT ? "x00i" : "Xh01", 0, 1000, 1000);
 				this.hero = unit.getHandleId();
+				this.heroTold = unit.getScriptHandleId();
 				final CUnit friend = game.place("x001", 0, 1150, 1000);
 				final CUnit enemy = game.place("x001", 1, 1000, 1200);
 				final CUnit hall = game.place("x0t1", 0, 1600, 1600);
@@ -309,6 +313,7 @@ class ItemsUsedTest {
 						: this.stock == Stock.LAST_LASTING ? "xiu3" : "xiu1"), 1000, 1000);
 				game.call("UnitAddItem", unit, made);
 				this.item = made.getHandleId();
+				this.itemTold = made.getScriptHandleId();
 				this.target = (this.use.aim == Aim.FRIEND ? friend : this.use.aim == Aim.ENEMY ? enemy
 						: this.use.aim == Aim.HALL ? hall : lying).getHandleId();
 				if (this.state == State.LOADED) {
@@ -895,6 +900,7 @@ class ItemsUsedTest {
 		private final boolean fetched;
 		private final StringBuilder got = new StringBuilder();
 		private int powerUp;
+		private int powerUpTold;
 		private String before;
 		private float lifeBefore;
 
@@ -921,7 +927,7 @@ class ItemsUsedTest {
 				return;
 			}
 			if (said[0].contains("SPELL") ? said[2].equals("" + War3ID.fromString("AIuu").getValue())
-					: said[2].equals("" + this.powerUp)) {
+					: said[2].equals("" + this.powerUpTold)) {
 				this.got.append(said[0].substring("EVENT_PLAYER_UNIT_".length())).append(' ');
 			}
 		}
@@ -930,10 +936,14 @@ class ItemsUsedTest {
 			return this.taker == Taker.NO_INVENTORY ? game.unit("x001", 0, 0) : hero(game);
 		}
 
-		/** What a power up can change of its taker, without the bit of life that comes back by itself. */
+		/**
+		 * What a power up can change of its taker, without the bit of life that comes back by itself and the buff of the
+		 * channel, which goes on as a power up is given.
+		 */
 		private String has(final ContinuedGame game) {
 			final CUnit unit = taker(game);
-			return (unit.getLife() > (this.lifeBefore + 40)) + " " + unit.getAbilities().size() + " "
+			return (unit.getLife() > (this.lifeBefore + 40)) + " "
+					+ unit.getAbilities().stream().filter(ability -> !ability.getAlias().toString().equals("Bx01")).count() + " "
 					+ (unit.getHeroData() == null ? "" : unit.getHeroData().getXp() + " " + unit.getHeroData().getStrength().getCurrent())
 					+ " " + game.game.getPlayer(0).getGold() + " " + game.game.getUnits().size();
 		}
@@ -948,6 +958,7 @@ class ItemsUsedTest {
 			}
 			final CItem made = game.game.createItem(War3ID.fromString("xiup"), 1040, 1000);
 			this.powerUp = made.getHandleId();
+			this.powerUpTold = made.getScriptHandleId();
 			this.lifeBefore = unit.getLife();
 			this.before = has(game);
 			if (this.taker == Taker.TWO) {
@@ -1019,19 +1030,20 @@ class ItemsUsedTest {
 	@Test
 	void aUnitOrderedOnAsItPicksAnItemUpGoes() throws IOException {
 		final Scene scene = new Scene(Use.HEAL, Way.HAND) {
-			private int lying;
+			private CItem lying;
 
 			@Override
 			void whileSaid(final String what, final ContinuedGame game) {
-				if (what.equals("EVENT_PLAYER_UNIT_PICKUP_ITEM " + this.hero + " " + this.lying)) {
+				if ((this.lying != null)
+						&& what.equals("EVENT_PLAYER_UNIT_PICKUP_ITEM " + this.heroTold + " " + this.lying.getScriptHandleId())) {
 					hero(game).order(game.game, OrderIds.move, new AbilityPointTarget(700, 700));
 				}
 			}
 
 			@Override
 			void use(final ContinuedGame game) {
-				this.lying = game.game.createItem(War3ID.fromString("xiu4"), 1300, 1000).getHandleId();
-				game.order(hero(game), "AInv", OrderIds.getitem, this.lying, false);
+				this.lying = game.game.createItem(War3ID.fromString("xiu4"), 1300, 1000);
+				game.order(hero(game), "AInv", OrderIds.getitem, this.lying.getHandleId(), false);
 			}
 		};
 		final ContinuedGame game = new ContinuedGame(scene);

@@ -68,8 +68,8 @@ class CGroupMoveMembersTest {
 		}
 	}
 
-	private static float pace(final CUnit unit) {
-		return unit.getMoveBehavior().getGroup().limitSpeed(unit, unit.getSpeed());
+	private float pace(final CUnit unit) {
+		return unit.getMoveBehavior().getGroup().limitSpeed(this.game.world.simulation, unit, unit.getSpeed());
 	}
 
 	/** The others go on at their own speed and take their places round the point. */

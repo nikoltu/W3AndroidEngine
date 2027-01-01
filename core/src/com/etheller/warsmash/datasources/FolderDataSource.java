@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -195,6 +196,20 @@ public class FolderDataSource implements DataSource {
 					Log.error("Data folder listed only in part, it cannot be read: " + e);
 					FolderIndex.this.complete = false;
 				}
+				if (hasCaseTwins()) {
+					// The last of them is found: which one that is must not differ from one device to the next.
+					Collections.sort(this.children);
+				}
+			}
+
+			private boolean hasCaseTwins() {
+				final Set<String> names = new HashSet<>(this.children.size() * 2);
+				for (final Path child : this.children) {
+					if (!names.add(child.getFileName().toString().toLowerCase(Locale.US))) {
+						return true;
+					}
+				}
+				return false;
 			}
 		}
 
@@ -272,7 +287,8 @@ public class FolderDataSource implements DataSource {
 		}
 
 		private boolean isCurrent() {
-			if (!this.signature.matches(this.folder)) {
+			// Nothing was listed of a folder on a card or a drive that was out; nothing of it would tell that it is back.
+			if (this.signature.dirs.isEmpty() || !this.signature.matches(this.folder)) {
 				return false;
 			}
 			// A large folder that had just changed when it was walked is not walked at every call until it has settled

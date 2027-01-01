@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -24,9 +25,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 /** One map played ten times in one process: each game ends when it is left. */
 class TenGamesTest {
 	private static final int GAMES = 10;
-	/** Those of the process and of the test run, each started when a game first has work for it. */
+	private static final int MAPS = 4;
+	/** Those of the process and of the test run, each started when a game first has work for it; those of launchers tested before end at a collection. */
 	private static final Pattern HELPERS = Pattern
-			.compile("(model|texture|ability)-prepare|Texture prefetch|texture-cache-writer|scene-update-[0-9]+|/.* workers.*|process reaper");
+			.compile("(model|texture|ability)-prepare|LauncherDisk|Texture prefetch|texture-cache-writer|scene-update-[0-9]+|/.* workers.*|process reaper");
 
 	private final Map<String, WeakReference<Object>> parts = new LinkedHashMap<>();
 
@@ -48,8 +50,59 @@ class TenGamesTest {
 		}
 	}
 
+	/** Maps of other sizes, objects, scripts and pictures by turns: the memory, the files and the graphics are those of the first round. */
+	@Test
+	void nothingIsLeftOfGamesOnDifferentMaps() throws Exception {
+		final String[] scripts = { "test/com/etheller/warsmash/viewer5/handlers/w3x/long-drawn-game.j",
+				"../core/test/com/etheller/warsmash/viewer5/handlers/w3x/save/long-game.j" };
+		final long[] memory = new long[GAMES];
+		final List<Map<String, Integer>> graphics = new ArrayList<>();
+		final List<List<String>> threads = new ArrayList<>();
+		final List<List<String>> files = new ArrayList<>();
+		for (int i = 0; i < GAMES; i++) {
+			final int kind = i % MAPS;
+			if (kind < scripts.length) {
+				play(new String(Files.readAllBytes(Paths.get(scripts[kind])), StandardCharsets.UTF_8), i);
+			}
+			else {
+				final DrawnGame game = new DrawnGame(new LargeGame(400 * kind, 200, 500 * kind, 33 + (32 * kind)).make(), null,
+						false, made -> {
+						});
+				game.frames(100, 0.15f);
+				leave(game, i);
+			}
+			memory[i] = memory();
+			graphics.add(DrawnGame.driver.counts());
+			threads.add(threads());
+			files.add(files());
+		}
+		System.out.println(Arrays.toString(memory) + " KB after each game");
+		assertNothingLeft();
+		for (int i = MAPS; i < GAMES; i++) {
+			assertEquals(threads.get(i - MAPS), threads.get(i), "after game " + i);
+			assertEquals(graphics.get(i - MAPS), graphics.get(i), "after game " + i);
+			assertEquals(files.get(i - MAPS), files.get(i), "after game " + i);
+		}
+		assertTrue(memory[GAMES - 1] < (memory[GAMES - 1 - MAPS] + 3000), Arrays.toString(memory) + " KB after each game");
+	}
+
+	/** The files the program has open, where the system tells. */
+	static List<String> files() throws Exception {
+		final List<String> names = new ArrayList<>();
+		final File[] open = new File("/proc/self/fd").listFiles();
+		for (final File file : open == null ? new File[0] : open) {
+			final String name = file.getCanonicalPath();
+			if (new File(name).isFile() && !name.endsWith(".jar")) {
+				names.add(name);
+			}
+		}
+		Collections.sort(names);
+		return names;
+	}
+
 	private void playTenGames(final String file) throws Exception {
 		final String script = new String(Files.readAllBytes(Paths.get(file)), StandardCharsets.UTF_8);
+		prepareSaves(script);
 		final long[] memory = new long[GAMES];
 		final List<Map<String, Integer>> graphics = new ArrayList<>();
 		final List<List<String>> threads = new ArrayList<>();
@@ -62,6 +115,13 @@ class TenGamesTest {
 		System.out.println(Arrays.toString(memory) + " KB after each game");
 		System.out.println("GL " + graphics.get(0) + "\n   " + graphics.get(GAMES - 1));
 		System.out.println("threads " + threads.get(0) + "\n   " + threads.get(GAMES - 1));
+		assertNothingLeft();
+		assertEquals(threads.get(0), threads.get(GAMES - 1));
+		assertEquals(graphics.get(0), graphics.get(GAMES - 1));
+		assertTrue(memory[GAMES - 1] < (memory[2] + 1000), Arrays.toString(memory) + " KB after each game");
+	}
+
+	private void assertNothingLeft() {
 		final TreeMap<String, Integer> left = new TreeMap<>();
 		this.parts.forEach((name, part) -> {
 			if (part.get() != null) {
@@ -70,9 +130,23 @@ class TenGamesTest {
 		});
 		System.out.println("left " + left);
 		assertTrue(left.isEmpty(), left + " of " + GAMES + " games are still held");
-		assertEquals(threads.get(0), threads.get(GAMES - 1));
-		assertEquals(graphics.get(0), graphics.get(GAMES - 1));
-		assertTrue(memory[GAMES - 1] < (memory[2] + 1000), Arrays.toString(memory) + " KB after each game");
+	}
+
+	/**
+	 * What Java needs to read the fields of the classes of a save is made once in a program, beside the first games: ten
+	 * short ones each end before all of it is, and it would count as something they leave.
+	 */
+	private static void prepareSaves(final String script) throws Exception {
+		final DrawnGame game = new DrawnGame(script);
+		for (int i = 0; (i < 4000) && !game.viewer.savePrepared; i++) {
+			game.frames(1, 0.15f);
+		}
+		for (final Thread thread : Thread.getAllStackTraces().keySet()) {
+			if (thread.getName().equals("Save preparation")) {
+				thread.join();
+			}
+		}
+		game.dispose();
 	}
 
 	private void play(final String script, final int number) throws Exception {
@@ -82,6 +156,10 @@ class TenGamesTest {
 			// the steps have a thread of their own, which may be behind
 			game.frames(1, 0.15f);
 		}
+		leave(game, number);
+	}
+
+	private void leave(final DrawnGame game, final int number) {
 		for (final Object part : new Object[] { game.viewer, game.viewer.simulation, game.viewer.terrain,
 				game.viewer.worldScene, game.scope, game.viewer.allObjectData, ((List<?>) TestObjects.get(game.viewer.simulation, "units")).get(0),
 				game.viewer.dataSource }) {
@@ -90,10 +168,13 @@ class TenGamesTest {
 		game.dispose();
 	}
 
-	private static List<String> threads() {
+	static List<String> threads() {
 		final List<String> names = new ArrayList<>();
 		for (final Thread thread : Thread.getAllStackTraces().keySet()) {
-			if (!HELPERS.matcher(thread.getName()).matches()) {
+			// the one that writes saves ends by itself, seconds after its last one
+			if (!HELPERS.matcher(thread.getName()).matches() && !thread.getName().equals("SaveWriter")
+					// the one that keeps the read tables for the next start ends with its file
+					&& !thread.getName().equals("object-table-writer")) {
 				names.add(thread.getName().replaceAll("[0-9]+", "N"));
 			}
 		}

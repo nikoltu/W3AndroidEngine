@@ -27,9 +27,9 @@ class LauncherNumbersTest {
 	@Test
 	void everyLanguageHasItsOwnSigns() {
 		final String[][] written = { { "enUS", "1.9 GB", "1,234,567" }, { "deDE", "1,9 GB", "1.234.567" },
-			{ "esES", "1,9 GB", "1.234.567" }, { "esMX", "1.9 GB", "1,234,567" }, { "frFR", "1,9 GB", "1 234 567" },
+			{ "esES", "1,9 GB", "1.234.567" }, { "esMX", "1.9 GB", "1,234,567" }, { "frFR", "1,9 Go", "1 234 567" },
 			{ "itIT", "1,9 GB", "1.234.567" }, { "koKR", "1.9 GB", "1,234,567" }, { "plPL", "1,9 GB", "1 234 567" },
-			{ "ptBR", "1,9 GB", "1.234.567" }, { "ruRU", "1,9 GB", "1 234 567" }, { "zhCN", "1.9 GB", "1,234,567" },
+			{ "ptBR", "1,9 GB", "1.234.567" }, { "ruRU", "1,9 ГБ", "1 234 567" }, { "zhCN", "1.9 GB", "1,234,567" },
 			{ "zhTW", "1.9 GB", "1,234,567" } };
 		assertEquals(LauncherLanguage.codes().length, written.length);
 		for (final String[] language : written) {

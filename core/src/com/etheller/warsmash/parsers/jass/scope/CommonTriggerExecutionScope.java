@@ -789,18 +789,46 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		return scope;
 	}
 
+	/** The scope for the next unit of a ForGroup, in the way of {@link #nextFilterScope}. */
+	public static CommonTriggerExecutionScope nextEnumScope(final CommonTriggerExecutionScope previous,
+			final TriggerExecutionScope parentScope, final CUnit enumUnit) {
+		if ((previous == null) || previous.kept) {
+			return enumScope(parentScope, enumUnit);
+		}
+		previous.enumUnit = enumUnit;
+		return previous;
+	}
+
 	public static CommonTriggerExecutionScope filterScope(final TriggerExecutionScope parentScope,
 			final CItem filterItem) {
 		final CommonTriggerExecutionScope scope = derive(parentScope);
 		scope.filterItem = filterItem;
 		return scope;
 	}
+	public static CommonTriggerExecutionScope nextFilterScope(final CommonTriggerExecutionScope previous,
+			final TriggerExecutionScope parentScope, final CItem filterItem) {
+		if ((previous == null) || previous.kept) {
+			return filterScope(parentScope, filterItem);
+		}
+		previous.filterItem = filterItem;
+		return previous;
+	}
+
 
 	public static CommonTriggerExecutionScope enumScope(final TriggerExecutionScope parentScope, final CItem enumItem) {
 		final CommonTriggerExecutionScope scope = derive(parentScope);
 		scope.enumItem = enumItem;
 		return scope;
 	}
+	public static CommonTriggerExecutionScope nextEnumScope(final CommonTriggerExecutionScope previous,
+			final TriggerExecutionScope parentScope, final CItem enumItem) {
+		if ((previous == null) || previous.kept) {
+			return enumScope(parentScope, enumItem);
+		}
+		previous.enumItem = enumItem;
+		return previous;
+	}
+
 
 	public static CommonTriggerExecutionScope filterScope(final TriggerExecutionScope parentScope,
 			final CDestructable filterDestructable) {
@@ -808,6 +836,15 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		scope.filterDestructable = filterDestructable;
 		return scope;
 	}
+	public static CommonTriggerExecutionScope nextFilterScope(final CommonTriggerExecutionScope previous,
+			final TriggerExecutionScope parentScope, final CDestructable filterDestructable) {
+		if ((previous == null) || previous.kept) {
+			return filterScope(parentScope, filterDestructable);
+		}
+		previous.filterDestructable = filterDestructable;
+		return previous;
+	}
+
 
 	public static CommonTriggerExecutionScope enumScope(final TriggerExecutionScope parentScope,
 			final CDestructable enumDestructable) {
@@ -818,6 +855,16 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		scope.filterDestructable = enumDestructable;
 		return scope;
 	}
+	public static CommonTriggerExecutionScope nextEnumScope(final CommonTriggerExecutionScope previous,
+			final TriggerExecutionScope parentScope, final CDestructable enumDestructable) {
+		if ((previous == null) || previous.kept) {
+			return enumScope(parentScope, enumDestructable);
+		}
+		previous.enumDestructable = enumDestructable;
+		previous.filterDestructable = enumDestructable;
+		return previous;
+	}
+
 
 	public static CommonTriggerExecutionScope filterScope(final TriggerExecutionScope parentScope,
 			final CPlayerJass filterPlayer) {
@@ -832,6 +879,15 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		scope.enumPlayer = enumPlayer;
 		return scope;
 	}
+	public static CommonTriggerExecutionScope nextEnumScope(final CommonTriggerExecutionScope previous,
+			final TriggerExecutionScope parentScope, final CPlayerJass enumPlayer) {
+		if ((previous == null) || previous.kept) {
+			return enumScope(parentScope, enumPlayer);
+		}
+		previous.enumPlayer = enumPlayer;
+		return previous;
+	}
+
 
 	public static CommonTriggerExecutionScope expiringTimer(final Trigger trigger, final CTimer cTimerJass) {
 		final CommonTriggerExecutionScope scope = new CommonTriggerExecutionScope(trigger, TriggerExecutionScope.EMPTY);
@@ -1344,6 +1400,36 @@ public class CommonTriggerExecutionScope extends TriggerExecutionScope implement
 		scope.damageTaken = damage;
 		scope.damageSource = source;
 		scope.triggeringUnit = damagedUnit;
+		return scope;
+	}
+
+	/**
+	 * What an event tells its triggers is the same for all of them but the trigger itself: the scope of the trigger
+	 * before for this one, as most have conditions that end them.
+	 *
+	 * @return null when a new one is needed: for the first trigger, and when something still to run holds the scope or a
+	 *         script changed it
+	 */
+	public static CommonTriggerExecutionScope forNextTrigger(final CommonTriggerExecutionScope previous,
+			final Trigger trigger) {
+		if ((previous == null) || previous.kept) {
+			return null;
+		}
+		previous.setTriggeringTrigger(trigger);
+		if (previous.damageEvent != null) {
+			// changed by a script in a scope that was made from this one
+			previous.damageTaken = previous.damageEvent.getDamage();
+		}
+		return previous;
+	}
+
+	/** The same for an event of an order, whose number may have changed since. */
+	public static CommonTriggerExecutionScope forNextTrigger(final CommonTriggerExecutionScope previous,
+			final Trigger trigger, final int issuedOrderId) {
+		final CommonTriggerExecutionScope scope = forNextTrigger(previous, trigger);
+		if (scope != null) {
+			scope.issuedOrderId = issuedOrderId;
+		}
 		return scope;
 	}
 

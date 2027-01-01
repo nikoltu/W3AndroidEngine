@@ -45,6 +45,9 @@ public class CBehaviorUproot implements CBehavior {
 
 	@Override
 	public CBehavior update(final CSimulation game) {
+		if (this.abilityRoot.isLost(this.unit)) {
+			return this.unit.pollNextOrderBehavior(game);
+		}
 		final float duration = this.abilityRoot.getOffDuration();
 		if (this.finishTick == -1) {
 			this.finishTick = game.getGameTurnTick() + CTimer.wholeSteps(duration);

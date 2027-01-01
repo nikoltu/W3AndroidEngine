@@ -58,6 +58,8 @@ public final class LanLobbyView {
 		public boolean hostMenu;
 		/** A free seat this player can move to: the host's menu of it and a guest's tap offer it. */
 		public boolean takeable;
+		/** The team is the number of one of the map's forces, also above the count of the seats. */
+		public boolean teamIsForce;
 		/** Another person's seat that the host may take back; a seat a person holds has no menu of its own. */
 		public boolean kickable;
 	}
@@ -89,6 +91,8 @@ public final class LanLobbyView {
 	public int humans;
 	public int readyHumans;
 	public int computers;
+	/** How many teams there are to choose from. */
+	public int teams = 1;
 	/** A slot can be taken or the watchers' place is open. */
 	public boolean canWatch;
 	public int myRole = LanProtocol.ROLE_PLAYER;
@@ -128,7 +132,9 @@ public final class LanLobbyView {
 			row.slot = s.index;
 			row.race = s.race;
 			// A team is a number up to the slot count, whatever a host that made the lobby before a map change left.
-			row.team = Math.min(s.team, Math.max(0, offered - 1));
+			row.teamIsForce = (s.fixed & LanData.SlotInfo.TEAMS_ARE_FORCES) != 0;
+			row.team = row.teamIsForce ? s.team : Math.min(s.team, Math.max(0, offered - 1));
+			view.teams = Math.max(view.teams, Math.max(offered, row.team + 1));
 			row.color = s.color;
 			row.handicap = s.handicap;
 			row.raceFixed = (s.fixed & LanData.SlotInfo.FIXED_RACE) != 0;

@@ -10,8 +10,8 @@ final class InstructionList extends SharedPrefixList<JassInstruction> {
 
 	private final JassInstruction[][] noPages = new JassInstruction[0][];
 	/**
-	 * What runs at each place, joined where instructions can be; made for a page once a thread comes to it, as a game
-	 * runs little of its scripts. Dropped when the program changes.
+	 * What runs at each place, joined where instructions can be; made once a thread comes to it, as a game runs little
+	 * of its scripts. Dropped when the program changes.
 	 */
 	private JassInstruction[][] pages;
 	private boolean joining = true;
@@ -24,25 +24,27 @@ final class InstructionList extends SharedPrefixList<JassInstruction> {
 		final JassInstruction[][] pages = this.pages;
 		final int page = place >>> PAGE_BITS;
 		if ((page < pages.length) && (pages[page] != null)) {
-			return pages[page][place & (PAGE_SIZE - 1)];
+			final JassInstruction instruction = pages[page][place & (PAGE_SIZE - 1)];
+			if (instruction != null) {
+				return instruction;
+			}
 		}
-		return makePage(place);
+		return make(place);
 	}
 
-	private JassInstruction makePage(final int place) {
+	private JassInstruction make(final int place) {
 		// a place outside the program fails here as it does in any list
-		get(place);
+		final JassInstruction single = get(place);
 		if (this.pages == this.noPages) {
 			this.pages = new JassInstruction[((size() - 1) >>> PAGE_BITS) + 1][];
 		}
 		final int page = place >>> PAGE_BITS;
-		final int start = page << PAGE_BITS;
-		final JassInstruction[] made = new JassInstruction[Math.min(PAGE_SIZE, size() - start)];
-		for (int i = 0; i < made.length; i++) {
-			made[i] = this.joining ? JoinedInstructions.at(this, start + i) : get(start + i);
+		if (this.pages[page] == null) {
+			this.pages[page] = new JassInstruction[PAGE_SIZE];
 		}
-		this.pages[page] = made;
-		return made[place - start];
+		final JassInstruction made = this.joining ? JoinedInstructions.at(this, place) : single;
+		this.pages[page][place & (PAGE_SIZE - 1)] = made;
+		return made;
 	}
 
 	/** Off to compare what a script does with and without joined instructions. */

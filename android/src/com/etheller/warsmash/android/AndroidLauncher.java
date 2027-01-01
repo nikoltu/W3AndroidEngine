@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -26,6 +27,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.hardware.input.InputManager;
+import android.opengl.GLES30;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -62,6 +64,7 @@ import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.etheller.warsmash.util.KeptFile;
 import com.etheller.warsmash.util.ProgramLock;
+import com.etheller.warsmash.viewer5.handlers.w3x.GpuTimeLog;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitTypeData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
@@ -109,11 +112,12 @@ import com.etheller.warsmash.viewer5.gl.ANGLEInstancedArrays;
 import com.etheller.warsmash.viewer5.gl.AudioExtension;
 import com.etheller.warsmash.viewer5.gl.DynamicShadowExtension;
 import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.gl.ProgramBinaryExtension;
 import com.etheller.warsmash.viewer5.gl.WireframeExtension;
-import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.WavPcm;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameToStartAgain;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.PerfIndicator;
 
 public class AndroidLauncher extends AndroidApplication {
@@ -157,6 +161,10 @@ public class AndroidLauncher extends AndroidApplication {
 	static final String EXTRA_PATH_PROFILE = "pathprof";
 	/** Test runs: any value turns the script profile on, report in the files folder. */
 	static final String EXTRA_JASS_PROFILE = "jassprofile";
+	/** Test runs: any value logs what the graphics card spends, like the desktop -Dwarsmash.gputimes. */
+	static final String EXTRA_GPU_TIMES = "gputimes";
+	/** Test runs: graphics options to change while that is logged ("ao:on@20,ao:off@40"), like -Dwarsmash.gputimes.switch. */
+	static final String EXTRA_GPU_SWITCHES = "gpuswitch";
 	private AndroidPointerSource pointerSource;
 	private AndroidMouseCapture mouseCapture;
 	private final KeyRoute keyRoute = new KeyRoute();
@@ -171,6 +179,8 @@ public class AndroidLauncher extends AndroidApplication {
 	private static volatile AndroidLauncher crashSource;
 	private static boolean crashHandlerSet;
 	private static final int REQUEST_MOVIES = 1;
+	/** Far under the time after which the system calls an app that keeps it waiting stuck. */
+	private static final long SAVE_WAIT_MILLIS = 2000;
 	/** The game saved when the GL context was lost, in the app's own files; not one of the player's saves. */
 	/** Goes on with the game once the movies it asked for have played. */
 	private Runnable afterMovies;
@@ -270,8 +280,9 @@ public class AndroidLauncher extends AndroidApplication {
 			launched = this;
 			CrashLogs.crashIfAsked(this);
 		}
-		// Every start path, also a map started from outside the launcher, leaves a crash log.
+		// Every start path, also a map started from outside the launcher, names its map in a crash log.
 		crashSource = this;
+		WarsmashApplication.launcherStarts(this).launcherLeft();
 		leaveCrashResult();
 		MemoryState.noteAsync(this, "game activity created");
 		ExitLogs.recordPreviousExit(this);
@@ -430,6 +441,8 @@ public class AndroidLauncher extends AndroidApplication {
 		else {
 			System.clearProperty(RenderUnitTypeData.KEEP_MODELS_PROPERTY);
 		}
+		takeTestSwitch(EXTRA_GPU_TIMES, GpuTimeLog.PROPERTY, testBuild);
+		takeTestSwitch(EXTRA_GPU_SWITCHES, GpuTimeLog.SWITCH_PROPERTY, testBuild);
 		final String testProfile = this.fromLauncher ? null : getIntent().getStringExtra(EXTRA_TEST_PROFILE);
 		if ((fileToLoad != null) && (testProfile != null) && !testProfile.isEmpty()) {
 			System.setProperty("warsmash.profile", testProfile);
@@ -438,6 +451,9 @@ public class AndroidLauncher extends AndroidApplication {
 			System.clearProperty("warsmash.profile");
 		}
 		final WarsmashGdxMultiScreenGame game = new WarsmashGdxMultiScreenGame();
+		if (AndroidSessionLog.enabled(this)) {
+			game.keepSlowness(com.etheller.warsmash.launcher.SessionLog.slowness(AndroidSessionLog.folder(this)));
+		}
 		initialize(GlContextWatch.watch(game, () -> contextLost(game, warsmashIni, fileToLoad)), config);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
 			// The world and the console go on beside a cut-out; the interface keeps clear of it by itself.
@@ -483,27 +499,15 @@ public class AndroidLauncher extends AndroidApplication {
 						SkinCache.hasReforged(this), SkinCache.hasForsaken(this)));
 	}
 
-	/** @param continued a saved game to go on with in place of the game asked for, or null */
+	/** @param again what the lost context took, to go on with in place of the game asked for, or null */
 	private void startEngine(final WarsmashGdxMultiScreenGame game, final DataTable warsmashIni,
-			final String fileToLoad, final FileHandle continued) {
+			final String fileToLoad, final GameToStartAgain again) {
 		final WarsmashGdxMenuScreen menuScreen = new WarsmashGdxMenuScreen(warsmashIni, game);
-		String continuedMap = null;
-		if (continued != null) {
-			CSaveStorage.finishBackgroundWrites();
-			try {
-				continuedMap = SavedGame.readHeader(continued).mapFile;
-			}
-			catch (final IOException e) {
-				Log.e(TAG, "Unable to read the saved game " + continued, e);
-			}
-		}
-		final FileHandle save = continuedMap != null ? continued : null;
 		if (this.fromLauncher) {
 			final LaunchRequest launch = LaunchContract.request(getIntent());
 			launch.prepare(menuScreen);
-			if (save != null) {
-				menuScreen.setStartupMap(continuedMap);
-				menuScreen.setStartupSave(save);
+			if (again != null) {
+				menuScreen.setGameToStartAgain(again);
 			}
 			menuScreen.setGameEndListener(new WarsmashGdxMenuScreen.GameEndListener() {
 				@Override
@@ -531,9 +535,9 @@ public class AndroidLauncher extends AndroidApplication {
 			});
 			menuScreen.whenLoaded(menu -> {
 				final boolean started;
-				if (save != null) {
+				if (again != null) {
 					menu.useProfile(launch.profile);
-					started = menu.startSavedGame(save);
+					started = menu.startAgain(again);
 				}
 				else {
 					started = launch.start(menu);
@@ -541,18 +545,17 @@ public class AndroidLauncher extends AndroidApplication {
 				if (!started) {
 					Log.e(TAG, "The launcher asked for a game the engine cannot start: " + launch);
 					final GameResult failed = withoutGame("error");
-					failed.map = launch.mapFile;
+					failed.map = again != null ? again.getMap() : launch.mapFile;
 					failed.reason = menu.mapLoadFailureReason();
 					failed.issue = menu.mapLoadFailureIssue();
 					gameEnded(failed);
 				}
 			});
 		}
-		else if (save != null) {
-			menuScreen.setStartupMap(continuedMap);
-			menuScreen.setStartupSave(save);
+		else if (again != null) {
+			menuScreen.setGameToStartAgain(again);
 			menuScreen.whenLoaded(menu -> {
-				if (!menu.startSavedGame(save)) {
+				if (!menu.startAgain(again)) {
 					menu.showMapLoadError();
 				}
 			});
@@ -561,7 +564,7 @@ public class AndroidLauncher extends AndroidApplication {
 			menuScreen.setReforgedLoadingScreens(LaunchRequest.SKIN_REFORGED.equals(chosenSkin()));
 		}
 		game.setScreen(menuScreen);
-		if (!this.fromLauncher && (save == null) && (fileToLoad != null)) {
+		if (!this.fromLauncher && (again == null) && (fileToLoad != null)) {
 			if (LanHeadless.requested()) {
 				// A LAN test run: the ini names the role, as the desktop's system properties do.
 				// After a lost GL context the session is still there: the game is rejoined, not begun a second time.
@@ -579,9 +582,21 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 	}
 
+	/** The process outlives the run, so a later game must not inherit what this one was started with. */
+	private void takeTestSwitch(final String extra, final String property, final boolean testBuild) {
+		final String value = this.fromLauncher || !testBuild ? null : getIntent().getStringExtra(extra);
+		if (value != null) {
+			System.setProperty(property, value);
+		}
+		else {
+			System.clearProperty(property);
+		}
+	}
+
 	/**
 	 * Everything the screens drew with went with the GL context, so they are made again: a single player game goes on
-	 * from a save, a network game or a finished one ends, and the menu or a loading game starts over.
+	 * from a save, a replay from the step it was at, a network game or a finished one ends, and the menu or a loading
+	 * game starts over.
 	 */
 	private void contextLost(final WarsmashGdxMultiScreenGame game, final DataTable warsmashIni,
 			final String fileToLoad) {
@@ -592,22 +607,30 @@ public class AndroidLauncher extends AndroidApplication {
 			// A network game cannot be saved; the host has every turn of it, so it is played through again from there.
 			final GameResult result = running.gameResult(running.localPlayerResult());
 			game.disposeLostScreens();
-			lan.rejoinInPlace(() -> startEngine(game, warsmashIni, fileToLoad, null), () -> gameEnded(result));
+			lan.rejoinInPlace(() -> startEngine(game, warsmashIni, fileToLoad, null), () -> {
+				if ("quit".equals(result.result) && !lan.client().countsAsLeft()) {
+					result.result = GameResult.BROKEN_OFF;
+				}
+				gameEnded(result);
+			});
 			return;
 		}
-		final FileHandle save = Gdx.files.local(CSaveStorage.CONTINUATION_SAVE);
-		final boolean saved = (running != null) && running.saveAfterContextLoss(save);
-		final GameResult result = (running != null) && !saved ? running.gameResult(running.localPlayerResult())
-				: null;
-		if (saved) {
-			Log.i(TAG, "The game goes on from a save made at step " + running.getViewer().simulation.getGameTurnTick());
+		final GameToStartAgain again = running != null
+				? running.goOnAfterContextLoss(Gdx.files.local(CSaveStorage.CONTINUATION_SAVE))
+				: game.getScreen() instanceof WarsmashGdxMenuScreen
+						? ((WarsmashGdxMenuScreen) game.getScreen()).gameToStartAgain() : null;
+		final GameResult result = (running != null) && (again == null)
+				? running.gameResult(running.localPlayerResult()) : null;
+		if (again != null) {
+			Log.i(TAG, "Started again" + (running == null ? "" : " from step "
+					+ running.getViewer().simulation.getGameTurnTick()) + ": " + again);
 		}
 		game.disposeLostScreens();
 		if ((result != null) && this.fromLauncher) {
 			gameEnded(result);
 			return;
 		}
-		startEngine(game, warsmashIni, fileToLoad, saved ? save : null);
+		startEngine(game, warsmashIni, fileToLoad, again);
 	}
 
 	/** Whether a game started from the launcher has not ended. */
@@ -754,26 +777,27 @@ public class AndroidLauncher extends AndroidApplication {
 		return LaunchContract.request(getIntent()).mapFile;
 	}
 
+	/** The game activity there is, or null. */
+	static AndroidLauncher crashSource() {
+		return crashSource;
+	}
+
 	/** An exception that ends the program leaves a crash result, so the launcher can tell a crash from a force stop. */
 	private static synchronized void leaveCrashResult() {
 		if (crashHandlerSet) {
 			return;
 		}
 		crashHandlerSet = true;
-		CrashLogs.prepare();
 		final Thread.UncaughtExceptionHandler system = Thread.getDefaultUncaughtExceptionHandler();
 		Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
 			final AndroidLauncher game = crashSource;
-			if (game != null) {
-				if (game.fromLauncher) {
-					try {
-						game.writeResult(withoutGame("crash"));
-					}
-					catch (final Throwable e) {
-						Log.e(TAG, "Unable to leave the crash result", e);
-					}
+			if ((game != null) && game.fromLauncher) {
+				try {
+					game.writeResult(withoutGame("crash"));
 				}
-				CrashLogs.write(game, thread, error);
+				catch (final Throwable e) {
+					Log.e(TAG, "Unable to leave the crash result", e);
+				}
 			}
 			if (system != null) {
 				system.uncaughtException(thread, error);
@@ -809,6 +833,13 @@ public class AndroidLauncher extends AndroidApplication {
 		}
 	}
 
+	/** The last warning of all: every other application that could go is gone. */
+	@Override
+	public void onLowMemory() {
+		super.onLowMemory();
+		onTrimMemory(TRIM_MEMORY_RUNNING_CRITICAL);
+	}
+
 	/** Does what the system's own warning did before Android 14: it went to the application and to its activities. */
 	private void giveMemoryBack() {
 		runOnUiThread(() -> {
@@ -841,6 +872,13 @@ public class AndroidLauncher extends AndroidApplication {
 		LanSessions.appState(true);
 	}
 
+	/** From here on the system may end the process at any time, and a save under way would be lost. */
+	@Override
+	protected void onStop() {
+		CSaveStorage.finishBackgroundWritesWithin(SAVE_WAIT_MILLIS);
+		super.onStop();
+	}
+
 	/**
 	 * Tells the screen what the game is capped at, where it can change its refresh rate (Android 11 and later), so it
 	 * runs at a rate the cap fits. Without a cap the screen is left as it was.
@@ -868,6 +906,17 @@ public class AndroidLauncher extends AndroidApplication {
 		this.hintOnThisSurface = true;
 	}
 
+	private static void setSilent(final boolean silent) {
+		if (silent) {
+			PreparedMusic.pauseAll();
+			PooledSounds.pauseAll();
+		}
+		else {
+			PreparedMusic.resumeAll();
+			PooledSounds.resumeAll();
+		}
+	}
+
 	@Override
 	protected void onResume() {
 		if (this.game != null) {
@@ -881,17 +930,10 @@ public class AndroidLauncher extends AndroidApplication {
 		this.loadWatch.post(this.loadWatcher);
 		LanSessions.appState(false);
 		if (this.audioFocus == null) {
-			this.audioFocus = new GameAudioFocus(this);
+			this.audioFocus = new GameAudioFocus(this, AndroidLauncher::setSilent);
 		}
 		this.audioFocus.acquire();
-		if (this.audioFocus.isLost()) {
-			PreparedMusic.pauseAll();
-			PooledSounds.pauseAll();
-		}
-		else {
-			PreparedMusic.resumeAll();
-			PooledSounds.resumeAll();
-		}
+		setSilent(this.audioFocus.isLost());
 		if (LowMemoryPoll.isNeeded()) {
 			if (this.lowMemoryPoll == null) {
 				this.lowMemoryPoll = new LowMemoryPoll(this, this::giveMemoryBack);
@@ -927,12 +969,12 @@ public class AndroidLauncher extends AndroidApplication {
 
 	/**
 	 * Back from Android 13 on, where the system does not send it as a key: a running game gets it as its Back key
-	 * (game menu, step back in menus); while a map loads it does nothing; anywhere else it closes the activity.
+	 * (game menu, step back in menus); while a map loads it ends the loading; anywhere else it closes the activity.
 	 */
 	private void goBack() {
 		final WarsmashGdxMultiScreenGame current = this.game;
 		if ((current == null) || current.isLoadingMap()) {
-			// Leaving in the middle of loading would drop the player from a game the others are still starting.
+			leaveLoading(current);
 			return;
 		}
 		final WarsmashGdxMapScreen running = current.getRunningMapScreen();
@@ -955,11 +997,19 @@ public class AndroidLauncher extends AndroidApplication {
 		});
 	}
 
-	/** Back before Android 13, which the game screen catches itself; while a map loads it is ignored too. */
+	/** The loading of a LAN game goes on: leaving it would drop the player from a game the others are still starting. */
+	private static void leaveLoading(final WarsmashGdxMultiScreenGame current) {
+		if ((current != null) && (current.getScreen() instanceof WarsmashGdxMenuScreen)) {
+			Gdx.app.postRunnable(((WarsmashGdxMenuScreen) current.getScreen())::leaveLoading);
+		}
+	}
+
+	/** Back before Android 13, which the game screen catches itself; while a map loads it ends the loading too. */
 	@Override
 	public void onBackPressed() {
 		final WarsmashGdxMultiScreenGame current = this.game;
 		if ((current == null) || current.isLoadingMap()) {
+			leaveLoading(current);
 			return;
 		}
 		super.onBackPressed();
@@ -1219,6 +1269,9 @@ public class AndroidLauncher extends AndroidApplication {
 			if (isKeyboardKey(event)) {
 				regainSound();
 			}
+			if (GameAudioFocus.isVolumeKey(event) && (this.audioFocus != null)) {
+				this.audioFocus.allowSpeaker();
+			}
 			this.barsWatch.removeCallbacks(this.hideBars);
 			this.barsWatch.post(this.hideBars);
 			this.barsWatch.postDelayed(this.hideBars, 400);
@@ -1363,6 +1416,23 @@ public class AndroidLauncher extends AndroidApplication {
 				Gdx.gl30.glDrawBuffers(1, this.drawBuffers);
 			}
 		};
+		Extensions.programBinaries = new ProgramBinaryExtension() {
+			@Override
+			public void glProgramParameteri(final int program, final int pname, final int value) {
+				GLES30.glProgramParameteri(program, pname, value);
+			}
+
+			@Override
+			public void glGetProgramBinary(final int program, final IntBuffer length, final IntBuffer binaryFormat,
+					final ByteBuffer binary) {
+				GLES30.glGetProgramBinary(program, binary.remaining(), length, binaryFormat, binary);
+			}
+
+			@Override
+			public void glProgramBinary(final int program, final int binaryFormat, final ByteBuffer binary) {
+				GLES30.glProgramBinary(program, binaryFormat, binary, binary.remaining());
+			}
+		};
 		// OpenGL ES has no polygon mode, so the debug wireframe view is unavailable.
 		Extensions.wireframeExtension = new WireframeExtension() {
 			@Override
@@ -1387,6 +1457,12 @@ public class AndroidLauncher extends AndroidApplication {
 			}
 
 			@Override
+			public float length(final Sound buffer) {
+				return buffer instanceof StreamedSound ? ((StreamedSound) buffer).seconds()
+						: PooledSounds.seconds(buffer);
+			}
+
+			@Override
 			public void seek(final Sound buffer, final long id, final float seconds) {
 				if (buffer instanceof StreamedSound) {
 					((StreamedSound) buffer).seek(id, seconds);
@@ -1399,7 +1475,7 @@ public class AndroidLauncher extends AndroidApplication {
 				if (buffer == null) {
 					return -1;
 				}
-				return looping ? buffer.loop(volume, pitch, pan) : buffer.play(volume, pitch, pan);
+				return PooledSounds.playInWorld(buffer, volume, pitch, pan, looping);
 			}
 
 			@Override
@@ -1465,6 +1541,11 @@ public class AndroidLauncher extends AndroidApplication {
 					Gdx.app.postRunnable(() -> ready.accept(result));
 				});
 				return true;
+			}
+
+			@Override
+			public long decodedBytes(final Sound sound) {
+				return PooledSounds.decodedBytes(sound);
 			}
 
 			@Override

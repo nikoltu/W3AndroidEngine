@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -63,6 +64,27 @@ class SoundVoicesQueuedTest {
 		assertEquals(RenderEvent.FRAME_COMMAND, sink.events.get(0).code);
 		sink.playAll();
 		assertNotNull(sound.getVoice());
+	}
+
+	@Test
+	void theVoiceIsToldWhetherTheStartFadesIn() {
+		final ListSink sink = new ListSink();
+		final SoundVoices voices = new SoundVoices(TestObjects.allocate(War3MapViewer.class), null,
+				LocalUiLink.queued(sink, null, () -> 0));
+		final SimSound sound = midi();
+		final List<Object> fades = new ArrayList<>();
+		sound.setVoice((CSound) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] { CSound.class },
+				(proxy, method, args) -> {
+					if (method.getName().equals("start")) {
+						fades.add(args[1]);
+					}
+					return null;
+				}));
+		voices.start(sound, 5, true);
+		assertTrue(sound.isPlaying(5));
+		voices.start(sound, 6);
+		sink.playAll();
+		assertEquals(Arrays.asList(true, false), fades);
 	}
 
 	@Test

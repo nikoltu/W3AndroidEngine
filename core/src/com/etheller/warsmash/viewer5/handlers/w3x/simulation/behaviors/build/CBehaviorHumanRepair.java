@@ -101,6 +101,10 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 					|| isTakenFromStart(simulation, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT)) {
 				return this.unit.getCurrentBehavior();
 			}
+			if (!checkTargetStillValid(simulation)) {
+				// Cancelled or killed by a script of those events: work on it would give it its life back.
+				return updateOnInvalidTarget(simulation);
+			}
 		}
 		return super.update(simulation, withinFacingWindow);
 	}
@@ -108,7 +112,7 @@ public class CBehaviorHumanRepair extends AbstractCBehaviorRepair {
 	@Override
 	public CBehavior reset(final CSimulation game, final CWidget target, final boolean autoOrder) {
 		this.startsOwnBuilding = false;
-		endOwnBuilding(game, false);
+		endOwnBuilding(game, this.built);
 		this.built = false;
 		return super.reset(game, target, autoOrder);
 	}

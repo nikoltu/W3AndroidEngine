@@ -89,4 +89,34 @@ public class FlyerHeightMapTest {
 			}
 		}
 	}
+
+	@Test
+	public void theFinerMapsAreMadeAgainWhereTheyAreAskedForAsTheyWere() {
+		final Random random = new Random(11);
+		for (int run = 0; run < 400; run++) {
+			final int width = 1 + random.nextInt(70);
+			final int height = 1 + random.nextInt(70);
+			final int radius = random.nextInt(9);
+			final int smoothings = random.nextInt(5);
+			final float[] cells = new float[width * height];
+			for (int i = 0; i < cells.length; i++) {
+				cells[i] = (random.nextFloat() * 2000) - 1000;
+			}
+			final FlyerHeightMap all = FlyerHeightMap.build(cells.clone(), width, height, 32, -1024.7f, 500.3f, radius,
+					smoothings);
+			final FlyerHeightMap last = FlyerHeightMap.build((column, row, columns, rows, out) -> {
+				for (int j = 0; j < rows; j++) {
+					System.arraycopy(cells, ((row + j) * width) + column, out, j * columns, columns);
+				}
+			}, width, height, 32, -1024.7f, 500.3f, radius, smoothings);
+			for (int i = 0; i < 40; i++) {
+				final float x = -1024.7f + ((random.nextFloat() * 1.2f) - 0.1f) * width * 32;
+				final float y = 500.3f + ((random.nextFloat() * 1.2f) - 0.1f) * height * 32;
+				for (int level = 0; level < 6; level++) {
+					assertEquals(all.getLevel(level).getHeight(x, y), last.getHeight(x, y, level));
+				}
+				assertEquals(all.getHeight(x, y), last.getHeight(x, y));
+			}
+		}
+	}
 }

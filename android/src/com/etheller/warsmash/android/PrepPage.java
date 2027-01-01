@@ -23,11 +23,14 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.etheller.warsmash.launcher.ArtPreparation;
 import com.etheller.warsmash.launcher.DataContentCheck;
 import com.etheller.warsmash.launcher.DataFolderCheck;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.SetupWindow;
+import com.etheller.warsmash.launcher.SetupWindows;
 import com.etheller.warsmash.launcher.SkinArt;
+import com.etheller.warsmash.launcher.StepsLeft;
 import com.etheller.warsmash.units.DataTable;
 
 /** Prep: the art of the skin is prepared from the game data once, with its progress shown. */
@@ -36,6 +39,10 @@ final class PrepPage extends LauncherViews {
 	private boolean prepDrawnWithArt;
 	private boolean prepBarDrawnWithArt;
 	private TextView prepDetail;
+	private TextView prepLeft;
+	private View prepPage;
+	/** While true the screen stays on. */
+	private boolean prepWorking;
 	private SetupBars.Row prepRow;
 	private View prepButtons;
 	private View prepRetry;
@@ -117,6 +124,9 @@ final class PrepPage extends LauncherViews {
 				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 		detailParams.topMargin = px(rowGap * 1.5f);
 		rows.addView(this.prepDetail, detailParams);
+		this.prepLeft = text("", b.body * 0.85f, this.activity.art.text2());
+		rows.addView(this.prepLeft, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
 		place(panel, rows, b.barInset, doneY, inner, -1);
 
 		final FrameLayout buttons = new FrameLayout(this.activity);
@@ -137,11 +147,14 @@ final class PrepPage extends LauncherViews {
 				b.buttonH);
 		this.prepButtons = buttons;
 
+		this.prepPage = prep;
+		prep.setKeepScreenOn(this.prepWorking);
 		this.activity.setPage(prep, LauncherActivity.PAGE_PREP);
-		showStep(this.prepDone, this.prepTotal, null);
+		showStep(this.prepDone, this.prepTotal, null, -1);
 	}
 
 	private void startPrep() {
+		setWorking(true);
 		this.prepButtons.setVisibility(View.GONE);
 		this.prepDetail.setTextColor(this.activity.art.text2());
 		this.prepDetail.setText(R.string.launcher_reading);
@@ -163,18 +176,22 @@ final class PrepPage extends LauncherViews {
 				if (lacking != null) {
 					throw new NoSuchFileException(lacking);
 				}
-				cache.prepare(ini, (done, total, name) -> this.activity.runOnUiThread(() -> {
-					if (!this.activity.isFinishing() && (cache == this.activity.cache)) {
-						showStep(done, total, name);
-					}
-				}), cancelled);
+				final StepsLeft pace = new StepsLeft(System.nanoTime());
+				cache.prepare(ini, (done, total, name) -> {
+					final long left = pace.after(done, total, System.nanoTime());
+					this.activity.runOnUiThread(() -> {
+						if (!this.activity.isFinishing() && (cache == this.activity.cache)) {
+							showStep(done, total, name, left);
+						}
+					});
+				}, cancelled);
 				this.activity.runOnUiThread(() -> {
 					if (!cancelled[0] && !this.activity.isFinishing() && (cache == this.activity.cache)) {
 						prepared();
 					}
 				});
 			}
-			catch (final IOException | RuntimeException e) {
+			catch (final IOException | RuntimeException | OutOfMemoryError e) {
 				Log.e(LauncherActivity.TAG, "Unable to prepare the launcher art", e);
 				this.activity.runOnUiThread(() -> {
 					if (!this.activity.isFinishing() && (cache == this.activity.cache)) {
@@ -196,7 +213,8 @@ final class PrepPage extends LauncherViews {
 		return this.activity.cache.reforged() || this.activity.cache.file(SkinArt.SLIDER_BORDER).isFile();
 	}
 
-	private void showStep(final int done, final int total, final String name) {
+	/** @param left the seconds left, or -1 while that is not known */
+	private void showStep(final int done, final int total, final String name, final long left) {
 		this.prepDone = done;
 		this.prepTotal = total;
 		final int all = Math.max(total, this.activity.cache.total());
@@ -204,6 +222,8 @@ final class PrepPage extends LauncherViews {
 		if (name != null) {
 			this.prepDetail.setText(name);
 		}
+		this.prepLeft.setText(left < 0 ? ""
+				: getString(R.string.import_left, SetupWindows.duration(left, DataFolderActivity.setupTexts(this.activity))));
 		// The backdrop, panel, bar and font are the first files made; from then on the screen draws with them.
 		if ((!this.prepDrawnWithArt && this.activity.cache.file(SkinArt.FONT).isFile())
 				|| (!this.prepBarDrawnWithArt && barArtReady())) {
@@ -211,7 +231,14 @@ final class PrepPage extends LauncherViews {
 		}
 	}
 
+	private void setWorking(final boolean working) {
+		this.prepWorking = working;
+		this.prepPage.setKeepScreenOn(working);
+	}
+
 	private void prepFailed(final Throwable error) {
+		setWorking(false);
+		this.prepLeft.setText("");
 		boolean missing = false;
 		for (Throwable cause = error; (cause != null) && !missing; cause = cause.getCause()) {
 			missing = (cause instanceof NoSuchFileException) || (cause instanceof FileNotFoundException);
@@ -219,6 +246,9 @@ final class PrepPage extends LauncherViews {
 		String message = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
 		if (missing) {
 			message = getString(R.string.launcher_source_missing, message);
+		}
+		else if (ArtPreparation.isDiskFull(error)) {
+			message = getString(R.string.import_fail_space);
 		}
 		else {
 			message = getString(R.string.launcher_failed, message);
@@ -272,6 +302,7 @@ final class PrepPage extends LauncherViews {
 
 	/** The one transition of the launcher: Prep darkens to black and the next page lights up from it. */
 	private void prepared() {
+		setWorking(false);
 		// The first preparation of new data runs with the classic art and finds out what the data holds; the skin is
 		// then the one the player chose as far as the data can draw it, else the one that goes with the data. The
 		// stored choice is kept, for data that can draw it again.

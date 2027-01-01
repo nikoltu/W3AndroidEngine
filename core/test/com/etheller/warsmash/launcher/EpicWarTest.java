@@ -102,4 +102,21 @@ class EpicWarTest {
 			assertEquals(source.enabled && MapSources.FEATURE_ON, source.unavailableText() == null);
 		}
 	}
+
+	/** The list drawn anew after a visit to the browser has every page, and a page that did not arrive is not skipped. */
+	@Test
+	void aSearchKeepsEveryPageThatArrived() {
+		final EpicWar.Page page = EpicWar.parse(PAGE, 1);
+		final EpicWar.Listing listing = new EpicWar.Listing();
+		assertTrue(listing.isEmpty());
+		assertEquals(1, listing.nextPage());
+		listing.add(page);
+		assertEquals(2, listing.nextPage());
+		assertEquals(2, listing.nextPage());
+		listing.add(page);
+		assertEquals(2 * page.results.size(), listing.results().size());
+		assertEquals(page.hasNext, listing.hasNext());
+		listing.clear();
+		assertTrue(listing.isEmpty() && listing.results().isEmpty() && !listing.hasNext());
+	}
 }

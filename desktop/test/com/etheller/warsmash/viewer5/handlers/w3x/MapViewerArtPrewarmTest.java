@@ -32,6 +32,7 @@ import com.badlogic.gdx.utils.GdxNativesLoader;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.IndependentStream;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
@@ -154,7 +155,7 @@ class MapViewerArtPrewarmTest {
 		final ObjectData units = (ObjectData) Proxy.newProxyInstance(ObjectData.class.getClassLoader(),
 				new Class<?>[] { ObjectData.class },
 				(proxy, method, args) -> args[0] == null ? null : this.rows.get(args[0].toString()));
-		this.viewer.allObjectData = new Warcraft3MapRuntimeObjectData(units, null, null, null, null, null, null, null,
+		this.viewer.allObjectData = new Warcraft3MapRuntimeObjectData(units, null, null, null, units, units, null, null,
 				null);
 		final CSimulation simulation = Allocated.allocate(CSimulation.class);
 		Allocated.set(simulation, "units", new ArrayList<>(Arrays.asList(unit(ENEMY, 1), unit(WORKER, 0))));
@@ -251,6 +252,19 @@ class MapViewerArtPrewarmTest {
 		assertNotNull(this.icons.getUI(BLIZZARD).getLearnIconUI().getIconDisabled());
 		assertEquals(10, this.uploads);
 		assertTrue(this.missing.isEmpty());
+	}
+
+	@Test
+	void theListOfTheIconsIsNotKeptOnceTheyAreThere() throws InterruptedException {
+		final MapViewerArtPrewarm art = new MapViewerArtPrewarm();
+		final War3MapViewer models = modelViewer();
+		for (int i = 0; (i < 2000) && !(Boolean) TestObjects.get(art, "done"); i++) {
+			art.update(models, true);
+			((Collection<?>) TestObjects.get(art, "summoned")).clear();
+			Thread.sleep(1);
+		}
+		assertEquals(10, this.uploads);
+		assertTrue(((Collection<?>) TestObjects.get(art, "seenIcons")).isEmpty());
 	}
 
 	@Test

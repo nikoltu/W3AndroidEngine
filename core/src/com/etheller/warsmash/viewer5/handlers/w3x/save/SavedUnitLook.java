@@ -2,10 +2,13 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
-/** The animation a living unit shows, those queued behind it, and what a script lets it look at. */
+/** The animation a unit shows, a dead one its death or decay, those queued behind it, and what a script lets it look at. */
 public final class SavedUnitLook {
 	public CUnit unit;
 
+	/** The names of the tags every animation of the unit is chosen by, null for no others than those of its type. */
+	@SavedDefault("null")
+	public String[] tags;
 	/** The name of the sequence that plays, with its number in the model and how far it has come; null while none does. */
 	public String sequence;
 	public int sequenceIndex;
@@ -23,6 +26,8 @@ public final class SavedUnitLook {
 	/** Null for none. */
 	public Gaze head;
 	public Gaze turret;
+	@SavedDefault("null")
+	public Gaze chest;
 
 	/** SetUnitLookAt. */
 	public static final class Gaze {

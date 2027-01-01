@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -124,6 +126,56 @@ class DamagedPlayerFilesTest {
 		final CGameCache cache = new CGameCache("One.w3v");
 		cache.storeInteger("m", "gold", gold);
 		assertTrue(cache.save());
+	}
+
+	private static int stored(final String cache, final String key) {
+		final Integer value = new CGameCache(cache).getInteger("m", key);
+		return value == null ? 0 : value;
+	}
+
+	/** Mission 2 of one campaign is saved, another campaign is played, and mission 2 is loaded and won. */
+	@Test
+	void aLoadedGameLeavesTheCachesOfOtherCampaignsAsTheyAre() throws Exception {
+		final CGameCache other = new CGameCache("Other.w3v");
+		other.storeInteger("m", "hero", 1);
+		new CGameCache("Gone.w3v").storeInteger("m", "hero", 1);
+		assertTrue(other.save());
+		start();
+		final CGameCache own = new CGameCache("Own.w3v");
+		final CGameCache second = new CGameCache("Second.w3v");
+		final CGameCache flushed = new CGameCache("Flushed.w3v");
+		flushed.storeInteger("m", "hero", 1);
+		own.storeInteger("m", "hero", 2);
+		assertTrue(own.save());
+		second.storeInteger("m", "unsaved", 4);
+		flushed.flush();
+		final ByteArrayOutputStream save = new ByteArrayOutputStream();
+		CGameCache.writeAll(new DataOutputStream(save));
+		start();
+		// The other campaign goes on, one is made and one is gone.
+		final CGameCache later = new CGameCache("Other.w3v");
+		later.storeInteger("m", "hero", 7);
+		new CGameCache("Made.w3v").storeInteger("m", "hero", 8);
+		new CGameCache("Own.w3v").storeInteger("m", "hero", 3);
+		new CGameCache("Gone.w3v").flush();
+		assertTrue(later.save());
+		start();
+		CGameCache.restoreAll(new DataInputStream(new ByteArrayInputStream(save.toByteArray())));
+		assertEquals(2, own.getInteger("m", "hero"));
+		own.storeInteger("m", "won", 5);
+		assertTrue(own.save());
+		for (final boolean restarted : new boolean[] { false, true }) {
+			if (restarted) {
+				start();
+			}
+			else {
+				CGameCache.reloadAllFromDisk();
+			}
+			assertEquals("2 5 4", stored("Own.w3v", "hero") + " " + stored("Own.w3v", "won") + " "
+					+ stored("Second.w3v", "unsaved"));
+			assertEquals("7 8", stored("Other.w3v", "hero") + " " + stored("Made.w3v", "hero"));
+			assertEquals("0 0", stored("Gone.w3v", "hero") + " " + stored("Flushed.w3v", "hero"));
+		}
 	}
 
 	@Test

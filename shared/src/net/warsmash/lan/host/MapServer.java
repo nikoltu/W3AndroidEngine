@@ -259,7 +259,7 @@ public final class MapServer {
 	}
 
 	private void report(final Transfer t, final boolean last) {
-		final long now = LanLoop.nowMs();
+		final long now = this.loop.now();
 		if (this.listener != null && (last || now - t.lastEvent >= EVENT_INTERVAL_MS)) {
 			t.lastEvent = now;
 			this.listener.onSending(t.participantId, t.offset, this.size);

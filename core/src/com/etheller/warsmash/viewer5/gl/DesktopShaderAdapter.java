@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.gl;
 
+import java.util.Locale;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -53,7 +54,7 @@ public final class DesktopShaderAdapter {
 	}
 
 	static boolean isMacDesktop(final String osName) {
-		return osName != null && osName.toLowerCase().contains("mac");
+		return osName != null && osName.toLowerCase(Locale.ROOT).contains("mac");
 	}
 
 	public static void install() {

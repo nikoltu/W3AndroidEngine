@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5;
 
+import com.badlogic.gdx.audio.Sound;
 import com.etheller.warsmash.viewer5.AudioContext.Listener;
+import com.etheller.warsmash.viewer5.gl.Extensions;
 
 public abstract class AudioPanner {
 	public Listener listener;
@@ -45,10 +47,17 @@ public abstract class AudioPanner {
 		return this.placed && this.wants3D;
 	}
 
+	/** Whether the sound device makes the sound fade with distance, and not the one that plays it. */
+	public boolean isPlacedByDevice(final Sound sound) {
+		return this.listener.is3DSupported() && Extensions.audio.placesInWorld(sound);
+	}
+
 	/** The context the panner was made by; its loops follow the camera. */
 	public AudioContext context;
 	/** A live position (such as a unit's) a loop follows, or null for a fixed place. */
 	public float[] followLocation;
+	/** Where the range of the sound is measured from, when not from the listener. */
+	public float[] rangeCentre;
 	/** Whether a loop stays at the listener, as a 3D sound nobody placed does. */
 	public boolean followListener;
 
@@ -87,9 +96,9 @@ public abstract class AudioPanner {
 	public abstract void connect(AudioDestination destination);
 
 	public boolean isWithinListenerDistance() {
-		final float dx = this.listener.getX() - this.x;
-		final float dy = this.listener.getY() - this.y;
-		final float dz = this.listener.getZ() - this.z;
+		final float dx = (this.rangeCentre != null ? this.rangeCentre[0] : this.listener.getX()) - this.x;
+		final float dy = (this.rangeCentre != null ? this.rangeCentre[1] : this.listener.getY()) - this.y;
+		final float dz = (this.rangeCentre != null ? this.rangeCentre[2] : this.listener.getZ()) - this.z;
 		return ((dx * dx) + (dy * dy) + (dz * dz)) <= this.maxDistanceSq;
 	}
 }

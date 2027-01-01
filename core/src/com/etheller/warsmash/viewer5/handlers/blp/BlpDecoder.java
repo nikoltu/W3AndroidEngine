@@ -25,6 +25,8 @@ public final class BlpDecoder {
 	private static final int BLP2_ALPHA_DXT5 = 7;
 
 	private static final int MAX_LEVELS = 16;
+	/** 4096 x 4096. */
+	private static final int MAX_PIXELS = 1 << 24;
 
 	private final MipLevels levels;
 
@@ -98,7 +100,7 @@ public final class BlpDecoder {
 		if ((width <= 0) || (height <= 0)) {
 			return null;
 		}
-		final int first = MipLevels.firstWithin(width, height, maxSize,
+		final int first = firstLevel(width, height, maxSize,
 				storedLevels(data, blp1, headerSize, width, height, Long.MAX_VALUE));
 		return new int[] { MipLevels.size(width, first), MipLevels.size(height, first) };
 	}
@@ -122,19 +124,43 @@ public final class BlpDecoder {
 		final int headerSize = blp1 ? BLP1_HEADER_SIZE : BLP2_HEADER_SIZE;
 		final int width = data.getInt(12);
 		final int height = data.getInt(16);
-		if ((width <= 0) || (height <= 0) || (((long) width * height) > (1 << 24))) {
+		if ((width <= 0) || (height <= 0)) {
 			throw new IOException("Bad BLP dimensions " + width + "x" + height);
 		}
 		final int storedLevels = storedLevels(data, blp1, headerSize, width, height, data.limit());
-		final int first = MipLevels.firstWithin(width, height, maxSize, storedLevels);
+		final int first = firstLevel(width, height, maxSize, storedLevels);
+		if (((long) MipLevels.size(width, first) * MipLevels.size(height, first)) > MAX_PIXELS) {
+			throw new IOException("Bad BLP dimensions " + width + "x" + height);
+		}
 		final MipLevels levels = new MipLevels();
 		for (int level = first; level < (mips ? storedLevels : first + 1); level++) {
 			final int levelWidth = MipLevels.size(width, level);
 			final int levelHeight = MipLevels.size(height, level);
-			levels.add(levelWidth, levelHeight, decodeLevel(data, blp1, headerSize, levelWidth, levelHeight,
-					mipOffset(data, headerSize, level), mipSize(data, headerSize, level)));
+			final byte[] rgba;
+			try {
+				rgba = decodeLevel(data, blp1, headerSize, levelWidth, levelHeight, mipOffset(data, headerSize, level),
+						mipSize(data, headerSize, level), level > first);
+			}
+			catch (final IOException e) {
+				if (level == first) {
+					throw e;
+				}
+				// the picture is whole without its smaller copies
+				break;
+			}
+			levels.add(levelWidth, levelHeight, rgba);
 		}
 		return new BlpDecoder(levels);
+	}
+
+	/** A picture too large to decode is shown by the largest of its smaller copies that is not. */
+	private static int firstLevel(final int width, final int height, final int maxSize, final int storedLevels) {
+		int first = MipLevels.firstWithin(width, height, maxSize, storedLevels);
+		while ((first < (storedLevels - 1))
+				&& (((long) MipLevels.size(width, first) * MipLevels.size(height, first)) > MAX_PIXELS)) {
+			first++;
+		}
+		return first;
 	}
 
 	/**
@@ -165,9 +191,10 @@ public final class BlpDecoder {
 	}
 
 	private static byte[] decodeLevel(final ByteBuffer data, final boolean blp1, final int headerSize,
-			final int width, final int height, final int mipOffset, final int mipSize) throws IOException {
+			final int width, final int height, final int mipOffset, final int mipSize, final boolean whole)
+			throws IOException {
 		if (data.getInt(4) == CONTENT_JPEG) {
-			return decodeJpeg(data, headerSize, width, height, mipOffset, mipSize);
+			return decodeJpeg(data, headerSize, width, height, mipOffset, mipSize, whole);
 		}
 		if (blp1) {
 			return decodePaletted(data, headerSize, width, height, mipOffset, data.getInt(8));
@@ -215,9 +242,11 @@ public final class BlpDecoder {
 	 * component is used even when the header's alpha bits are 0, as the game does:
 	 * many retail images (the campaign loading screen emblems and markers) say 0
 	 * there and still carry their transparency in it.
+	 *
+	 * @param whole whether an image that does not fill the level is refused
 	 */
 	private static byte[] decodeJpeg(final ByteBuffer data, final int headerSize, final int width,
-			final int height, final int mipOffset, final int mipSize) throws IOException {
+			final int height, final int mipOffset, final int mipSize, final boolean whole) throws IOException {
 		if ((headerSize + 4) > data.limit()) {
 			throw new IOException("Truncated JPEG BLP file");
 		}
@@ -233,6 +262,10 @@ public final class BlpDecoder {
 		data.position(mipOffset);
 		data.get(jpeg, jpegHeaderSize, mipSize);
 		final JpegDecoder image = JpegDecoder.decode(jpeg);
+		if (whole && ((image.getWidth() < width) || (image.getHeight() < height))) {
+			throw new IOException("A JPEG of " + image.getWidth() + "x" + image.getHeight() + " in a mip level of " + width
+					+ "x" + height);
+		}
 		final byte[] components = image.getComponents();
 		final int componentCount = image.getComponentCount();
 		final byte[] rgba = new byte[width * height * 4];

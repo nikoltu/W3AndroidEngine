@@ -66,6 +66,20 @@ com.etheller.interpreter.ast.execution.JassStackFrame
 	returnAddressInstructionPtr int
 	stackBase com.etheller.interpreter.ast.execution.JassStackFrame
 	uninitializedSlots [Z
+com.etheller.interpreter.ast.execution.JassThread
+	baseFrame com.etheller.interpreter.ast.execution.JassStackFrame
+	callFrame com.etheller.interpreter.ast.execution.JassStackFrame
+	continuation com.etheller.interpreter.ast.execution.ThreadContinuation
+	globalScope com.etheller.interpreter.ast.scope.GlobalScope
+	halted boolean
+	instructionPtr int
+	opCount int
+	parent com.etheller.interpreter.ast.execution.JassThread
+	sleepEndsThread boolean
+	sleeping boolean
+	stackFrame com.etheller.interpreter.ast.execution.JassStackFrame
+	triggerScope com.etheller.interpreter.ast.scope.TriggerExecutionScope
+	wakeTime double
 com.etheller.interpreter.ast.execution.ScriptWatch
 com.etheller.interpreter.ast.execution.SlowCallbackLog
 	clock java.util.function.LongSupplier
@@ -76,6 +90,7 @@ com.etheller.interpreter.ast.execution.SlowCallbackLog$RunningAction
 	outer com.etheller.interpreter.ast.execution.SlowCallbackLog$RunningAction
 	start long
 	thread com.etheller.interpreter.ast.execution.JassThread
+com.etheller.interpreter.ast.execution.ThreadContinuation
 com.etheller.interpreter.ast.execution.ThreadStopLog
 	counts java.util.Map
 com.etheller.interpreter.ast.execution.ThreadStopLog$Place
@@ -158,6 +173,7 @@ com.etheller.interpreter.ast.scope.GlobalScope
 	instructionsTrimmed boolean
 	jassStack java.util.ArrayDeque
 	lastGlobalsBlockEndInstructionPtr int
+	longTextsStored long
 	modules com.etheller.interpreter.ast.scope.SharedBaseMap
 	nestedStarts int
 	nestedThreads int
@@ -246,7 +262,6 @@ com.etheller.interpreter.ast.util.CExtensibleHandleAbstract
 com.etheller.interpreter.ast.util.CompiledScripts
 	files java.util.List
 	functionInstructionPtrs java.util.Map
-	instructionCount int
 	instructions java.util.List
 	numberReadAsHandle boolean
 	typed java.util.Map
@@ -263,6 +278,7 @@ com.etheller.interpreter.ast.util.JassProgram
 	scopes java.util.List
 com.etheller.interpreter.ast.value.BaseStructJassValue
 	members java.util.List
+com.etheller.interpreter.ast.value.CodeJassValue
 com.etheller.interpreter.ast.value.HandleJassType
 	constructorNative com.etheller.interpreter.ast.value.HandleJassTypeConstructor
 	convertedConstants java.util.Map
@@ -276,6 +292,8 @@ com.etheller.interpreter.ast.value.HandleJassTypeConstructor
 com.etheller.interpreter.ast.value.HandleJassValue
 	javaValue java.lang.Object
 	type com.etheller.interpreter.ast.value.HandleJassType
+com.etheller.interpreter.ast.value.InstructionCodeJassValue
+	userFunctionInstructionPtr java.lang.Integer
 com.etheller.interpreter.ast.value.IntegerJassValue
 	value int
 com.etheller.interpreter.ast.value.JassType
@@ -327,6 +345,9 @@ com.etheller.warsmash.parsers.jass.AINatives$8
 	val$meleeUI com.etheller.warsmash.viewer5.handlers.w3x.ui.WarsmashUI
 	val$render com.etheller.warsmash.parsers.jass.RenderSide
 	val$war3MapViewer com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer
+com.etheller.warsmash.parsers.jass.CameraNoiseState
+	sourceActive boolean
+	targetActive boolean
 com.etheller.warsmash.parsers.jass.CampaignNatives$CooldownReset
 	kept [Lcom.etheller.warsmash.util.War3ID;
 	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
@@ -426,6 +447,9 @@ com.etheller.warsmash.parsers.jass.OrderNatives
 	refusedForMissingRequirement boolean
 com.etheller.warsmash.parsers.jass.OrderNatives$1
 	val$requirementMissingFlag [Z
+com.etheller.warsmash.parsers.jass.OrderNatives$ItemUseReceiver
+	unknownWithoutTarget boolean
+	usable boolean
 com.etheller.warsmash.parsers.jass.PlayerNatives$ObserverTimer
 	player com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer
 	war3MapViewer com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer
@@ -514,6 +538,7 @@ com.etheller.warsmash.parsers.jass.ai.AIController
 	fightGeneration int
 	gatherOrdered java.util.Set
 	gatheringStopped boolean
+	givenUpWalks java.util.List
 	globalScope com.etheller.interpreter.ast.scope.GlobalScope
 	goalProgressGeneration int
 	goalProgressTick int
@@ -530,7 +555,9 @@ com.etheller.warsmash.parsers.jass.ai.AIController
 	harvestStarter com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	harvestStarterChosen boolean
 	harvestUnsent java.util.Set
+	helpPlace [F
 	heroLevelsFunction com.etheller.interpreter.ast.value.CodeJassValue
+	heroesBuyItems boolean
 	heroesFlee boolean
 	heroesTakeItems boolean
 	hitThreat com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
@@ -579,6 +606,8 @@ com.etheller.warsmash.parsers.jass.ai.AIController
 	townTrees java.util.Map
 	townTreesTick java.util.Map
 	towns java.util.List
+	unfinishedBuilding com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	unfinishedTick int
 	unitsFlee boolean
 	unitsSeen boolean
 	unreachable java.util.Set
@@ -631,6 +660,7 @@ com.etheller.warsmash.parsers.jass.ai.AITown
 	id int
 	mine com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	overlay com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	treesAskedTick int
 	x float
 	y float
 com.etheller.warsmash.parsers.jass.ai.AIWalking
@@ -819,6 +849,24 @@ com.etheller.warsmash.parsers.jass.triggers.UnitGroup
 	handleReleased boolean
 	handleWait com.etheller.interpreter.ast.util.HandleWait
 	referenceCount int
+com.etheller.warsmash.parsers.lua.LuaCodeJassValue
+	environment com.etheller.warsmash.parsers.lua.LuaEnvironment
+	id int
+	key com.etheller.warsmash.parsers.lua.LuaCodeJassValue$Key
+com.etheller.warsmash.parsers.lua.LuaCodeJassValue$Key
+	id int
+com.etheller.warsmash.parsers.lua.LuaContinuation
+	codeId int
+	environment com.etheller.warsmash.parsers.lua.LuaEnvironment
+	saveIndex int
+com.etheller.warsmash.parsers.lua.LuaEnvironment$Snapshot
+	handles java.util.List
+	packedHandleTypes java.util.List
+	packedHandles [[B
+	releasedHandleIds [I
+	state [B
+com.etheller.warsmash.parsers.lua.LuaMapScript
+	environment com.etheller.warsmash.parsers.lua.LuaEnvironment
 com.etheller.warsmash.parsers.w3x.w3e.Corner
 	cliffTexture byte
 	cliffVariation byte
@@ -874,6 +922,135 @@ com.etheller.warsmash.viewer5.AudioContext
 	running boolean
 	visibility com.etheller.warsmash.viewer5.AudioContext$SoundVisibility
 	world boolean
+com.etheller.warsmash.viewer5.handlers.w3x.ScriptIconChange
+	id int
+	level int
+	place int
+	text java.lang.String
+	what com.etheller.warsmash.viewer5.handlers.w3x.ScriptIconChange$What
+com.etheller.warsmash.viewer5.handlers.w3x.ScriptIconChange$What
+com.etheller.warsmash.viewer5.handlers.w3x.ScriptSwitches
+	cameraAllowsHotkeyTargetLock boolean
+	cameraBlockers java.util.List
+	cameraFocalDistance float
+	cameraNoise com.etheller.warsmash.parsers.jass.CameraNoiseState
+	depthOfFieldScale float
+	hudScale int
+	minShadowPointLights int
+	modelCinematicsEnabled boolean
+	selectionCircleEnabled boolean
+	selectionEnabled boolean
+	targetIndicatorEnabled boolean
+com.etheller.warsmash.viewer5.handlers.w3x.TextTag
+	alpha float
+	blue float
+	centered boolean
+	centeredOnPoint boolean
+	fadeStart float
+	fontHeight float
+	gameAge float
+	green float
+	handleId int
+	lifetime float
+	lifetimeDuration float
+	permanent boolean
+	position com.badlogic.gdx.math.Vector3
+	receivingPlayer int
+	red float
+	screenCoordTravelOffset com.badlogic.gdx.math.Vector2
+	suspended boolean
+	text java.lang.String
+	velocity com.badlogic.gdx.math.Vector2
+	visible boolean
+com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraBlocker
+	maxX float
+	maxY float
+	minX float
+	minY float
+	rect com.badlogic.gdx.math.Rectangle
+com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraRates
+	aoa float
+	distance float
+	forward float
+	fov float
+	localPitch float
+	localRoll float
+	localYaw float
+	roll float
+	rotation float
+	strafe float
+com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraSetup
+	aoa float
+	distance float
+	farZ float
+	fov float
+	height float
+	localPitch float
+	localRoll float
+	localYaw float
+	nearZ float
+	roll float
+	rotation float
+	zAbsolute float
+com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup
+	cameraType int
+	destDuration float
+	destPositionX float
+	destPositionY float
+	fieldDurations [F
+	handleId int
+	label java.lang.String
+com.etheller.warsmash.viewer5.handlers.w3x.camera.SavedCamera
+	blockedFieldValue [F
+	cameraType int
+	cinematicFile java.lang.String
+	cinematicOnTarget boolean
+	cinematicTime float
+	cinematicYaw float
+	currentPreset int
+	customCameraRates com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraRates
+	customSetup com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup
+	distance float
+	farZ float
+	farZRate float
+	fieldBlockedFromInput [Z
+	fov float
+	horizontalAngle float
+	localPitch float
+	localRoll float
+	localYaw float
+	orientUnit int
+	orientXOffset float
+	orientYOffset float
+	pan [F
+	quickPositions [F
+	roll float
+	rotateDuration float
+	rotateElapsed float
+	rotateFrom float
+	rotateModeActive boolean
+	rotatePivotX float
+	rotatePivotY float
+	rotateTo float
+	smoothingFactor float
+	sourceNoise com.etheller.warsmash.viewer5.handlers.w3x.camera.SavedCamera$Shake
+	targetControllerInheritOrientation boolean
+	targetControllerUnit int
+	targetControllerXOffset float
+	targetControllerYOffset float
+	targetNoise com.etheller.warsmash.viewer5.handlers.w3x.camera.SavedCamera$Shake
+	targetX float
+	targetY float
+	targetZOffset float
+	verticalAngle float
+	zOffsetDestination java.lang.Float
+	zOffsetRate float
+	zoomPosition float
+com.etheller.warsmash.viewer5.handlers.w3x.camera.SavedCamera$Shake
+	magnitude float
+	phase float
+	velocity float
+	verticalOnly boolean
 com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid
 	blockInstances [[Lcom.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid$RemovablePathingMapInstance;
 	centerOffset [F
@@ -911,6 +1088,283 @@ com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid$RemovablePath
 	rotationInput int
 	stamp int
 	structure boolean
+com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorners
+	cliffTextures [B
+	cliffVariations [B
+	columns int
+	flags [S
+	groundHeights [F
+	groundTextures [B
+	groundVariations [B
+	layerHeights [B
+	rows int
+	waterHeights [F
+com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace
+	baseZ float
+	pointX float
+	pointY float
+	x float
+	y float
+	z float
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedCreepCamp
+	creeps [I
+	levels int
+	x float
+	y float
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedEffect
+	animation int
+	animationTime int
+	attachPoints [Ljava.lang.String;
+	blendTime float
+	color [F
+	ended boolean
+	everyAttachPoint boolean
+	liveObject com.etheller.warsmash.viewer5.handlers.w3x.rendersim.LiveRenderObject
+	modelName java.lang.String
+	ownAnimation int
+	ownAnimationTime int
+	pitch float
+	place com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ScriptEffectPlace
+	queuedAnimations [I
+	roll float
+	scaleX float
+	scaleY float
+	scaleZ float
+	subAnimations [Ljava.lang.String;
+	teamColor int
+	timeScale float
+	undrawn boolean
+	widget com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget
+	x float
+	y float
+	yaw float
+	z float
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedEffectModel
+	baseHeight float
+	effects java.util.List
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFogGhost
+	color [F
+	colorIndex int
+	fakePlayerIndex int
+	hero boolean
+	minimapIconHidden boolean
+	minimapLandmarkKind int
+	placement [F
+	sequence java.lang.String
+	sequenceIndex int
+	sequenceTime int
+	shadowShown boolean
+	teamRelation int
+	typeId int
+	uberSplatShown boolean
+	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	usesAltMinimapIcon boolean
+	x float
+	y float
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame$AiScriptStarter
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame$Root
+	aiEnvironments java.util.List
+	effects java.util.List
+	frameRegistrations java.util.List
+	gameCaches [B
+	interfaceState com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState
+	lightnings java.util.List
+	luaState com.etheller.warsmash.parsers.lua.LuaEnvironment$Snapshot
+	playerPaused boolean
+	scopes java.util.List
+	scriptPaused boolean
+	simulation com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation
+	ubersplats java.util.List
+	weathers java.util.List
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame$ScopeThreads
+	functionBoolExprs java.util.List
+	globals java.util.List
+	newThreads java.util.List
+	runningTriggerQueue java.util.ArrayDeque
+	scriptVariableEvents java.util.Map
+	threads java.util.List
+	triggerQueue java.util.ArrayDeque
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState
+	allyColorFilterState int
+	allyFilterButtonEnabled boolean
+	altMinimapIcon java.lang.String
+	arenaHeroHandleId int
+	arenaTargetHandleId int
+	blightGround [B
+	blightSeen [B
+	camera com.etheller.warsmash.viewer5.handlers.w3x.camera.SavedCamera
+	cameraBounds [F
+	cameraFields [F
+	cameraX float
+	cameraY float
+	checkpointSaves [Ljava.lang.String;
+	cineFilter [F
+	cineFilterTexture java.lang.String
+	cinematicAudio boolean
+	cinematicPanelsHidden boolean
+	commandButtonEffects java.util.List
+	controlGroupHandleIds [[I
+	creepCamps java.util.List
+	creepCampsByScript java.lang.Boolean
+	creepFilterButtonEnabled boolean
+	cursorDisabled boolean
+	dayNightTerrainModel java.lang.String
+	dayNightUnitModel java.lang.String
+	errorMessage com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMessage
+	fogColor [F
+	fogDensity float
+	fogDensityPerUnit boolean
+	fogDrawOverSky boolean
+	fogEnd float
+	fogGhosts java.util.List
+	fogHeightMax float
+	fogHeightMin float
+	fogMaxOpacity float
+	fogStart float
+	fogStyle int
+	hdWater [I
+	heroDeaths java.util.List
+	iconChanges java.util.List
+	interfaceFadeLeft float
+	interfaceFadeOpacity float
+	interfaceShown boolean
+	leaderboard com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard
+	looks java.util.List
+	mapMusic java.lang.String
+	mapMusicIndex int
+	mapMusicRandom boolean
+	maxCheckpointSaves int
+	messageLog [Ljava.lang.String;
+	messageOffsetX float
+	messageOffsetY float
+	messages java.util.List
+	minimapIcons java.util.List
+	minimapPings java.util.List
+	minimapTerrainTexture java.lang.String
+	musicHeldOnFocusLost boolean
+	musicPlace com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMusicPlace
+	musicStopped boolean
+	musicVolume int
+	occlusion boolean
+	playingMusic java.lang.String
+	portraitLight java.lang.String
+	questsButtonFlashing boolean
+	reservedLocalHeroButtons int
+	restartMissionDisabled boolean
+	sceneActive boolean
+	sceneColor int
+	sceneDuration float
+	sceneElapsed float
+	sceneInPanel int
+	sceneSpeaker java.lang.String
+	sceneText java.lang.String
+	sceneUnitId int
+	sceneVoiceover float
+	scriptDialogs java.util.List
+	scriptSwitches com.etheller.warsmash.viewer5.handlers.w3x.ScriptSwitches
+	selectedQuest com.etheller.warsmash.viewer5.handlers.w3x.simulation.quest.CQuest
+	selectedUnitHandleIds [I
+	selectionCirclesHidden boolean
+	selectionDisabled boolean
+	selectionLeadHandleId int
+	selectionOff int
+	skyBoxHidden boolean
+	skyModel java.lang.String
+	soundEnvironment java.lang.String
+	subtitlesForced boolean
+	switchedMultiboard com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard
+	targetIndicatorHidden boolean
+	terrainHidden boolean
+	thematicMusicVolume int
+	timerDialogs java.util.List
+	unitLooks java.util.List
+	userControlEnabled boolean
+	userUIEnabled boolean
+	volumeGroupScales [F
+	waitingExitLevels [Ljava.lang.String;
+	waitingExitScoreScreens [Z
+	waterColor [F
+	waterDeforms boolean
+	worldFogBoundary boolean
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLightning
+	checkVisibility boolean
+	color [F
+	lifeSpan float
+	lightningId com.etheller.warsmash.util.War3ID
+	lightningName java.lang.String
+	liveObject com.etheller.warsmash.viewer5.handlers.w3x.rendersim.LiveRenderObject
+	points [F
+	removed boolean
+	sourceUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	targetWidget com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedLook
+	animation java.lang.String
+	askedAnimation java.lang.String
+	color [F
+	dead boolean
+	destructable com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable
+	doodad int
+	held boolean
+	hidden boolean
+	playerColor int
+	queuedAnimations [Ljava.lang.String;
+	sequence java.lang.String
+	sequenceIndex int
+	sequenceTime int
+	soundOff boolean
+	speed float
+	type java.lang.String
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMessage
+	chat boolean
+	color int
+	restMillis long
+	soundField java.lang.String
+	text java.lang.String
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMinimapPing
+	blue int
+	deathSequence int
+	green int
+	red int
+	secondsLeft float
+	sequence int
+	x float
+	y float
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMusicPlace
+	index int
+	positionMSecs int
+	random boolean
+	stopped boolean
+	tracks java.lang.String
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTextTag
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUbersplat
+	liveObject com.etheller.warsmash.viewer5.handlers.w3x.rendersim.LiveRenderObject
+	state com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentUbersplat$State
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook
+	animation java.lang.String
+	chest com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook$Gaze
+	exactSequence boolean
+	head com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook$Gaze
+	queuedAnimations [Ljava.lang.String;
+	queuedNames [Ljava.lang.String;
+	rarityAllowed boolean
+	sequence java.lang.String
+	sequenceIndex int
+	sequenceTime int
+	speed float
+	tags [Ljava.lang.String;
+	turret com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook$Gaze
+	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook$Gaze
+	offsetX float
+	offsetY float
+	offsetZ float
+	target com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+com.etheller.warsmash.viewer5.handlers.w3x.save.SavedWeather
+	enabled boolean
+	liveObject com.etheller.warsmash.viewer5.handlers.w3x.rendersim.LiveRenderObject
+	rect [F
+	removed boolean
+	weatherId com.etheller.warsmash.util.War3ID
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CAbilityCooldown
 	ability com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility
 	expireTime int
@@ -975,7 +1429,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable
 	removedFromGame boolean
 	scriptAnimationSpeed java.lang.Float
 	scriptHidden boolean
+	scriptPitch float
 	scriptPlayerColor java.lang.Integer
+	scriptRoll float
 	scriptSkin com.etheller.warsmash.util.War3ID
 	scriptVertexColor [F
 	walkableState com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWalkableState
@@ -988,6 +1444,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants
 	agiMoveBonus float
 	aiCallForHelp float
 	allowMultiBounce boolean
+	amuletOfRecallCluster boolean
 	animatedUnitsBestowAuras boolean
 	attackHalfAngle float
 	attackNotifyDelay float
@@ -1011,6 +1468,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants
 	creepCallForHelp float
 	cycloneStasis boolean
 	damageBonusTable [[F
+	darkSummoningCluster boolean
 	dawnTimeGameHours float
 	decayTime float
 	defendDeflection boolean
@@ -1077,6 +1535,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants
 	invulnerableSummonsTakeDispelDamage boolean
 	itemSaleAggroRange float
 	itemStackingEnabled boolean
+	lowGoldAmount int
 	magicImmuneResistsDamage boolean
 	magicImmuneResistsLeech boolean
 	magicImmuneResistsThorns boolean
@@ -1126,11 +1585,13 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants
 	structureDecayTime float
 	structureFollowRange float
 	summonedKillFactor float
+	townPortalCluster boolean
 	tradingIncLarge int
 	tradingIncSmall int
 	trainRefundRate float
 	unitSaleAggroRange float
 	upgradeDamageRefundPenalty boolean
+	upgradeInProgressIdChange int
 	upgradeRefundRate float
 	upkeepGoldTax [F
 	upkeepLumberTax [F
@@ -1173,12 +1634,14 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CHarmfulAreas$Escape
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem
 	abilityIds java.util.List
 	activelyUsedOverride java.lang.Boolean
+	armorTypeOverride java.lang.String
 	carriedCooldownEnds java.util.Map
 	carriedOwnCooldownEnds java.util.Map
 	cellEntry long
 	charges int
 	containedInventory com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory
 	containedUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	cooldownGroupOverride com.etheller.warsmash.util.War3ID
 	createdTick int
 	descriptionOverride java.lang.String
 	dropId com.etheller.warsmash.util.War3ID
@@ -1190,6 +1653,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem
 	invulnerable boolean
 	itemType com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType
 	lastHolder com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	levelOverride java.lang.Integer
+	maxLifeOverride java.lang.Integer
 	modelScaleOverride java.lang.Float
 	nameOverride java.lang.String
 	pawnable boolean
@@ -1289,6 +1754,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation
 	removedDestructables java.util.List
 	removedOnTickTriggers java.util.List
 	removedUnits java.util.List
+	rescuableUnits boolean
 	runningPostUpdateCallbacks java.util.List
 	saveBasicFilename java.lang.String
 	saveLoaded boolean
@@ -1375,6 +1841,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CTerrainData
 	centerOffsetY float
 	cliffTypes com.etheller.warsmash.viewer5.handlers.w3x.simulation.CCliffLayout$CliffTypes
 	columns int
+	cornerArrays com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorners
 	corners [[Lcom.etheller.warsmash.viewer5.handlers.w3x.simulation.CTerrainCorner;
 	deformation [F
 	groundCornerHeights [F
@@ -1553,6 +2020,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	orders com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitOrderState
 	ownCooldowns java.util.List
 	patrolBehavior com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorPatrol
+	pauseTold boolean
 	paused boolean
 	pendingRegionEvents java.util.List
 	percentThornsListener com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitDefaultThornsListener
@@ -1572,6 +2040,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	regionEventsSnapshot boolean
 	removalPending boolean
 	removedFromGame boolean
+	repulseRest int
+	repulseX float
+	repulseY float
 	rescue com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitRescueState
 	scalingOverride java.lang.Float
 	scriptAnimationOrder com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder
@@ -1590,6 +2061,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	slot int
 	spellAlphas [F
 	spellEffectAbility com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility
+	spellScale float
 	startCreationIndex int
 	startTypeLastIndex [I
 	stateListenersUpdates java.util.List
@@ -1601,6 +2073,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	targetedAs java.util.EnumSet
 	teamColorOverride int
 	teamGlowShown boolean
+	timesLostToMissiles int
 	triggerEditorCustomValue int
 	typeId com.etheller.warsmash.util.War3ID
 	typeOverrides com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeOverrides
@@ -1614,6 +2087,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	vertexColor [F
 	visibility com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitVisibilityState
 	walkInterrupted boolean
+	woundHealingFactor float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit$CTimerUnitFade
 	stateModBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit$CreepCamp
@@ -1636,6 +2110,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitAcquisition$AutoAttac
 	game com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation
 	heroesFirst boolean
 	minRank int
+	mindsLifeAndSpeed boolean
 	nearestTarget com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	nearestTargetAttack com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack
 	nearestTargetDistance double
@@ -1693,7 +2168,6 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitAcquisitionState
 	dayBefore boolean
 	farUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	firstIdleAcquireScanTick int
-	ghostApproachOff boolean
 	givenUpUnits java.util.List
 	idleLookHeldUntilTick int
 	lastWakeTick int
@@ -1810,6 +2284,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitDeathState
 	deathTurnTick int
 	decaySuspended boolean
 	decays boolean
+	diedAboard boolean
 	diedTurnTick int
 	explodesOnDeath boolean
 	explodesOnDeathBuffId com.etheller.warsmash.util.War3ID
@@ -1823,6 +2298,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitDeathState
 	raisable boolean
 	reincarnationEffect com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent
 	reincarnationTimer com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer
+	stillCounted boolean
 	takesNoBuffs boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitDefenseState
 	agilityDefensePermanentBonus float
@@ -1949,8 +2425,10 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitStatsState
 	speedOverForm float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeOverrides
 	armorType java.lang.String
+	cargoSize java.lang.Integer
 	castBackswingPoint java.lang.Float
 	castPoint java.lang.Float
+	classificationsBefore java.util.EnumSet
 	deathTime java.lang.Float
 	goldBountyBase java.lang.Integer
 	goldBountyDice java.lang.Integer
@@ -1960,7 +2438,15 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeOverrides
 	lumberBountyDice java.lang.Integer
 	lumberBountySides java.lang.Integer
 	minimumAttackRange java.lang.Float
+	missilePoints java.util.TreeMap
+	neutralBuildingShowMinimapIcon java.lang.Boolean
+	occluderHeight java.lang.Float
+	orientationInterpolation java.lang.Integer
+	primaryAttribute com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CPrimaryAttribute
 	scriptFields java.util.TreeMap
+	selectionCircleOnWater java.lang.Boolean
+	sightRadiusChange java.lang.Float
+	targetedAsBefore java.util.EnumSet
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement
 	requiredLevel int
 	requirement com.etheller.warsmash.util.War3ID
@@ -2017,6 +2503,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget
 	poolImageIds [I
 	poolUbersplatIds [I
 	referenceCount int
+	scriptHandleId int
 	x float
 	y float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision
@@ -2078,6 +2565,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision$RangeMatch
 	x float
 	y float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision$UnitMatcher
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.CommandedHandle
+	commandNumber int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator
 	changedWaits java.util.List
 	earlyIdEnd int
@@ -2091,6 +2580,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.HandleIdAllocator
 	freeTextTagIds [I
 	freeUbersplatIds java.util.List
 	next int
+	nextAskedId int
+	nextCommandNumber int
 	nextEarlyId int
 	nextExtraTextTagId int
 	nextHandleId int
@@ -2338,6 +2829,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityTal
 	given java.util.List
 	points int
 	type com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.impl.CAbilityTypeTalents
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CPrimaryAttribute
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityBackpack
 	places int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityEquipment
@@ -2476,10 +2968,13 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityIte
 	holder com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	sightBonus float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSpellBook
+	cooldownShared boolean
 	maximumSpells int
 	minimumSpells int
+	outerBook com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSpellBook
 	spellList java.util.List
 	spells java.util.List
+	waiting java.util.List
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemStaffHome
 	buffId com.etheller.warsmash.util.War3ID
 	heroDelay float
@@ -2493,6 +2988,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityIte
 	strength int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemTalentPoint
 	points int
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemTalentRetrain
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemTinyStructure
 	buildTime float
 	structureTypes java.util.List
@@ -2512,6 +3008,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityIte
 	damageBonus float
 	lifeSteal float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemWeb
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityStatDetails
+	listed int
+	ofItem boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CBuffHealOverTime
 	lifePerSecond float
 	steps int
@@ -2702,8 +3201,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CA
 	mineDeathTrigger com.etheller.interpreter.ast.scope.trigger.Trigger
 	resultingTypeId com.etheller.warsmash.util.War3ID
 	unitRootsRenderComponent com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent
-com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine$1
-	val$simulation com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine$MineDeath
+	entangle com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine
+	simulation com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityRoot
 	attackMoveBehavior com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackMove
 	behaviorRoot com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.root.CBehaviorRoot
@@ -2890,6 +3390,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.pal
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.paladin.CAbilityResurrect
 	areaOfEffect float
 	numberOfCorpsesRaised int
+	raisedUnitsInvulnerable boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.paladin.CBuffDivineShield
 	invulnerableBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.unit.CAbilityAreaDetection
@@ -2909,6 +3410,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.uni
 	buffId com.etheller.warsmash.util.War3ID
 	channelEndTick int
 	effectId com.etheller.warsmash.util.War3ID
+	sound com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.unit.CAbilityCloud$1
 	val$cloud com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.unit.CAbilityControlMagic
@@ -2940,6 +3442,11 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbi
 	unitChance float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent$DamageKind
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent$Event
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityRaiseBanner
+	abilityIds java.util.List
+	area float
+	buffId com.etheller.warsmash.util.War3ID
+	orderId int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilitySoulTrap
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilitySoulTrap$HolderReveal
 	holder com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
@@ -2983,6 +3490,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.a
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.alchemist.CAbilityHealingSpray
 	areaOfEffect float
 	buffId com.etheller.warsmash.util.War3ID
+	castEndTick int
 	castPoint com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget
 	castWaves com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.alchemist.CAbilityHealingSpray$Waves
 	effectId com.etheller.warsmash.util.War3ID
@@ -3004,6 +3512,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.a
 	point com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget
 	wavesDone int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.alchemist.CAbilityTransmute
+	bountyAllowed boolean
 	buffId com.etheller.warsmash.util.War3ID
 	goldFactor float
 	lumberFactor float
@@ -3090,6 +3599,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.b
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.brewmaster.CAbilityDrunkenHaze
 	areaOfEffect float
 	attackSpeedReduction float
+	attacksPrevented int
 	buffId com.etheller.warsmash.util.War3ID
 	missChance float
 	moveSpeedReduction float
@@ -3115,6 +3625,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.b
 	source com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.brewmaster.CBuffDrunkenHaze
 	attackSpeedDebuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff
+	disables java.util.List
 	missChance float
 	missListener com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.brewmaster.CBuffDrunkenHaze$MissListener
 	moveSpeedDebuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff
@@ -3457,12 +3968,19 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.m
 	buffId com.etheller.warsmash.util.War3ID
 	convertedUnitId com.etheller.warsmash.util.War3ID
 	targetRace java.lang.String
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.malganis.CAbilitySoulPreservation
+	buffId com.etheller.warsmash.util.War3ID
+	nextLookTick int
+	preservedUnitId com.etheller.warsmash.util.War3ID
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.malganis.CBuffDarkConversion
 	caster com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	convertTick int
 	convertedUnitId com.etheller.warsmash.util.War3ID
 	duration float
 	stunBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.malganis.CBuffSoulPreservation
+	caster com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	takeTick int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.sappers.CAbilityKaboom
 	autoCastOn boolean
 	buildingDamageFactor float
@@ -3537,6 +4055,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.t
 	areaOfEffect float
 	buffId com.etheller.warsmash.util.War3ID
 	buildingReduction float
+	channelEndTick int
 	currentMissile int
 	currentWave int
 	damage float
@@ -3556,6 +4075,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.t
 	val$target com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget
 	val$unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityClusterRockets$CBuffRockets
+	caster com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	effectEndTick int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CAbilityDemolish
 	buildingMultiplier float
@@ -3566,6 +4086,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.t
 	appliedDamage int
 	appliedLevel int
 	buff com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker.CBuffEngineeringUpgrade
+	replacing boolean
 	speedBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuff
 	type com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.impl.CAbilityTypeEngineeringUpgrade
 	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
@@ -3759,6 +4280,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.
 	removeDelay float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.units.CBuffCyclone
 	baseFlyHeight float
+	baseOfNet boolean
 	dispellable boolean
 	invulnerableBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff
 	lift float
@@ -3895,6 +4417,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units
 	devouredUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	devouredWhilePaused boolean
 	digestingBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CBuffDigesting
+	holdingPause com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff
 	maximumCreepLevel int
 	nextDigestTick int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CAbilityEnsnare
@@ -3955,6 +4478,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units
 	removedFlyingType boolean
 	scriptFlyHeight float
 	snareBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff
+	targetHeight float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units.CBuffLightningShield
 	areaOfEffect float
 	caster com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
@@ -4144,15 +4668,19 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CAbi
 	buffId com.etheller.warsmash.util.War3ID
 	fx com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent
 	nextAreaCheck int
+	valuesSet int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffAuraBase
 	auraSourceAbility com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CAbilityAuraBase
 	auraSourceUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	auraValuesSet int
 	checksSinceSourceGone int
 	fx com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent
 	nextCheckTick int
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffDamageShield
 	life float
 	reflection float
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffHealingWound
+	healingMultiplier float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffHit
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffHitMark
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffSlow
@@ -4166,6 +4694,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuf
 	changes com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CStatChanges
 	positive boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffStun
+	sourceUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	stunBuff com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTaunted
 	nextLookTick int
@@ -4636,6 +5165,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CB
 	backswing com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry
 	backswingTicks int
 	behaviorCategory com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory
+	castBackswing java.lang.Float
 	castEventsFired boolean
 	castId int
 	castPoint com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry
@@ -4664,6 +5194,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CB
 	addAlternateTagAfter boolean
 	altitudeAdjustmentDelay float
 	altitudeAdjustmentDuration float
+	autocastBefore com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility
 	baseTypeForDuration com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType
 	begunUnpaused boolean
 	buffId com.etheller.warsmash.util.War3ID
@@ -4696,6 +5227,11 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CO
 	transformBehavior com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.ABActionAddAbility
 	ability com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.abilitycallbacks.ABAbilityCallback
+	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.ABActionAddHealingWoundBuff
+	buffId com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.idcallbacks.ABIDCallback
+	duration com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback
+	multiplier com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback
 	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.ABActionAddSlowBuff
 	buffId com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.idcallbacks.ABIDCallback
@@ -5542,6 +6078,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.ac
 	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unit.ABActionAddRallyAbility
 	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unit.ABActionBringUnitAhead
+	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unit.ABActionChangeAttackActionToMovement
 	staysInPlace com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback
 	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.unitcallbacks.ABUnitCallback
@@ -5561,6 +6099,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.ac
 	loc com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.locationcallbacks.ABLocationCallback
 	owner com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.player.ABPlayerCallback
 	removeFood com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unit.ABActionCreateUnitAhead
+	id com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.idcallbacks.ABIDCallback
+	loc com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.locationcallbacks.ABLocationCallback
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.action.unit.ABActionDamageArea
 	damage com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback
 	radius com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.floatcallbacks.ABFloatCallback
@@ -5732,6 +6273,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.ac
 	normalUnitId com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.idcallbacks.ABIDCallback
 	onTransformActions java.util.List
 	onUntransformActions java.util.List
+	onlyOwnForms com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback
 	onlyTransformToAlternate com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback
 	permanent com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback
 	requiresPayment com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.booleancallbacks.ABBooleanCallback
@@ -7957,7 +8499,6 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedB
 	wasWithinPropWindow boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorApproachEnemy
-	nextLookTick int
 	turnedAway boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorApproachForAttack
 	attack com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack
@@ -7965,7 +8506,10 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack
 	abilityTargetStillAliveVisitor com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveAndTargetableVisitor
 	attackListener com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackListener
 	autoAcquired boolean
+	backOffX float
+	backOffY float
 	backSwingTime int
+	backingOff boolean
 	backswing com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry
 	besideAtOrder boolean
 	cooldownEndTimeBeforeSwing int
@@ -7987,6 +8531,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack
 	holdUntil double
 	lastSighting com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget
 	lastWithinFacingWindow boolean
+	nextBackOffTick int
 	once boolean
 	orderX float
 	orderY float
@@ -8000,6 +8545,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack
 	targetSeenY float
 	thisOrderCooldownEndTime int
 	throughFog boolean
+	turretAimed boolean
 	unitAttack com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackGroundWalk
 	range float
@@ -8036,9 +8582,12 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove
 	asideFromX float
 	asideFromY float
 	askedAsideBy com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	backsOut boolean
 	behindOthers boolean
 	blockedNearTargetTicks int
 	carryPath boolean
+	comesNoFurther boolean
+	companion com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	disableCollision boolean
 	firstPathfindJob boolean
 	firstSearchQueuedBehind int
@@ -8051,6 +8600,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove
 	followUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	giveUpUntilTurnTick int
 	group com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove
+	groupWay java.util.List
 	heldBy com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	heldUp boolean
 	highlightOrderId int
@@ -8062,9 +8612,11 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove
 	letGoTick int
 	letsRoundTicks int
 	longWay com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.LongWay
+	marching boolean
 	movedDistance double
 	nextWalkTick double
 	noSearchBeforeTick int
+	onPiece boolean
 	onPointTime double
 	path java.util.List
 	pathFoundTick int
@@ -8086,8 +8638,10 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove
 	searchAfterBlock boolean
 	searchCycles int
 	searchCyclesBeforePlaced int
+	searchedOnCells boolean
 	searchedSquareX int
 	searchedSquareY int
+	searchesLeft int
 	sharedGoal com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint
 	sharedRouteOff boolean
 	staleSearch boolean
@@ -8137,11 +8691,30 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorStop
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorStun
 	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	updateAnims boolean
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMarch
+	directionX float
+	directionY float
+	firstThereTick int
+	group com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove
+	heldUpTick int
+	lastEndTick int
+	places [Lcom.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
+	pointX float
+	pointY float
+	step int
+	there [Z
+	units java.util.List
+	way com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.LongWay
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove
 	directionX float
 	directionY float
+	hasPoint boolean
 	keepsPace boolean
+	leftCount int
+	marches java.util.List
 	members java.util.List
+	pointX float
+	pointY float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CRangedBehavior
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorBuild
 	buildOnBuildingIntersector com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.BuildOnBuildingIntersector
@@ -8169,6 +8742,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCB
 	totalGoldCharged float
 	totalLumberCharged float
 	waitsForWork boolean
+	walkedToWork boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.CBehaviorHumanBuild
 	unitCreated boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.CBehaviorHumanRepair
@@ -8238,6 +8812,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehavio
 	closedInTrees java.util.List
 	harvesting boolean
 	lastIncomeTick int
+	rallyOrder com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder
+	rallyTree com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget
 	retargets int
 	spellEffectOverDestructable com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorDropItem
@@ -8247,6 +8823,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehav
 	targetItem com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorGetItem
 	inventory com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory
+	onlyFollow boolean
+	walking boolean
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorGiveItemToHero
 	inventory com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory.CAbilityInventory
 	targetHero com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
@@ -8470,6 +9048,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack
 	primaryAttributeTemporaryDamageBonus int
 	range int
 	rangeMotionBuffer float
+	scriptEnabled java.lang.Boolean
+	scriptValues java.util.TreeMap
 	showUI boolean
 	targetsAllowed java.util.EnumSet
 	temporaryDamageBonus int
@@ -8596,7 +9176,10 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAttackP
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAttackProjectileMissile
 	bounceIndex int
 	chainTargets java.util.List
+	sentFromX float
+	sentFromY float
 	settings com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.replacement.CUnitAttackSettings
+	targetLossesAtLaunch int
 	unitAttack com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissile
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CCollisionProjectile
 	collisionInterval int
@@ -8858,9 +9441,18 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProces
 	bestDistance float
 	bestEndX float
 	bestEndY float
+	bestFoundAt int
 	bestGLimit double
+	chainDistance float
+	chainLast boolean
+	chase boolean
+	closedSpotRadius float
+	closedSpotX float
+	closedSpotY float
 	collisionSize float
 	enclosedGoalRadius float
+	farRound boolean
+	firstOfChase boolean
 	goal com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint
 	goalBesideUnit boolean
 	goalMoved boolean
@@ -8876,7 +9468,10 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProces
 	ignoreIntersectionsWithThisUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	iterationLimit int
 	jobStarted boolean
+	leastLeft float
+	leastLeftAt int
 	limitExtended boolean
+	longSearch boolean
 	metHeldUp boolean
 	metScriptedTerrain boolean
 	movementType com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid$MovementType
@@ -8884,7 +9479,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProces
 	nearSideDecided boolean
 	nearSideDistance float
 	nearSideStays boolean
+	neededSoon boolean
 	onlyFreeWays boolean
+	pastFreeGround int
 	preempted boolean
 	profile com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.PathingProfile$Job
 	queueItem com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove
@@ -8907,7 +9504,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProces
 	straightCells double
 	throughGates boolean
 	throughHeldUp boolean
+	toTree boolean
 	turn int
+	waitsSince int
 	wayGates com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.WayGateEdges
 	weightForHittingWalls float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor$SearchGrid
@@ -9008,6 +9607,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePat
 	players [Lcom.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing$Player;
 	worldCollision com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing$Player
+	begun int
 	early java.util.List
 	searches com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.PlayerSearches
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing$Search
@@ -9017,6 +9617,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePat
 	isLong boolean
 	move com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove
 	movementType com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid$MovementType
+	straightTried boolean
 	targetUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl
@@ -9084,6 +9685,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerChatEvent
 	player com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandLog
 	entries java.util.List
+	gone int
+	goneActions [I
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandLog$Entry
 	command [B
 	gameTurnTick int
@@ -9118,6 +9721,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerSyncEvent
 	player com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass
 	prefix java.lang.String
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderExecutor
+	forScript boolean
 	game com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation
 	playerIndex int
 	syncedValues com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCacheSync$Receiver
@@ -9290,6 +9894,8 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundFromLabel
 	starts int
 	stopWhenOutOfRange boolean
 	variant int
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundFromLabel$HeardContext
+	placing com.etheller.warsmash.viewer5.AudioContext
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundFromLabel$ResumedContext
 	gameTurnTick int
 	placing com.etheller.warsmash.viewer5.AudioContext
@@ -9305,6 +9911,9 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundParameters
 	dialogueSpeakerNameKey java.lang.String
 	dialogueTextKey java.lang.String
 	distanceCutoff float
+	facialAnimationLabel java.lang.String
+	facialAnimationSetPath java.lang.String
+	given int
 	maxDistance float
 	minDistance float
 	pitch float
@@ -9317,6 +9926,12 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundParameters
 	x float
 	y float
 	z float
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CStackedArea
+	halfHeight float
+	halfWidth float
+	positioned boolean
+	x float
+	y float
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SimSound
 	attachedUnit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
 	eaxSetting java.lang.String
@@ -9329,6 +9944,7 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SimSound
 	parameters com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundParameters
 	paramsLabel java.lang.String
 	source java.lang.String
+	stackedAreas java.util.List
 	starts int
 	stopWhenOutOfRange boolean
 	variant int
@@ -9529,6 +10145,89 @@ com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ScriptHandleTable
 	firstDenseId int
 	pages [[[Ljava.lang.Object;
 	sparse com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.LongObjectMap
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentUbersplat$State
+	age float
+	alpha int
+	blue int
+	destroyed boolean
+	finished boolean
+	finishedAge float
+	forcePaused boolean
+	green int
+	handleId int
+	imageId int
+	name java.lang.String
+	noBirthTime boolean
+	red int
+	render boolean
+	renderAlways boolean
+	shown boolean
+	x float
+	y float
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentWeather
+com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentWeather$1
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType
 	key java.lang.String
 com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.UiSoundLookup
+com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect
+	id int
+	kind com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect$Kind
+	orderId int
+com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect$Kind
+com.etheller.warsmash.viewer5.handlers.w3x.ui.ScriptMinimapIcon
+	blue float
+	fixedX float
+	fixedY float
+	fogMask int
+	followedX float
+	followedY float
+	green float
+	orphanDestroy boolean
+	path java.lang.String
+	red float
+	seenInFrames boolean
+	unit com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit
+	unitHandle int
+	visible boolean
+com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog
+	buttons java.util.List
+	eventTriggers java.util.List
+	globalScope com.etheller.interpreter.ast.scope.GlobalScope
+	lastAddedComponent com.etheller.warsmash.parsers.fdf.frames.UIFrame
+	scriptDialogFrame com.etheller.warsmash.parsers.fdf.frames.SimpleFrame
+	scriptDialogTextFrame com.etheller.warsmash.parsers.fdf.frames.StringFrame
+	shownOrder int
+	shownTick int
+	title java.lang.String
+	titleApplied boolean
+	titleLost boolean
+	visible boolean
+com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog$EventRegistration
+	dialog com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialog
+	trigger com.etheller.interpreter.ast.scope.trigger.Trigger
+com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton
+	afterClick java.lang.Runnable
+	buttonFrame com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame
+	buttonText com.etheller.warsmash.parsers.fdf.frames.StringFrame
+	eventTriggers java.util.List
+	hotkey int
+	quitButton boolean
+	quitToScoreScreen boolean
+	text java.lang.String
+com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton$EventRegistration
+	button com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CScriptDialogButton
+	trigger com.etheller.interpreter.ast.scope.trigger.Trigger
+com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog
+	realTime boolean
+	realTimeBase float
+	realTimeStart double
+	rootFrame com.etheller.warsmash.parsers.fdf.GameUI
+	speed float
+	timeColor java.lang.Integer
+	timer com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer
+	timerDialogFrame com.etheller.warsmash.parsers.fdf.frames.UIFrame
+	title java.lang.String
+	titleColor java.lang.Integer
+	titleFrame com.etheller.warsmash.parsers.fdf.frames.StringFrame
+	valueFrame com.etheller.warsmash.parsers.fdf.frames.StringFrame
+	visible boolean

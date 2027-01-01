@@ -14,6 +14,10 @@ public final class LauncherKeys {
 	/** The skin the launcher showed last, for a game started without the launcher (desktop). */
 	public static final String KEY_SKIN_SHOWN = "skinShown";
 	public static final String KEY_ANIMATED = "animatedBackground";
+	/** Whether the launcher opens with the films of the game data. */
+	public static final String KEY_INTROS = "introFilms";
+	/** Whether those films were shown: like the original game, the launcher plays them by itself only once. */
+	public static final String KEY_INTROS_SEEN = "introFilmsSeen";
 	/** Whether the launcher looks for a newer engine release when it starts (on by default), and the one skipped. */
 	public static final String KEY_UPDATE_CHECK = "updateCheck";
 	public static final String KEY_UPDATE_SKIPPED = "updateSkipped";

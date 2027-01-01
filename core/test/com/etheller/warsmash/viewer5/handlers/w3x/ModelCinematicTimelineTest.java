@@ -63,6 +63,42 @@ class ModelCinematicTimelineTest {
 		}
 	}
 
+	/** The sound runs on over the shots: a picture that loses what overruns each of them falls behind it. */
+	@Test
+	void slowFramesDoNotAddUpOverTheShots() throws IOException {
+		final long[][] intervals = new long[10][];
+		for (int i = 0; i < intervals.length; i++) {
+			intervals[i] = new long[] { i * 2000, (i * 2000) + 1000 };
+		}
+		final ModelCinematic cinematic = cinematic(intervals);
+		final MdxComplexInstance instance = (MdxComplexInstance) TestObjects.get(cinematic, "instance");
+		float sinceStart = 0;
+		for (int i = 0; i < 100; i++) {
+			TestObjects.call(cinematic, "advance", new Class<?>[0]);
+			if (cinematic.isDone()) {
+				break;
+			}
+			TestObjects.call(instance, "advanceSequenceClock", new Class<?>[] { float.class }, 0.3f);
+			if ((Boolean) TestObjects.get(cinematic, "started")) {
+				sinceStart += 0.3f;
+			}
+		}
+		assertEquals(10, sinceStart, 0.35f);
+	}
+
+	@Test
+	void theLongFramesAfterLoadingPassBeforePictureAndSoundBegin() throws IOException {
+		final ModelCinematic cinematic = cinematic(new long[] { 1000, 30000 });
+		final MdxComplexInstance instance = (MdxComplexInstance) TestObjects.get(cinematic, "instance");
+		for (final float frame : new float[] { 0.01f, 5f }) {
+			TestObjects.call(cinematic, "advance", new Class<?>[0]);
+			TestObjects.call(instance, "advanceSequenceClock", new Class<?>[] { float.class }, frame);
+		}
+		TestObjects.call(cinematic, "advance", new Class<?>[0]);
+		assertEquals(Boolean.TRUE, TestObjects.get(cinematic, "started"));
+		assertEquals(1000, instance.frame);
+	}
+
 	private static void assertToldAsPlayed(final float seconds, final long[]... intervals) throws IOException {
 		final ModelCinematic cinematic = cinematic(intervals);
 		final java.util.List<Float> starts = new ArrayList<>();

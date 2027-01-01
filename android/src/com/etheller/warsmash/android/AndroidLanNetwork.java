@@ -1,11 +1,17 @@
 package com.etheller.warsmash.android;
 
+import java.io.IOException;
 import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
+import java.nio.channels.DatagramChannel;
+import java.nio.channels.SocketChannel;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import android.content.Context;
 import android.net.ConnectivityManager;
@@ -23,6 +29,7 @@ import android.util.Log;
 import net.warsmash.lan.transport.DefaultLanNetwork;
 import net.warsmash.lan.transport.LanAddressFilter;
 import net.warsmash.lan.transport.LanLog;
+import net.warsmash.lan.transport.LanRoutes;
 
 /**
  * LAN play on Android: the multicast lock for the game search, the Wi-Fi and CPU locks and the foreground service for
@@ -40,6 +47,8 @@ public final class AndroidLanNetwork extends DefaultLanNetwork {
 	private int discoveryHolds;
 	private int sessionHolds;
 	private ConnectivityManager.NetworkCallback networkCallback;
+	/** The networks as they were when the interfaces were last listed. */
+	private volatile LanRoutes<Network> listed = new LanRoutes<Network>();
 
 	public AndroidLanNetwork(final Context context) {
 		this.context = context.getApplicationContext();
@@ -54,8 +63,105 @@ public final class AndroidLanNetwork extends DefaultLanNetwork {
 	}
 
 	@Override
+	protected void beforeListing() {
+		this.listed = routes();
+	}
+
+	@Override
 	protected boolean acceptInterface(final NetworkInterface ni) {
-		return !LanAddressFilter.isMobileData(ni.getName());
+		return !this.listed.isMobileData(ni.getName());
+	}
+
+	/** The networks of the phone, without its own hotspot, which the system does not count as one. */
+	@SuppressWarnings("deprecation")
+	private LanRoutes<Network> routes() {
+		final LanRoutes<Network> result = new LanRoutes<Network>();
+		try {
+			final ConnectivityManager manager = this.context.getSystemService(ConnectivityManager.class);
+			for (final Network network : manager.getAllNetworks()) {
+				final NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+				final LinkProperties properties = manager.getLinkProperties(network);
+				if ((capabilities == null) || (properties == null) || (properties.getInterfaceName() == null)) {
+					// it has just gone, or is not up yet
+					continue;
+				}
+				final Map<InetAddress, Integer> addresses = new HashMap<InetAddress, Integer>();
+				for (final LinkAddress link : properties.getLinkAddresses()) {
+					addresses.put(link.getAddress(), link.getPrefixLength());
+				}
+				// a VPN has the transports of the network it runs over as well
+				result.add(network, properties.getInterfaceName(),
+						capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+						capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN), addresses);
+			}
+		}
+		catch (final RuntimeException e) {
+			Log.w(TAG, "Cannot read the networks", e);
+		}
+		return result;
+	}
+
+	@Override
+	public void bind(final SocketChannel channel, final InetAddress peer) throws IOException {
+		final LanRoutes<Network> routes = routes();
+		final Network network = routes.to(peer);
+		if (network == null) {
+			return;
+		}
+		try {
+			network.bindSocket(channel.socket());
+		}
+		catch (final IOException e) {
+			leaveToTheVpn(routes, e);
+		}
+	}
+
+	@Override
+	public void bind(final DatagramChannel channel, final InetAddress peer) throws IOException {
+		final LanRoutes<Network> routes = routes();
+		final Network network = peer == null ? routes.toEverybody(super.localAddresses()) : routes.to(peer);
+		if (network == null) {
+			return;
+		}
+		try {
+			network.bindSocket(channel.socket());
+		}
+		catch (final IOException e) {
+			if (peer == null) {
+				// the network has just gone: it still hears, and the change it follows is on its way
+				Log.w(TAG, "Cannot tie a socket to the network", e);
+				return;
+			}
+			leaveToTheVpn(routes, e);
+		}
+	}
+
+	@Override
+	public boolean bindAlso(final DatagramChannel channel, final int next) throws IOException {
+		final List<Network> beside = routes().besideEverybody(super.localAddresses());
+		if (next >= beside.size()) {
+			return false;
+		}
+		beside.get(next).bindSocket(channel.socket());
+		return true;
+	}
+
+	@Override
+	public boolean hasSeveralWays() {
+		return !routes().besideEverybody(super.localAddresses()).isEmpty();
+	}
+
+	@Override
+	public boolean hasVpn() {
+		return routes().hasVpn();
+	}
+
+	/** A VPN that everything has to go through forbids another way; without one the network has just gone. */
+	private static void leaveToTheVpn(final LanRoutes<Network> routes, final IOException e) throws IOException {
+		if (!routes.hasVpn()) {
+			throw e;
+		}
+		Log.w(TAG, "The VPN keeps a socket from the network its peer is on", e);
 	}
 
 	@Override
@@ -114,17 +220,26 @@ public final class AndroidLanNetwork extends DefaultLanNetwork {
 								|| capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
 					continue;
 				}
+				InetAddress router = null;
 				for (final RouteInfo route : properties.getRoutes()) {
 					final InetAddress gateway = route.getGateway();
-					if (route.isDefaultRoute() && (gateway instanceof Inet4Address) && !gateway.isAnyLocalAddress()) {
-						for (final int port : ROUTER_PORTS) {
-							result.add(new InetSocketAddress(gateway, port));
-						}
+					if (route.isDefaultRoute() && (gateway != null) && !gateway.isAnyLocalAddress()
+							&& ((router == null) || (gateway instanceof Inet4Address))) {
+						router = gateway;
+					}
+				}
+				if (router instanceof Inet6Address) {
+					final NetworkInterface at = NetworkInterface.getByName(properties.getInterfaceName());
+					router = at == null ? null : Inet6Address.getByAddress(null, router.getAddress(), at);
+				}
+				if (router != null) {
+					for (final int port : ROUTER_PORTS) {
+						result.add(new InetSocketAddress(router, port));
 					}
 				}
 			}
 		}
-		catch (final RuntimeException e) {
+		catch (final IOException | RuntimeException e) {
 			Log.w(TAG, "Cannot read the routers", e);
 		}
 		return result;

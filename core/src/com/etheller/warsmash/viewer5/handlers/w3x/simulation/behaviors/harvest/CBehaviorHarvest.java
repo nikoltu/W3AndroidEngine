@@ -30,6 +30,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 
 public class CBehaviorHarvest extends CAbstractRangedBehavior
 		implements AbilityTargetVisitor<CBehavior>, CBehaviorAttackListener {
+	private static final float BESIDE_WORKER_DISTANCE = 96f;
+
 	private final CAbilityHarvest abilityHarvest;
 	private CSimulation simulation;
 	private int popoutFromMineTurnTick = 0;
@@ -232,7 +234,7 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 			this.unit.getUnitAnimationListener().forceResetCurrentAnimation();
 		}
 		if (target instanceof CDestructable) {
-			if (this.unit.getUnitType().getClassifications().contains(CUnitClassification.UNDEAD)) {
+			if (this.unit.getClassifications().contains(CUnitClassification.UNDEAD)) {
 				((CDestructable) target).setBlighted(simulation, true);
 			}
 		}
@@ -294,20 +296,64 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 				return reset(simulation, nearestTree);
 			}
 		}
+		else if (this.poppedOut && !this.abilityHarvest.isLost() && this.unit.getOrderQueue().isEmpty()
+				&& (this.abilityHarvest.getCarriedResourceType() == ResourceType.GOLD)
+				&& (this.abilityHarvest.getCarriedResourceAmount() > 0)) {
+			// it came out with the last gold of its mine
+			this.poppedOut = false;
+			return this.abilityHarvest.getBehaviorReturnResources().reset(simulation);
+		}
 		return this.unit.pollNextOrderBehavior(simulation);
 	}
 
 	/**
 	 * The tree it was sent to cannot be walked up to: a worker that stopped where another tree is in reach cuts that
-	 * one. None is walked to from here, so that a worker shut off from the trees does not search again and again.
+	 * one. When only units keep it from its tree it goes on to the nearest other one that ground leads to; a worker shut
+	 * off from the trees by the ground, or shut in by units that stay so that it could not walk at all, does not search
+	 * again and again.
 	 */
 	@Override
 	public void onWalkGivenUp(final CSimulation game) {
-		final CDestructable tree = otherTreeInReach(game);
+		CDestructable tree = otherTreeInReach(game);
+		if (tree == null) {
+			tree = otherTreePastUnits(game);
+		}
 		if (tree != null) {
 			this.unit.order(game, new COrderTargetWidget(this.unit.getPlayerIndex(), this.abilityHarvest.getHandleId(),
 					OrderIds.harvest, tree.getHandleId(), true), true);
 		}
+	}
+
+	private CDestructable otherTreePastUnits(final CSimulation game) {
+		if (!(this.target instanceof CDestructable) || this.abilityHarvest.isLost()
+				|| !this.unit.getOrderQueue().isEmpty()
+				|| (!this.unit.getMoveBehavior().hasWalked() && !isAmongWorkers(game))
+				|| !leadsGroundTo(game, (CDestructable) this.target)) {
+			return null;
+		}
+		return CBehaviorReturnResources.findNearestTree(this.unit, this.abilityHarvest, game, this.unit, this);
+	}
+
+	/** Whether another unit at work on wood or gold stands right by it: those go on, and leave it room. */
+	private boolean isAmongWorkers(final CSimulation game) {
+		final boolean[] found = new boolean[1];
+		game.getWorldCollision().enumUnitsInRange(this.unit.getX(), this.unit.getY(), BESIDE_WORKER_DISTANCE, other -> {
+			found[0] = (other != this.unit) && !other.isDead()
+					&& (other.getFirstAbilityOfType(CAbilityHarvest.class) != null)
+					&& (other.getCurrentBehavior() != other.getStopBehavior())
+					&& (other.getCurrentBehavior() != other.getHoldPositionBehavior());
+			return found[0];
+		});
+		return found[0];
+	}
+
+	boolean isOtherTreeWithGround(final CSimulation game, final CDestructable tree) {
+		return (tree != this.target) && leadsGroundTo(game, tree);
+	}
+
+	private boolean leadsGroundTo(final CSimulation game, final CDestructable tree) {
+		return game.canStandWithin(this.unit, tree.getX(), tree.getY(),
+				this.abilityHarvest.getTreeAttack().getRange() + this.unit.getUnitType().getCollisionSize());
 	}
 
 	/** Another tree than the one it was sent to that can be cut from where the worker stands, or null. */
@@ -333,6 +379,11 @@ public class CBehaviorHarvest extends CAbstractRangedBehavior
 
 	@Override
 	public void end(final CSimulation game, final boolean interrupted) {
+	}
+
+	/** The worker whose behavior this is. */
+	public CUnit getMiner() {
+		return this.unit;
 	}
 
 	public int getPopoutFromMineTurnTick() {

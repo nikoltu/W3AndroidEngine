@@ -80,4 +80,13 @@ class ItemTypeFieldNativesTest {
 					call("BlzGetItemStringField", item, field).visit(StringJassValueVisitor.getInstance()));
 		}
 	}
+
+	@Test
+	void theModelAScriptGivesAnItemIsShown() {
+		final CItem item = item("Wood");
+		final int before = this.world.renderEvents;
+		call("BlzSetItemStringField", item, "ifil", new StringJassValue("Any.mdl"));
+		assertEquals(before + 1, this.world.renderEvents);
+		assertEquals("Any.mdl", item.getModelOverride());
+	}
 }

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.parsers.lua;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -357,8 +358,8 @@ class LuaEnvironmentTest {
 
 	/**
 	 * Natives that the engine registers through helpers (names built from parts, one lambda for many names, converters
-	 * with no code of their own) are the same registry the JASS interpreter calls: every one declared with code is a
-	 * Lua global, and the ones declared without code are not.
+	 * with no code of their own) are the same registry the JASS interpreter calls: every one declared is a
+	 * Lua global, also one without code, as the thread that calls it would end at the nil.
 	 */
 	@Test
 	void everyNativeJassCanCallIsAGlobalOfTheScript() throws Exception {
@@ -385,10 +386,10 @@ class LuaEnvironmentTest {
 		final GlobalScope scope = program.getGlobalScope();
 		final java.util.Set<String> callable = new java.util.TreeSet<>();
 		for (final String name : scope.getNativeIds().keySet()) {
-			if (scope.getNativeById(scope.getNativeId(name)).getImplementation() != null) {
-				callable.add(name);
-			}
+			callable.add(name);
 		}
+		assertTrue(callable.contains("NotImplemented"));
+		assertFalse(callable.contains("NotDeclared"));
 		assertTrue(callable.contains("ConvertThing"));
 		assertTrue(callable.contains("QuestSetFailed"));
 		try (LuaEnvironment lua = new LuaEnvironment(scope, host())) {

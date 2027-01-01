@@ -36,23 +36,29 @@ public class ABAttackEvasionListener implements CUnitAttackEvasionListener {
 			this.triggerId++;
 		}
 		boolean evade = false;
-		final Object attackerBefore = localStore.put(ABLocalStoreKeys.ATTACKINGUNIT + id, attacker);
-		final Object targetBefore = localStore.put(ABLocalStoreKeys.ATTACKTARGET + id, target);
-		final Object isAttackBefore = localStore.put(ABLocalStoreKeys.DAMAGEISATTACK + id, isAttack);
-		final Object isRangedBefore = localStore.put(ABLocalStoreKeys.DAMAGEISRANGED + id, isRanged);
-		final Object attackTypeBefore = localStore.put(ABLocalStoreKeys.ATTACKTYPE + id, attackType);
-		final Object damageTypeBefore = localStore.put(ABLocalStoreKeys.DAMAGETYPE + id, damageType);
+		final String attackerKey = ABLocalStoreKeys.ATTACKINGUNIT + id;
+		final String targetKey = ABLocalStoreKeys.ATTACKTARGET + id;
+		final String isAttackKey = ABLocalStoreKeys.DAMAGEISATTACK + id;
+		final String isRangedKey = ABLocalStoreKeys.DAMAGEISRANGED + id;
+		final String attackTypeKey = ABLocalStoreKeys.ATTACKTYPE + id;
+		final String damageTypeKey = ABLocalStoreKeys.DAMAGETYPE + id;
+		final Object attackerBefore = localStore.put(attackerKey, attacker);
+		final Object targetBefore = localStore.put(targetKey, target);
+		final Object isAttackBefore = localStore.put(isAttackKey, isAttack);
+		final Object isRangedBefore = localStore.put(isRangedKey, isRanged);
+		final Object attackTypeBefore = localStore.put(attackTypeKey, attackType);
+		final Object damageTypeBefore = localStore.put(damageTypeKey, damageType);
 		if (conditions != null) {
 			for (ABCondition condition : conditions) {
 				evade = evade || condition.callback(simulation, target, localStore, id);
 			}
 		}
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKINGUNIT + id, attackerBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKTARGET + id, targetBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGEISATTACK + id, isAttackBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGEISRANGED + id, isRangedBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.ATTACKTYPE + id, attackTypeBefore);
-		ABListenerValues.takeBack(localStore, ABLocalStoreKeys.DAMAGETYPE + id, damageTypeBefore);
+		ABListenerValues.takeBack(localStore, attackerKey, attackerBefore);
+		ABListenerValues.takeBack(localStore, targetKey, targetBefore);
+		ABListenerValues.takeBack(localStore, isAttackKey, isAttackBefore);
+		ABListenerValues.takeBack(localStore, isRangedKey, isRangedBefore);
+		ABListenerValues.takeBack(localStore, attackTypeKey, attackTypeBefore);
+		ABListenerValues.takeBack(localStore, damageTypeKey, damageTypeBefore);
 		return evade;
 	}
 

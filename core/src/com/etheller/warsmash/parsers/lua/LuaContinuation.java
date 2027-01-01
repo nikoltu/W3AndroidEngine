@@ -19,6 +19,11 @@ public final class LuaContinuation implements ThreadContinuation {
 	private LuaCoroutine coroutine;
 	@SavedTransient
 	private JassThread thread;
+	/** The ones with a coroutine that got it before and after this one, see {@link LuaEnvironment#started}. */
+	@SavedTransient
+	LuaContinuation earlier;
+	@SavedTransient
+	LuaContinuation later;
 
 	LuaContinuation(final LuaEnvironment environment, final int codeId) {
 		this.environment = environment;
@@ -56,14 +61,20 @@ public final class LuaContinuation implements ThreadContinuation {
 		this.thread = jassThread;
 		this.environment.updateClock();
 		final LuaState lua = this.environment.lua();
+		boolean kept = false;
 		if (this.coroutine == null) {
-			this.coroutine = this.environment.newCoroutine(this.codeId);
+			this.coroutine = lua.keptCoroutine();
+			kept = this.coroutine != null;
+			if (!kept) {
+				this.coroutine = this.environment.newCoroutine(this.codeId);
+			}
 			this.environment.started(this);
 		}
 		final int results;
 		this.environment.enter(this);
 		try {
-			results = lua.resumeForFirstResult(this.coroutine);
+			results = kept ? this.environment.runNew(this.coroutine, this.codeId, jassThread.triggerScope)
+					: lua.resumeForFirstResult(this.coroutine);
 		}
 		catch (final RuntimeException e) {
 			finish(lua);
@@ -90,6 +101,16 @@ public final class LuaContinuation implements ThreadContinuation {
 			throw new IllegalStateException("A Lua function yielded without a wait");
 		}
 		return true;
+	}
+
+	@Override
+	public String describePlace() {
+		return this.coroutine == null ? null : this.environment.placeOf(this.coroutine);
+	}
+
+	@Override
+	public void abandon() {
+		finish(this.environment.lua());
 	}
 
 	private void finish(final LuaState lua) {

@@ -11,6 +11,11 @@ public class Light extends GenericObject {
 	private final float intensity;
 	private final float[] ambientColor;
 	private final float ambientIntensity;
+	/** Where the depth cube of a light without a range of its own for it starts. */
+	private static final float SHADOW_NEAR = 8f;
+	private final boolean shadowCasting;
+	private final float[] shadowCastingRange;
+	private final float shadowIntensity;
 
 	public Light(final MdxModel model, final MdlxLight light, final int index) {
 		super(model, light, index);
@@ -34,10 +39,36 @@ public class Light extends GenericObject {
 		this.intensity = light.getIntensity();
 		this.ambientColor = light.getAmbientColor();
 		this.ambientIntensity = light.getAmbientIntensity();
+		this.shadowCasting = light.shadowCasting;
+		this.shadowCastingRange = light.shadowCastingRange;
+		this.shadowIntensity = light.shadowIntensity;
 	}
 
 	public Type getType() {
 		return this.type;
+	}
+
+	/** Whether this is a light to all sides whose file says that it casts shadows. */
+	public boolean isPointShadowCasting() {
+		return this.shadowCasting && (this.type == Type.OMNIDIRECTIONAL);
+	}
+
+	/** How much of its light a place wholly in its shadow loses, 0 to 1. */
+	public float getShadowIntensity() {
+		return this.shadowIntensity;
+	}
+
+	private boolean hasShadowRange() {
+		return (this.shadowCastingRange[1] > this.shadowCastingRange[0]) && (this.shadowCastingRange[0] > 0);
+	}
+
+	public float getShadowNear() {
+		return hasShadowRange() ? this.shadowCastingRange[0] : SHADOW_NEAR;
+	}
+
+	/** @param attenuationEnd how far the light reaches now */
+	public float getShadowFar(final float attenuationEnd) {
+		return hasShadowRange() ? this.shadowCastingRange[1] : attenuationEnd;
 	}
 
 	public int getAttenuationStart(final float[] out, final int sequence, final int frame, final int counter) {

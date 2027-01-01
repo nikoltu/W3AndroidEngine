@@ -114,6 +114,18 @@ public final class FaceFxLibrary {
 		return index().find((actorPath == null) ? null : speakerOfActor(actorPath), soundPath);
 	}
 
+	/**
+	 * The animation of a line a script has named: the one of this label in the set at this path; else as for any line.
+	 *
+	 * @param label   empty or null for the line's own name
+	 * @param setPath empty or null for the speaker's own sets
+	 */
+	public FaceFxAnimSet.Anim animFor(final String modelPath, final String soundPath, final String label,
+			final String setPath) {
+		final String actorPath = actorPathForModel(modelPath);
+		return index().find((actorPath == null) ? null : speakerOfActor(actorPath), soundPath, label, setPath);
+	}
+
 	/** Lists the animations now, which took a frame of a tenth of a second and more at the first line. */
 	public void prepare() {
 		index();

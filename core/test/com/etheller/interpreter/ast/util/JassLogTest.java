@@ -26,6 +26,19 @@ class JassLogTest {
 	}
 
 	@Test
+	void theLogsSinceTheClockWasSetBackStay(@TempDir final Path folder) throws IOException {
+		for (final String name : new String[] { "300", "400", "9000", "9001", "9002", "9003" }) {
+			Files.write(folder.resolve(name + ".jass.log"), new byte[] { 1 });
+		}
+		JassLog.clear(folder.toFile(), folder.resolve("500.jass.log").toFile());
+		final StringBuilder left = new StringBuilder();
+		for (final File log : JassLog.logs(folder.toFile())) {
+			left.append(log.getName().replace(".jass.log", " "));
+		}
+		assertEquals("9003 9002 400 300 ", left.toString());
+	}
+
+	@Test
 	void aMissingFolderHasNoLogs(@TempDir final Path folder) {
 		assertTrue(JassLog.logs(folder.resolve("none").toFile()).isEmpty());
 	}

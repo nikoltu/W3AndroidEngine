@@ -169,6 +169,24 @@ public final class FaceFxAnimIndex {
 		return found;
 	}
 
+	/** As {@link #find(String, String)}, but what a script named comes first. */
+	public synchronized FaceFxAnimSet.Anim find(final String speaker, final String soundPath, final String label,
+			final String setPath) {
+		if ((setPath != null) && !setPath.isEmpty()) {
+			// Scripts name the source asset; the game data has what was made of it for the game.
+			final String path = logicalPath(setPath);
+			final FaceFxAnimSet set = animset(
+					path.toLowerCase(Locale.ROOT).endsWith(".animset") ? path + "_ingame" : path);
+			final String animName = ((label == null) || label.isEmpty()) ? FaceFxAnimSet.animNameForSound(soundPath)
+					: label;
+			final FaceFxAnimSet.Anim anim = ((set == null) || (animName == null)) ? null : set.find(animName);
+			if (anim != null) {
+				return anim;
+			}
+		}
+		return find(speaker, soundPath);
+	}
+
 	private FaceFxAnimSet.Anim search(final String speaker, final String animName, final String soundPath) {
 		for (final String path : candidates(speaker, soundPath)) {
 			final FaceFxAnimSet set = animset(path);

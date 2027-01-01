@@ -2,19 +2,26 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.players;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCacheSync;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityNeutralBuilding;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityShopPurhaseItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CTrackable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorHoldPosition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorGiveItemToHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderDropItemAtPoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderDropItemAtTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
@@ -24,29 +31,71 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 
-public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
+public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener, SavedAddedFields {
 	private final CSimulation game;
 	private final int playerIndex;
 	private final CGameCacheSync.Receiver syncedValues = new CGameCacheSync.Receiver();
 
+	private boolean forScript;
+
 	public CPlayerUnitOrderExecutor(final CSimulation game, final int playerIndex) {
+		this(game, playerIndex, false);
+	}
+
+	public CPlayerUnitOrderExecutor(final CSimulation game, final int playerIndex, final boolean forScript) {
 		this.game = game;
 		this.playerIndex = playerIndex;
+		this.forScript = forScript;
+	}
+
+	@Override
+	public void initAddedFields(final Set<String> fieldNames) {
+		if (fieldNames.contains("forScript")) {
+			this.forScript = this.game.getDefaultPlayerUnitOrderExecutor(this.playerIndex) == this;
+		}
+	}
+
+	/**
+	 * Whether an order would take an item that stays with its holder away from it, a script's too (measured on 1.29:
+	 * UnitDropItemPoint and UnitDropItemTarget refuse, UnitRemoveItem takes it); a shop buying it is left to say for
+	 * itself.
+	 */
+	/** Whether a value was sent in part so far; no saved game holds the part. */
+	public boolean isDataIncomplete() {
+		return this.syncedValues.isIncomplete();
+	}
+
+	private boolean refusesToPart(final int itemHandleId, final CUnit receiver) {
+		final CWidget item = this.game.getWidget(itemHandleId);
+		if (!(item instanceof CItem) || ((CItem) item).isDroppable() || ((receiver != null)
+				&& (receiver.getFirstAbilityOfType(CAbilityShopPurhaseItem.class) != null)
+				&& !CBehaviorGiveItemToHero.receivesItems(this.game, receiver))) {
+			return false;
+		}
+		if (!this.forScript) {
+			this.game.getCommandErrorListener().showInterfaceError(this.playerIndex,
+					CommandStringErrorKeys.ITEM_MUST_REMAIN_IN_YOUR_INVENTORY);
+		}
+		return true;
 	}
 
 	private boolean sharedControl(final CUnit unit) {
-		boolean controlShared = this.game.getPlayer(unit.getPlayerIndex()).hasAlliance(this.playerIndex,
-				CAllianceType.SHARED_CONTROL);
-		if (!controlShared) {
-			final CAbilityNeutralBuilding neutralBuildingData = unit.getNeutralBuildingData();
-			if (neutralBuildingData != null) {
-				final CUnit selectedPlayerUnit = neutralBuildingData.getSelectedPlayerUnit(this.playerIndex);
-				if (selectedPlayerUnit != null) {
-					controlShared = true;
-				}
-			}
+		return this.game.getPlayer(unit.getPlayerIndex()).hasAlliance(this.playerIndex, CAllianceType.SHARED_CONTROL)
+				// scripts give a shop its orders in the name of a patron
+				|| (this.forScript && isPatron(unit));
+	}
+
+	private boolean isPatron(final CUnit unit) {
+		return CAbilityNeutralBuilding.patronOf(unit, this.playerIndex) != null;
+	}
+
+	/** Whether the player is a patron of the unit's shop and the order buys there or chooses who buys. */
+	private boolean asPatron(final CUnit unit, final int abilityHandleId) {
+		if ((abilityHandleId == 0) || !isPatron(unit)) {
+			return false;
 		}
-		return controlShared;
+		final CAbility ability = this.game.getAbility(abilityHandleId);
+		return CAbilityNeutralBuilding.isForPatrons(ability) && unit.getAbilities().contains(ability);
 	}
 
 	/** The command card's buttons: a script may have registered for this ability and order. */
@@ -67,14 +116,19 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 		if (unit == null) {
 			return;
 		}
-		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)) {
+		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)
+				|| asPatron(unit, abilityHandleId)) {
+			if (this.game.getWidget(targetHandleId) == null) {
+				// It left the game between the click and the step that the command came in.
+				return;
+			}
 			noteCommand(unit, abilityHandleId, orderId);
 			final COrderTargetWidget order = new COrderTargetWidget(this.playerIndex, abilityHandleId, orderId,
 					targetHandleId, queue);
-			// Measured on 1.29: a script's order is refused without the events.
-			if (!queue && (this.game.getDefaultPlayerUnitOrderExecutor(this.playerIndex) != this)
-					&& unit.refusesItemWithoutRoom(this.game, order)) {
-				return;
+			// Measured on 1.29: a queued order says at once that there is no room, its events come when it begins.
+			if (queue && !this.forScript && unit.lacksRoomForItemOf(this.game, order)) {
+				this.game.getCommandErrorListener().showInterfaceError(this.playerIndex,
+						CommandStringErrorKeys.INVENTORY_IS_FULL);
 			}
 			unit.order(this.game, order, queue);
 		}
@@ -88,6 +142,9 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 			return;
 		}
 		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)) {
+			if (refusesToPart(targetHandleId, null)) {
+				return;
+			}
 			noteCommand(unit, abilityHandleId, orderId);
 			unit.order(this.game, new COrderDropItemAtPoint(this.playerIndex, abilityHandleId, orderId, targetHandleId,
 					new AbilityPointTarget(x, y), queue), queue);
@@ -102,6 +159,9 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 			return;
 		}
 		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)) {
+			if (refusesToPart(targetItemHandleId, this.game.getUnit(targetHeroHandleId))) {
+				return;
+			}
 			noteCommand(unit, abilityHandleId, orderId);
 			unit.order(this.game, new COrderDropItemAtTargetWidget(this.playerIndex, abilityHandleId, orderId,
 					targetItemHandleId, targetHeroHandleId, queue), queue);
@@ -115,7 +175,8 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 		if (unit == null) {
 			return;
 		}
-		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)) {
+		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)
+				|| asPatron(unit, abilityHandleId)) {
 			noteCommand(unit, abilityHandleId, orderId);
 			unit.order(this.game, new COrderTargetPoint(this.playerIndex, abilityHandleId, orderId,
 					new AbilityPointTarget(x, y), queue), queue);
@@ -144,7 +205,8 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 		if (unit == null) {
 			return;
 		}
-		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)) {
+		if ((this.playerIndex == unit.getPlayerIndex()) || sharedControl(unit)
+				|| asPatron(unit, abilityHandleId)) {
 			noteCommand(unit, abilityHandleId, orderId);
 			if (abilityHandleId == 0) {
 				if (unit.isChannelOrdersLocked() && ((orderId == OrderIds.stop) || (orderId == OrderIds.holdposition))) {
@@ -322,7 +384,7 @@ public class CPlayerUnitOrderExecutor implements CPlayerUnitOrderListener {
 	@Override
 	public void trackableEvent(final int trackableHandleId, final boolean hit) {
 		for (final CTrackable trackable : this.game.getTrackables()) {
-			if (trackable.getHandleId() == trackableHandleId) {
+			if (trackable.getCommandNumber() == trackableHandleId) {
 				if (hit) {
 					trackable.hit(this.game.getGlobalScope());
 				}

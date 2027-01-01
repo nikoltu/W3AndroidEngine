@@ -21,7 +21,8 @@ public abstract class MdxEmitter<MODEL_INSTANCE extends ModelInstance, EMITTER_O
 
 	@Override
 	public void update(final float dt, final boolean objectVisible) {
-		if (!objectVisible) {
+		// the models of the daylight are in no scene, and a map may give one with particles
+		if (!objectVisible || (this.instance.scene == null)) {
 			return;
 		}
 		if (this.emitterObject.ok()) {

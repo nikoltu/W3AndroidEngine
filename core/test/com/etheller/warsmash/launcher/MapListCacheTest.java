@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -13,6 +15,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -174,6 +178,25 @@ class MapListCacheTest {
 		assertNotEquals(header, Files.readAllLines(list.toPath()).get(0));
 	}
 
+	/** A power loss can leave the file with its first part only. */
+	@Test
+	void aKeptListThatIsCutOffIsNotTakenForAllMaps() throws IOException {
+		final File list = new File(this.temp, "maps.txt");
+		MapListCache.write(list, "header", "data", new MapListCache.Listing(
+				Arrays.asList(new GameCatalog.MapEntry("Maps\\a.w3x", 2, "A", true, MapIssue.NONE),
+						new GameCatalog.MapEntry("Maps\\b.w3x", 4, "B", false, MapIssue.NONE)),
+				new ArrayList<>(), new HashMap<>()));
+		assertEquals(2, MapListCache.read(list, "header").maps.size());
+		final byte[] whole = Files.readAllBytes(list.toPath());
+		final int secondMap = new String(whole, StandardCharsets.UTF_8).indexOf("Maps\\b");
+		for (int length = secondMap; length < (whole.length - 1); length++) {
+			Files.write(list.toPath(), Arrays.copyOf(whole, length));
+			assertNull(MapListCache.read(list, "header"), "cut at " + length);
+		}
+		Files.write(list.toPath(), Arrays.copyOf(whole, secondMap));
+		assertEquals(1, MapListCache.previous(list, "data").maps.size());
+	}
+
 	@Test
 	void aChangedDataSourceMakesTheKeptListAgain() throws Exception {
 		final File first = new File(this.temp, "first.w3mod");
@@ -214,6 +237,52 @@ class MapListCacheTest {
 		assertTrue(MapListCache.scan(source, kept, "y").maps.isEmpty());
 		assertTrue(a.setLastModified(1_500_000));
 		assertTrue(MapListCache.scan(source, kept, "x").maps.isEmpty());
+	}
+
+	/** The program can be closed while thousands of maps are read; the next start goes on where it stopped. */
+	@Test
+	void aListingThatWasStoppedIsNotBegunAgain() throws Exception {
+		final File data = new File(this.temp, "war3.w3mod");
+		final int maps = MapListCache.KEPT_AT_ONCE + 20;
+		for (int i = 0; i < maps; i++) {
+			write(new File(data, "Maps/Download/m" + i + ".w3x/war3map.w3i"), MapDownloadsTest.information("Map " + i, ""), 1_000_000);
+		}
+		final DataTable ini = ini(data);
+		final File list = new File(this.temp, "cache/maps.txt");
+		final java.util.Set<String> opened = java.util.concurrent.ConcurrentHashMap.newKeySet();
+		assertThrows(OutOfMemoryError.class,
+				() -> MapListCache.load(list, ini, opening(data, opened, MapListCache.KEPT_AT_ONCE + 5)));
+		opened.clear();
+		assertEquals(maps, MapListCache.load(list, ini, opening(data, opened, maps)).maps.size());
+		assertEquals(20, opened.size());
+
+		// The same when all maps are to be read again: what was kept of the others is not lost for it.
+		for (int i = 0; i < maps; i++) {
+			write(new File(data, "Maps/Download/m" + i + ".w3x/war3map.w3i"), MapDownloadsTest.information("Map " + i, ""), 2_000_000);
+		}
+		opened.clear();
+		assertThrows(OutOfMemoryError.class,
+				() -> MapListCache.load(list, ini, opening(data, opened, MapListCache.KEPT_AT_ONCE + 5)));
+		assertTrue(java.nio.file.Files.readAllLines(list.toPath()).contains("count\t" + maps));
+		opened.clear();
+		assertEquals(maps, MapListCache.load(list, ini, opening(data, opened, maps)).maps.size());
+		assertEquals(20, opened.size());
+	}
+
+	/** Data that notes the maps whose information is read, and fails when it is one too many. */
+	private static FolderDataSource opening(final File data, final java.util.Set<String> opened, final int most) {
+		return new FolderDataSource(data.toPath()) {
+			@Override
+			public java.io.InputStream getResourceAsStream(final String path) throws IOException {
+				if (path.endsWith("war3map.w3i")) {
+					opened.add(path);
+					if (opened.size() > most) {
+						throw new OutOfMemoryError("stopped");
+					}
+				}
+				return super.getResourceAsStream(path);
+			}
+		};
 	}
 
 	@Test
@@ -426,6 +495,18 @@ class MapListCacheTest {
 		assertTrue(file.setLastModified(time));
 	}
 
+	/** The lists kept by earlier versions are for the same facts in the same order, whichever way the folders are read. */
+	@Test
+	void fingerprintNamesTheMapsOfAllFoldersInOneOrder() throws IOException {
+		final File data = new File(this.temp, "ordered");
+		for (final String name : new String[] { "top.w3m", "Maps/b.w3x", "Maps/a/z.w3x", "Maps/a/b/c/d.w3m", "Maps/c/y.w3x",
+				"war3.w3mod/Maps/x.w3x", "units/Maps/w.w3x", "units/Deep/v.w3x", "Maps/a/u.txt",
+				"Maps/a/kept.w3x/war3map.w3i", "Maps/a/kept.w3x/war3map.w3e", "Maps/a/kept.w3x/more/t.w3x" }) {
+			touch(new File(data, name), 1_000_000);
+		}
+		assertEquals("86056721-275", MapListCache.fingerprint(ini(data)));
+	}
+
 	@Test
 	void fingerprintTellsAMapKeptAsAFolder() throws IOException {
 		final File data = new File(this.temp, "war3.w3mod");
@@ -488,6 +569,39 @@ class MapListCacheTest {
 		assertEquals("Kept", MapListCache.scan(source, kept, "x").maps.get(0).name);
 		assertTrue(script.setLastModified(2_000_000));
 		assertEquals("a.w3x", MapListCache.scan(source, kept, "x").maps.get(0).name);
+	}
+
+	@Test
+	void theListTellsWhichMapsTheLauncherCanDelete() throws Exception {
+		final File data = new File(this.temp, "war3.w3mod");
+		final File content = new File(this.temp, "content");
+		final byte[] map = TestArchive.archive(java.util.Collections.singletonMap("war3map.w3i", MapDownloadsTest.information()));
+		for (final String name : new String[] { "Custom/in.w3x", "Custom/Downloaded/got.w3x", "Custom/Mine/put.w3x", "Melee/own.w3x" }) {
+			write(new File(content, "Maps/" + name), map, 1_000_000);
+		}
+		write(new File(data, "Maps/Custom/game.w3x"), map, 1_000_000);
+		final DataTable ini = read("[DataSources]\nCount=1\nType00=Folder\nPath00=" + data.getPath()
+				+ "\n[CustomContent]\nFolder=" + content.getPath() + "\n");
+		CustomContent.apply(ini);
+		final GameCatalog catalog = new GameCatalog(ini, GameCatalog.dataKey(ini), new File(this.temp, "Save"),
+				() -> "Player", new File(this.temp, "cache/maps.txt"), Runnable::run, WarsmashGdxMapScreen.parseDataSources(ini));
+		try {
+			final java.util.TreeSet<String> imported = new java.util.TreeSet<>();
+			final List<GameCatalog.MapEntry> maps = listed(catalog);
+			assertEquals(5, maps.size());
+			for (final GameCatalog.MapEntry entry : maps) {
+				if (entry.imported) {
+					imported.add(MapSections.fileName(entry.path));
+				}
+			}
+			assertEquals("[got.w3x, in.w3x]", imported.toString());
+			for (final GameCatalog.MapEntry entry : maps) {
+				assertTrue(entry.searched.endsWith(MapSections.fileName(entry.path)), "ready for a search");
+			}
+		}
+		finally {
+			catalog.close();
+		}
 	}
 
 	/** The catalog's open data was asked for the maps before they were there; the engine may have kept the new list. */

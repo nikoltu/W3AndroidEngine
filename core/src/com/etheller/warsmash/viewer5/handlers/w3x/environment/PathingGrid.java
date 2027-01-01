@@ -452,10 +452,8 @@ public class PathingGrid implements SavedAddedFields {
 		}
 		final float width = pathingTextureTga.getWidth() * 32f;
 		final float height = pathingTextureTga.getHeight() * 32f;
-		final float offsetX = ((pathingTextureTga.getWidth() % 2) == 1) ? 16f : 0f;
-		final float offsetY = ((pathingTextureTga.getHeight() % 2) == 1) ? 16f : 0f;
-		final Rectangle pathingMapRectangle = new Rectangle((positionX - (width / 2)) + offsetX,
-				(positionY - (height / 2)) + offsetY, width, height);
+		final Rectangle pathingMapRectangle = new Rectangle(footprintMiddleX(positionX, pathingTextureTga) - (width / 2),
+				footprintMiddleY(positionY, pathingTextureTga) - (height / 2), width, height);
 		anyPathingTypesInRegion |= unitPlacementPathing(pathingMapRectangle, cWorldCollision,
 				unitToExcludeFromCollisionChecks, simulation, ignoredControllerIndex);
 		for (final CBuildingPathingType pathingType : preventPathingTypes) {
@@ -469,6 +467,15 @@ public class PathingGrid implements SavedAddedFields {
 			}
 		}
 		return true;
+	}
+
+	/** The middle of the cells a footprint covers: with an odd number of them it lies in the middle of a cell. */
+	public float footprintMiddleX(final float x, final ArgbImage footprint) {
+		return (footprint.getWidth() % 2) == 1 ? getWorldX(getCellX(x)) : x;
+	}
+
+	public float footprintMiddleY(final float y, final ArgbImage footprint) {
+		return (footprint.getHeight() % 2) == 1 ? getWorldY(getCellY(y)) : y;
 	}
 
 	/**
@@ -1022,17 +1029,6 @@ public class PathingGrid implements SavedAddedFields {
 		}
 	}
 
-	/** The structures that block sight. */
-	public List<RemovablePathingMapInstance> collectSightBlockingStructures() {
-		final List<RemovablePathingMapInstance> structures = new ArrayList<>();
-		for (final RemovablePathingMapInstance instance : this.dynamicPathingInstances) {
-			if (instance.structure && instance.isSightBlocker()) {
-				structures.add(instance);
-			}
-		}
-		return structures;
-	}
-
 	public boolean isBlockVision(final float x, final float y) {
 		return isCellBlockVision(getCellX(x), getCellY(y));
 	}
@@ -1131,7 +1127,7 @@ public class PathingGrid implements SavedAddedFields {
 		private int occluderLevels;
 		/** It raises only the cell its centre is in, not every one its footprint reaches into. */
 		private boolean occludesAtCentre;
-		/** It is a structure, which does not hide its own cells from who sees one of them. */
+		/** It is a structure, which raises only the cell of its middle, too. */
 		private boolean structure;
 		private boolean added = false;
 		/** It blocks sight as ever, but neither ways nor building. */
@@ -1161,9 +1157,17 @@ public class PathingGrid implements SavedAddedFields {
 			}
 		}
 
+		/**
+		 * Measured on 1.29 round a Goblin Merchant: of all the cells a structure stands on only the one of its middle is in
+		 * the way of sight.
+		 */
+		private boolean raisesOneCell() {
+			return this.occludesAtCentre || this.structure;
+		}
+
 		/** Whether a cell in the box is one it blocks. */
 		private boolean standsOn(final int minX, final int minY, final int maxX, final int maxY) {
-			if (this.occludesAtCentre) {
+			if (raisesOneCell()) {
 				final int x = getCellX(this.positionX);
 				final int y = getCellY(this.positionY);
 				return (x >= minX) && (x <= maxX) && (y >= minY) && (y <= maxY);
@@ -1188,7 +1192,7 @@ public class PathingGrid implements SavedAddedFields {
 		}
 
 		private void collectOccluderLevels(final byte[] levels, final int columns) {
-			if (this.occludesAtCentre) {
+			if (raisesOneCell()) {
 				final int x = getCellX(this.positionX) / CPlayerFogOfWar.PATHING_RATIO;
 				final int y = getCellY(this.positionY) / CPlayerFogOfWar.PATHING_RATIO;
 				if ((x >= 0) && (y >= 0) && (x < columns) && (y < (levels.length / columns))) {
@@ -1314,14 +1318,6 @@ public class PathingGrid implements SavedAddedFields {
 
 		public void setStructure(final boolean structure) {
 			this.structure = structure;
-		}
-
-		/** Whether it blocks sight on a cell of the fog of war. */
-		public boolean occludesCell(final int fogX, final int fogY) {
-			final int minX = fogX * CPlayerFogOfWar.PATHING_RATIO;
-			final int minY = fogY * CPlayerFogOfWar.PATHING_RATIO;
-			return isSightBlocker() && standsOn(minX, minY, (minX + CPlayerFogOfWar.PATHING_RATIO) - 1,
-					(minY + CPlayerFogOfWar.PATHING_RATIO) - 1);
 		}
 
 		/** Measured: the cells it stands on reach its height above their ground, to the nearest cliff level. */

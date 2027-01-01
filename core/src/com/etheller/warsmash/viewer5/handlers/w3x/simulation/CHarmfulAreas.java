@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.BehaviorTargetUnitVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
@@ -322,8 +323,8 @@ public class CHarmfulAreas {
 			current.homeY = unit.getY();
 			final float length = (float) StrictMath.hypot(fromX, fromY);
 			if (length < 1) {
-				fromX = (float) StrictMath.cos(StrictMath.toRadians(unit.getFacing()));
-				fromY = (float) StrictMath.sin(StrictMath.toRadians(unit.getFacing()));
+				fromX = (float) StrictMath.cos(Angles.toRadians(unit.getFacing()));
+				fromY = (float) StrictMath.sin(Angles.toRadians(unit.getFacing()));
 			}
 			else {
 				fromX /= length;

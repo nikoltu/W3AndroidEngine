@@ -89,15 +89,18 @@ final class ConfigNatives {
 
 	/**
 	 * Measured: the default difficulty is its own setting, until a script sets it the game's one. It is the player's,
-	 * so a replay answers with the one the recording player had and sets none.
+	 * so a replay answers with the one the recording player had and sets none. The players of a network game have
+	 * different ones: there it is the game's until the script sets it, and theirs stay.
 	 *
 	 * @param viewer the running game's, or null in the lobby
 	 */
 	static void registerDefaultDifficulty(final JassProgram jassProgramVisitor, final War3MapConfig mapConfig,
 			final HandleJassType gamedifficultyType, final War3MapViewer viewer) {
+		final int[] ofNetworkGame = { -1 };
 		jassProgramVisitor.getJassNativeManager().createNative("GetDefaultDifficulty",
 				(arguments, globalScope, triggerScope) -> {
-					final int own = CCampaignProgress.getDefaultDifficulty();
+					final int own = isNetworkGame(mapConfig, viewer) ? ofNetworkGame[0]
+							: CCampaignProgress.getDefaultDifficulty();
 					final int stored = viewer == null ? own : viewer.replayedLocalInt(own);
 					return new HandleJassValue(gamedifficultyType,
 							((stored >= 0) && (stored < CMapDifficulty.VALUES.length)) ? CMapDifficulty.VALUES[stored]
@@ -106,11 +109,18 @@ final class ConfigNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetDefaultDifficulty",
 				(arguments, globalScope, triggerScope) -> {
 					final CMapDifficulty difficulty = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
-					if ((difficulty != null) && ((viewer == null) || !viewer.isReplayPlayback())) {
+					if ((difficulty != null) && isNetworkGame(mapConfig, viewer)) {
+						ofNetworkGame[0] = difficulty.ordinal();
+					}
+					else if ((difficulty != null) && ((viewer == null) || !viewer.isReplayPlayback())) {
 						CCampaignProgress.setDefaultDifficulty(difficulty.ordinal());
 					}
 					return null;
 				});
+	}
+
+	private static boolean isNetworkGame(final War3MapConfig mapConfig, final War3MapViewer viewer) {
+		return viewer == null ? mapConfig.isOfNetworkGame() : viewer.isNetworkGame();
 	}
 
 	static void register(final JassProgram jassProgramVisitor, final War3MapConfig mapConfig,

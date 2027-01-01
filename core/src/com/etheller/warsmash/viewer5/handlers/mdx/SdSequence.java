@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceArray;
@@ -10,6 +11,7 @@ import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.viewer5.SceneUpdateWorkers;
 import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
+import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxFloatArrayTimeline;
 import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxTimeline;
 
 /**
@@ -17,6 +19,8 @@ import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxTimeline;
  * a few hundred thousand of these runs, so they are kept as numbers in arrays, not as an object each.
  */
 public final class SdSequence<TYPE> {
+	/** How far a tangent is off by the rounding of an exporter. */
+	private static final float TANGENT_SLACK = 1e-3f;
 	private static final boolean INJECT_FRAMES_GHOSTWOLF_STYLE = false;
 
 	// The interval of every sequence, those of the model shared by all its timelines.
@@ -159,6 +163,8 @@ public final class SdSequence<TYPE> {
 			for (int i = first + 1; constant && (i <= last); i++) {
 				constant = equals(values[first], values[i]);
 			}
+			constant = constant && !tangentsMove(values, getInTans(timeline), getOutTans(timeline), first, last,
+					sd.interpolationType);
 		}
 		final boolean tans = !constant && (sd.interpolationType > 1);
 		if (tans && (shared.inTans < 0)) {
@@ -251,7 +257,8 @@ public final class SdSequence<TYPE> {
 					allFramesMatch = false;
 				}
 			}
-			constant = allFramesMatch;
+			constant = allFramesMatch && !tangentsMove(valuesBuilder.toArray(), inTansBuilder.toArray(),
+					outTansBuilder.toArray(), 0, keyframeCount - 1, interpolationType);
 
 			if (!constant && INJECT_FRAMES_GHOSTWOLF_STYLE) {
 				// If there is no opening keyframe for this sequence, inject one
@@ -303,6 +310,117 @@ public final class SdSequence<TYPE> {
 			own.objectOutTans = outTansBuilder.subList(0, tans).toArray(arrayDescriptor.create(tans));
 			runKeys[index] = own;
 		}
+	}
+
+	/**
+	 * The timeline without the keys no sequence shows: those between the sequences, and all but the first where a
+	 * sequence holds one value. An exporter that writes a key every few frames for every bone makes most keys of a
+	 * model such ones. The timeline itself when nothing can go or its keys are not in order.
+	 */
+	@SuppressWarnings("unchecked")
+	static <T> MdlxTimeline<T> neededKeys(final MdlxTimeline<T> timeline, final int[] starts, final int[] ends,
+			final boolean isGlobalSequence) {
+		if (!(timeline instanceof MdlxFloatArrayTimeline)) {
+			return timeline;
+		}
+		// a timeline read from a file has its keys in an Object[]
+		final MdlxTimeline<Object> all = (MdlxTimeline<Object>) timeline;
+		final int keys = all.frames.length;
+		if ((keys < 2) || (all.values == null) || (all.values.length != keys)
+				|| (isGlobalSequence && (all.frames[0] > ends[0]))) {
+			return timeline;
+		}
+		for (int i = 1; i < keys; i++) {
+			if (all.frames[i] < all.frames[i - 1]) {
+				return timeline;
+			}
+		}
+		final BitSet needed = new BitSet(keys);
+		for (int i = 0; i < starts.length; i++) {
+			final int first = firstFrom(all.frames, starts[i]);
+			final int end = firstFrom(all.frames, ends[i] + 1L);
+			if (first >= end) {
+				continue;
+			}
+			boolean constant = true;
+			for (int key = first + 1; constant && (key < end); key++) {
+				constant = Arrays.equals((float[]) all.values[first], (float[]) all.values[key]);
+			}
+			constant = constant && !tangentsMove(all.values, all.inTans, all.outTans, first, end - 1,
+					all.interpolationType.ordinal());
+			needed.set(first, constant ? first + 1 : end);
+		}
+		final int count = needed.cardinality();
+		if (count == keys) {
+			return timeline;
+		}
+		final MdlxTimeline<Object> kept = (MdlxTimeline<Object>) (MdlxTimeline<?>) new MdlxFloatArrayTimeline(0);
+		kept.name = all.name;
+		kept.interpolationType = all.interpolationType;
+		kept.globalSequenceId = all.globalSequenceId;
+		kept.frames = new long[count];
+		int at = 0;
+		for (int key = needed.nextSetBit(0); key >= 0; key = needed.nextSetBit(key + 1)) {
+			kept.frames[at++] = all.frames[key];
+		}
+		kept.values = only(all.values, needed, count);
+		kept.inTans = only(all.inTans, needed, count);
+		kept.outTans = only(all.outTans, needed, count);
+		return (MdlxTimeline<T>) kept;
+	}
+
+	/**
+	 * Whether the curve between keys of one value leaves it, as a swing that comes back does: with the tangents of a
+	 * hermite curve that are not 0, or those of a bezier one that are not the value. Rotations between equal keys are
+	 * taken as at rest: exporters leave anything in their tangents.
+	 */
+	private static boolean tangentsMove(final Object[] values, final Object[] inTans, final Object[] outTans,
+			final int first, final int last, final int interpolationType) {
+		if ((interpolationType < 2) || (last <= first) || (inTans == null) || (outTans == null)
+				|| (inTans.length <= last) || (outTans.length <= last) || !(values[first] instanceof float[])
+				|| (((float[]) values[first]).length > 3)) {
+			return false;
+		}
+		final float[] value = (float[]) values[first];
+		for (int i = first; i <= last; i++) {
+			for (int j = 0; j < value.length; j++) {
+				final float rest = interpolationType == 3 ? value[j] : 0;
+				final float slack = TANGENT_SLACK * Math.max(1, Math.abs(value[j]));
+				if ((Math.abs(((float[]) inTans[i])[j] - rest) > slack)
+						|| (Math.abs(((float[]) outTans[i])[j] - rest) > slack)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** The first key at the frame or after it. */
+	private static int firstFrom(final long[] frames, final long frame) {
+		int low = 0;
+		int high = frames.length;
+		while (low < high) {
+			final int middle = (low + high) >>> 1;
+			if (frames[middle] < frame) {
+				low = middle + 1;
+			}
+			else {
+				high = middle;
+			}
+		}
+		return low;
+	}
+
+	private static Object[] only(final Object[] keys, final BitSet needed, final int count) {
+		if (keys == null) {
+			return null;
+		}
+		final Object[] kept = new Object[count];
+		int at = 0;
+		for (int key = needed.nextSetBit(0); (key >= 0) && (key < keys.length); key = needed.nextSetBit(key + 1)) {
+			kept[at++] = keys[key];
+		}
+		return at == count ? kept : Arrays.copyOf(kept, at);
 	}
 
 	/** The float keys of one timeline in flat arrays, or null when they are not float keys of one length. */
@@ -395,6 +513,40 @@ public final class SdSequence<TYPE> {
 			this.inTans = keys.inTans < 0 ? null : store.heapFloats(keys.inTans + floatsBefore, floats);
 			this.outTans = keys.outTans < 0 ? null : store.heapFloats(keys.outTans + floatsBefore, floats);
 		}
+	}
+
+	/** The keys of one sequence, taken out of the store. */
+	static final class Run {
+		final int start;
+		final int end;
+		final int[] frames;
+		final float[] values;
+		final float[] inTans;
+		final float[] outTans;
+
+		private Run(final int start, final int end, final SharedKeys keys, final int first, final int length,
+				final boolean tans) {
+			final KeyStore store = keys.store;
+			final int floats = length * keys.stride;
+			final int floatsBefore = (first * keys.stride) << 2;
+			this.start = start;
+			this.end = end;
+			this.frames = store.getInts(keys.frames + (first << 2), length);
+			this.values = store.getFloats(keys.values + floatsBefore, floats);
+			this.inTans = tans ? store.getFloats(keys.inTans + floatsBefore, floats) : null;
+			this.outTans = tans ? store.getFloats(keys.outTans + floatsBefore, floats) : null;
+		}
+	}
+
+	Run run(final int sequence, final int stride, final int interpolationType) {
+		final int run = run((sequence * 2) + 1);
+		final SharedKeys keys = this.keys == null ? this.sameKeys : this.keys[sequence];
+		final boolean tans = interpolationType > 1;
+		if ((run == 0) || (keys.values < 0) || (keys.stride != stride) || (interpolationType > 3)
+				|| (tans && (keys.inTans < 0))) {
+			return null;
+		}
+		return new Run(this.starts[sequence], this.ends[sequence], keys, run(sequence * 2), run >>> 1, tans);
 	}
 
 	/** The length of every key when all are float arrays of one length the flat form handles, else 0. */
@@ -663,7 +815,7 @@ public final class SdSequence<TYPE> {
 			return false;
 		}
 		final float[] setups = slerpSetups(sequence, type, played);
-		final int offset = segment * 2 * RenderMathUtils.SLERP_SETUP_SIZE;
+		final int offset = segment * setupStride(type);
 		final int a = startIndex * 4;
 		final int d = endIndex * 4;
 		if (type == 1) {
@@ -690,6 +842,11 @@ public final class SdSequence<TYPE> {
 		return played;
 	}
 
+	/** The floats of a segment's setups: without tangents there is one pair of keys only. */
+	private static int setupStride(final int interpolationType) {
+		return interpolationType == 1 ? RenderMathUtils.SLERP_SETUP_SIZE : 2 * RenderMathUtils.SLERP_SETUP_SIZE;
+	}
+
 	/** The slerp setups of the pairs of keys of every segment, (key, next key) and (out tangent, next in tangent). */
 	private float[] slerpSetups(final int sequence, final int interpolationType, final Played keys) {
 		AtomicReferenceArray<float[]> all = this.slerpSetups;
@@ -700,11 +857,12 @@ public final class SdSequence<TYPE> {
 		float[] setups = all.get(sequence);
 		if (setups == null) {
 			final int count = run((sequence * 2) + 1) >>> 1;
-			setups = new float[count * 2 * RenderMathUtils.SLERP_SETUP_SIZE];
+			final int stride = setupStride(interpolationType);
+			setups = new float[count * stride];
 			for (int segment = 0; segment < count; segment++) {
 				final int start = segment;
 				final int end = segment == (count - 1) ? 0 : start + 1;
-				final int offset = segment * 2 * RenderMathUtils.SLERP_SETUP_SIZE;
+				final int offset = segment * stride;
 				RenderMathUtils.slerpSetup(keys.values, start * 4, keys.values, end * 4, setups, offset);
 				if (interpolationType != 1) {
 					RenderMathUtils.slerpSetup(keys.outTans, start * 4, keys.inTans, end * 4, setups,

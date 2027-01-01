@@ -10,9 +10,9 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer.ShapeType;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.util.DebugPaths;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -77,7 +77,7 @@ final class PathDebugOverlay {
 
 	/** Draws under the interface, in the interface's own pass; the batch is running and is left running. */
 	void render(final SpriteBatch batch) {
-		this.now = TimeUtils.millis();
+		this.now = SteadyClock.millis();
 		// a way being searched is looked at on every frame: the corridor of a search is there only while it runs
 		if (this.searching || ((this.now - this.lastSample) >= (DebugPaths.isDump() ? DUMP_SAMPLE_MILLIS : SAMPLE_MILLIS))) {
 			this.lastSample = this.now;

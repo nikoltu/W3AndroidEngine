@@ -98,6 +98,7 @@ public class CUnitType {
 	private final boolean canFlee;
 	private boolean canSleep;
 	private int cargoSize = 1;
+	private float requireWaterRadius;
 	private float occluderHeight;
 	private boolean hideOnMinimap;
 	private boolean selectionCircleOnWater;
@@ -107,6 +108,10 @@ public class CUnitType {
 	private int orientationInterpolation;
 	private float projectileLaunchX;
 	private float projectileLaunchY;
+	private boolean repulsing;
+	private int repulseParam;
+	private int repulseGroup;
+	private int repulsePrio;
 	private int stockMax;
 	private int stockReplenishInterval;
 	private int stockStartDelay;
@@ -337,6 +342,30 @@ public class CUnitType {
 
 	public PathingGrid.MovementType getMovementType() {
 		return this.movementType;
+	}
+
+	public void setRepulsion(final boolean repulsing, final int param, final int group, final int prio) {
+		this.repulsing = repulsing;
+		this.repulseParam = param;
+		this.repulseGroup = group;
+		this.repulsePrio = prio;
+	}
+
+	/** Whether units of the type push apart from others of their repulse group that stand near. */
+	public boolean isRepulsing() {
+		return this.repulsing;
+	}
+
+	public int getRepulseParam() {
+		return this.repulseParam;
+	}
+
+	public int getRepulseGroup() {
+		return this.repulseGroup;
+	}
+
+	public int getRepulsePrio() {
+		return this.repulsePrio;
 	}
 
 	public float getCollisionSize() {
@@ -728,6 +757,15 @@ public class CUnitType {
 	/** Cargo slots the unit takes in a transport; 0 cannot be loaded. */
 	public int getCargoSize() {
 		return this.cargoSize;
+	}
+
+	/** How near deep water has to be to a structure, for a shipyard; 0 needs none. */
+	public float getRequireWaterRadius() {
+		return this.requireWaterRadius;
+	}
+
+	public void setRequireWaterRadius(final float requireWaterRadius) {
+		this.requireWaterRadius = requireWaterRadius;
 	}
 
 	/** How high it stands in the way of sight, for a structure. */

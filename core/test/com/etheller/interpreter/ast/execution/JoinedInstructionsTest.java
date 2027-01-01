@@ -52,15 +52,22 @@ class JoinedInstructionsTest {
 			"    integer array gInts", //
 			"endglobals", //
 			"");
-	private static final int FUNCTIONS = 5;
+	static final int FUNCTIONS = 5;
 
 	/** One program with the interpreter it runs in and all that can be seen of a run. */
-	private static final class World {
-		private final GlobalScope scope;
+	static final class World {
+		final GlobalScope scope;
+		/** Whether what is seen tells the names and the lines of the script. */
+		private final boolean named;
 		private final List<String> seen = new ArrayList<>();
 		private final Object[] handles = { "first", "second", "third" };
 
 		World(final String script, final boolean joined) throws Exception {
+			this(script, joined, true);
+		}
+
+		World(final String script, final boolean joined, final boolean named) throws Exception {
+			this.named = named;
 			final JassProgram program = new JassProgram();
 			program.getJassNativeManager().createNative("Mark", (arguments, globalScope, triggerScope) -> {
 				note("Mark " + text(arguments.get(0)) + " " + text(arguments.get(1)), globalScope);
@@ -92,8 +99,8 @@ class JoinedInstructionsTest {
 
 		private void note(final String what, final GlobalScope globalScope) {
 			// with the text an error here would have
-			this.seen.add(what + " " + place(globalScope.getCurrentThread())
-					+ new JassException(globalScope, " said", null).getMessage());
+			this.seen.add(what + " " + place(globalScope.getCurrentThread(), this.named)
+					+ (this.named ? new JassException(globalScope, " said", null).getMessage() : ""));
 		}
 
 		JassThread start(final String function) {
@@ -105,10 +112,10 @@ class JoinedInstructionsTest {
 		String run(final JassThread thread) {
 			this.scope.queueThread(thread);
 			for (int i = 0; (i < 1000) && !this.scope.runThreads(); i++) {
-				this.seen.add("waits " + place(thread));
+				this.seen.add("waits " + place(thread, this.named));
 				thread.setSleeping(false);
 			}
-			this.seen.add("ends " + thread.isHalted() + " " + place(thread));
+			this.seen.add("ends " + thread.isHalted() + " " + place(thread, this.named));
 			for (final GlobalScopeAssignable global : this.scope.getIndexedGlobals()) {
 				final JassValue value = global.getValue();
 				if (value instanceof ArrayJassValue) {
@@ -124,11 +131,11 @@ class JoinedInstructionsTest {
 		}
 	}
 
-	private static String place(final JassThread thread) {
+	private static String place(final JassThread thread, final boolean named) {
 		final StringBuilder place = new StringBuilder("at " + thread.instructionPtr + " ops " + thread.opCount);
 		for (JassStackFrame frame = thread.stackFrame; frame != null; frame = frame.stackBase) {
-			place.append(" / ").append(frame.functionNameMetaData == null ? "-" : frame.functionNameMetaData.getName())
-					.append(" line ").append(frame.debugLineNo).append(" back to ")
+			place.append(" / ").append(!named || (frame.functionNameMetaData == null) ? "-" : frame.functionNameMetaData.getName())
+					.append(" line ").append(named ? frame.debugLineNo : 0).append(" back to ")
 					.append(frame.returnAddressInstructionPtr);
 			for (final JassValue value : frame.contents) {
 				place.append(' ').append(text(value));
@@ -157,7 +164,7 @@ class JoinedInstructionsTest {
 	}
 
 	/** Makes functions of everything the joined instructions are made of; what they do may fail, but always the same. */
-	private static final class Maker {
+	static final class Maker {
 		private final Random random;
 		private final StringBuilder out = new StringBuilder(DECLARATIONS);
 		private int functions;
@@ -425,6 +432,52 @@ class JoinedInstructionsTest {
 			}
 			assertEquals(seen[0], seen[1], left + " left");
 		}
+	}
+
+	/** Every operator between numbers of every kind, and between texts, handles and nothing at all. */
+	@Test
+	void operatorsGiveTheSameToTheLastBit() throws Exception {
+		final String[] types = { "integer", "real", "string", "agent", "boolean" };
+		final String[] operators = { "+", "-", "*", "/", "==", "!=", "<", "<=", ">", ">=", "and", "or" };
+		final String[][] values = { { "0", "1", "-1", "7", "-7", "16777217", "2147483647", "-2147483648", "1123456789" },
+				{ "0.0", "1.0", "-1.0", "0.1", "-0.0001", "3.14159", "16777216.0", "123456789.5", "-98765.43", "7.0" },
+				{ "\"\"", "\"a\"", "null" }, { "null", "Give(1)", "Give(2)" }, { "true", "false" } };
+		int finished = 0;
+		for (int left = 0; left < types.length; left++) {
+			for (int right = 0; right < types.length; right++) {
+				final StringBuilder script = new StringBuilder(DECLARATIONS);
+				for (int i = 0; i < operators.length; i++) {
+					final boolean number = i < 4;
+					final String type = !number ? "boolean" : (left == 2) || (right == 2) ? "string"
+							: (left == 1) || (right == 1) ? "real" : "integer";
+					script.append("globals\n" + type + " g" + i + "\nendglobals\nfunction F" + i + " takes " + types[left]
+							+ " a, " + types[right] + " b returns nothing\nset g" + i + " = a " + operators[i]
+							+ " b\nset g" + i + " = g" + i + "\nendfunction\n");
+				}
+				final List<String> starts = new ArrayList<>();
+				for (int i = 0; i < operators.length; i++) {
+					for (final String a : values[left]) {
+						for (final String b : values[right]) {
+							final String name = "S" + starts.size();
+							script.append("function " + name + " takes nothing returns nothing\ncall F" + i + "(" + a + ", " + b
+									+ ")\nendfunction\n");
+							starts.add(name);
+						}
+					}
+				}
+				final World single = new World(script.toString(), false);
+				final World joined = new World(script.toString(), true);
+				for (final String start : starts) {
+					single.seen.clear();
+					joined.seen.clear();
+					final String expected = single.run(single.start(start));
+					assertEquals(expected, joined.run(joined.start(start)),
+							start + " of " + types[left] + " and " + types[right]);
+					finished += expected.contains("ends false") ? 1 : 0;
+				}
+			}
+		}
+		assertTrue(finished > 2000, "finished: " + finished);
 	}
 
 	@Test

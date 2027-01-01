@@ -10,9 +10,10 @@ import com.etheller.interpreter.ast.util.AllocatedHandle;
  * One condition of a trigger. The trigger holds it and not its expression, which other conditions may share: one that
  * was removed already takes none of those away.
  */
-public class TriggerCondition extends AllocatedHandle implements TriggerBooleanExpression {
+public class TriggerCondition extends AllocatedHandle implements TriggerBooleanExpression, TriggerPart {
 	private final TriggerBooleanExpression boolexpr;
-	private final Trigger trigger;
+	/** Null once it is destroyed, for a script in Lua. */
+	private Trigger trigger;
 	private final int conditionIndex;
 	/** False for one from an older save, whose trigger holds the expression itself. */
 	private final boolean heldByTrigger;
@@ -22,6 +23,12 @@ public class TriggerCondition extends AllocatedHandle implements TriggerBooleanE
 		this.trigger = trigger;
 		this.conditionIndex = index;
 		this.heldByTrigger = true;
+	}
+
+	/** The expression stays: a trigger that one of its conditions destroys still asks the ones after it. */
+	@Override
+	public void triggerGone() {
+		this.trigger = null;
 	}
 
 	@Override

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
@@ -8,10 +9,23 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffTy
 
 public class CBuffStun extends CBuffTimed {
 	private StateModBuff stunBuff;
+	/** Whom the order event of the stun names; null when nobody is known. */
+	@SavedDefault("null")
+	private CUnit sourceUnit;
 
 	public CBuffStun(final int handleId, final War3ID alias, final float duration) {
 		super(handleId, alias, alias, duration);
 		stunBuff = new StateModBuff(StateModBuffType.STUN, 1);
+	}
+
+	public CBuffStun(final int handleId, final War3ID alias, final float duration, final CUnit sourceUnit) {
+		this(handleId, alias, duration);
+		this.sourceUnit = sourceUnit;
+	}
+
+	@Override
+	public CUnit getSourceUnit() {
+		return this.sourceUnit;
 	}
 
 	@Override

@@ -23,7 +23,7 @@ public class AudioBufferSource {
 			return -1;
 		}
 		final AudioContext.Listener listener = this.panner.listener;
-		if (listener.is3DSupported()) {
+		if (this.panner.isPlacedByDevice(this.buffer)) {
 			return Extensions.audio.play(this.buffer, volume, pitch, this.panner.x, this.panner.y, this.panner.z,
 					true, this.panner.maxDistance, this.panner.refDistance, looping);
 		}
@@ -42,6 +42,12 @@ public class AudioBufferSource {
 	 * @param heardOnlyWhereSeen whether the loop is silent where the player sees nothing
 	 */
 	public long startLoop(final float volume, final int channel, final float pitch, final boolean heardOnlyWhereSeen) {
+		return startLoop(volume, channel, pitch, heardOnlyWhereSeen, 1);
+	}
+
+	/** @param gain the fade the loop starts at, see {@link SoundLoops#setGain} */
+	public long startLoop(final float volume, final int channel, final float pitch, final boolean heardOnlyWhereSeen,
+			final float gain) {
 		if (this.buffer == null) {
 			return -1;
 		}
@@ -49,11 +55,18 @@ public class AudioBufferSource {
 			final long id = start(0, volume * CSoundMixer.audible().channelScale(channel), pitch, true);
 			if (id != -1) {
 				CSoundMixer.audible().loopStarted(this.buffer, id, volume, channel);
+				return id;
 			}
-			return id;
+			if (pitch <= 0) {
+				return -1;
+			}
+			final PositionalLoop waiting = new PositionalLoop(this.buffer, this.panner, volume, channel, pitch, false);
+			waiting.setGain(gain);
+			return waiting.beginWaiting(CSoundMixer.audible());
 		}
 		final PositionalLoop loop = new PositionalLoop(this.buffer, this.panner, volume, channel, pitch,
 				heardOnlyWhereSeen);
+		loop.setGain(gain);
 		final long id = loop.begin();
 		if (this.panner.context != null) {
 			this.panner.context.addLoop(loop);

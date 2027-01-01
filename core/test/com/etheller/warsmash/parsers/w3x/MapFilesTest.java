@@ -23,6 +23,8 @@ import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.parsers.w3x.w3r.War3MapW3r;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
+import com.etheller.warsmash.testing.AllocatedBytes;
+import com.etheller.warsmash.util.DataErrors;
 import com.google.common.io.LittleEndianDataInputStream;
 
 /** The binary files of a map: the values of sound ones, and what is kept of cut and damaged ones. */
@@ -308,6 +310,69 @@ class MapFilesTest {
 		final String problem = regions(Arrays.copyOf(with(regions, 0, 99), regions.length - 1)).getProblem();
 		assertTrue(problem.startsWith("war3map.w3r (version 99): what follows byte "), problem);
 		assertTrue(problem.contains(", in region 2, is not read"), problem);
+	}
+
+	@Test
+	void aLaterVersionIsToldInTheLogOnceAndAKnownOneIsNot() throws Exception {
+		DataErrors.clear();
+		try {
+			final int[] known = { 39, 12, 0, 7, 13, 8 };
+			final byte[][] files = { MadeUpMapFiles.information(39, 3), MadeUpMapFiles.terrain(12, 4),
+					MadeUpMapFiles.pathing(4), MadeUpMapFiles.regions(7, 3), MadeUpMapFiles.doodads(13, false, 5, 2),
+					MadeUpMapFiles.units(true, 3) };
+			final String[] names = { "war3map.w3i", "war3map.w3e", "war3map.wpm", "war3map.w3r", "war3map.doo",
+					"war3mapUnits.doo" };
+			final Reader[] readers = { MapFilesTest::information, MapFilesTest::terrain, MapFilesTest::pathing,
+					MapFilesTest::regions, MapFilesTest::doodads, MapFilesTest::units };
+			for (int i = 0; i < files.length; i++) {
+				readers[i].read(files[i]);
+				assertEquals(0, DataErrors.size(), names[i]);
+				final int place = (i == 0) || (i == 3) ? 0 : 4;
+				assertEquals(known[i], ByteBuffer.wrap(files[i]).order(ByteOrder.LITTLE_ENDIAN).getInt(place));
+				readers[i].read(with(files[i], place, 40));
+				assertEquals(Arrays.asList(DataErrors.BAD_ENTRY + ": " + names[i] + " version 40"),
+						DataErrors.entries());
+				DataErrors.clear();
+			}
+		}
+		finally {
+			DataErrors.clear();
+		}
+	}
+
+	/** A later editor may put fields before the players; the map is still listed and its script makes its players. */
+	@Test
+	void theMapInformationOfALaterVersionKeepsWhatStandsBeforeThePlayers() throws Exception {
+		final int[] marks = new int[3];
+		final byte[] file = MadeUpMapFiles.information(39, 3, marks);
+		final War3MapW3i whole = information(file);
+		for (final int more : new int[] { -1, 0, 1, 2500, Integer.MAX_VALUE }) {
+			final ByteBuffer later = ByteBuffer.allocate(file.length + 4).order(ByteOrder.LITTLE_ENDIAN);
+			later.put(file, 0, marks[0]).putInt(more).put(file, marks[0], file.length - marks[0]);
+			later.putInt(0, 40);
+			final War3MapW3i kept = information(later.array());
+			assertEquals(whole.getName(), kept.getName());
+			assertEquals(whole.getFlags(), kept.getFlags());
+			assertEquals(Arrays.toString(whole.getPlayableSize()), Arrays.toString(kept.getPlayableSize()));
+			assertEquals("[][][]", kept.getPlayers().toString() + kept.getForces() + kept.getRandomItemTables());
+			assertTrue(kept.getProblem().contains("(version 40)"), kept.getProblem());
+		}
+		assertNull(information(with(file, 0, 40)).getProblem());
+	}
+
+	/** Most placed units carry nothing and drop nothing; lists of their own for that were a fifth of the file's memory. */
+	@Test
+	void placedUnitsWithoutBelongingsHaveNoListsOfTheirOwn() throws Exception {
+		final byte[] file = MadeUpMapFiles.units(false, 1000);
+		final long bytes = AllocatedBytes.perRun(() -> {
+			try {
+				units(file);
+			}
+			catch (final IOException e) {
+				throw new IllegalStateException(e);
+			}
+		});
+		assertTrue((bytes / 1000) < 700, bytes + " bytes for 1000 units");
 	}
 
 	/** Numbers that are no doodad end the list where the damage lies; the doodads before it stay. */

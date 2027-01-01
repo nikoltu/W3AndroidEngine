@@ -85,4 +85,16 @@ class RejoinKeyTest {
 		assertTrue(cache.isFile());
 		assertEquals(3, this.folder.list().length);
 	}
+
+	@Test
+	void theHostsSeenOutliveTheStore() {
+		final FileRejoinStore store = new FileRejoinStore(new File(this.folder, "Rejoin"));
+		assertTrue(store.hosts().isEmpty());
+		store.saveHosts(java.util.Arrays.asList("10.0.0.2", "10.0.0.3"));
+		store.saveHosts(java.util.Arrays.asList("10.0.0.3", "10.8.0.1"));
+		final FileRejoinStore later = new FileRejoinStore(new File(this.folder, "Rejoin"));
+		assertEquals(java.util.Arrays.asList("10.0.0.3", "10.8.0.1"), later.hosts());
+		assertTrue(later.all().isEmpty());
+		assertArrayEquals(new String[] { "hosts.txt" }, new File(this.folder, "Rejoin").list());
+	}
 }

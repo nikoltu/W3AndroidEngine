@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -11,8 +12,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThread;
@@ -78,13 +81,11 @@ class PanelSetOneStateTest {
 		TestObjects.set(frame, "units", new UnitFrameState());
 		TestObjects.set(viewer, "presentation", Proxy.newProxyInstance(PresentationClock.class.getClassLoader(),
 				new Class<?>[] { PresentationClock.class }, (proxy, method, args) -> frame));
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", viewer);
 		TestObjects.set(this.ui, "panelSetGate", this.gate);
 		TestObjects.set(this.ui, "arenaHudHeld", new ArenaHudModel());
 		TestObjects.set(this.ui, "arenaHudOn", true);
-		TestObjects.set(this.ui, "subMenuOrderIdStack", new ArrayList<>());
-		TestObjects.set(this.ui, "controlGroups", new ArrayList<>());
 		TestObjects.set(this.ui, "groups", TestObjects.allocate(MeleeUIControlGroups.class));
 		TestObjects.set(this.ui, "unitView", new UnitFrameView(viewer));
 		final CommandCardIcon[][] card = new CommandCardIcon[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH];
@@ -101,7 +102,6 @@ class PanelSetOneStateTest {
 		final MeleeUICommands commands = new MeleeUICommands(this.ui);
 		TestObjects.set(commands, "frames", this.source);
 		TestObjects.set(this.ui, "commands", commands);
-		TestObjects.set(this.ui, "infoPanel", new MeleeUIInfoPanel(this.ui));
 		final MeleeUIInput input = TestObjects.allocate(MeleeUIInput.class);
 		TestObjects.set(input, "ui", this.ui);
 		TestObjects.set(this.ui, "input", input);
@@ -161,6 +161,24 @@ class PanelSetOneStateTest {
 		assertEquals(OLD, arenaUnit());
 		this.gate.update(NEW, NEW, NEW, NEW, 0);
 		assertEquals(NEW, arenaUnit());
+	}
+
+	/** Without the wait the portrait's instance builds the whole model in the frame of the click. */
+	@Test
+	void aPortraitStillBeingReadIsWaitedForAndBuiltFirst() throws ReflectiveOperationException {
+		final MdxModel face = TestObjects.allocate(MdxModel.class);
+		TestObjects.set(face, "textures", new ArrayList<>());
+		TestObjects.set(face, "pending", true);
+		final RenderUnitType type = TestObjects.allocate(RenderUnitType.class);
+		TestObjects.set(type, "portraitModel", face);
+		TestObjects.set(type, "portraitLoaded", true);
+		TestObjects.set(this.newUnit, "portraitType", type);
+		final Method ready = MeleeUI.class.getDeclaredMethod("arePortraitTexturesReady", RenderUnit.class);
+		ready.setAccessible(true);
+		assertEquals(false, ready.invoke(null, this.newUnit));
+		assertEquals(true, face.isUrgent());
+		TestObjects.set(face, "pending", false);
+		assertEquals(true, ready.invoke(null, this.newUnit));
 	}
 
 	@Test

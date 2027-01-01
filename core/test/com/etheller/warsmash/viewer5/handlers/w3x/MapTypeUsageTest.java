@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.blp.CompressedMips;
 import com.etheller.warsmash.viewer5.handlers.blp.TextureTranscoder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 
 class MapTypeUsageTest {
 	private static final War3ID A = War3ID.fromString("nogm");
@@ -70,6 +72,34 @@ class MapTypeUsageTest {
 		assertEquals(Arrays.asList(C), usage.typesByTick());
 	}
 
+	@Test
+	void theGameDoesNotWaitForTheDiskAndNoTypeIsLost(@TempDir final File cache) throws Exception {
+		cacheFolder("folder").set(null, cache);
+		final CountDownLatch disk = new CountDownLatch(1);
+		CSaveStorage.writeSmallInBackground(() -> {
+			try {
+				disk.await();
+			}
+			catch (final InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		});
+		try {
+			final MapTypeUsage first = new MapTypeUsage("a script");
+			final MapTypeUsage next = new MapTypeUsage("a script");
+			first.created(A, 700);
+			first.flush();
+			next.created(B, 900);
+			next.flush();
+			assertEquals(0, cache.list().length);
+		}
+		finally {
+			disk.countDown();
+		}
+		CSaveStorage.finishSmallWrites();
+		assertEquals(Arrays.asList(A, B), new MapTypeUsage("a script").typesByTick());
+	}
+
 	/** Another engine in the same folder is writing: what stands under the plain temporary name is not this one's. */
 	@Test
 	void theCacheFilesAreKeptWhileAnotherEngineWritesTheirs(@TempDir final File cache) throws Exception {
@@ -80,6 +110,7 @@ class MapTypeUsageTest {
 		final MapTypeUsage usage = new MapTypeUsage("a script");
 		usage.created(A, 700);
 		usage.flush();
+		CSaveStorage.finishSmallWrites();
 		assertEquals(Arrays.asList(A), new MapTypeUsage("a script").typesByTick());
 
 		final Method writeCosts = MapViewerPrewarm.class.getDeclaredMethod("writeTypeCosts", Map.class);

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -18,7 +19,7 @@ public final class CDash {
 		final float distance = (float) StrictMath.sqrt((dx * dx) + (dy * dy));
 		final float length = Math.min(distance, range);
 		final float scale = distance > 0 ? length / distance : 0;
-		caster.setFacing((float) StrictMath.toDegrees(StrictMath.atan2(dy, dx)));
+		caster.setFacing((float) Angles.toDegrees(StrictMath.atan2(dy, dx)));
 		return new AbilityPointTarget(caster.getX() + (dx * scale), caster.getY() + (dy * scale));
 	}
 

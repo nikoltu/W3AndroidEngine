@@ -14,10 +14,13 @@ class FightGarbageTest {
 	private static final int STEPS = 200;
 
 	private static long[] sortedBytesOfSteps(final String kind) throws IOException {
+		return sortedBytesOfSteps(new FightScenes(kind));
+	}
+
+	private static long[] sortedBytesOfSteps(final StepBenchWorld scene) {
 		final com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) ManagementFactory
 				.getThreadMXBean();
 		final long thread = Thread.currentThread().getId();
-		final FightScenes scene = new FightScenes(kind);
 		for (int i = 0; i < SETTLE; i++) {
 			scene.order();
 			scene.game.update();
@@ -49,5 +52,17 @@ class FightGarbageTest {
 	void fightMakesLittleGarbage() throws IOException {
 		final long median = sortedBytesOfSteps("siege")[STEPS / 2];
 		assertTrue(median < 20000, median + " bytes");
+	}
+
+	@Test
+	void attacksWithPassiveAbilitiesMakeLittleGarbage() throws IOException {
+		final long median = sortedBytesOfSteps(new BigFightScenes("races"))[STEPS / 2];
+		assertTrue(median < 48000, median + " bytes");
+	}
+
+	@Test
+	void unitsOfComputerPlayersLookForTargetsWithoutGarbage() throws IOException {
+		final long median = sortedBytesOfSteps(new BigFightScenes("crowd"))[STEPS / 2];
+		assertTrue(median < 70000, median + " bytes");
 	}
 }

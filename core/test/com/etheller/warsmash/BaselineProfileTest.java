@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -82,6 +83,7 @@ class BaselineProfileTest {
 		final List<String> missing = new ArrayList<>();
 		for (final String owner : List.of("SavedClassNames", "SavedGame", "SavedGame$Header", "SavedGame$Loading",
 				"SavedGame$PlayerSlot", "SavedGame$ScopeThreads", "SavedGameRules", "SavedGameRules$Constant", "SavedInput",
+				"SavedGameRules$Named", "SavedObjectGraph$Batch", "SavedObjectGraph$Readers", "SavedObjectGraph$Waiting",
 				"SavedObjectGraph", "SavedObjectGraph$Bytes", "SavedObjectGraph$BytesData", "SavedObjectGraph$ClassInfo",
 				"SavedObjectGraph$FieldPlan", "SavedObjectGraph$GzipPipe", "SavedObjectGraph$GzipPipe$Chunk",
 				"SavedObjectGraph$IdentityIds", "SavedObjectGraph$ObjectAllocator", "SavedObjectGraph$Reader",
@@ -93,6 +95,42 @@ class BaselineProfileTest {
 				if (!member.startsWith("lambda$") && !member.startsWith("access$") && !member.startsWith("<clinit>")
 						&& !there.contains(line)) {
 					missing.add("HP" + line);
+				}
+			}
+		}
+		assertEquals("", String.join("\n", missing));
+	}
+
+	/** A map's scripts run from the first step on, where every method that is not compiled takes ten times as long. */
+	@Test
+	void theRunningOfScriptsIsCompiledAhead() throws Exception {
+		final Set<String> there = new HashSet<>();
+		for (final String line : Files.readAllLines(profile())) {
+			there.add(line.substring(line.indexOf('L')));
+		}
+		final String interpreter = "com/etheller/interpreter/ast/";
+		final String instruction = interpreter + "execution/instruction/";
+		final String lua = "com/etheller/warsmash/parsers/lua/";
+		final List<String> missing = new ArrayList<>();
+		for (final String owner : List.of(interpreter + "execution/CapturingThreadPool",
+				interpreter + "scope/InstructionList", interpreter + "scope/SharedPrefixList",
+				instruction + "JoinedInstructions", instruction + "JoinedInstructions$Branch",
+				instruction + "JoinedInstructions$Call", instruction + "JoinedInstructions$Joined",
+				instruction + "JoinedInstructions$Maker", instruction + "JoinedInstructions$Push",
+				instruction + "JoinedInstructions$Return", instruction + "JoinedInstructions$SetElement",
+				instruction + "JoinedInstructions$SetVariable", instruction + "JoinedValue",
+				instruction + "JoinedValue$AndOr", instruction + "JoinedValue$Calculated",
+				instruction + "JoinedValue$Compared", instruction + "JoinedValue$Element",
+				instruction + "JoinedValue$Global", instruction + "JoinedValue$Literal",
+				instruction + "JoinedValue$Local", instruction + "JoinedValue$Negative", instruction + "JoinedValue$Not",
+				instruction + "JoinedValue$Stacked", lua + "LuaContinuation", lua + "LuaEnvironment$LuaNative",
+				lua + "LuaHandles")) {
+			for (final Method method : Class.forName(owner.replace('/', '.'), false, getClass().getClassLoader())
+					.getDeclaredMethods()) {
+				final String line = "L" + owner + ";->" + method.getName()
+						+ MethodType.methodType(method.getReturnType(), method.getParameterTypes()).toMethodDescriptorString();
+				if (!method.isSynthetic() && !Modifier.isAbstract(method.getModifiers()) && !there.contains(line)) {
+					missing.add("HSP" + line);
 				}
 			}
 		}

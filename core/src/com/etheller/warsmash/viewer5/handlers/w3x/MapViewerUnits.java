@@ -3,7 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -12,6 +12,7 @@ import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapRuntimeObjectData;
 import com.etheller.warsmash.parsers.w3x.unitsdoo.War3MapUnitsDoo;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.War3ID;
@@ -69,6 +70,10 @@ final class MapViewerUnits {
 				final float unitZ = unit.getLocation()[2];
 				final int playerIndex = PlayerSlotLayout.toSlot(legacyPlayerSlots, viewer.getGameData().getMaxPlayers(),
 						unit.getPlayer());
+				if ((playerIndex < 0) || (playerIndex >= viewer.getGameData().getMaxPlayers())) {
+					tally.dropped("unknown player " + unit.getPlayer(), unitId);
+					continue;
+				}
 				final int customTeamColor = unit.getCustomTeamColor();
 				final float unitAngle = unit.getAngle();
 				final int editorConfigHitPointPercent = unit.getHitpoints();
@@ -153,7 +158,7 @@ final class MapViewerUnits {
 			} else {
 				final ArgbImage buildingPathingPixelMap = viewer.renderUnitTypeData.getBuildingPathingPixelMap(unitId);
 
-				final float angle = (float) Math.toDegrees(unitAngle);
+				final float angle = (float) Angles.toDegrees(unitAngle);
 				final CUnit simulationUnit = viewer.simulation.internalCreateUnit(unitId, playerIndex, unitX, unitY,
 						angle, buildingPathingPixelMap, editorConfigHitPointPercent, editorConfigManaAmount);
 				simulationUnit.startSightGlides();
@@ -226,6 +231,7 @@ final class MapViewerUnits {
 				viewer.selectionCircleScaleFactor,
 				renderUnitType.getAnimationWalkSpeed(), renderUnitType.getAnimationRunSpeed(),
 				renderUnitType.getScalingValue());
+		renderUnit.setUnitType(data.typeId);
 		viewer.unitToRenderPeer.put(simulationUnit, renderUnit);
 		viewer.widgets.add(renderUnit);
 		viewer.units.add(renderUnit);
@@ -235,7 +241,7 @@ final class MapViewerUnits {
 
 				@Override
 				public void accept(final SplatMover t) {
-					renderUnit.uberSplat = t;
+					renderUnit.takeUberSplat(viewer, t);
 				}
 			});
 		}
@@ -255,7 +261,7 @@ final class MapViewerUnits {
 		viewer.widgets.add(renderItem);
 		viewer.itemToRenderPeer.put(data.item, renderItem);
 
-		renderItem.shadow = createBlobShadow(viewer, renderItemType.getRenderShadowType(), data.x, data.y);
+		renderItem.layShadow(createBlobShadow(viewer, renderItemType.getRenderShadowType(), data.x, data.y));
 		return renderItem;
 	}
 
@@ -326,43 +332,29 @@ final class MapViewerUnits {
 	 * Destructables kept their peers (they were read into the objects the map or {@link #createDestructableForSavedGame}
 	 * made); units and items get new ones.
 	 */
-	static void finishLoadingSavedGame(final War3MapViewer viewer, final Collection<CDestructable> preparedDestructables) {
-		SimThreadGuard.renderOwnsSimulation(true);
-		try {
-			finishLoading(viewer, preparedDestructables);
+	/** What is drawn of a destructable the map's start made, after the saved game took its place. */
+	static void restorePeer(final War3MapViewer viewer, final CDestructable destructable,
+			final Set<CDestructable> current) {
+		if ((destructable.getScriptSkin() != null) && current.contains(destructable)
+				&& !destructable.isRemovedFromGame()) {
+			viewer.setDestructableSkin(destructable, destructable.getScriptSkin());
 		}
-		finally {
-			SimThreadGuard.renderOwnsSimulation(false);
+		final RenderDestructable peer = viewer.destructableToRenderPeer.get(destructable);
+		if (!current.contains(destructable) || destructable.isRemovedFromGame()) {
+			if (peer != null) {
+				viewer.widgets.remove(peer);
+				viewer.decals.remove(peer);
+				viewer.simulation.getSimulationRenderController().removeDestructable(destructable);
+			}
+		}
+		else if (peer != null) {
+			applyScriptLooks(destructable, peer::setAnimationSpeed, peer::setPlayerColor,
+					color -> peer.setScriptColor(color[0], color[1], color[2], color[3]), peer::setHidden);
+			peer.showScriptTilt();
 		}
 	}
 
-	private static void finishLoading(final War3MapViewer viewer, final Collection<CDestructable> preparedDestructables) {
-		final Set<CDestructable> current = new HashSet<>(viewer.simulation.getDestructables());
-		for (final CDestructable destructable : preparedDestructables) {
-			if ((destructable.getScriptSkin() != null) && current.contains(destructable)
-					&& !destructable.isRemovedFromGame()) {
-				viewer.setDestructableSkin(destructable, destructable.getScriptSkin());
-			}
-			final RenderDestructable peer = viewer.destructableToRenderPeer.get(destructable);
-			if (!current.contains(destructable) || destructable.isRemovedFromGame()) {
-				if (peer != null) {
-					viewer.widgets.remove(peer);
-					viewer.decals.remove(peer);
-					viewer.simulation.getSimulationRenderController().removeDestructable(destructable);
-				}
-			}
-			else if (peer != null) {
-				applyScriptLooks(destructable, peer::setAnimationSpeed, peer::setPlayerColor,
-						color -> peer.setScriptColor(color[0], color[1], color[2], color[3]), peer::setHidden);
-			}
-		}
-		// A unit made late in the step the game was saved after joins the unit list only in the next one.
-		for (final CUnit unit : viewer.simulation.getUnitsIncludingNew()) {
-			createRenderUnitForSavedGame(viewer, unit);
-		}
-		for (final CItem item : viewer.simulation.getItems()) {
-			createRenderItemForSavedGame(viewer, item);
-		}
+	static void finishSavedGamePeers(final War3MapViewer viewer) {
 		viewer.terrain.setFogOfWarData(viewer.simulation, viewer.simulation.getPlayer(viewer.localPlayerIndex).getFogOfWar());
 		viewer.worldScene.fogFilter = viewer.viewerFogFilter;
 		viewer.settleFogShading();
@@ -376,22 +368,27 @@ final class MapViewerUnits {
 			final float y = item.getY();
 			final float z = Math.max(viewer.getWalkableRenderHeight(x, y), viewer.terrain.getGroundHeight(x, y));
 			final RenderItem renderItem = new RenderItem(viewer, renderItemType, x, y, z, 0, item);
+			renderItem.skipDeathShown();
 			viewer.widgets.add(renderItem);
 			viewer.itemToRenderPeer.put(item, renderItem);
-			renderItem.shadow = createBlobShadow(viewer, renderItemType.getRenderShadowType(), x, y);
+			renderItem.layShadow(createBlobShadow(viewer, renderItemType.getRenderShadowType(), x, y));
+			applyScriptLooks(item, skin -> viewer.setItemSkin(item, skin),
+					model -> viewer.setItemModel(item, item.getSkinId(), model), color -> renderItem.getInstance()
+					.setVertexColor(color[0] / 255f, color[1] / 255f, color[2] / 255f, color[3] / 255f),
+					scale -> renderItem.getInstance().setUniformScale(scale));
 		}
 	}
 
 	static void createRenderUnitForSavedGame(final War3MapViewer viewer, final CUnit unit) {
-		final RenderUnitType renderUnitType = viewer.renderUnitTypeData.get(unit.getTypeId());
+		final RenderUnitType renderUnitType = viewer.renderUnitTypeData
+				.get(unit.getShownTypeId(viewer.simulation));
 		if (renderUnitType == null) {
 			return;
 		}
 		final float x = unit.getX();
 		final float y = unit.getY();
-		final int teamColor = unit.getTeamColorOverride() != -1 ? unit.getTeamColorOverride()
-				: renderUnitType.getTeamColor() != -1 ? renderUnitType.getTeamColor()
-						: viewer.simulation.getPlayer(unit.getPlayerIndex()).getColor();
+		final int teamColor = War3MapRenderController.teamColor(renderUnitType, unit.getTeamColorOverride(),
+				viewer.simulation.getPlayer(unit.getPlayerIndex()).getColor());
 		final float z = Math.max(viewer.getWalkableRenderHeight(x, y), viewer.terrain.getGroundHeight(x, y))
 				+ unit.getFlyHeight();
 		final String buildingShadow = renderUnitType.getBuildingShadow();
@@ -413,26 +410,53 @@ final class MapViewerUnits {
 		if (vertexColor != null) {
 			renderUnit.setVertexColoring(viewer, vertexColor[0], vertexColor[1], vertexColor[2], vertexColor[3]);
 		}
-		applyScriptLooks(unit, renderUnit::addAnimationProperties, renderUnit.instance::setBlendTime,
+		applyScriptLooks(unit, renderUnit::addAnimationProperties, renderUnit::setScriptBlendTime,
 				renderUnit::setScriptTimeScale);
 		renderUnit.shadow = createUnitShadow(viewer, renderUnitType.getRenderShadowType(), x, y);
 		if (renderUnitType.getUberSplat() != null) {
 			renderUnit.uberSplat = addUberSplatIngame(viewer, x, y, renderUnitType.getUberSplat(),
 					renderUnitType.getUberSplatScaleValue());
 		}
+		renderUnit.setUnitType(unit.getTypeId());
+		renderUnit.multiplySpellScale(unit.getSpellScale());
+		renderUnit.showScriptFields(viewer, unit.getScriptFields());
 	}
 
 	/** Gives a new peer what scripts gave the unit, with what the natives call on it; the speed of the animation last. */
 	static void applyScriptLooks(final CUnit unit, final BiConsumer<String, Boolean> animationProperties,
 			final Consumer<Float> blendTime, final Consumer<Float> timeScale) {
-		if (unit.getScriptAnimationProperties() != null) {
-			unit.getScriptAnimationProperties().forEach(animationProperties);
-		}
-		if (unit.getScriptBlendTime() != null) {
-			blendTime.accept(unit.getScriptBlendTime());
-		}
+		applyScriptAnimation(unit.getScriptAnimationProperties(), unit.getScriptBlendTime(), animationProperties,
+				blendTime);
 		if (unit.getScriptTimeScale() != null) {
 			timeScale.accept(unit.getScriptTimeScale());
+		}
+	}
+
+	/** Gives a new model what scripts gave the unit for its animations, null for nothing. */
+	static void applyScriptAnimation(final Map<String, Boolean> givenProperties, final Float givenBlendTime,
+			final BiConsumer<String, Boolean> animationProperties, final Consumer<Float> blendTime) {
+		if (givenProperties != null) {
+			givenProperties.forEach(animationProperties);
+		}
+		if (givenBlendTime != null) {
+			blendTime.accept(givenBlendTime);
+		}
+	}
+
+	/** Gives a new peer what scripts gave the item; the color and the size go on the model of the skin. */
+	static void applyScriptLooks(final CItem item, final Consumer<War3ID> skin, final Consumer<String> model,
+			final Consumer<int[]> color, final Consumer<Float> scale) {
+		if (!item.getSkinId().equals(item.getTypeId())) {
+			skin.accept(item.getSkinId());
+		}
+		if (item.getModelOverride() != null) {
+			model.accept(item.getModelOverride());
+		}
+		if (item.getScriptTint() != null) {
+			color.accept(item.getScriptTint());
+		}
+		if (item.getScriptModelScale() != null) {
+			scale.accept(item.getScriptModelScale());
 		}
 	}
 

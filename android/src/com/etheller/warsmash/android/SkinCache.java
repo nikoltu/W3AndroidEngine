@@ -49,6 +49,7 @@ import com.etheller.warsmash.WarsmashGdxMapScreen;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.GraphicsSet;
+import com.etheller.warsmash.launcher.ArtPreparation;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.LauncherKeys;
@@ -57,6 +58,7 @@ import com.etheller.warsmash.launcher.FrameGeometry;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.KeptFolder;
 import com.etheller.warsmash.launcher.LauncherImages;
+import com.etheller.warsmash.launcher.PagePictures;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.SkinChoice;
 import com.etheller.warsmash.units.DataTable;
@@ -214,8 +216,9 @@ final class SkinCache {
 				try {
 					item.maker.make(data, file(item.name));
 				}
-				catch (final IOException | RuntimeException e) {
+				catch (final IOException | RuntimeException | OutOfMemoryError e) {
 					Log.w(TAG, "Setup art " + item.shown + " not prepared", e);
+					ArtPreparation.check(ini.get("DataSources"), e);
 				}
 			}
 		}
@@ -351,6 +354,7 @@ final class SkinCache {
 		progress.step(0, items.size(), null);
 		final DataSource data = WarsmashGdxMapScreen.parseDataSources(ini);
 		final StringBuilder made = new StringBuilder();
+		boolean lacking = false;
 		try {
 			for (int i = 0; i < items.size(); i++) {
 				if (cancelled[0]) {
@@ -367,15 +371,20 @@ final class SkinCache {
 							Log.i(TAG, "Launcher art not in the game data: " + item.shown);
 						}
 					}
-					catch (final IOException | RuntimeException e) {
+					catch (final IOException | RuntimeException | OutOfMemoryError e) {
 						// A file the decoders cannot read is drawn with its fallback, like a missing one.
 						Log.w(TAG, "Launcher art " + item.shown + " not prepared", e);
+						ArtPreparation.check(ini.get("DataSources"), e);
 					}
 				}
+				lacking |= !present;
 				if (present && !item.name.startsWith("webms/")) {
 					made.append(item.name).append('\n');
 				}
 				progress.step(i + 1, items.size(), item.shown);
+			}
+			if (lacking) {
+				ArtPreparation.check(ini.get("DataSources"), null);
 			}
 		}
 		finally {
@@ -715,7 +724,9 @@ final class SkinCache {
 		final File partial = AtomicFileWrite.temporary(target, ".part");
 		try (OutputStream out = new FileOutputStream(partial)) {
 			if (!bitmap.compress(format, 90, out)) {
-				throw new IOException("Unable to encode " + target.getName());
+				// The encoder keeps the error of the stream to itself.
+				throw ArtPreparation.writeFailed(target.getParentFile(),
+						new IOException("Unable to encode " + target.getName()));
 			}
 		}
 		catch (final IOException | RuntimeException e) {
@@ -800,14 +811,23 @@ final class SkinCache {
 	/** The cached art loaded for drawing. Missing files give null, and the drawings fall back. */
 	static final class Art {
 		private final SkinCache cache;
-		private final Map<String, Bitmap> bitmaps = new HashMap<>();
-		private final Map<String, FrameGeometry> geometries = new HashMap<>();
-		private final Map<String, String> strings = new HashMap<>();
+		private final PagePictures<Bitmap> bitmaps;
+		private final Map<String, FrameGeometry> geometries;
+		private final Map<String, String> strings;
 		private Typeface font;
 		private Typeface fontBold;
 
 		/** Whether the pictures are the Forsaken Kingdom ones; see {@link SkinChoice#look}. */
 		private final boolean forsakenLook;
+
+		private static boolean forsakenLook(final SkinCache cache, final boolean forsakenScene) {
+			return FORSAKEN_SKIN.equals(SkinChoice.look(cache.skin(), forsakenScene));
+		}
+
+		/** The look a page is drawn in now. */
+		static boolean forsakenLook(final SkinCache cache) {
+			return forsakenLook(cache, cache.forsakenScene.getAsBoolean());
+		}
 
 		Art(final SkinCache cache) {
 			this(cache, cache.forsakenScene.getAsBoolean());
@@ -815,7 +835,10 @@ final class SkinCache {
 
 		Art(final SkinCache cache, final boolean forsakenScene) {
 			this.cache = cache;
-			this.forsakenLook = FORSAKEN_SKIN.equals(SkinChoice.look(cache.skin(), forsakenScene));
+			this.forsakenLook = forsakenLook(cache, forsakenScene);
+			this.bitmaps = new PagePictures<>(null);
+			this.geometries = new HashMap<>();
+			this.strings = new HashMap<>();
 			final String text = read(cache.file(STRINGS));
 			if (text != null) {
 				for (final String line : text.split("\n")) {
@@ -827,8 +850,28 @@ final class SkinCache {
 			}
 		}
 
+		/** The art for the page after the one drawn with this art, in the same look. */
+		private Art(final Art last) {
+			this.cache = last.cache;
+			this.forsakenLook = last.forsakenLook;
+			this.bitmaps = new PagePictures<>(last.bitmaps);
+			this.geometries = last.geometries;
+			this.strings = last.strings;
+			this.font = last.font;
+			this.fontBold = last.fontBold;
+		}
+
+		Art next() {
+			return new Art(this);
+		}
+
+		/** The page drawn with this art stands: the pictures only the page before it used are let go of. */
+		void stands() {
+			this.bitmaps.stands();
+		}
+
 		Bitmap bitmap(final String name) {
-			if (!this.bitmaps.containsKey(name)) {
+			if (!this.bitmaps.has(name)) {
 				final File file = file(name);
 				Bitmap picture = file.isFile() ? BitmapFactory.decodeFile(file.getAbsolutePath()) : null;
 				final File plain = this.cache.file(name);
@@ -872,7 +915,7 @@ final class SkinCache {
 		Bitmap poster(final String scene) {
 			final String recorded = this.cache.sceneName(scene);
 			final String name = "webms/" + recorded + ".jpg";
-			if (!this.bitmaps.containsKey(name)) {
+			if (!this.bitmaps.has(name)) {
 				final File file = this.cache.scene(recorded, true);
 				this.bitmaps.put(name, file.isFile() ? BitmapFactory.decodeFile(file.getAbsolutePath()) : null);
 			}
@@ -942,7 +985,7 @@ final class SkinCache {
 		}
 
 		Collection<String> drawn() {
-			return new ArrayList<>(this.bitmaps.keySet());
+			return this.bitmaps.drawn();
 		}
 
 		SkinArt.Palette palette() {

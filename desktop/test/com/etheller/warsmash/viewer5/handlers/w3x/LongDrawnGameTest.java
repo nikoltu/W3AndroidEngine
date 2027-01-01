@@ -32,13 +32,7 @@ class LongDrawnGameTest {
 		playAnHour("test/com/etheller/warsmash/viewer5/handlers/w3x/long-drawn-game.j", 880);
 	}
 
-	/** Waves of units, spells, items, buildings and trees. */
-	@Test
-	void aLongGameIsDrawnWithoutGrowing() throws Exception {
-		playAnHour("../core/test/com/etheller/warsmash/viewer5/handlers/w3x/save/long-game.j", 1700);
-	}
-
-	private static void playAnHour(final String script, final int cycles) throws Exception {
+	static void playAnHour(final String script, final int cycles) throws Exception {
 		final DrawnGame game = new DrawnGame(
 				new String(Files.readAllBytes(Paths.get(script)), StandardCharsets.UTF_8));
 		final List<Map<String, Integer>> counts = new ArrayList<>();

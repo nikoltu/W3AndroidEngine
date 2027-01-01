@@ -10,6 +10,8 @@ import com.hiveworkshop.rms.parsers.mdlx.MdlxLayer;
  * An MDX layer.
  */
 public class Layer extends AnimatedObject {
+	/** More sets of texture coordinates than any file has; a number past it is a damaged one. */
+	private static final int MAX_COORD_SETS = 256;
 	public int index;
 	public int priorityPlane;
 	public int filterMode;
@@ -54,7 +56,8 @@ public class Layer extends AnimatedObject {
 		this.textureId = TextureIds.valid(layer.getTextureId(), textureCount);
 		this.textureless = ((layer.getTextureId() < 0) || (layer.getTextureId() >= textureCount))
 				&& !hasTimeline(AnimationMap.KMTF.getWar3id());
-		this.coordId = (int) layer.getCoordId();
+		// one that only this geoset or that does not have is seen to by the geoset
+		this.coordId = (layer.getCoordId() >= 0) && (layer.getCoordId() < MAX_COORD_SETS) ? (int) layer.getCoordId() : 0;
 		this.alpha = layer.getAlpha();
 		this.shaderTypeId = layer.shaderTypeId;
 		this.emissiveGain = layer.getEmissiveGain();
@@ -124,6 +127,17 @@ public class Layer extends AnimatedObject {
 		}
 
 		bindFixedState(gl);
+	}
+
+	/** Whether it looks the same whatever is drawn before and after it elsewhere, as long as its instance does not fade. */
+	boolean isOrderFree() {
+		return !this.blended && (this.noDepthTest == 0) && (this.noDepthSet == 0) && this.depthMaskValue;
+	}
+
+	/** Whether it adds its light to the picture, so that it looks the same before and after others that do. */
+	boolean adds() {
+		return this.blended && !this.depthMaskValue && (this.blendSrc == FilterMode.ADDITIVE_ALPHA[0])
+				&& (this.blendDst == FilterMode.ADDITIVE_ALPHA[1]);
 	}
 
 	private void bindFixedState(final GL20 gl) {

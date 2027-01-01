@@ -6,12 +6,15 @@ import java.io.IOException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.WalkingWorld;
 
 /** When a unit that follows another one searches its way anew: the target is moved by hand between the game steps. */
+@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+		disabledReason = "looks inside the search on cells")
 class CBehaviorMoveChaseTest {
 	private static final int CELLS = 128;
 	/** The middle of a square of 64 units behind the wall. */

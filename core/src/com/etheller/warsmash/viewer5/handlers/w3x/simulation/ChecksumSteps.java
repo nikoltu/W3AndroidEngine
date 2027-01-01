@@ -24,6 +24,16 @@ public interface ChecksumSteps {
 		return new int[0];
 	}
 
+	/** By what of the game the finished checksum differs from another one (see {@link SimulationChecksum.Suspects}), or null. */
+	default byte[] marks() {
+		return null;
+	}
+
+	/** Whether a checksum was started and is not finished; without one a game can go on from a save of this step. */
+	default boolean isUnderWay() {
+		return false;
+	}
+
 	/** Whether {@link #finalValue} can make the checksum of the game at the step it is at. */
 	default boolean canFinish() {
 		return false;

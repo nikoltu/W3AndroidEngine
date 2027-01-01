@@ -96,6 +96,42 @@ class UnitFrameViewTest {
 		assertTrue(view.unit(renderUnit(10, 0, 10, 10)));
 	}
 
+	/** The rows are out of order here, so that a search among them finds none: what is found was not searched for. */
+	@Test
+	void theUnitAskedForAgainAndTheOneAfterItAreNotSearchedFor() {
+		final SimFrame frame = frameWith(30, 0, 0, 0, 0.3f);
+		frame.units.handle[frame.units.addRow()] = 10;
+		frame.units.handle[frame.units.addRow()] = 20;
+		assertEquals(-1, frame.units.indexOf(30));
+		final UnitFrameView view = new UnitFrameView(viewer(frame));
+		for (final int handle : new int[] { 30, 30, 10, 10, 20, 20 }) {
+			assertTrue(view.unit(renderUnit(handle, 0, 1, 1)), "unit " + handle);
+		}
+	}
+
+	@Test
+	void aRowThatWentToAnotherUnitIsNotTheOneBeforesAnyMore() {
+		final SimFrame frame = frameWith(10, 0, 0, 0, 0.1f);
+		final int second = frame.units.addRow();
+		frame.units.handle[second] = 20;
+		frame.units.hpFraction[second] = 0.2f;
+		final UnitFrameView view = new UnitFrameView(viewer(frame));
+		final RenderUnit unit = renderUnit(20, 0, 1, 1);
+		assertTrue(view.unit(unit));
+		// a later unit with the handle
+		frame.units.serial[second] = 1;
+		assertFalse(view.unit(unit));
+		frame.units.serial[second] = 0;
+		assertTrue(view.unit(unit));
+		// the unit before it is gone
+		frame.units.handle[0] = 20;
+		frame.units.hpFraction[0] = 0.7f;
+		frame.units.count = 1;
+		assertTrue(view.unit(unit));
+		assertEquals(0.7f, view.lifeRatio());
+		assertFalse(view.unit(renderUnit(10, 0, 1, 1)));
+	}
+
 	@Test
 	void theFrameAnswersFromItsFlagsAndFractions() {
 		final int flags = UnitFrameState.DEAD | UnitFrameState.BUILDING | UnitFrameState.CONSTRUCTING

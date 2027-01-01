@@ -9,6 +9,7 @@ import java.util.Random;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
@@ -23,12 +24,17 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 
 public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 	/** Measured on 1.29: the first hit comes 0.78 to 0.8 s after the cast from 600 as from 750 away. */
 	private static final float MISSILE_ARRIVAL_DELAY = 0.8f;
 	private static final float PER_ROCKET_DELAY = 0.01f;
+	private static final War3ID CLUSTER_ROCKETS = War3ID.fromString("ANcs");
+	private static final War3ID CLUSTER_ROCKETS_1 = War3ID.fromString("ANc1");
+	private static final War3ID CLUSTER_ROCKETS_2 = War3ID.fromString("ANc2");
+	private static final War3ID CLUSTER_ROCKETS_3 = War3ID.fromString("ANc3");
 	private final Rectangle recycleRect = new Rectangle();
 	private float buildingReduction;
 	private float damage;
@@ -42,6 +48,9 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 	private int nextMissileTick;
 	private int currentMissile;
 	private int effectDurationEndTick;
+	/** Until when the caster is held; the waves and the stun end by the tick above. */
+	@SavedDefault("0")
+	private int channelEndTick;
 	private int missileLaunchingEndTick;
 	private int missileLaunchDurationTicks;
 	private War3ID buffId;
@@ -71,6 +80,7 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit unit, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(unit, getAlias(), CEffectType.CASTER);
 		final int gameTurnTick = simulation.getGameTurnTick();
 		this.currentWave = 0;
 		this.currentMissile = 0;
@@ -79,6 +89,7 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 		this.nextWaveTick = gameTurnTick + missileTravelTicks;
 		this.nextMissileTick = gameTurnTick;
 		this.effectDurationEndTick = this.nextWaveTick + durationTicks;
+		this.channelEndTick = gameTurnTick + CTimer.wholeSteps(channelSeconds());
 
 		final int expectedMissileCount = (int) StrictMath.ceil((this.effectDuration) / PER_ROCKET_DELAY);
 		this.missileLaunchingEndTick = gameTurnTick + durationTicks;
@@ -96,6 +107,9 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 	@Override
 	public boolean doChannelTick(final CSimulation simulation, final CUnit unit, final AbilityTarget target) {
 		final int gameTurnTick = simulation.getGameTurnTick();
+		if (gameTurnTick > this.effectDurationEndTick) {
+			return gameTurnTick < this.channelEndTick;
+		}
 		if ((gameTurnTick >= this.nextMissileTick) && (this.currentMissile < this.missileCount)) {
 			final Random seededRandom = simulation.getSeededRandom();
 			final float elapsedTimeRatio = this.missileLaunchDurationTicks == 0 ? 0 : 1.0f
@@ -145,7 +159,7 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 				// stun
 				for (final CUnit damageTarget : damageTargets) {
 					damageTarget.add(simulation, new CBuffRockets(simulation.getHandleIdAllocator().createId(),
-							this.buffId, getDurationForTarget(damageTarget), this.effectDurationEndTick));
+							this.buffId, getDurationForTarget(damageTarget), this.effectDurationEndTick, unit));
 				}
 			}
 			float damagePerTarget = this.damage;
@@ -167,7 +181,19 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 			this.nextWaveTick = gameTurnTick
 					+ CTimer.ceilSteps(this.damageInterval);
 		}
-		return gameTurnTick < this.effectDurationEndTick;
+		return gameTurnTick < Math.max(this.effectDurationEndTick, this.channelEndTick);
+	}
+
+	/**
+	 * Measured on 1.29: the cast ends this long after its effect, at every level. Not measured for the abilities of a map,
+	 * whose casters are free when the rockets are over.
+	 */
+	private float channelSeconds() {
+		final War3ID id = getAlias();
+		if (CLUSTER_ROCKETS.equals(id)) {
+			return 2.25f;
+		}
+		return CLUSTER_ROCKETS_1.equals(id) || CLUSTER_ROCKETS_2.equals(id) || CLUSTER_ROCKETS_3.equals(id) ? 3.43f : 0;
 	}
 
 	/**
@@ -180,10 +206,21 @@ public class CAbilityClusterRockets extends CAbilityPointTargetSpellBase {
 
 	private static final class CBuffRockets extends CBuffStun {
 		private final int effectEndTick;
+		@SavedDefault("null")
+		private final CUnit caster;
 
-		private CBuffRockets(final int handleId, final War3ID alias, final float duration, final int effectEndTick) {
+		private CBuffRockets(final int handleId, final War3ID alias, final float duration, final int effectEndTick,
+				final CUnit caster) {
 			super(handleId, alias, duration);
 			this.effectEndTick = effectEndTick;
+			this.caster = caster;
+		}
+
+		/** Measured on 1.29: an enemy's damaged event with no damage follows when the stun is over. */
+		@Override
+		public void onRemove(final CSimulation game, final CUnit unit) {
+			super.onRemove(game, unit);
+			unit.raiseSpellEffectHitEvents(game, this.caster, 1);
 		}
 
 		/** Measured on 1.29: on a unit a script has paused it is gone too when the rockets are over. */

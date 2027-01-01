@@ -1,7 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 
 import com.badlogic.gdx.audio.Sound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CSoundVolumeGroup;
@@ -21,9 +23,18 @@ public final class CSoundMixer {
 
 	private final float[] groupScales = new float[CSoundVolumeGroup.VALUES.length];
 	private final Deque<PlayingLoop> playingLoops = new ArrayDeque<>();
+	private final List<VoiceFade> fades = new ArrayList<>();
+	private final List<WaitingLoop> waitingLoops = new ArrayList<>();
 	private Runnable musicScaleListener;
 	private String environment = "";
 	private boolean cinematicAudio;
+
+	/** A loop of the interface that the device had no voice for when it began, and that follows the mixer itself. */
+	public interface WaitingLoop {
+		void update();
+
+		void stop();
+	}
 
 	public CSoundMixer() {
 		reset();
@@ -41,7 +52,9 @@ public final class CSoundMixer {
 
 	/** The game is over: its loops are no longer followed, and the device plays unscaled if this game had it. */
 	public void release() {
+		stopFades();
 		this.playingLoops.clear();
+		stopWaitingLoops();
 		this.musicScaleListener = null;
 		if (audible == this) {
 			audible = new CSoundMixer();
@@ -153,10 +166,61 @@ public final class CSoundMixer {
 
 	/** The game's looping sounds (ambience, movement) end, as when its screen is replaced by a movie. */
 	public void stopLoops() {
+		stopFades();
 		for (final PlayingLoop loop : this.playingLoops) {
 			loop.sound.stop(loop.id);
 		}
 		this.playingLoops.clear();
+		stopWaitingLoops();
+	}
+
+	public void addWaitingLoop(final WaitingLoop loop) {
+		if (this.waitingLoops.size() >= MAX_TRACKED_LOOPS) {
+			this.waitingLoops.get(0).stop();
+		}
+		this.waitingLoops.add(loop);
+	}
+
+	public void removeWaitingLoop(final WaitingLoop loop) {
+		this.waitingLoops.remove(loop);
+	}
+
+	void updateWaitingLoops() {
+		for (int i = 0; i < this.waitingLoops.size(); i++) {
+			this.waitingLoops.get(i).update();
+		}
+	}
+
+	private void stopWaitingLoops() {
+		for (final WaitingLoop loop : new ArrayList<>(this.waitingLoops)) {
+			loop.stop();
+		}
+		this.waitingLoops.clear();
+	}
+
+	void addFade(final VoiceFade fade) {
+		this.fades.add(fade);
+	}
+
+	void removeFade(final VoiceFade fade) {
+		this.fades.remove(fade);
+	}
+
+	/** Turns the script sounds that fade in up and those stopped with a fade down, each frame; also while the game is paused. */
+	void updateFades(final long nowNanos) {
+		for (int i = this.fades.size() - 1; i >= 0; i--) {
+			final VoiceFade fade = this.fades.get(i);
+			if (fade.update(nowNanos)) {
+				this.fades.remove(i);
+				fade.finish();
+			}
+		}
+	}
+
+	private void stopFades() {
+		for (int i = this.fades.size() - 1; i >= 0; i--) {
+			this.fades.remove(i).finish();
+		}
 	}
 
 	private static float optionScale(final CSoundVolumeGroup group) {

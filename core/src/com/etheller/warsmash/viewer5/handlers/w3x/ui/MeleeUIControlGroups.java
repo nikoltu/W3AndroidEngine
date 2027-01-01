@@ -11,7 +11,6 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.LongMap;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.etheller.warsmash.input.touch.TouchHudGeometry;
 import com.etheller.warsmash.input.touch.TouchHudLayout;
@@ -28,6 +27,8 @@ import com.etheller.warsmash.parsers.fdf.frames.SingleStringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.util.SteadyClock;
+import com.etheller.warsmash.viewer5.handlers.w3x.DamageNumbers;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
@@ -51,7 +52,7 @@ final class MeleeUIControlGroups {
 	private static final long IDLE_WORKER_HOLD_MILLIS = 500;
 	// Measured on 1.29: the skill point badge shows 0.32 of the button wide (its art has a clear margin), in the
 	// button's bottom right corner.
-	private static final float HERO_POINTS_OVERLAY_RATIO = 0.44f;
+	static final float HERO_POINTS_OVERLAY_RATIO = 0.44f;
 	private static final float HERO_POINTS_FONT_RATIO = 0.36f;
 	// Measured on 1.29: a hurt hero's button turns red three times, for half a second each second, and its minimap
 	// mark flashes red five times, every 0.635 s; a hit while it flashes does not start it again.
@@ -69,11 +70,15 @@ final class MeleeUIControlGroups {
 	/** The unit of each hero bar slot, 0 for a slot kept but empty. */
 	private final int[] heroBarHandles = new int[HERO_BAR_SIZE];
 	private int heroBarCount;
+	/** What shows the heroes, and the key of the hero it was looked up for: the units are not searched in every frame. */
+	private final RenderUnit[] heroPeers = new RenderUnit[HERO_BAR_SIZE];
+	private final long[] heroPeerKeys = new long[HERO_BAR_SIZE];
 	private int[] shownIdleWorkers = new int[0];
 	// Calibration: the original's default count is not measured; three is the usual hero limit of a player.
 	private int reservedLocalHeroButtons = 3;
 	private int lastHeroBarPressed = -1;
 	private int idleWorkerCycle;
+	private CUnit lastIdleWorker;
 	private long idleWorkerPressMillis;
 	private long lastHeroBarPressMillis;
 	private static final int CONTROL_GROUP_COUNT = 10;
@@ -162,6 +167,33 @@ final class MeleeUIControlGroups {
 		return any ? out : null;
 	}
 
+	/**
+	 * The box round the places of the hero buttons in use and after it that of the idle worker button, shown or not, in
+	 * viewport units: left, bottom, right and top. Without places the first is empty and far off the screen.
+	 */
+	void edgeButtons(final float[] out) {
+		out[0] = Float.POSITIVE_INFINITY;
+		out[1] = Float.POSITIVE_INFINITY;
+		out[2] = Float.NEGATIVE_INFINITY;
+		out[3] = Float.NEGATIVE_INFINITY;
+		for (int i = Math.max(0, this.heroBarFirstShown); i < Math.min(HERO_BAR_SIZE, this.heroBarPlaces); i++) {
+			if (this.heroBarIcons[i] != null) {
+				final Rectangle bounds = this.heroBarIcons[i].getRenderBounds();
+				out[0] = Math.min(out[0], bounds.x);
+				out[1] = Math.min(out[1], bounds.y);
+				out[2] = Math.max(out[2], bounds.x + bounds.width);
+				out[3] = Math.max(out[3], bounds.y + bounds.height);
+			}
+		}
+		if (this.idleWorkerHolder != null) {
+			final Rectangle bounds = this.idleWorkerHolder.getRenderBounds();
+			out[4] = bounds.x;
+			out[5] = bounds.y;
+			out[6] = bounds.x + bounds.width;
+			out[7] = bounds.y + bounds.height;
+		}
+	}
+
 	/** The shown button of the hero, or null. */
 	HeroBarIcon getHeroBarIconOf(final int handle) {
 		for (int i = 0; i < HERO_BAR_SIZE; i++) {
@@ -183,6 +215,7 @@ final class MeleeUIControlGroups {
 	void createHeroBar() {
 		final SimpleFrame heroBar = (SimpleFrame) this.ui.rootFrame.createSimpleFrame("SmashHeroBar", this.ui.rootFrame,
 				0);
+		heroBar.setChildrenInLayers(true);
 		this.ui.heroBar = heroBar;
 		final MultiSelectionIconListener listener = new MultiSelectionIconListener() {
 			@Override
@@ -276,13 +309,13 @@ final class MeleeUIControlGroups {
 		final MultiSelectionIconListener listener = new MultiSelectionIconListener() {
 			@Override
 			public void multiSelectIconClicked(final int index) {
-				final long heldMillis = TimeUtils.millis() - MeleeUIControlGroups.this.idleWorkerPressMillis;
+				final long heldMillis = SteadyClock.millis() - MeleeUIControlGroups.this.idleWorkerPressMillis;
 				idleWorkerClicked(heldMillis >= IDLE_WORKER_HOLD_MILLIS);
 			}
 
 			@Override
 			public void multiSelectIconPress(final int index) {
-				MeleeUIControlGroups.this.idleWorkerPressMillis = TimeUtils.millis();
+				MeleeUIControlGroups.this.idleWorkerPressMillis = SteadyClock.millis();
 			}
 
 			@Override
@@ -327,7 +360,8 @@ final class MeleeUIControlGroups {
 	/**
 	 * Hero buttons and the idle worker button sit at the real left screen edge, as in the original game, not at the
 	 * left edge of the centered 4:3 area the console is laid out in, unless the touch layout has moved or mirrored
-	 * them; called again when the window is resized or the layout changes.
+	 * them; called again when the window is resized or the layout changes. The Reforged interface keeps the idle worker
+	 * button above the console instead; under fingers it stays at the edge, where the thumb is.
 	 */
 	void anchorHeroBar() {
 		final float[] screen = new float[HudScreen.SIZE];
@@ -336,17 +370,20 @@ final class MeleeUIControlGroups {
 		final float[] usual = new float[4];
 		final float[] bar = new float[4];
 		TouchHudGeometry.usual(Element.HEROES, screen[7], screen[8], screen[2], usual);
-		layout.place(Element.HEROES, usual, screen[7], screen[8], screen[3], screen[4], bar);
+		layout.place(Element.HEROES, usual, screen[7], screen[8], screen[3], screen[9], bar);
 		final float[] idle = new float[4];
 		TouchHudGeometry.usual(Element.IDLE, screen[7], screen[8], screen[2], usual);
-		layout.place(Element.IDLE, usual, screen[7], screen[8], screen[3], screen[4], idle);
+		layout.place(Element.IDLE, usual, screen[7], screen[8], screen[3], screen[9], idle);
+		if (this.ui.war3MapViewer.isPackageInterface() && !TouchInputRouter.isActive()) {
+			idle[0] = TouchHudGeometry.besideConsole(idle[0]);
+		}
 		final float[] frame = new float[2];
 		if (this.ui.arenaMinimapFrame(frame) && (idle[0] < frame[0]) && (idle[1] < frame[1])) {
 			// The Hero Arena console's minimap stands in the corner the button usually does.
 			idle[1] = frame[1] + TouchHudGeometry.GROUP_GAP;
 		}
 		final float barScale = layout.scale(Element.HEROES)
-				* fitOverIdleWorker(layout, bar[1] + bar[3], idle[1] + idle[3] + TouchHudGeometry.GROUP_GAP);
+				* fitOverIdleWorker(layout, bar[1] + bar[3], idle[1] + idle[3] + TouchHudGeometry.GROUP_GAP, screen[3]);
 		final boolean resizeBar = barScale != this.heroBarScale;
 		this.heroBarScale = barScale;
 		final float step = TouchHudGeometry.HERO_BUTTON_STEP * barScale;
@@ -383,11 +420,18 @@ final class MeleeUIControlGroups {
 
 	/**
 	 * How much smaller the hero buttons are where there is no room for all of them above the idle worker button: from
-	 * the seventh on, and with a larger interface earlier. A column or a button that the player has moved stays as it was put.
+	 * the seventh on, and with a larger interface earlier. A column or a button that the player has moved stays as it was put,
+	 * as long as the buttons end over the console.
 	 */
-	private float fitOverIdleWorker(final TouchHudLayout layout, final float top, final float bottom) {
-		if (!layout.isUsual(Element.HEROES) || !layout.isUsual(Element.IDLE)) {
-			return 1;
+	private float fitOverIdleWorker(final TouchHudLayout layout, final float top, final float bottom,
+			final float console) {
+		if (!layout.isUnmoved(Element.HEROES) || !layout.isUnmoved(Element.IDLE)) {
+			final float chosen = layout.scale(Element.HEROES);
+			final float room = TouchHudGeometry.heroFit((top - console) / chosen, this.heroBarPlaces);
+			final float under = this.heroBarFirstShown < 0 ? Float.NaN : arenaLimit();
+			return Float.isNaN(under) ? room : Math.min(room,
+					TouchHudGeometry.heroFit((under - TouchHudGeometry.GROUP_GAP - console) / chosen,
+							this.heroBarPlaces - this.heroBarFirstShown));
 		}
 		final float fit = TouchHudGeometry.heroFit(top - bottom, this.heroBarPlaces);
 		final float limit = this.heroBarFirstShown < 0 ? Float.NaN : arenaLimit();
@@ -465,7 +509,7 @@ final class MeleeUIControlGroups {
 			return;
 		}
 		final long hero = heroKey(unit.getHandleId(), unit.getCreationSerial());
-		this.ui.afterSimulation(() -> startHeroAlert(hero, TimeUtils.millis()));
+		this.ui.afterSimulation(() -> startHeroAlert(hero, SteadyClock.millis()));
 	}
 
 	/** An alert under way goes on; the bar never asks again for the ones that are over of heroes it no longer shows. */
@@ -513,7 +557,7 @@ final class MeleeUIControlGroups {
 	}
 
 	boolean isHeroAlertMinimapShown(final CUnit hero) {
-		final long elapsed = heroAlertTime(heroKey(hero.getHandleId(), hero.getCreationSerial()), TimeUtils.millis());
+		final long elapsed = heroAlertTime(heroKey(hero.getHandleId(), hero.getCreationSerial()), SteadyClock.millis());
 		return (elapsed >= 0) && ((elapsed % HERO_ALERT_MINIMAP_PERIOD) < HERO_ALERT_MINIMAP_SHOWN);
 	}
 
@@ -529,9 +573,11 @@ final class MeleeUIControlGroups {
 	void updateHeroBar() {
 		final UiFrameState state = this.ui.commands.frameState(false);
 		this.heroBarCount = Math.min(state.heroCount, HERO_BAR_SIZE);
-		final long now = TimeUtils.millis();
+		final long now = SteadyClock.millis();
 		// Under the Hero Arena scheme the hero the team bar shows for the player has its button there; the player's
 		// other heroes keep theirs, so a second hero or the copies of one can be picked as well.
+		final DamageNumbers numbers = this.ui.war3MapViewer.damageNumbers;
+		numbers.forgetHeroes();
 		final int onArenaBar = this.ui.arenaBarActive() ? this.ui.arenaBarOwnHero() : 0;
 		final boolean barShown = this.ui.heroBar.isVisible();
 		int firstShown = -1;
@@ -540,6 +586,16 @@ final class MeleeUIControlGroups {
 			final HeroBarIcon icon = this.heroBarIcons[i];
 			final boolean used = (i < this.heroBarCount) && (state.heroes[i] != 0) && (state.heroes[i] != onArenaBar);
 			this.heroBarHandles[i] = used ? state.heroes[i] : 0;
+			if ((i < this.heroBarCount) && (state.heroes[i] != 0) && !state.heroDetails[i].dead) {
+				final long key = heroKey(state.heroDetails[i].unitHandle, state.heroDetails[i].unitSerial);
+				if ((this.heroPeers[i] == null) || (this.heroPeerKeys[i] != key)) {
+					this.heroPeers[i] = this.ui.commands.renderUnitOf(state.heroes[i]);
+					this.heroPeerKeys[i] = key;
+				}
+				if (this.heroPeers[i] != null) {
+					numbers.heroAt(this.heroPeers[i].getX(), this.heroPeers[i].getY());
+				}
+			}
 			if (used && (firstShown < 0)) {
 				firstShown = i;
 			}
@@ -578,7 +634,8 @@ final class MeleeUIControlGroups {
 		if (places != this.heroBarPlaces) {
 			// At the usual size all but the last place fit, and buttons a script has moved stay where it put them.
 			final boolean sizeMayChange = this.ui.isLargerInterface() || (this.heroBarFirstShown >= 0)
-					|| (Math.max(places, this.heroBarPlaces) >= HERO_BAR_SIZE);
+					|| (Math.max(places, this.heroBarPlaces) >= HERO_BAR_SIZE)
+					|| (TouchHudLayout.effective().scale(Element.HEROES) > 1);
 			this.heroBarPlaces = places;
 			if (sizeMayChange) {
 				anchorHeroBar();
@@ -600,7 +657,7 @@ final class MeleeUIControlGroups {
 		final TouchHudLayout layout = TouchHudLayout.effective();
 		final float[] bar = this.arenaColumn;
 		TouchHudGeometry.usual(Element.HEROES, screen[7], screen[8], screen[2], this.arenaUsual);
-		layout.place(Element.HEROES, this.arenaUsual, screen[7], screen[8], screen[3], screen[4], bar);
+		layout.place(Element.HEROES, this.arenaUsual, screen[7], screen[8], screen[3], screen[9], bar);
 		final float drop = arenaDrop(bar[1] + bar[3], TouchHudGeometry.HERO_BUTTON_STEP * this.heroBarScale);
 		if (Math.abs(drop - before) > 0.0005f) {
 			anchorHeroBar();
@@ -673,11 +730,14 @@ final class MeleeUIControlGroups {
 				}
 			}
 			this.ui.input.selectWidgets(all);
-			this.ui.war3MapViewer.doSelectUnit(all);
+			this.ui.input.showCircles(all);
 			return;
 		}
-		this.idleWorkerCycle = (this.idleWorkerCycle + 1) % this.ui.idleWorkers.size();
+		final int last = this.ui.idleWorkers.indexOf(this.lastIdleWorker);
+		// One that was sent to work left its place to the next.
+		this.idleWorkerCycle = (last == -1 ? this.idleWorkerCycle : last + 1) % this.ui.idleWorkers.size();
 		final CUnit worker = this.ui.idleWorkers.get(this.idleWorkerCycle);
+		this.lastIdleWorker = worker;
 		final RenderUnit renderUnit = this.ui.war3MapViewer.getRenderPeer(worker);
 		if (renderUnit == null) {
 			return;
@@ -715,13 +775,13 @@ final class MeleeUIControlGroups {
 			return false;
 		}
 		if (this.ui.activeCommand != null) {
-			this.ui.commands.useActiveCommandOnUnit(MeleeUIInput.isShiftDown(), renderUnit);
+			this.ui.commands.useActiveCommandOnPicture(MeleeUIInput.isShiftDown(), renderUnit);
 			return true;
 		}
 		if (!this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
 			return true;
 		}
-		final long now = TimeUtils.millis() - TouchInputRouter.inputAgeMillis();
+		final long now = SteadyClock.millis() - TouchInputRouter.inputAgeMillis();
 		final boolean doublePress = (index == this.lastHeroBarPressed)
 				&& ((now - this.lastHeroBarPressMillis) < CONTROL_GROUP_DOUBLE_PRESS_MILLIS);
 		this.lastHeroBarPressed = index;
@@ -748,16 +808,19 @@ final class MeleeUIControlGroups {
 		final List<RenderUnit> members = this.ui.controlGroups.get(group);
 		members.removeIf(unit -> !isLiving(unit.getSimulationUnit()));
 		final List<RenderWidget> widgets = selectable(members);
+		// One that went to another player is no longer the player's to choose, wherever it is.
+		widgets.removeIf(widget -> ((RenderUnit) widget).getSimulationUnit().getPlayerIndex() != this.ui.war3MapViewer
+				.getLocalPlayerIndex());
 		if (widgets.isEmpty()) {
 			return false;
 		}
-		final long now = TimeUtils.millis() - TouchInputRouter.inputAgeMillis();
+		final long now = SteadyClock.millis() - TouchInputRouter.inputAgeMillis();
 		final boolean doublePress = (group == this.lastControlGroupPressed)
 				&& ((now - this.lastControlGroupPressMillis) < CONTROL_GROUP_DOUBLE_PRESS_MILLIS);
 		this.lastControlGroupPressed = group;
 		this.lastControlGroupPressMillis = now;
 		this.ui.selectArenaQuietly(widgets);
-		this.ui.war3MapViewer.doSelectUnit(widgets);
+		this.ui.input.showCircles(widgets);
 		if (doublePress && !this.ui.arenaCenterOnHeroOf(widgets)) {
 			centerOnControlGroup(widgets);
 		}
@@ -787,7 +850,7 @@ final class MeleeUIControlGroups {
 
 	/** A unit that a script removed has not died, but it is as gone. */
 	private static boolean isLiving(final CUnit unit) {
-		return !unit.isDead() && !unit.isRemovedFromGame();
+		return !unit.isDead() && !unit.isRemovalPending() && !unit.isRemovedFromGame();
 	}
 
 	boolean hasLivingUnits(final int group) {
@@ -800,7 +863,8 @@ final class MeleeUIControlGroups {
 		int count = 0;
 		for (int i = 0; i < members.size(); i++) {
 			if (!members.get(i).getSimulationUnit().isRemovedFromGame()
-					&& (!view.unit(members.get(i)) || !view.isDead())) {
+					&& (!view.unit(members.get(i))
+							|| (!view.isDead() && (view.ownerIndex() == this.ui.war3MapViewer.getLocalPlayerIndex())))) {
 				count++;
 			}
 		}
@@ -808,11 +872,11 @@ final class MeleeUIControlGroups {
 	}
 
 	/** The unit a group is shown by: a hero before other units, then the higher level, then the dearer one. */
-	static CUnit strongestUnit(final List<RenderUnit> members) {
+	static CUnit strongestUnit(final List<RenderUnit> members, final int playerIndex) {
 		CUnit best = null;
 		for (final RenderUnit member : members) {
 			final CUnit unit = member.getSimulationUnit();
-			if (!isLiving(unit)) {
+			if (!isLiving(unit) || (unit.getPlayerIndex() != playerIndex)) {
 				continue;
 			}
 			if ((best == null) || (compareStrength(unit, best) > 0)) {
@@ -851,8 +915,12 @@ final class MeleeUIControlGroups {
 		return Collections.unmodifiableList(this.ui.controlGroups.get(group));
 	}
 
+	/** The bar of the touch scheme: null with mouse and keyboard, which select groups by their keys. */
 	ControlGroupBar getControlGroupBar() {
-		if ((this.controlGroupBar == null) && (TouchInputRouter.installedRouter() != null)) {
+		if (!TouchInputRouter.isActive()) {
+			return null;
+		}
+		if (this.controlGroupBar == null) {
 			final String buttonTexture = this.ui.rootFrame.trySkinField("UpperMenuButtonTexture");
 			this.controlGroupBar = new ControlGroupBar(this.ui.uiViewport, this.ui.war3MapViewer::isPackageInterface,
 					this.ui::arenaSchemeOn, this.ui::arenaTopLimit, this.ui::consoleRightTop,
@@ -860,6 +928,7 @@ final class MeleeUIControlGroups {
 					this.ui.rootFrame.loadTexture("ReplaceableTextures\\CommandButtons\\BTNSkillz.blp"),
 					this.ui.rootFrame.generateFont(0.01f));
 		}
+		this.controlGroupBar.setWatching(this.ui.onlyWatches());
 		return this.controlGroupBar;
 	}
 

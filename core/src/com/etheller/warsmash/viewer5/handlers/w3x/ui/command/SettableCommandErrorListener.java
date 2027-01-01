@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui.command;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitRace;
 
 public class SettableCommandErrorListener implements CommandErrorListener {
 	private CommandErrorListener delegate;
@@ -48,6 +49,14 @@ public class SettableCommandErrorListener implements CommandErrorListener {
 	public void heroDied(final CUnit hero) {
 		if (this.delegate != null) {
 			this.delegate.heroDied(hero);
+		}
+	}
+
+	@Override
+	public void goldMineWarning(final int playerIndex, final CUnitRace minerRace, final float x, final float y,
+			final boolean collapsed) {
+		if (this.delegate != null) {
+			this.delegate.goldMineWarning(playerIndex, minerRace, x, y, collapsed);
 		}
 	}
 }

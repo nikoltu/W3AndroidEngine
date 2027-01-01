@@ -6,6 +6,7 @@ import java.util.List;
 
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.AssetReadiness;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -99,6 +100,7 @@ final class MapViewerTypePrewarm {
 		while ((made = this.feed.pollUrgent()) != null) {
 			if (!viewer.renderUnitTypeData.isModelReady(made)) {
 				loadModel(viewer, made, true);
+				this.art.addType(made);
 				this.extras.add(made);
 				this.urgentFrames = URGENT_FRAMES;
 			}
@@ -135,6 +137,7 @@ final class MapViewerTypePrewarm {
 		if (typeId != null) {
 			loadModel(viewer, typeId, false);
 			loadExtras(viewer, typeId);
+			this.art.addType(typeId);
 		}
 		else if (!this.extras.isEmpty() && !viewer.hasUrgentPendingModels()) {
 			loadExtras(viewer, this.extras.poll());
@@ -186,6 +189,9 @@ final class MapViewerTypePrewarm {
 			if (urgent && (renderType != null)) {
 				renderType.prioritizeModels();
 			}
+			if (renderType != null) {
+				loadGround(viewer, renderType);
+			}
 		}
 		catch (final RuntimeException e) {
 			// The type is made again when its unit comes, and fails there as it would have anyway.
@@ -193,6 +199,19 @@ final class MapViewerTypePrewarm {
 		}
 		finally {
 			viewer.setDeferTextureLoads(before);
+		}
+	}
+
+	/** What lies on the ground under a unit of the type, which its first frame would read and decode itself. */
+	static void loadGround(final War3MapViewer viewer, final RenderUnitType type) {
+		if (type.getUberSplat() != null) {
+			viewer.load(type.getUberSplat(), PathSolver.DEFAULT, null);
+		}
+		if (type.getBuildingShadow() != null) {
+			viewer.terrain.prepareShadow(type.getBuildingShadow());
+		}
+		if ((type.getRenderShadowType() != null) && !viewer.dynamicShadowManager.isModelShadows()) {
+			viewer.load(type.getRenderShadowType().getTexture(), PathSolver.DEFAULT, null);
 		}
 	}
 

@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
+import net.warsmash.lan.HandClock;
 import net.warsmash.lan.protocol.LanCodec;
 import net.warsmash.lan.protocol.LanMessage;
 import net.warsmash.lan.protocol.LanMessages;
@@ -31,7 +32,7 @@ import net.warsmash.lan.protocol.LanProtocol;
  * end of a broken link does not hear of it at once.
  * <p>
  * Machines find each other by the ports they name in their first message; the network puts its own in their place, so
- * a new host is reached through it too. All sockets are on loopback. One thread.
+ * a new host is reached through it too. All sockets are the clock's. One thread.
  */
 final class SimulatedNetwork implements AutoCloseable {
 	/** One machine's connection to the network. */
@@ -98,7 +99,7 @@ final class SimulatedNetwork implements AutoCloseable {
 		Door(final int machine, final int targetPort) throws IOException {
 			this.machine = machine;
 			this.targetPort = targetPort;
-			this.channel = ServerSocketChannel.open();
+			this.channel = SimulatedNetwork.this.clock.network().openServerSocketChannel();
 			this.channel.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
 			this.channel.configureBlocking(false);
 			this.channel.register(SimulatedNetwork.this.selector, SelectionKey.OP_ACCEPT, this);
@@ -116,6 +117,7 @@ final class SimulatedNetwork implements AutoCloseable {
 	private final Random random;
 	private final Selector selector;
 	private final Thread thread;
+	private final HandClock clock;
 	private final Map<Integer, Uplink> uplinks = new HashMap<Integer, Uplink>();
 	private final Map<Integer, Door> doors = new HashMap<Integer, Door>();
 	private final Map<String, Integer> machineOfName = new HashMap<String, Integer>();
@@ -128,21 +130,28 @@ final class SimulatedNetwork implements AutoCloseable {
 	private volatile boolean closed;
 	private volatile Throwable failure;
 
-	SimulatedNetwork(final long seed) throws IOException {
+	SimulatedNetwork(final long seed, final HandClock clock) throws IOException {
+		this.clock = clock;
 		this.random = new Random(seed);
-		this.selector = Selector.open();
+		this.selector = clock.network().openSelector();
 		this.thread = new Thread(this::run, "sim-net");
 		this.thread.setDaemon(true);
-		this.thread.start();
+		clock.start(this.thread);
 	}
 
-	private static long now() {
-		return System.nanoTime() / 1_000_000L;
+	private long now() {
+		return this.clock.nanos() / 1_000_000L;
 	}
 
 	private void later(final Runnable task) {
 		this.tasks.add(task);
-		this.selector.wakeup();
+		this.clock.wakeup(this.selector);
+	}
+
+	private <T> T answer(final java.util.concurrent.FutureTask<T> question) throws Exception {
+		later(question);
+		this.clock.await(question::isDone, 0);
+		return question.get();
 	}
 
 	private Uplink uplink(final int machine) {
@@ -163,8 +172,7 @@ final class SimulatedNetwork implements AutoCloseable {
 	int open(final int machine, final int targetPort) throws Exception {
 		final java.util.concurrent.FutureTask<Integer> f = new java.util.concurrent.FutureTask<Integer>(
 				() -> door(machine, targetPort));
-		later(f);
-		return f.get();
+		return answer(f);
 	}
 
 	private int door(final int machine, final int targetPort) throws IOException {
@@ -271,9 +279,8 @@ final class SimulatedNetwork implements AutoCloseable {
 	int openLinks() {
 		final java.util.concurrent.FutureTask<Integer> f = new java.util.concurrent.FutureTask<Integer>(
 				() -> this.links.size());
-		later(f);
 		try {
-			return f.get();
+			return answer(f);
 		}
 		catch (final Exception e) {
 			throw new IllegalStateException(e);
@@ -284,9 +291,8 @@ final class SimulatedNetwork implements AutoCloseable {
 	boolean standsStill(final int machine) {
 		final java.util.concurrent.FutureTask<Boolean> f = new java.util.concurrent.FutureTask<Boolean>(
 				() -> uplink(machine).stalledUntil > now());
-		later(f);
 		try {
-			return f.get();
+			return answer(f);
 		}
 		catch (final Exception e) {
 			throw new IllegalStateException(e);
@@ -307,7 +313,7 @@ final class SimulatedNetwork implements AutoCloseable {
 				while ((task = this.tasks.poll()) != null) {
 					task.run();
 				}
-				boolean busy = false;
+				long wait = 20;
 				for (final Link l : new ArrayList<Link>(this.links)) {
 					deliver(l, l.out, l.from, l.to);
 					deliver(l, l.back, l.to, l.from);
@@ -316,9 +322,9 @@ final class SimulatedNetwork implements AutoCloseable {
 						closeQuietly(l.target);
 						this.links.remove(l);
 					}
-					busy |= !l.out.packets.isEmpty() || !l.back.packets.isEmpty();
+					wait = Math.min(wait, Math.min(untilDue(l.out), untilDue(l.back)));
 				}
-				this.selector.select(busy ? 1 : 20);
+				this.clock.select(this.selector, wait);
 				final java.util.Iterator<SelectionKey> it = this.selector.selectedKeys().iterator();
 				while (it.hasNext()) {
 					final SelectionKey key = it.next();
@@ -374,7 +380,7 @@ final class SimulatedNetwork implements AutoCloseable {
 			c.register(this.selector, SelectionKey.OP_READ, l);
 			return;
 		}
-		if (!listens(door.targetPort)) {
+		if (!this.clock.network().listens(door.targetPort)) {
 			// The machine's program is gone: from now on its port refuses, as it does without this network.
 			reset(c);
 			closeQuietly(door.channel);
@@ -385,17 +391,6 @@ final class SimulatedNetwork implements AutoCloseable {
 		final Link l = new Link(c, door.machine, door.targetPort);
 		this.links.add(l);
 		c.register(this.selector, SelectionKey.OP_READ, l);
-	}
-
-	private static boolean listens(final int port) {
-		try (java.net.ServerSocket probe = new java.net.ServerSocket()) {
-			probe.setReuseAddress(true);
-			probe.bind(new InetSocketAddress(port));
-			return false;
-		}
-		catch (final IOException e) {
-			return true;
-		}
 	}
 
 	private void read(final Link l, final SocketChannel c) {
@@ -539,6 +534,11 @@ final class SimulatedNetwork implements AutoCloseable {
 		return true;
 	}
 
+	/** How long until the next packet may arrive; one that is held up is looked at every millisecond. */
+	private long untilDue(final Pipe pipe) {
+		return pipe.packets.isEmpty() ? Long.MAX_VALUE : Math.max(1, pipe.packets.peek().due - now());
+	}
+
 	private void deliver(final Link l, final Pipe pipe, final int from, final int to) {
 		final long now = now();
 		while (!pipe.done && !pipe.packets.isEmpty() && (pipe.packets.peek().due <= now)
@@ -551,7 +551,7 @@ final class SimulatedNetwork implements AutoCloseable {
 					return;
 				}
 				try {
-					l.target = SocketChannel.open();
+					l.target = this.clock.network().openSocketChannel();
 					l.target.socket().connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), l.targetPort), 20);
 					l.target.configureBlocking(false);
 					l.target.setOption(StandardSocketOptions.TCP_NODELAY, true);
@@ -619,8 +619,8 @@ final class SimulatedNetwork implements AutoCloseable {
 	@Override
 	public void close() throws Exception {
 		this.closed = true;
-		this.selector.wakeup();
-		this.thread.join(5000);
+		this.clock.wakeup(this.selector);
+		this.clock.join(this.thread, 5000);
 		if (this.failure != null) {
 			throw new IllegalStateException("the simulated network failed", this.failure);
 		}

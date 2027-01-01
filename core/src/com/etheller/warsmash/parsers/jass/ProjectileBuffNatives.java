@@ -845,7 +845,7 @@ final class ProjectileBuffNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("String2NonStackingStatBonusType",
 				(arguments, globalScope, triggerScope) -> {
 					final String key = nullable(arguments, 0, StringJassValueVisitor.getInstance());
-					return enumByName(nonstackingstatbuffType, NonStackingStatBuffType.class, key);
+					return enumByName(nonstackingstatbufftypeType, NonStackingStatBuffType.class, key);
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("ConvertNonStackingStatBonusType",
 				(arguments, globalScope, triggerScope) -> {

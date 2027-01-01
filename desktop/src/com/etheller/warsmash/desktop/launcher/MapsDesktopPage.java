@@ -2,7 +2,6 @@ package com.etheller.warsmash.desktop.launcher;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 
 import com.badlogic.gdx.Gdx;
@@ -35,9 +34,7 @@ final class MapsDesktopPage {
 	private MapSources source = MapSources.EPICWAR;
 	private final StringBuilder query = new StringBuilder();
 	private String asked = "";
-	private int pageNumber = 1;
-	private EpicWar.Page lastPage;
-	private final List<EpicWar.Result> results = new ArrayList<>();
+	private final EpicWar.Listing found = new EpicWar.Listing();
 	private boolean searching;
 	private String note;
 	private int run;
@@ -52,7 +49,9 @@ final class MapsDesktopPage {
 	private boolean statusError;
 	/** What failed stays on the bar while the other files that became ready with it are installed. */
 	private boolean keepError;
-	private MapDownloads.Installed installed;
+	/** Which kinds the last install put in place: each has its button on the bar. */
+	private boolean mapInstalled;
+	private boolean campaignInstalled;
 
 	MapsDesktopPage(final LauncherScreen screen) {
 		this.screen = screen;
@@ -184,7 +183,7 @@ final class MapsDesktopPage {
 		if (g.button("mapSearch", this.screen.s("mapdl_search"), (x + w) - searchW, y, searchW, fieldH, t ? 34 : 26,
 				Gui.TONE_CONFIRM) || enter) {
 			this.screen.playClick();
-			search(1, true);
+			search(true);
 		}
 		final float listY = y + fieldH + (t ? 16 : 8);
 		final float listH = (y + h) - listY;
@@ -192,12 +191,12 @@ final class MapsDesktopPage {
 		if (this.note != null) {
 			g.text(this.note, x + 8, listY, w - 16, rowH, b.body, g.palette.text2, Align.left);
 		}
-		final int more = this.lastPage != null && this.lastPage.hasNext ? 1 : 0;
-		final float offset = g.beginList("mapResults", x, listY, w, listH, (this.results.size() + more) * rowH);
+		final int more = this.found.hasNext() ? 1 : 0;
+		final float offset = g.beginList("mapResults", x, listY, w, listH, (this.found.results().size() + more) * rowH);
 		float rowY = listY - offset;
 		final float line = Math.min(rowH * 0.86f, 84);
 		final float icon = line * 0.82f;
-		for (final EpicWar.Result result : this.results) {
+		for (final EpicWar.Result result : this.found.results()) {
 			final int state = g.hit("mapres" + result.id, x, rowY, w, rowH);
 			if ((state & Gui.HOVER) != 0) {
 				g.image(this.screen.art.image(SkinArt.ROW_HIGHLIGHT), x, rowY, w, rowH, 0.5f);
@@ -213,7 +212,7 @@ final class MapsDesktopPage {
 					Align.left);
 			final StringBuilder facts = new StringBuilder();
 			for (final String part : new String[] { result.author, result.size,
-				result.downloads.isEmpty() ? "" : this.screen.s("mapdl_downloads_short", result.downloads),
+				result.downloads.isEmpty() ? "" : this.screen.s(result.downloads.equals("1") ? "mapdl_downloads_short_one" : "mapdl_downloads_short", result.downloads),
 				t ? result.category : "", t ? result.date : "" }) {
 				if (!part.isEmpty()) {
 					facts.append(facts.length() == 0 ? "" : " \u00b7 ").append(part);
@@ -236,7 +235,7 @@ final class MapsDesktopPage {
 			g.text(this.screen.s("mapdl_more"), x + 30, rowY, w - 40, rowH, rowH * 0.4f, g.palette.gold, Align.left);
 			if ((state & Gui.CLICK) != 0) {
 				this.screen.playClick();
-				search(this.pageNumber + 1, false);
+				search(false);
 			}
 		}
 		g.endList();
@@ -266,26 +265,36 @@ final class MapsDesktopPage {
 		final float btn = h * 0.64f;
 		final String text = this.status != null ? this.status
 				: this.watcher != null ? this.screen.s("mapdl_watching") : this.screen.s("mapdl_desktop_hint");
-		final float reserve = this.installed != null ? (t ? 440 : 330) + btn + 24 + pad : pad;
-		g.fittedText(text, x + pad, y, w - pad - reserve - 20, h, t ? 28 : 21, this.statusError ? 0xFFE0564E : g.palette.text,
+		final boolean installed = this.mapInstalled || this.campaignInstalled;
+		final float bw = t ? 440 : 330;
+		final float both = this.mapInstalled && this.campaignInstalled ? bw + 12 : 0;
+		final float reserve = installed ? bw + both + btn + 24 + pad : pad;
+		g.fittedText(text, x + pad, y, w - pad - reserve - 20, h, t ? 28 : 21, this.statusError ? SkinArt.Palette.ERROR : g.palette.text,
 				Align.left);
-		if (this.installed != null) {
-			final float bw = t ? 440 : 330;
-			if (g.button("mapOpenInstalled", this.screen.s(this.installed.campaign ? "mapdl_open_campaigns"
-					: "mapdl_open_custom"), (x + w) - pad - btn - 12 - bw, y + ((h - btn) / 2), bw, btn, t ? 28 : 22,
-					Gui.TONE_CONFIRM)) {
+		if (installed) {
+			final float openX = (x + w) - pad - btn - 12 - bw;
+			final float openY = y + ((h - btn) / 2);
+			final boolean campaigns = this.campaignInstalled && g.button("mapOpenCampaigns",
+					this.screen.s("mapdl_open_campaigns"), openX, openY, bw, btn, t ? 28 : 22, Gui.TONE_CONFIRM);
+			final boolean maps = this.mapInstalled && g.button("mapOpenInstalled", this.screen.s("mapdl_open_custom"),
+					openX - both, openY, bw, btn, t ? 28 : 22, Gui.TONE_CONFIRM);
+			if (campaigns || maps) {
 				this.screen.playClick();
-				final boolean campaign = this.installed.campaign;
-				this.installed = null;
+				forgetInstalled();
 				this.status = null;
-				this.screen.showPage(campaign ? LauncherScreen.Page.CUSTOM_CAMPAIGNS : LauncherScreen.Page.CUSTOM);
+				this.screen.showPage(campaigns ? LauncherScreen.Page.CUSTOM_CAMPAIGNS : LauncherScreen.Page.CUSTOM);
 			}
-			if (g.button("mapDismiss", "X", (x + w) - pad - btn, y + ((h - btn) / 2), btn, btn, 28, Gui.TONE_NORMAL)) {
+			if (g.button("mapDismiss", "X", (x + w) - pad - btn, openY, btn, btn, 28, Gui.TONE_NORMAL)) {
 				this.screen.playClick();
-				this.installed = null;
+				forgetInstalled();
 				this.status = null;
 			}
 		}
+	}
+
+	private void forgetInstalled() {
+		this.mapInstalled = false;
+		this.campaignInstalled = false;
 	}
 
 	/** Whether a map from the Downloads folder is being put in its place. */
@@ -299,7 +308,7 @@ final class MapsDesktopPage {
 		this.watcher = downloads == null ? null : new DownloadsWatcher(downloads, System.currentTimeMillis());
 		this.status = null;
 		this.statusError = false;
-		this.installed = null;
+		forgetInstalled();
 	}
 
 	private void poll() {
@@ -352,13 +361,24 @@ final class MapsDesktopPage {
 				}
 				else if ((result != null) && !result.isEmpty()) {
 					final MapDownloads.Installed first = result.get(0);
-					this.installed = first;
+					forgetInstalled();
+					MapDownloads.Installed other = null;
+					for (final MapDownloads.Installed each : result) {
+						this.campaignInstalled |= each.campaign;
+						this.mapInstalled |= !each.campaign;
+						if ((other == null) && (each.campaign != first.campaign)) {
+							other = each;
+						}
+					}
 					if (!this.keepError) {
 						this.statusError = false;
 						this.status = result.size() > 1
 								? this.screen.s("mapdl_installed_many", result.size(), file.getName())
 								: this.screen.s(first.campaign ? "mapdl_installed_campaign" : "mapdl_installed",
 										first.name());
+					}
+					if (other != null) {
+						this.screen.installedFromDownload(other, null);
 					}
 					this.screen.installedFromDownload(first, chosen == null ? root : null);
 				}
@@ -375,18 +395,17 @@ final class MapsDesktopPage {
 		this.keepError = true;
 	}
 
-	private void search(final int page, final boolean fresh) {
+	private void search(final boolean fresh) {
 		final String off = MapSources.EPICWAR.unavailableText();
 		if (off != null) {
 			unavailable(MapSources.EPICWAR, off);
 			return;
 		}
 		if (fresh) {
-			this.results.clear();
-			this.lastPage = null;
+			this.found.clear();
 			this.asked = this.query.toString().trim();
 		}
-		this.pageNumber = page;
+		final int page = this.found.nextPage();
 		final int mine = ++this.run;
 		this.searching = true;
 		this.note = this.screen.s("mapdl_searching");
@@ -416,9 +435,8 @@ final class MapsDesktopPage {
 					unavailable(MapSources.EPICWAR, error.why.text);
 					return;
 				}
-				this.lastPage = result;
-				this.results.addAll(result.results);
-				this.note = this.results.isEmpty() ? this.screen.s("mapdl_no_results") : null;
+				this.found.add(result);
+				this.note = this.found.results().isEmpty() ? this.screen.s("mapdl_no_results") : null;
 			});
 		}, "EpicWarSearch");
 		thread.setDaemon(true);
@@ -427,6 +445,6 @@ final class MapsDesktopPage {
 
 	/** The page's view of what it shows, for a test of the flow. */
 	int resultCount() {
-		return this.results.size();
+		return this.found.results().size();
 	}
 }

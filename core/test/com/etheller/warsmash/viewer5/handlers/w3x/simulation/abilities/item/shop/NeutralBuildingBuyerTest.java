@@ -123,34 +123,43 @@ class NeutralBuildingBuyerTest {
 		}
 	}
 
-	private boolean buyerControlsShop() {
-		return (Boolean) TestObjects.call(new CPlayerUnitOrderExecutor(this.game, BUYER), "sharedControl",
+	private boolean buyerIsPatron() {
+		return (Boolean) TestObjects.call(new CPlayerUnitOrderExecutor(this.game, BUYER), "isPatron",
 				new Class<?>[] { CUnit.class }, this.shop);
 	}
 
-	/** A friend's shop shows how long it has left, a friend's other unit does not. */
+	/** The time left shows on whoever can be chosen as a shop, on the units one controls, never on a structure. */
 	@Test
-	void theTimeLeftIsShownOnTheShopOfAFriend() {
+	void theTimeLeftIsShownOnAnybodysShopUnitButOnNoStructure() {
 		assertTrue(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, SHOP_OWNER));
-		assertFalse(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, BUYER), "of a stranger");
-		this.game.getPlayer(BUYER).setAlliance(SHOP_OWNER, CAllianceType.PASSIVE, true);
-		this.game.getPlayer(SHOP_OWNER).setAlliance(BUYER, CAllianceType.PASSIVE, true);
-		assertTrue(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, BUYER));
+		assertTrue(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, BUYER), "of a stranger");
 		assertFalse(CAbilityNeutralBuilding.showsTimedLife(this.game, this.buyer, SHOP_OWNER));
+		this.game.getPlayer(BUYER).setAlliance(SHOP_OWNER, CAllianceType.SHARED_ADVANCED_CONTROL, true);
+		assertFalse(CAbilityNeutralBuilding.showsTimedLife(this.game, this.buyer, SHOP_OWNER), "advanced control");
+		this.game.getPlayer(BUYER).setAlliance(SHOP_OWNER, CAllianceType.SHARED_CONTROL, true);
+		assertTrue(CAbilityNeutralBuilding.showsTimedLife(this.game, this.buyer, SHOP_OWNER));
+
+		final CUnit sharing = unit(5, SHOP_OWNER, 1400);
+		sharing.add(this.game, new CAbilityNeutralBuilding(6, War3ID.fromString("Aall"), War3ID.fromString("Aall"), 450,
+				INTERACTION_TYPE_ANY, false, false, true));
+		assertFalse(CAbilityNeutralBuilding.showsTimedLife(this.game, sharing, BUYER), "shop sharing");
+
+		TestObjects.set(this.shop, "structure", true);
+		assertFalse(CAbilityNeutralBuilding.showsTimedLife(this.game, this.shop, SHOP_OWNER), "a structure");
 	}
 
 	/** The buyer is no buyer from the change on, is one again once it is undone, and is let go of at the next poll. */
 	private void assertNoBuyerWhile(final String field, final Object gone, final Object back) {
-		assertTrue(buyerControlsShop());
+		assertTrue(buyerIsPatron());
 		TestObjects.set(this.buyer, field, gone);
 		assertNull(this.neutralBuilding.getSelectedPlayerUnit(BUYER));
 		assertNull(this.neutralBuilding.getPatron(BUYER));
-		assertFalse(buyerControlsShop());
+		assertFalse(buyerIsPatron());
 
 		tick(1);
 		TestObjects.set(this.buyer, field, back);
 		assertSame(this.buyer, this.neutralBuilding.getSelectedPlayerUnit(BUYER));
-		assertTrue(buyerControlsShop());
+		assertTrue(buyerIsPatron());
 
 		TestObjects.set(this.buyer, field, gone);
 		tick(TICKS_PER_POLL - 2);

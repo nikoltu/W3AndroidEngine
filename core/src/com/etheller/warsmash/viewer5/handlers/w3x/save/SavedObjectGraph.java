@@ -43,8 +43,12 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -73,6 +77,8 @@ public final class SavedObjectGraph {
 	private static final byte KIND_ENUM_SET = 11;
 	private static final byte KIND_SERIALIZED = 12;
 	private static final byte KIND_BYTE_BUFFER = 13;
+	/** An array whose values are here already, see {@link SavedRuns}. */
+	private static final byte KIND_ARRAY_OF_RUNS = 14;
 
 	private static final int DROPPED = -1;
 	/** Counts a damaged or forged file may not exceed, so that it fails as damaged instead of exhausting memory. */
@@ -82,7 +88,7 @@ public final class SavedObjectGraph {
 	private static final int MAX_FIELDS = 1 << 16;
 	private static final int READ_CHUNK = 1 << 20;
 
-	private static final Map<Class<?>, List<Field>> FIELDS = new HashMap<>();
+	private static final Map<Class<?>, List<Field>> FIELDS = new ConcurrentHashMap<>();
 	// What writing a class's fields needs, resolved once: the field array and a width code per field.
 	private static final Map<Class<?>, FieldPlan> FIELD_PLANS = new ConcurrentHashMap<>();
 	// The class tests below compare class names, which costs more than the rest of storing an object on Android.
@@ -119,6 +125,15 @@ public final class SavedObjectGraph {
 			return true;
 		}
 
+		/** False for a class no object of which has an {@link #externalName}, as long as {@link #nameChanges} stays. */
+		default boolean mayName(final Class<?> type) {
+			return true;
+		}
+
+		default int nameChanges() {
+			return 0;
+		}
+
 		Object resolveExternal(String name);
 
 		void reportDropped(Class<?> holder, String field, Object object);
@@ -153,8 +168,13 @@ public final class SavedObjectGraph {
 	private static final class FieldPlan {
 		final Field[] fields;
 		final byte[] kinds;
+		/** The bytes the values take, a reference four. */
+		final int size;
+		/** The fields that hold a reference, and where theirs is among the bytes. */
+		final int[] references;
+		final int[] offsets;
 		/** The class as the table of a save lists it, which never changes; null until the first save. */
-		byte[] description;
+		volatile byte[] description;
 
 		FieldPlan(final List<Field> list) {
 			this.fields = list.toArray(new Field[0]);
@@ -188,6 +208,36 @@ public final class SavedObjectGraph {
 				}
 				this.kinds[i] = kind;
 			}
+			final int[] references = new int[this.fields.length];
+			final int[] offsets = new int[this.fields.length];
+			int count = 0;
+			int at = 0;
+			for (int i = 0; i < this.fields.length; i++) {
+				if (this.kinds[i] == 0) {
+					references[count] = i;
+					offsets[count++] = at;
+				}
+				at += widthOf(this.kinds[i]);
+			}
+			this.size = at;
+			this.references = Arrays.copyOf(references, count);
+			this.offsets = Arrays.copyOf(offsets, count);
+		}
+
+		private static int widthOf(final byte kind) {
+			switch (kind) {
+			case 'J':
+			case 'D':
+				return 8;
+			case 'S':
+			case 'C':
+				return 2;
+			case 'Z':
+			case 'B':
+				return 1;
+			default:
+				return 4;
+			}
 		}
 	}
 
@@ -205,12 +255,110 @@ public final class SavedObjectGraph {
 		int id = -1;
 		/** Null until the fields of an object of the class are written. */
 		FieldPlan plan;
+		/** What a reference of the plan was last, which it mostly is again; no other class is looked up then. */
+		WrittenClass[] referred;
+		/** The table's whole entry of a collection of the class. */
+		byte[] entry;
+		/** Whether an object of the class was written by its name. */
+		boolean external;
+		final Class<?> type;
+		/** How the body of an object of the class is read. */
+		final byte body;
+		private boolean mayName;
+		private int nameChanges = -1;
+		private Boolean unstorable;
+		private final boolean pending;
+		/** Whether the table says nothing of an object but its class. */
+		private boolean onlyClass;
+
+		/** Whether an object of the class may have a name, which can change as more classes are met. */
+		boolean mayName(final Rules rules) {
+			if (this.nameChanges != rules.nameChanges()) {
+				this.mayName = rules.mayName(this.type);
+				this.nameChanges = rules.nameChanges();
+			}
+			return this.mayName;
+		}
 
 		WrittenClass(final Class<?> type, final Rules rules) {
+			this.type = type;
 			this.mayReplace = rules.mayReplace(type);
 			this.mayDrop = rules.mayDrop(type);
 			this.kind = isListType(type) ? LIST : isHashCollection(type) ? HASH_COLLECTION : isMapType(type) ? MAP : OBJECT;
+			this.pending = SavedPending.class.isAssignableFrom(type);
+			if (type.isArray()) {
+				this.body = type.getComponentType().isPrimitive() ? Batch.VALUES : Batch.REFERENCES;
+			}
+			else if ((this.kind == MAP) || EnumMap.class.isAssignableFrom(type)) {
+				this.body = Batch.MAP;
+			}
+			else if ((this.kind != OBJECT) || EnumSet.class.isAssignableFrom(type)) {
+				this.body = Batch.COLLECTION;
+			}
+			else {
+				this.body = Collection.class.isAssignableFrom(type) ? Batch.FIELDS_AND_COLLECTION
+						: Map.class.isAssignableFrom(type) ? Batch.FIELDS_AND_MAP : Batch.FIELDS;
+			}
 		}
+	}
+
+	static boolean isUnstorable(final Object object) {
+		final Class<?> type = object.getClass();
+		Boolean unstorable = UNSTORABLE_CLASSES.get(type);
+		if (unstorable == null) {
+			unstorable = Writer.isUnstorableClass(type, object);
+			UNSTORABLE_CLASSES.put(type, unstorable);
+		}
+		return unstorable;
+	}
+
+	/** The class, neither an array nor an enum, as the table of a save lists it. */
+	static byte[] describe(final Class<?> type) throws IOException {
+		final FieldPlan plan = planOf(type);
+		if (plan.description == null) {
+			plan.description = Writer.describe(type, fieldsOf(type));
+		}
+		return plan.description;
+	}
+
+	/** Whether the table of a save can list the class with its fields. */
+	static boolean isDescribed(final Class<?> type) {
+		return !isPlain(type) && !Enum.class.isAssignableFrom(type) && !isAnonymous(type)
+				&& !Boolean.TRUE.equals(UNSTORABLE_CLASSES.get(type)) && !SavedGameRules.isNameable(type);
+	}
+
+	/** Whether the class has no fields of its own that a save would write. */
+	static boolean isPlain(final Class<?> type) {
+		return type.isArray() || type.isEnum() || type.getName().startsWith("java.");
+	}
+
+	/** The enum of the set, or null when it has no constants. */
+	static Class<?> typeOf(final EnumSet<?> set) {
+		final EnumSet<?> some = set.isEmpty() ? EnumSet.complementOf(set) : set;
+		return some.isEmpty() ? null : ((Enum<?>) some.iterator().next()).getDeclaringClass();
+	}
+
+	/** Whether writing an empty object of the class makes the next save of one quicker, and is possible. */
+	static boolean isBlankUseful(final Class<?> type) {
+		if (!isDescribed(type) || SavedPending.class.isAssignableFrom(type)
+				|| Collection.class.isAssignableFrom(type) || Map.class.isAssignableFrom(type)
+				|| SavedGameRules.isDroppedClass(type) || SavedGameRules.isReplaceable(type)) {
+			return false;
+		}
+		final FieldPlan plan = FIELD_PLANS.get(type);
+		return (plan == null) || (plan.description == null);
+	}
+
+	/** An object without its constructor run, all its fields zero. */
+	static Object blank(final Class<?> type) throws ReflectiveOperationException {
+		return ObjectAllocator.allocate(type);
+	}
+
+	/** Writes a save of the objects to nowhere. */
+	static void rehearse(final Object root, final Rules rules) throws IOException {
+		final Writer writer = new Writer(rules, new BytesData(new Bytes(1 << 16)), true);
+		writer.writeRoot(root);
+		writer.finishTableBytes();
 	}
 
 	private static FieldPlan planOf(final Class<?> type) {
@@ -231,10 +379,12 @@ public final class SavedObjectGraph {
 		private final Rules rules;
 		private final DataOutput bodies;
 		private final Bytes tableBytes = new Bytes(1 << 16);
-		private final DataOutputStream table = new DataOutputStream(this.tableBytes);
-		private IdentityIds ids = new IdentityIds(lastObjectCount);
+		private final BytesData table = new BytesData(this.tableBytes);
+		private final boolean rehearsal;
+		private IdentityIds ids;
 		private final Set<Object> external = Collections.newSetFromMap(new IdentityHashMap<>());
-		private final ArrayDeque<Object> queue = new ArrayDeque<>();
+		private final Waiting queue = new Waiting();
+		private final Map<Class<?>, byte[]> emptyEnumSets = new HashMap<>();
 		private final Map<Class<?>, WrittenClass> classes = new HashMap<>();
 		private final List<Class<?>> numberedClasses = new ArrayList<>();
 		private int nextId = 1;
@@ -242,16 +392,32 @@ public final class SavedObjectGraph {
 		private Field currentField;
 
 		public Writer(final Rules rules, final DataOutput bodies) {
+			this(rules, bodies, false);
+		}
+
+		private Writer(final Rules rules, final DataOutput bodies, final boolean rehearsal) {
 			this.rules = rules;
 			this.bodies = bodies;
+			this.rehearsal = rehearsal;
+			this.ids = new IdentityIds(rehearsal ? 0 : lastObjectCount);
 		}
 
 		public void writeRoot(final Object root) throws IOException {
 			this.bodies.writeInt(ref(root));
-			while (!this.queue.isEmpty()) {
-				writeBody(this.queue.removeFirst());
+			// Threads for a small game would cost more than they save.
+			final Readers readers = this.rehearsal || (lastObjectCount < LEAST_OBJECTS_FOR_READERS) ? null
+					: Readers.start();
+			try {
+				writeBodies(readers);
 			}
-			lastObjectCount = this.nextId;
+			finally {
+				if (readers != null) {
+					readers.stop();
+				}
+			}
+			if (!this.rehearsal) {
+				lastObjectCount = this.nextId;
+			}
 			// Megabytes in a large game, which what is left of the save needs.
 			this.ids = null;
 		}
@@ -266,7 +432,6 @@ public final class SavedObjectGraph {
 		 * moves into the result, so this is to be called once.
 		 */
 		public Bytes finishTableBytes() throws IOException {
-			this.table.flush();
 			final Bytes result = new Bytes(1 << 16);
 			final DataOutputStream out = new DataOutputStream(result);
 			out.writeInt(this.nextId);
@@ -280,11 +445,7 @@ public final class SavedObjectGraph {
 					out.write(describe(type, Collections.emptyList()));
 				}
 				else {
-					final FieldPlan plan = planOf(type);
-					if (plan.description == null) {
-						plan.description = describe(type, fieldsOf(type));
-					}
-					out.write(plan.description);
+					out.write(SavedObjectGraph.describe(type));
 				}
 			}
 			out.flush();
@@ -338,8 +499,17 @@ public final class SavedObjectGraph {
 			if (given == null) {
 				return 0;
 			}
-			WrittenClass written = classOf(given.getClass());
+			final int hash = IdentityIds.hash(given);
+			final int known = this.ids.get(given, hash);
+			return known != 0 ? known : refNew(given, hash, classOf(given.getClass()));
+		}
+
+		/** For an object without a number of its own; what is written in its place may have one. */
+		private int refNew(final Object given, final int givenHash, final WrittenClass givenClass)
+				throws IOException {
+			WrittenClass written = givenClass;
 			Object object = given;
+			int hash = givenHash;
 			if (written.mayReplace) {
 				object = this.rules.replace(given);
 				if (object == null) {
@@ -347,20 +517,24 @@ public final class SavedObjectGraph {
 				}
 				if (object != given) {
 					written = classOf(object.getClass());
+					hash = IdentityIds.hash(object);
+					final int replaced = this.ids.get(object, hash);
+					if (replaced != 0) {
+						return replaced;
+					}
 				}
 			}
-			final int known = this.ids.get(object);
-			if (known != 0) {
-				return known;
+			final String externalName = written.mayName(this.rules) ? this.rules.externalName(object) : null;
+			if (written.unstorable == null) {
+				written.unstorable = isUnstorable(object);
 			}
-			final String externalName = this.rules.externalName(object);
-			if ((externalName == null) && ((written.mayDrop && this.rules.isDropped(object)) || isUnstorable(object))) {
+			if ((externalName == null) && (written.unstorable || (written.mayDrop && this.rules.isDropped(object)))) {
 				this.rules.reportDropped(this.currentHolder,
 						this.currentField == null ? null : this.currentField.getName(), object);
 				return DROPPED;
 			}
 			final int id = this.nextId++;
-			this.ids.put(object, id);
+			this.ids.put(object, hash, id);
 			writeTableEntry(object, externalName, written);
 			return id;
 		}
@@ -370,13 +544,7 @@ public final class SavedObjectGraph {
 		 * the rules; the game itself must not hold such state in what a save reaches.
 		 */
 		private static boolean isUnstorable(final Object object) {
-			final Class<?> type = object.getClass();
-			Boolean unstorable = UNSTORABLE_CLASSES.get(type);
-			if (unstorable == null) {
-				unstorable = isUnstorableClass(type, object);
-				UNSTORABLE_CLASSES.put(type, unstorable);
-			}
-			return unstorable;
+			return SavedObjectGraph.isUnstorable(object);
 		}
 
 		private static boolean isUnstorableClass(final Class<?> type, final Object object) {
@@ -395,15 +563,28 @@ public final class SavedObjectGraph {
 
 		private void writeTableEntry(final Object object, final String externalName, final WrittenClass written)
 				throws IOException {
-			final Class<?> type = object.getClass();
+			final Class<?> type = written.type;
 			if (externalName != null) {
+				written.external = true;
 				this.external.add(object);
 				this.table.writeByte(KIND_EXTERNAL);
 				this.table.writeUTF(externalName);
 				if (this.rules.isInPlace(object)) {
-					classId(type);
+					classId(type, written);
 				}
-				this.queue.addLast(object);
+				this.queue.addLast(object, written);
+			}
+			else if (written.onlyClass) {
+				this.table.writeByte(KIND_OBJECT);
+				this.table.writeInt(classId(type, written));
+				this.queue.addLast(object, written);
+			}
+			else if (written.kind != WrittenClass.OBJECT) {
+				if (written.entry == null) {
+					written.entry = collectionEntry(type, written.kind);
+				}
+				this.table.write(written.entry);
+				this.queue.addLast(object, written);
 			}
 			else if (object instanceof String) {
 				writeLongUtf(this.table, (String) object, KIND_STRING);
@@ -458,38 +639,31 @@ public final class SavedObjectGraph {
 				this.table.writeUTF(((Class<?>) object).getName());
 			}
 			else if (type.isArray()) {
+				final byte[] runs = Array.getLength(object) < Batch.LARGE ? null : SavedRuns.of(object);
+				if (runs != null) {
+					this.table.writeByte(KIND_ARRAY_OF_RUNS);
+					this.table.writeInt(classId(type, written));
+					this.table.writeInt(Array.getLength(object));
+					this.table.writeInt(runs.length);
+					this.table.write(runs);
+					return;
+				}
 				this.table.writeByte(KIND_ARRAY);
-				this.table.writeInt(classId(type));
+				this.table.writeInt(classId(type, written));
 				this.table.writeInt(Array.getLength(object));
-				this.queue.addLast(object);
-			}
-			else if (written.kind == WrittenClass.LIST) {
-				this.table.writeByte(KIND_LIST);
-				this.table.writeUTF(listName(type));
-				this.queue.addLast(object);
-			}
-			else if (written.kind == WrittenClass.HASH_COLLECTION) {
-				this.table.writeByte(KIND_HASH_COLLECTION);
-				this.table.writeUTF(type.getName().startsWith("java.util.Collections$") ? HashSet.class.getName()
-						: type.getName());
-				this.queue.addLast(object);
-			}
-			else if (written.kind == WrittenClass.MAP) {
-				this.table.writeByte(KIND_MAP);
-				this.table.writeUTF(mapName(type));
-				this.queue.addLast(object);
+				this.queue.addLast(object, written);
 			}
 			else if (object instanceof EnumMap) {
 				writeEmptyAwareEnumEntry(object, KIND_ENUM_MAP, ((EnumMap<?, ?>) object).isEmpty()
 						? null
 						: ((EnumMap<?, ?>) object).keySet().iterator().next().getDeclaringClass());
-				this.queue.addLast(object);
+				this.queue.addLast(object, written);
 			}
 			else if (object instanceof EnumSet) {
 				writeEmptyAwareEnumEntry(object, KIND_ENUM_SET, ((EnumSet<?>) object).isEmpty()
 						? null
 						: ((Enum<?>) ((EnumSet<?>) object).iterator().next()).getDeclaringClass());
-				this.queue.addLast(object);
+				this.queue.addLast(object, written);
 			}
 			else if (object instanceof ByteBuffer) {
 				final ByteBuffer buffer = ((ByteBuffer) object).duplicate();
@@ -511,10 +685,30 @@ public final class SavedObjectGraph {
 				this.table.write(bytes);
 			}
 			else {
+				written.onlyClass = true;
 				this.table.writeByte(KIND_OBJECT);
 				this.table.writeInt(classId(type, written));
-				this.queue.addLast(object);
+				this.queue.addLast(object, written);
 			}
+		}
+
+		private static byte[] collectionEntry(final Class<?> type, final int kind) throws IOException {
+			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+			final DataOutputStream entry = new DataOutputStream(bytes);
+			if (kind == WrittenClass.LIST) {
+				entry.writeByte(KIND_LIST);
+				entry.writeUTF(listName(type));
+			}
+			else if (kind == WrittenClass.HASH_COLLECTION) {
+				entry.writeByte(KIND_HASH_COLLECTION);
+				entry.writeUTF(type.getName().startsWith("java.util.Collections$") ? HashSet.class.getName()
+						: type.getName());
+			}
+			else {
+				entry.writeByte(KIND_MAP);
+				entry.writeUTF(mapName(type));
+			}
+			return bytes.toByteArray();
 		}
 
 		/** An empty EnumMap or EnumSet does not tell its key type, but it can go through Java's own form as it is. */
@@ -527,190 +721,633 @@ public final class SavedObjectGraph {
 			}
 			else {
 				this.table.writeBoolean(false);
-				final byte[] bytes = javaSerialize(object);
+				final byte[] bytes = object instanceof EnumSet ? emptyEnumSet((EnumSet<?>) object)
+						: javaSerialize(object);
 				this.table.writeInt(bytes.length);
 				this.table.write(bytes);
 			}
 		}
 
-		private void writeBody(final Object object) throws IOException {
-			final Class<?> type = object.getClass();
-			final WrittenClass written = classOf(type);
-			this.currentHolder = type;
-			this.currentField = null;
-			if (object instanceof SavedPending) {
-				((SavedPending) object).beforeSave();
+		/** Java's form of an empty set; a large game has thousands of them, of a few enums. */
+		private byte[] emptyEnumSet(final EnumSet<?> set) throws IOException {
+			final Class<?> keyType = typeOf(set);
+			if (keyType == null) {
+				return javaSerialize(set);
 			}
-			if (this.external.contains(object)) {
-				writeExternalBody(object);
+			byte[] bytes = this.emptyEnumSets.get(keyType);
+			if (bytes == null) {
+				bytes = javaSerialize(set);
+				this.emptyEnumSets.put(keyType, bytes);
 			}
-			else if (type.isArray()) {
-				writeArrayBody(object, type.getComponentType());
-			}
-			else if ((written.kind == WrittenClass.MAP) || (object instanceof EnumMap)) {
-				writeMapContents((Map<?, ?>) object);
-			}
-			else if ((written.kind != WrittenClass.OBJECT) || (object instanceof EnumSet)) {
-				writeCollectionContents((Collection<?>) object);
-			}
-			else {
-				if (written.plan == null) {
-					written.plan = planOf(type);
+			return bytes;
+		}
+
+		/**
+		 * The bodies in the order of their numbers. Reading an object's fields takes most of the time and gives the
+		 * same whoever does it, as the game stands still; the numbers are given out here, one after another.
+		 */
+		private void writeBodies(final Readers readers) throws IOException {
+			final ArrayDeque<Batch> ahead = new ArrayDeque<>();
+			final ArrayDeque<Batch> free = new ArrayDeque<>();
+			final int most = readers == null ? 1 : BATCHES_AHEAD;
+			while (true) {
+				while ((ahead.size() < most) && !this.queue.isEmpty()
+						&& (ahead.isEmpty()
+								|| ((this.queue.count >= Batch.OBJECTS) && !this.queue.firstClass().pending))) {
+					Batch batch = free.poll();
+					if (batch == null) {
+						batch = new Batch();
+					}
+					fill(batch);
+					ahead.addLast(batch);
+					if (readers != null) {
+						readers.read(batch);
+					}
 				}
-				writeFields(object, written.plan);
-				if (object instanceof Collection) {
-					writeCollectionContents((Collection<?>) object);
+				final Batch next = ahead.pollFirst();
+				if (next == null) {
+					return;
 				}
-				else if (object instanceof Map) {
-					writeMapContents((Map<?, ?>) object);
-				}
+				finish(next, ahead);
+				writeBatch(next);
+				next.clear();
+				free.addLast(next);
 			}
 		}
 
-		private int[] scratch = new int[256];
-
-		private void push(final int count, final int value) {
-			if (count == this.scratch.length) {
-				this.scratch = Arrays.copyOf(this.scratch, count << 1);
-			}
-			this.scratch[count] = value;
-		}
-
-		// ref() only queues objects, so no nested call can overwrite the scratch array while it is being filled.
-		private void writeMapContents(final Map<?, ?> map) throws IOException {
-			int count = 0;
-			for (final Map.Entry<?, ?> entry : map.entrySet()) {
-				final int key = ref(entry.getKey());
-				final int value = ref(entry.getValue());
-				if ((key != DROPPED) && (value != DROPPED)) {
-					push(count++, key);
-					push(count++, value);
-				}
-			}
-			this.bodies.writeInt(count / 2);
-			for (int i = 0; i < count; i++) {
-				this.bodies.writeInt(this.scratch[i]);
-			}
-		}
-
-		private void writeCollectionContents(final Collection<?> collection) throws IOException {
-			int count = 0;
-			for (final Object element : collection) {
-				final int id = ref(element);
-				if (id != DROPPED) {
-					push(count++, id);
-				}
-			}
-			this.bodies.writeInt(count);
-			for (int i = 0; i < count; i++) {
-				this.bodies.writeInt(this.scratch[i]);
-			}
-		}
-
-		private void writeExternalBody(final Object object) throws IOException {
-			final boolean inPlace = this.rules.isInPlace(object);
-			this.bodies.writeBoolean(inPlace);
-			if (inPlace) {
-				writeFields(object, planOf(object.getClass()));
-			}
-		}
-
-		private void writeFields(final Object object, final FieldPlan plan) throws IOException {
-			final Field[] fields = plan.fields;
-			final byte[] kinds = plan.kinds;
-			final DataOutput bodies = this.bodies;
-			for (int i = 0; i < fields.length; i++) {
-				final Field field = fields[i];
-				this.currentField = field;
-				try {
-					switch (kinds[i]) {
-					case 'I':
-						bodies.writeInt(field.getInt(object));
-						break;
-					case 'F':
-						bodies.writeFloat(field.getFloat(object));
-						break;
-					case 'Z':
-						bodies.writeBoolean(field.getBoolean(object));
-						break;
-					case 'J':
-						bodies.writeLong(field.getLong(object));
-						break;
-					case 'D':
-						bodies.writeDouble(field.getDouble(object));
-						break;
-					case 'S':
-						bodies.writeShort(field.getShort(object));
-						break;
-					case 'B':
-						bodies.writeByte(field.getByte(object));
-						break;
-					case 'C':
-						bodies.writeChar(field.getChar(object));
-						break;
-					default:
-						bodies.writeInt(ref(field.get(object)));
+		/** Reads the batch, or while another thread does so reads what comes after it. */
+		private void finish(final Batch next, final ArrayDeque<Batch> ahead) throws IOException {
+			next.readOnce();
+			if (!next.read) {
+				for (final Batch later : ahead) {
+					later.readOnce();
+					if (next.read) {
 						break;
 					}
 				}
-				catch (final IllegalAccessException exc) {
-					throw new IOException(exc);
+			}
+			while (!next.read) {
+				Thread.yield();
+			}
+			if (next.failure != null) {
+				throw new IOException("Reading the game for its save failed", next.failure);
+			}
+		}
+
+		private void fill(final Batch batch) {
+			while ((batch.count < Batch.OBJECTS) && !this.queue.isEmpty()) {
+				final WrittenClass written = this.queue.firstClass();
+				if (written.pending && (batch.count > 0)) {
+					// It changes when it is told, and may do so only while nothing is being read.
+					break;
+				}
+				final Object object = this.queue.removeFirst();
+				byte body = written.body;
+				if (written.external && this.external.contains(object)) {
+					body = this.rules.isInPlace(object) ? Batch.IN_PLACE : Batch.NAME_ONLY;
+				}
+				if (written.pending && (body != Batch.NAME_ONLY)) {
+					((SavedPending) object).beforeSave();
+				}
+				if ((written.plan == null) && ((body == Batch.IN_PLACE) || (body >= Batch.FIELDS))) {
+					written.plan = planOf(written.type);
+					written.referred = new WrittenClass[written.plan.references.length];
+				}
+				batch.add(object, written, body);
+			}
+			batch.ready();
+		}
+
+		private void writeBatch(final Batch batch) throws IOException {
+			int reference = 0;
+			int from = 0;
+			for (int i = 0; i < batch.count; i++) {
+				final WrittenClass written = batch.classes[i];
+				final int start = batch.starts[i];
+				final int end = batch.starts[i + 1];
+				this.currentHolder = written.type;
+				this.currentField = null;
+				final byte body = batch.bodies[i];
+				if ((body == Batch.IN_PLACE) || (body >= Batch.FIELDS)) {
+					final FieldPlan plan = written.plan;
+					final WrittenClass[] referred = written.referred;
+					final int first = body == Batch.IN_PLACE ? start + 1 : start;
+					for (int k = 0; k < referred.length; k++) {
+						final Object value = batch.references[reference];
+						if (value != null) {
+							// Asked first: it spares looking at the object, which another processor has read.
+							int id = this.ids.get(value, batch.hashes[reference]);
+							if (id == 0) {
+								this.currentField = plan.fields[plan.references[k]];
+								WrittenClass valueClass = referred[k];
+								if ((valueClass == null) || (valueClass.type != value.getClass())) {
+									valueClass = classOf(value.getClass());
+									referred[k] = valueClass;
+								}
+								id = refNew(value, batch.hashes[reference], valueClass);
+							}
+							Bytes.set4(batch.bytes, first + plan.offsets[k], id);
+						}
+						reference++;
+					}
+				}
+				else if (body == Batch.REFERENCES) {
+					for (int at = start; at < end; at += 4) {
+						final int id = elementRef(batch, reference++);
+						Bytes.set4(batch.bytes, at, id == DROPPED ? 0 : id);
+					}
+				}
+				else if (body == Batch.LARGE_VALUES) {
+					this.bodies.write(batch.bytes, from, start - from);
+					from = start;
+					writeLargeArray(batch.objects[i]);
+				}
+				final int elements = batch.elements[i];
+				if (elements >= 0) {
+					// the count and the elements are the last of the body
+					final int at = end - (elements << 2) - 4;
+					final int step = (body == Batch.MAP) || (body == Batch.FIELDS_AND_MAP) ? 2 : 1;
+					final int kept = numberElements(batch, reference, elements, step, at + 4);
+					Bytes.set4(batch.bytes, at, kept / step);
+					reference += elements;
+					if (kept < elements) {
+						this.bodies.write(batch.bytes, from, (at + 4 + (kept << 2)) - from);
+						from = end;
+					}
+				}
+			}
+			if (batch.starts[batch.count] > from) {
+				this.bodies.write(batch.bytes, from, batch.starts[batch.count] - from);
+			}
+		}
+
+		/** @return how many are left without those dropped, of a map also the key or value that belongs to one */
+		private int numberElements(final Batch batch, final int first, final int elements, final int step,
+				final int start) throws IOException {
+			int at = start;
+			for (int i = 0; i < elements; i += step) {
+				final int id = elementRef(batch, first + i);
+				final int value = step == 2 ? elementRef(batch, first + i + 1) : 0;
+				if ((id != DROPPED) && (value != DROPPED)) {
+					Bytes.set4(batch.bytes, at, id);
+					at += 4;
+					if (step == 2) {
+						Bytes.set4(batch.bytes, at, value);
+						at += 4;
+					}
+				}
+			}
+			return (at - start) >> 2;
+		}
+
+		private WrittenClass elementClass;
+
+		private int elementRef(final Batch batch, final int reference) throws IOException {
+			final Object element = batch.references[reference];
+			if (element == null) {
+				return 0;
+			}
+			final int known = this.ids.get(element, batch.hashes[reference]);
+			if (known != 0) {
+				return known;
+			}
+			if ((this.elementClass == null) || (this.elementClass.type != element.getClass())) {
+				this.elementClass = classOf(element.getClass());
+			}
+			return refNew(element, batch.hashes[reference], this.elementClass);
+		}
+
+		private void writeLargeArray(final Object array) throws IOException {
+			final int[] ints = array instanceof int[] ? (int[]) array : null;
+			final float[] floats = ints == null ? (float[]) array : null;
+			if (this.bodies instanceof BytesData) {
+				if (ints != null) {
+					((BytesData) this.bodies).writeInts(ints);
+				}
+				else {
+					((BytesData) this.bodies).writeFloats(floats);
+				}
+				return;
+			}
+			final int length = ints != null ? ints.length : floats.length;
+			for (int i = 0; i < length; i++) {
+				this.bodies.writeInt(ints != null ? ints[i] : Float.floatToIntBits(floats[i]));
+			}
+		}
+	}
+
+	/** Below as many objects a save reads them all on the thread that writes it. */
+	private static final int LEAST_OBJECTS_FOR_READERS = 1 << 14;
+	/** How many batches are read ahead at most; all of a large game's at once would be megabytes. */
+	private static final int BATCHES_AHEAD = 32;
+
+	/**
+	 * Some objects whose bodies come one after another, and what was read of them: the bytes, with room for the numbers
+	 * of the references in the fields, and the references. One thread reads a batch, whichever takes it first.
+	 */
+	private static final class Batch {
+		static final int OBJECTS = 128;
+		static final byte NAME_ONLY = 0;
+		static final byte IN_PLACE = 1;
+		static final byte VALUES = 2;
+		static final byte LARGE_VALUES = 3;
+		static final byte REFERENCES = 4;
+		static final byte MAP = 5;
+		static final byte COLLECTION = 6;
+		/** From here on the body begins with the fields. */
+		static final byte FIELDS = 7;
+		static final byte FIELDS_AND_MAP = 8;
+		static final byte FIELDS_AND_COLLECTION = 9;
+		/** A larger array goes straight from the game into the save. */
+		private static final int LARGE = 1 << 14;
+		private static final int MOST_BYTES_KEPT = 1 << 18;
+
+		final Object[] objects = new Object[OBJECTS];
+		final WrittenClass[] classes = new WrittenClass[OBJECTS];
+		final byte[] bodies = new byte[OBJECTS];
+		int count;
+		/** Where the bytes of each object start, and the end of the last one's. */
+		final int[] starts = new int[OBJECTS + 1];
+		/** How many of an object's references are elements of a collection, or keys and values of a map; -1 for none of these. */
+		final int[] elements = new int[OBJECTS];
+		byte[] bytes = new byte[1 << 13];
+		private int size;
+		Object[] references = new Object[1 << 10];
+		int[] hashes = new int[1 << 10];
+		private int referenceCount;
+
+		private final AtomicBoolean taken = new AtomicBoolean();
+		private volatile boolean read;
+		private Throwable failure;
+
+		void add(final Object object, final WrittenClass written, final byte body) {
+			this.objects[this.count] = object;
+			this.classes[this.count] = written;
+			this.bodies[this.count] = (body == VALUES)
+					&& ((written.type == int[].class) || (written.type == float[].class))
+					&& (Array.getLength(object) >= LARGE) ? LARGE_VALUES : body;
+			this.count++;
+		}
+
+		/** Everything is added; from now on another thread may read it. */
+		void ready() {
+			this.taken.set(false);
+		}
+
+		void clear() {
+			Arrays.fill(this.objects, 0, this.count, null);
+			Arrays.fill(this.references, 0, this.referenceCount, null);
+			this.count = 0;
+			this.size = 0;
+			this.referenceCount = 0;
+			this.read = false;
+			if (this.bytes.length > MOST_BYTES_KEPT) {
+				this.bytes = new byte[1 << 13];
+			}
+		}
+
+		/** Reads the batch unless another thread does. */
+		void readOnce() {
+			if (!this.taken.compareAndSet(false, true)) {
+				return;
+			}
+			try {
+				readAll();
+			}
+			catch (final Throwable t) {
+				this.failure = t;
+			}
+			this.read = true;
+		}
+
+		private void readAll() throws IllegalAccessException {
+			for (int i = 0; i < this.count; i++) {
+				final Object object = this.objects[i];
+				this.starts[i] = this.size;
+				this.elements[i] = -1;
+				switch (this.bodies[i]) {
+				case NAME_ONLY:
+					room(1);
+					this.bytes[this.size++] = 0;
+					break;
+				case IN_PLACE:
+					room(1);
+					this.bytes[this.size++] = 1;
+					readFields(object, this.classes[i].plan);
+					break;
+				case VALUES:
+					readValues(object);
+					break;
+				case LARGE_VALUES:
+					break;
+				case REFERENCES: {
+					// Any array of references is an Object[]; reading it through reflection costs a call per element.
+					final Object[] array = (Object[]) object;
+					room(array.length << 2);
+					this.size += array.length << 2;
+					for (final Object element : array) {
+						reference(element);
+					}
+					break;
+				}
+				case MAP:
+					this.elements[i] = readMap((Map<?, ?>) object);
+					break;
+				case COLLECTION:
+					this.elements[i] = readCollection((Collection<?>) object);
+					break;
+				default:
+					readFields(object, this.classes[i].plan);
+					if (this.bodies[i] == FIELDS_AND_MAP) {
+						this.elements[i] = readMap((Map<?, ?>) object);
+					}
+					else if (this.bodies[i] == FIELDS_AND_COLLECTION) {
+						this.elements[i] = readCollection((Collection<?>) object);
+					}
+					break;
+				}
+			}
+			this.starts[this.count] = this.size;
+		}
+
+		private int readMap(final Map<?, ?> map) {
+			final int before = this.referenceCount;
+			for (final Map.Entry<?, ?> entry : map.entrySet()) {
+				reference(entry.getKey());
+				reference(entry.getValue());
+			}
+			if (map.getClass() == HashMap.class) {
+				sortEnums(before, 2);
+			}
+			return roomForElements(this.referenceCount - before);
+		}
+
+		private int readCollection(final Collection<?> collection) {
+			final int before = this.referenceCount;
+			for (final Object element : collection) {
+				reference(element);
+			}
+			if (collection.getClass() == HashSet.class) {
+				sortEnums(before, 1);
+			}
+			return roomForElements(this.referenceCount - before);
+		}
+
+		/**
+		 * Enum constants hash by identity: a hash table gives them in another order whenever the program runs, and the
+		 * same game would be saved as other bytes.
+		 */
+		private void sortEnums(final int from, final int step) {
+			final int to = this.referenceCount;
+			for (int i = from; i < to; i += step) {
+				final Object key = this.references[i];
+				if (!(key instanceof Enum)) {
+					// others in it, if any, are where their hashes put them
+					return;
+				}
+			}
+			for (int i = from + step; i < to; i += step) {
+				for (int k = i; (k > from) && isAfter(this.references[k - step], this.references[k]); k -= step) {
+					for (int n = k; n < (k + step); n++) {
+						final Object object = this.references[n];
+						final int hash = this.hashes[n];
+						this.references[n] = this.references[n - step];
+						this.hashes[n] = this.hashes[n - step];
+						this.references[n - step] = object;
+						this.hashes[n - step] = hash;
+					}
 				}
 			}
 		}
 
-		private void writeArrayBody(final Object array, final Class<?> componentType) throws IOException {
-			if ((componentType == int.class) && (this.bodies instanceof BytesData)) {
-				((BytesData) this.bodies).writeInts((int[]) array);
+		private static boolean isAfter(final Object first, final Object second) {
+			final Class<?> firstType = ((Enum<?>) first).getDeclaringClass();
+			final Class<?> secondType = ((Enum<?>) second).getDeclaringClass();
+			return firstType == secondType ? ((Enum<?>) first).ordinal() > ((Enum<?>) second).ordinal()
+					: firstType.getName().compareTo(secondType.getName()) > 0;
+		}
+
+		private int roomForElements(final int count) {
+			final int needed = (count + 1) << 2;
+			room(needed);
+			this.size += needed;
+			return count;
+		}
+
+		private void reference(final Object value) {
+			if (this.referenceCount == this.references.length) {
+				this.references = Arrays.copyOf(this.references, this.referenceCount << 1);
+				this.hashes = Arrays.copyOf(this.hashes, this.referenceCount << 1);
 			}
-			else if ((componentType == float.class) && (this.bodies instanceof BytesData)) {
-				((BytesData) this.bodies).writeFloats((float[]) array);
+			this.references[this.referenceCount] = value;
+			this.hashes[this.referenceCount++] = value == null ? 0 : IdentityIds.hash(value);
+		}
+
+		private void room(final int needed) {
+			if ((this.size + needed) > this.bytes.length) {
+				this.bytes = Arrays.copyOf(this.bytes, Math.max(this.bytes.length << 1, this.size + needed));
 			}
-			else if (componentType == int.class) {
+		}
+
+		private void readFields(final Object object, final FieldPlan plan) throws IllegalAccessException {
+			room(plan.size);
+			final Field[] fields = plan.fields;
+			final byte[] kinds = plan.kinds;
+			final byte[] b = this.bytes;
+			int c = this.size;
+			for (int i = 0; i < fields.length; i++) {
+				final Field field = fields[i];
+				switch (kinds[i]) {
+				case 'I':
+					Bytes.set4(b, c, field.getInt(object));
+					c += 4;
+					break;
+				case 'F':
+					Bytes.set4(b, c, Float.floatToIntBits(field.getFloat(object)));
+					c += 4;
+					break;
+				case 'Z':
+					b[c++] = (byte) (field.getBoolean(object) ? 1 : 0);
+					break;
+				case 'J':
+					Bytes.set8(b, c, field.getLong(object));
+					c += 8;
+					break;
+				case 'D':
+					Bytes.set8(b, c, Double.doubleToLongBits(field.getDouble(object)));
+					c += 8;
+					break;
+				case 'S':
+					Bytes.set2(b, c, field.getShort(object));
+					c += 2;
+					break;
+				case 'B':
+					b[c++] = field.getByte(object);
+					break;
+				case 'C':
+					Bytes.set2(b, c, field.getChar(object));
+					c += 2;
+					break;
+				default:
+					// its number is put here when the batch is written
+					Bytes.set4(b, c, 0);
+					c += 4;
+					reference(field.get(object));
+					break;
+				}
+			}
+			this.size = c;
+		}
+
+		private void readValues(final Object array) {
+			final int length = Array.getLength(array);
+			final int width = array instanceof long[] || array instanceof double[] ? 8
+					: array instanceof int[] || array instanceof float[] ? 4
+							: array instanceof short[] || array instanceof char[] ? 2 : 1;
+			room(length * width);
+			final byte[] b = this.bytes;
+			int c = this.size;
+			if (array instanceof int[]) {
 				for (final int value : (int[]) array) {
-					this.bodies.writeInt(value);
+					Bytes.set4(b, c, value);
+					c += 4;
 				}
 			}
-			else if (componentType == float.class) {
+			else if (array instanceof float[]) {
 				for (final float value : (float[]) array) {
-					this.bodies.writeFloat(value);
+					Bytes.set4(b, c, Float.floatToIntBits(value));
+					c += 4;
 				}
 			}
-			else if (componentType == boolean.class) {
+			else if (array instanceof boolean[]) {
 				for (final boolean value : (boolean[]) array) {
-					this.bodies.writeBoolean(value);
+					b[c++] = (byte) (value ? 1 : 0);
 				}
 			}
-			else if (componentType == byte.class) {
-				this.bodies.write((byte[]) array);
+			else if (array instanceof byte[]) {
+				System.arraycopy(array, 0, b, c, length);
 			}
-			else if (componentType == short.class) {
+			else if (array instanceof short[]) {
 				for (final short value : (short[]) array) {
-					this.bodies.writeShort(value);
+					Bytes.set2(b, c, value);
+					c += 2;
 				}
 			}
-			else if (componentType == long.class) {
-				for (final long value : (long[]) array) {
-					this.bodies.writeLong(value);
-				}
-			}
-			else if (componentType == double.class) {
-				for (final double value : (double[]) array) {
-					this.bodies.writeDouble(value);
-				}
-			}
-			else if (componentType == char.class) {
+			else if (array instanceof char[]) {
 				for (final char value : (char[]) array) {
-					this.bodies.writeChar(value);
+					Bytes.set2(b, c, value);
+					c += 2;
+				}
+			}
+			else if (array instanceof long[]) {
+				for (final long value : (long[]) array) {
+					Bytes.set8(b, c, value);
+					c += 8;
 				}
 			}
 			else {
-				// Any array of references is an Object[]; reading it through reflection costs a call per element.
-				for (final Object element : (Object[]) array) {
-					final int id = ref(element);
-					this.bodies.writeInt(id == DROPPED ? 0 : id);
+				for (final double value : (double[]) array) {
+					Bytes.set8(b, c, Double.doubleToLongBits(value));
+					c += 8;
 				}
 			}
+			this.size += length * width;
+		}
+	}
+
+	/** Threads that read batches while a save is made, and end with it. */
+	private static final class Readers {
+		private static final int MOST = 3;
+		private final AtomicReferenceArray<Batch> batches = new AtomicReferenceArray<>(BATCHES_AHEAD);
+		private final Thread[] threads;
+		private volatile int given;
+		private volatile boolean over;
+
+		private Readers(final int count) {
+			this.threads = new Thread[count];
+			for (int i = 0; i < count; i++) {
+				this.threads[i] = new Thread(this::run, "Save reader");
+				this.threads[i].setDaemon(true);
+				this.threads[i].start();
+			}
+		}
+
+		/** Null where the thread that writes has no other processor beside it. */
+		static Readers start() {
+			final int count = Math.min(MOST, Runtime.getRuntime().availableProcessors() - 1);
+			return count < 1 ? null : new Readers(count);
+		}
+
+		void read(final Batch batch) {
+			final int at = this.given;
+			this.batches.set(at & (BATCHES_AHEAD - 1), batch);
+			this.given = at + 1;
+		}
+
+		void stop() {
+			this.over = true;
+		}
+
+		/** Looks for work without a pause: it lasts as long as the game stands still, and waking up would take longer. */
+		private void run() {
+			int next = 0;
+			while (!this.over) {
+				final int given = this.given;
+				if (next == given) {
+					Thread.yield();
+					continue;
+				}
+				// the ones before are over
+				next = Math.max(next, given - BATCHES_AHEAD);
+				this.batches.get(next & (BATCHES_AHEAD - 1)).readOnce();
+				next++;
+			}
+		}
+	}
+
+	/** The objects whose bodies are to be written, first in, first out, each with what is known of its class. */
+	private static final class Waiting {
+		private Object[] objects = new Object[1 << 12];
+		private WrittenClass[] classes = new WrittenClass[1 << 12];
+		private int first;
+		private int count;
+
+		boolean isEmpty() {
+			return this.count == 0;
+		}
+
+		void addLast(final Object object, final WrittenClass written) {
+			if (this.count == this.objects.length) {
+				grow();
+			}
+			final int at = (this.first + this.count++) & (this.objects.length - 1);
+			this.objects[at] = object;
+			this.classes[at] = written;
+		}
+
+		WrittenClass firstClass() {
+			return this.classes[this.first];
+		}
+
+		Object removeFirst() {
+			final Object object = this.objects[this.first];
+			this.objects[this.first] = null;
+			this.first = (this.first + 1) & (this.objects.length - 1);
+			this.count--;
+			return object;
+		}
+
+		private void grow() {
+			final int length = this.objects.length;
+			final Object[] objects = new Object[length << 1];
+			final WrittenClass[] classes = new WrittenClass[length << 1];
+			System.arraycopy(this.objects, this.first, objects, 0, length - this.first);
+			System.arraycopy(this.objects, 0, objects, length - this.first, this.first);
+			System.arraycopy(this.classes, this.first, classes, 0, length - this.first);
+			System.arraycopy(this.classes, 0, classes, length - this.first, this.first);
+			this.objects = objects;
+			this.classes = classes;
+			this.first = 0;
 		}
 	}
 
@@ -736,13 +1373,13 @@ public final class SavedObjectGraph {
 			return capacity - (capacity >> 2);
 		}
 
-		private static int spread(final Object key) {
+		static int hash(final Object key) {
 			final int hash = System.identityHashCode(key);
 			return hash ^ (hash >>> 15);
 		}
 
-		int get(final Object key) {
-			int slot = spread(key) & this.mask;
+		int get(final Object key, final int hash) {
+			int slot = hash & this.mask;
 			while (true) {
 				final Object found = this.keys[slot];
 				if (found == key) {
@@ -755,16 +1392,16 @@ public final class SavedObjectGraph {
 			}
 		}
 
-		void put(final Object key, final int value) {
+		void put(final Object key, final int hash, final int value) {
 			if (this.size >= room(this.keys.length)) {
 				grow();
 			}
-			insert(key, value);
+			insert(key, hash, value);
 			this.size++;
 		}
 
-		private void insert(final Object key, final int value) {
-			int slot = spread(key) & this.mask;
+		private void insert(final Object key, final int hash, final int value) {
+			int slot = hash & this.mask;
 			while (this.keys[slot] != null) {
 				slot = (slot + 1) & this.mask;
 			}
@@ -780,7 +1417,7 @@ public final class SavedObjectGraph {
 			this.mask = this.keys.length - 1;
 			for (int i = 0; i < oldKeys.length; i++) {
 				if (oldKeys[i] != null) {
-					insert(oldKeys[i], oldValues[i]);
+					insert(oldKeys[i], hash(oldKeys[i]), oldValues[i]);
 				}
 			}
 		}
@@ -789,7 +1426,9 @@ public final class SavedObjectGraph {
 	/**
 	 * Compresses the chunks of a {@link Bytes} on a thread of its own while they are still being written, so that the
 	 * save never holds more of what it writes than the chunks it may have. Chunks are handed back and forth; more of
-	 * them when the heap has the room, as the game stands still while the writer waits for an empty one.
+	 * them when the heap has the room, as the game stands still while the writer waits for an empty one. Compressing
+	 * begins when no more chunks may be made, or at the end: until then it would take a processor from the writer.
+	 * With the writer waiting for it, it is the quickest kind, a fourth of the time for a tenth more of a file.
 	 */
 	public static final class GzipPipe implements Bytes.Sink {
 		private static final int CHUNK = 1 << 18;
@@ -809,16 +1448,34 @@ public final class SavedObjectGraph {
 			}
 		}
 
+		private static final class LevelledOutput extends GZIPOutputStream {
+			private LevelledOutput(final Bytes out) throws IOException {
+				super(out, 1 << 16);
+			}
+
+			/** Before the first byte, as not every zlib changes it well later. */
+			private void quickest() {
+				this.def.setLevel(Deflater.BEST_SPEED);
+			}
+		}
+
 		private final Bytes compressed = new Bytes(1 << 16);
 		private final BlockingQueue<Chunk> full = new LinkedBlockingQueue<>();
 		private final BlockingQueue<byte[]> free = new LinkedBlockingQueue<>();
+		private final CountDownLatch begin = new CountDownLatch(1);
 		private final Thread worker = new Thread(this::compress, "Save compression");
 		private volatile Throwable failure;
-		private final int allowed = chunksFor(freeHeap());
+		private final int allowed;
+		private volatile boolean hurried;
 		private int created;
 		private boolean over;
 
 		public GzipPipe() {
+			this(chunksFor(freeHeap()));
+		}
+
+		GzipPipe(final int chunks) {
+			this.allowed = chunks;
 			this.worker.setDaemon(true);
 			this.worker.start();
 		}
@@ -833,7 +1490,11 @@ public final class SavedObjectGraph {
 		}
 
 		private void compress() {
-			try (GZIPOutputStream out = new GZIPOutputStream(this.compressed, 1 << 16)) {
+			try (LevelledOutput out = new LevelledOutput(this.compressed)) {
+				this.begin.await();
+				if (this.hurried) {
+					out.quickest();
+				}
 				while (true) {
 					final Chunk chunk = this.full.take();
 					if (chunk == END) {
@@ -868,6 +1529,10 @@ public final class SavedObjectGraph {
 				this.created++;
 				return new byte[CHUNK];
 			}
+			if (this.begin.getCount() != 0) {
+				this.hurried = true;
+				this.begin.countDown();
+			}
 			try {
 				while ((empty = this.free.poll(50, TimeUnit.MILLISECONDS)) == null) {
 					check();
@@ -884,6 +1549,7 @@ public final class SavedObjectGraph {
 		public void last(final byte[] chunk, final int length) throws IOException {
 			this.full.add(new Chunk(chunk, length));
 			this.full.add(END);
+			this.begin.countDown();
 		}
 
 		/** The compressed bytes, once everything written has been taken in; any thread may wait for them. */
@@ -999,6 +1665,10 @@ public final class SavedObjectGraph {
 
 		@Override
 		public void writeUTF(final String s) throws IOException {
+			final int length = s.length();
+			if (this.target.putPlainUtf(s, length)) {
+				return;
+			}
 			final ByteArrayOutputStream encoded = new ByteArrayOutputStream();
 			new DataOutputStream(encoded).writeUTF(s);
 			this.target.write(encoded.toByteArray(), 0, encoded.size());
@@ -1042,7 +1712,7 @@ public final class SavedObjectGraph {
 
 		/**
 		 * From now on a chunk goes to the sink when it is full instead of being kept; the sink is also what hands out
-		 * the chunks, and a value written never needs more than eight bytes of one. Only for an empty buffer.
+		 * the chunks, and a value written never needs more than a few hundred bytes of one. Only for an empty buffer.
 		 */
 		void streamTo(final Sink sink) {
 			if (this.total != 0) {
@@ -1085,6 +1755,23 @@ public final class SavedObjectGraph {
 			this.position = 0;
 		}
 
+		static void set2(final byte[] b, final int at, final int v) {
+			b[at] = (byte) (v >>> 8);
+			b[at + 1] = (byte) v;
+		}
+
+		static void set4(final byte[] b, final int at, final int v) {
+			b[at] = (byte) (v >>> 24);
+			b[at + 1] = (byte) (v >>> 16);
+			b[at + 2] = (byte) (v >>> 8);
+			b[at + 3] = (byte) v;
+		}
+
+		static void set8(final byte[] b, final int at, final long v) {
+			set4(b, at, (int) (v >>> 32));
+			set4(b, at + 4, (int) v);
+		}
+
 		void put1(final int v) {
 			grow(1);
 			this.current[this.position++] = (byte) v;
@@ -1121,6 +1808,28 @@ public final class SavedObjectGraph {
 				this.position = c;
 				this.total += c - start;
 			}
+		}
+
+		/** As {@link DataOutputStream#writeUTF}, for a short text of plain letters; else puts nothing. */
+		boolean putPlainUtf(final String text, final int length) {
+			if (length > 200) {
+				return false;
+			}
+			grow(2 + length);
+			final byte[] b = this.current;
+			int c = this.position;
+			b[c++] = 0;
+			b[c++] = (byte) length;
+			for (int i = 0; i < length; i++) {
+				final char letter = text.charAt(i);
+				if ((letter == 0) || (letter >= 0x80)) {
+					return false;
+				}
+				b[c++] = (byte) letter;
+			}
+			this.position = c;
+			this.total += 2 + length;
+			return true;
 		}
 
 		void put4(final int v) {
@@ -1233,7 +1942,7 @@ public final class SavedObjectGraph {
 		}
 	}
 
-	private static void writeLongUtf(final DataOutputStream out, final String text, final byte kind)
+	private static void writeLongUtf(final DataOutput out, final String text, final byte kind)
 			throws IOException {
 		out.writeByte(kind);
 		// Texts of scripts may hold a byte of a cut character.
@@ -1417,6 +2126,11 @@ public final class SavedObjectGraph {
 					this.classes[this.in.readInt()].type();
 					boundedCount(this.in.readInt(), MAX_ARRAY);
 					break;
+				case KIND_ARRAY_OF_RUNS:
+					this.classes[this.in.readInt()].type();
+					boundedCount(this.in.readInt(), MAX_ARRAY);
+					readBytes(this.in);
+					break;
 				case KIND_ENUM_MAP:
 				case KIND_ENUM_SET:
 					if (this.in.readBoolean()) {
@@ -1586,6 +2300,11 @@ public final class SavedObjectGraph {
 			return true;
 		}
 
+		/** The part of the objects made and read: making one is about a third of it. */
+		float getRatio() {
+			return (this.nextAllocated + (2f * this.nextBody)) / (3f * this.objects.length);
+		}
+
 		/** The root of the objects {@link #advance} has read. */
 		public Object root() {
 			if (!this.rootRead) {
@@ -1621,6 +2340,11 @@ public final class SavedObjectGraph {
 						throw new IOException("Damaged save: an array of " + length + " has no room in it");
 					}
 					return Array.newInstance(componentType, length);
+				}
+				case KIND_ARRAY_OF_RUNS: {
+					final Class<?> componentType = this.classes[in.readInt()].type().getComponentType();
+					final int length = boundedCount(in.readInt(), MAX_ARRAY);
+					return SavedRuns.toArray(readBytes(in), componentType, length);
 				}
 				case KIND_LIST:
 				case KIND_HASH_COLLECTION:
@@ -2424,6 +3148,9 @@ public final class SavedObjectGraph {
 				"com.etheller.interpreter.ast.scope.GlobalScope$GlobalVariableRegistration");
 		FORMER_CLASS_NAMES.put("com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent$1",
 				"com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent$DoNothing");
+		FORMER_CLASS_NAMES.put(
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine$1",
+				"com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine$MineDeath");
 		// The function value of the JASS instructions was the one class CodeJassValue before code of other languages.
 		FORMER_CLASS_NAMES.put("com.etheller.interpreter.ast.value.CodeJassValue",
 				"com.etheller.interpreter.ast.value.InstructionCodeJassValue");
@@ -2595,7 +3322,7 @@ public final class SavedObjectGraph {
 	}
 
 	/** What {@link ClassInfo#applyAddedFieldDefaults} puts in; null leaves the type's zero. */
-	private static Object defaultValue(final Field field) throws IOException {
+	static Object defaultValue(final Field field) throws IOException {
 		final Class<?> type = field.getType();
 		final SavedDefault declared = field.getAnnotation(SavedDefault.class);
 		if (declared != null) {
@@ -2643,6 +3370,9 @@ public final class SavedObjectGraph {
 
 	@SuppressWarnings({ "unchecked", "rawtypes" })
 	private static Object parseDefault(final Field field, final Class<?> type, final String text) throws IOException {
+		if (!type.isPrimitive() && "null".equals(text)) {
+			return null;
+		}
 		try {
 			if ((type == int.class) || (type == Integer.class)) {
 				return Integer.valueOf(text);

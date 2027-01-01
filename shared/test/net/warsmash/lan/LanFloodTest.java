@@ -25,7 +25,7 @@ import net.warsmash.lan.protocol.LanProtocol;
 
 /** Members that send far more than anybody plays with: the others' turns come in time and nothing piles up. */
 class LanFloodTest {
-	private final LanTestSupport env = new LanTestSupport();
+	private final LanTestSupport env = new LanTestSupport(false);
 
 	/** Also when each turn came and how many messages did. */
 	private static final class Watch extends Recorder {

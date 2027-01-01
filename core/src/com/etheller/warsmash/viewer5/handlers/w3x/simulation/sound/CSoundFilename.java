@@ -129,7 +129,7 @@ public class CSoundFilename extends AbstractCSound {
 		if (this.sound == null) {
 			return true;
 		}
-		if (this.stackedVoices > 0 || !isKilled(gameTurnTick)) {
+		if (this.stackedVoices > 0 || !isKilled(gameTurnTick) || isFading()) {
 			return false;
 		}
 		// The file may still sound for a moment after the handle is done; its owner keeps the sound until then.
@@ -207,6 +207,26 @@ public class CSoundFilename extends AbstractCSound {
 	}
 
 	@Override
+	public void setFacialAnimationLabel(final String label) {
+		this.parameters.facialAnimationLabel = label;
+	}
+
+	@Override
+	public String getFacialAnimationLabel() {
+		return this.parameters.facialAnimationLabel;
+	}
+
+	@Override
+	public void setFacialAnimationSetPath(final String path) {
+		this.parameters.facialAnimationSetPath = path;
+	}
+
+	@Override
+	public String getFacialAnimationSetPath() {
+		return this.parameters.facialAnimationSetPath;
+	}
+
+	@Override
 	public void setDialogueSpeakerNameKey(final String key) {
 		this.parameters.dialogueSpeakerNameKey = key;
 	}
@@ -267,6 +287,11 @@ public class CSoundFilename extends AbstractCSound {
 	}
 
 	private void playFrom(final AudioBufferSource source) {
+		final float pitch = this.parameters.startPitch();
+		if (pitch <= 0) {
+			// at no pitch it would hold a voice of the sound device for good
+			return;
+		}
 		final AudioPanner panner = this.audioContext.createPanner(this.stopWhenOutOfRange);
 
 		this.parameters.updatePositionFromUnit();
@@ -296,12 +321,17 @@ public class CSoundFilename extends AbstractCSound {
 			if ((this.lastSoundId != -1) && (this.owner != null)) {
 				this.owner.loopLeft(this.sound, this.lastSoundId);
 			}
-			this.lastSoundId = source.startLoop(this.parameters.unmixedVolume(1.0f, this.audioContext),
-					this.parameters.channel, this.parameters.startPitch(), false);
+			final float volume = this.parameters.unmixedVolume(1.0f, this.audioContext);
+			this.lastSoundId = source.startLoop(volume, this.parameters.channel, pitch, false,
+					fadesIn() && (this.fadeInRate > 0) ? 0 : 1);
+			heard(this.fadeInRate, this.fadeOutRate, this.sound, this.lastSoundId, volume, this.parameters.channel,
+					this.parameters.loudness());
 		}
 		else {
-			this.lastSoundId = source.start(0, this.parameters.scaledVolume(1.0f, this.audioContext),
-					this.parameters.startPitch(), false);
+			final float volume = this.parameters.scaledVolume(1.0f, this.audioContext);
+			this.lastSoundId = source.start(0, volume, pitch, false);
+			heard(this.fadeInRate, this.fadeOutRate, this.sound, this.lastSoundId,
+					VoiceFade.startVolume(panner, this.sound, volume), VoiceFade.NO_CHANNEL, this.parameters.loudness());
 		}
 	}
 
@@ -315,6 +345,12 @@ public class CSoundFilename extends AbstractCSound {
 				this.lastSoundId = -1;
 			}
 		}
+	}
+
+	@Override
+	protected void letVoiceGo() {
+		this.playOnBind = false;
+		this.lastSoundId = -1;
 	}
 
 	/**

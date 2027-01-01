@@ -14,7 +14,8 @@ import com.etheller.warsmash.util.War3ID;
 
 public abstract class HashedGameObject implements GameObject {
 	FieldMap fields = new FieldMap();
-	private Set<StringKey> blankFields;
+	/** Null for none. Never changed in place: thousands of rows leave the same fields blank and hold one array. */
+	private StringKey[] blankFields;
 	/**
 	 * What the fields a graphics package gave another value have in the Classic data, null for one those lack; null
 	 * without such fields. Every player of a game has these values, whichever graphics they play with.
@@ -213,15 +214,20 @@ public abstract class HashedGameObject implements GameObject {
 		forgetClassic(key);
 		if (value.isEmpty()) {
 			this.fields.remove(key);
-			if (this.blankFields == null) {
-				this.blankFields = new HashSet<>(2);
+			if (indexOfBlank(key) < 0) {
+				final int count = this.blankFields == null ? 0 : this.blankFields.length;
+				final StringKey[] blank = count == 0 ? new StringKey[1] : Arrays.copyOf(this.blankFields, count + 1);
+				blank[count] = sharedKey(field);
+				this.blankFields = blank;
 			}
-			this.blankFields.add(key);
 		}
 		else {
 			this.fields.put(sharedKey(field), sharedList(value.toArray(new String[0])));
-			if (this.blankFields != null) {
-				this.blankFields.remove(key);
+			final int index = indexOfBlank(key);
+			if (index >= 0) {
+				final List<StringKey> blank = blankFields();
+				blank.remove(index);
+				setBlankFields(blank);
 			}
 		}
 	}
@@ -229,7 +235,35 @@ public abstract class HashedGameObject implements GameObject {
 	/** Gives this object the fields of the other, those left blank too; either can change its own afterwards. */
 	void copyFieldsOf(final HashedGameObject other) {
 		this.fields = other.fields.copy();
-		this.blankFields = other.blankFields == null ? null : new HashSet<>(other.blankFields);
+		this.blankFields = other.blankFields;
+	}
+
+	List<StringKey> blankFields() {
+		return this.blankFields == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(this.blankFields));
+	}
+
+	void setBlankFields(final List<StringKey> fields) {
+		this.blankFields = fields.isEmpty() ? null : fields.toArray(new StringKey[0]);
+	}
+
+	private int indexOfBlank(final StringKey key) {
+		if (this.blankFields != null) {
+			for (int i = 0; i < this.blankFields.length; i++) {
+				if ((this.blankFields[i].hashCode() == key.hashCode()) && this.blankFields[i].equals(key)) {
+					return i;
+				}
+			}
+		}
+		return -1;
+	}
+
+	/** Packs the fields for reading and holds what rows packed before have the same of only once. */
+	void compact(final Map<FieldMap.SameElements, FieldMap.SameElements> known) {
+		this.fields.compact();
+		this.fields.share(known);
+		if (this.blankFields != null) {
+			this.blankFields = FieldMap.shared(this.blankFields, known);
+		}
 	}
 
 	/**
@@ -237,7 +271,7 @@ public abstract class HashedGameObject implements GameObject {
 	 * inherited as a missing field would.
 	 */
 	public boolean isBlankField(final String field) {
-		return (this.blankFields != null) && this.blankFields.contains(new StringKey(field));
+		return (this.blankFields != null) && (indexOfBlank(new StringKey(field)) >= 0);
 	}
 
 	@Override

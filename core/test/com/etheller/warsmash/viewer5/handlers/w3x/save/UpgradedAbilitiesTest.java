@@ -135,7 +135,7 @@ class UpgradedAbilitiesTest {
 		}
 		final Map<String, String> state = BehaviorSpells.state(unit);
 		// how it came and what it did so far
-		state.keySet().removeIf(name -> name.matches("slot|creationOrder|playerIndex|fakePlayerIndex|.*[cC]olor.*|handleId|removedFromGame"
+		state.keySet().removeIf(name -> name.matches("slot|creationOrder|playerIndex|fakePlayerIndex|.*[cC]olor.*|handleId|scriptHandleId|removedFromGame"
 				+ "|visibility.*|placement.*|orders.*|.*[tT]ick.*|.*Listeners|x|y|spawn.*|animation.*|food.*|formAnnounced|lastTargetedBy.*"
 				+ "|death\\.serial|triggerTypeId|.*Time|corpse.*|acquisition.*"));
 		for (final CAbility ability : unit.getAbilities()) {

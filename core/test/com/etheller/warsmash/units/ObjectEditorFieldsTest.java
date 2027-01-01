@@ -135,7 +135,7 @@ public class ObjectEditorFieldsTest {
 					+ "lumberbountydice lumberbountyplus lumberbountysides lumbercost mana0 manaN maxSpd minRange "
 					+ "minSpd moveFloor moveHeight movetp nameCount nbmmIcon nsight occH orientInterp points "
 					+ "preventPlace prio propWin race rangeN1 rangeN2 regenHP regenMana regenType reptm "
-					+ "requirePlace selCircOnWater showUI1 showUI2 sides1 sides2 sight spd special spillDist1 "
+					+ "requirePlace requireWaterRadius selCircOnWater showUI1 showUI2 sides1 sides2 sight spd special spillDist1 "
 					+ "spillDist2 spillRadius1 spillRadius2 splashTargs1 splashTargs2 stockInitial stockMax "
 					+ "stockRegen stockStart targCount1 targCount2 targType targs1 targs2 tilesets turnRate type "
 					+ "unitShadow upgrades weapTp1 weapTp2 weapType1 weapType2 weapsOn";
@@ -230,6 +230,14 @@ public class ObjectEditorFieldsTest {
 	}
 
 	@Test
+	void theWaterAShipyardNeedsIsWhatTheMapGivesItAndNothingForOtherBuildings() {
+		assertEquals(384f, readUnit(data("requireWaterRadius=384\n")).getRequireWaterRadius());
+		assertEquals(150f, readUnit(data("requireWaterRadius=150\n")).getRequireWaterRadius());
+		assertEquals(0f, readUnit(data("requireWaterRadius=0\n")).getRequireWaterRadius());
+		assertEquals(0f, readUnit(data("requirePlace=_\n")).getRequireWaterRadius());
+	}
+
+	@Test
 	void whatNamesNothingAsksForNothing() {
 		final CUnitType type = readUnit(data("auto=-\nrequirePlace=lava,_, Blighted \npreventPlace=-\n"
 				+ "Requirescount=40\nRequires1=hkee\n"));
@@ -238,5 +246,13 @@ public class ObjectEditorFieldsTest {
 		assertEquals(EnumSet.noneOf(CBuildingPathingType.class), type.getPreventedPathingTypes());
 		assertEquals("hkee", type.getRequirementsTier(1).get(0).getRequirement().asStringValue());
 		assertEquals("Adev", readUnit(data("auto= Adev\n")).getDefaultAutocastAbility().asStringValue());
+	}
+
+	/** The path search counts the cells of a unit's ground from its size. */
+	@Test
+	void aUnitOfLessThanNoSizeHasNone() {
+		assertEquals(0f, readUnit(data("collision=-5000\n")).getCollisionSize());
+		assertEquals(0f, readUnit(data("collision=-1\n")).getCollisionSize());
+		assertEquals(31f, readUnit(data("collision=31\n")).getCollisionSize());
 	}
 }

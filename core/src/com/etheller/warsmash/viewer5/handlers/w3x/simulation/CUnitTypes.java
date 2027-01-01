@@ -56,31 +56,32 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEff
  * Changing a unit's type, the unit types scripts add and remove, applied upgrades and illusions.
  */
 final class CUnitTypes {
+	private static final War3ID POISON = War3ID.fromString("Apoi");
+	private static final War3ID SLOW_POISON = War3ID.fromString("Aspo");
+	private static final War3ID ENVENOMED_WEAPONS = War3ID.fromString("Aven");
+	private static final War3ID POISON_2 = War3ID.fromString("Apo2");
+	private static final War3ID ORB_OF_VENOM = War3ID.fromString("AIpb");
+	private static final War3ID SHADOW_STRIKE = War3ID.fromString("AEsh");
+
+	private static boolean isPoisonAttackCode(final War3ID code) {
+		return POISON.equals(code) || SLOW_POISON.equals(code) || ENVENOMED_WEAPONS.equals(code)
+				|| POISON_2.equals(code) || ORB_OF_VENOM.equals(code);
+	}
+
 	/**
 	 * Base codes of the abilities whose buffs make a unit UNIT_TYPE_POISONED; measured on 1.29: Poison Sting, Slow
 	 * Poison, Envenomed Weapons, Orb of Venom and Shadow Strike.
 	 */
 	private static boolean isPoisonCode(final War3ID code) {
-		switch (code.asStringValue()) {
-		case "Apoi":
-		case "Aspo":
-		case "Aven":
-		case "Apo2":
-		case "AIpb":
-		case "AEsh":
-			return true;
-		default:
-			return false;
-		}
+		return isPoisonAttackCode(code) || SHADOW_STRIKE.equals(code);
 	}
 
 	/** Whether the unit's own attack leaves a poison. */
 	static boolean hasPoisonAttack(final CUnit self) {
 		final List<CAbility> abilities = self.getAbilities();
 		for (int i = 0, n = abilities.size(); i < n; i++) {
-			final War3ID code = abilities.get(i).getCode();
 			// Shadow Strike's buff poisons too, but it is a spell
-			if ((code != null) && isPoisonCode(code) && !"AEsh".equals(code.asStringValue())) {
+			if (isPoisonAttackCode(abilities.get(i).getCode())) {
 				return true;
 			}
 		}
@@ -119,6 +120,10 @@ final class CUnitTypes {
 		else if (counted) {
 			player.removeTechtreeUnlocked(game, self.typeId);
 		}
+		// Upgrades take a share of the life and the mana with them and give it back on the new type.
+		final float lifeBefore = self.life;
+		final float manaBefore = self.stats.mana;
+		final boolean change = CUnitStats.beginUpgradeChange(self);
 		game.getUnitData().unapplyPlayerUpgradesToUnit(game, self.playerIndex, self.unitType, self);
 		self.typeId = typeId;
 		if (counted && site) {
@@ -127,10 +132,9 @@ final class CUnitTypes {
 		else if (counted) {
 			player.addTechtreeUnlocked(game, self.typeId);
 		}
-		final float lifeBefore = self.life;
-		final float manaBefore = self.stats.mana;
-		final float lifeRatio = self.stats.maximumLife == 0 ? 1 : self.life / self.stats.maximumLife;
-		final float manaRatio = self.stats.maximumMana == 0 ? Float.NaN : self.stats.mana / self.stats.maximumMana;
+		final float lifeRatio = self.stats.sharedMaximumLife == 0 ? 1 : self.life / self.stats.sharedMaximumLife;
+		final float manaRatio = self.stats.maximumMana == 0 ? Float.NaN
+				: self.stats.sharedMaximumMana == 0 ? 0 : self.stats.mana / self.stats.sharedMaximumMana;
 		final CUnitType previousUnitType = self.getUnitType();
 		final float sightBefore = CUnitVisibility.getSightTarget(self, game);
 		self.unitType = game.getUnitData().getUnitType(typeId);
@@ -163,10 +167,14 @@ final class CUnitTypes {
 		}
 		self.stats.baseSpeed = self.unitType.getSpeed();
 		self.stats.speedOverForm = 0;
-		self.classifications.removeAll(previousUnitType.getClassifications());
-		self.classifications.addAll(self.unitType.getClassifications());
-		self.targetedAs.removeAll(previousUnitType.getTargetedAs());
-		self.targetedAs.addAll(self.unitType.getTargetedAs());
+		if (!self.isClassifiedByScript(self.unitType != previousUnitType)) {
+			self.classifications.removeAll(previousUnitType.getClassifications());
+			self.classifications.addAll(self.unitType.getClassifications());
+		}
+		if (!self.isTargetedAsByScript(self.unitType != previousUnitType)) {
+			self.targetedAs.removeAll(previousUnitType.getTargetedAs());
+			self.targetedAs.addAll(self.unitType.getTargetedAs());
+		}
 		self.defenseState.defenseType = self.unitType.getDefenseType();
 		self.acquisitionRange = self.unitType.getDefaultAcquisitionRange();
 		CUnitVisibility.initSightCap(self, game);
@@ -221,12 +229,14 @@ final class CUnitTypes {
 		}
 		for (final CAbility removed : removedAbilities) {
 			self.abilities.remove(removed); // TODO remove inefficient O(N) search
+			self.onAbilityListChanged(removed);
 		}
 		// A buff that went with its ability does not come back.
 		persistedAbilities.removeIf(persisted -> !hasAbility(self, persisted));
 		if (self.unitType != previousUnitType) {
-			// A script's scale belongs to the old type's picture; the new one comes with its own.
+			// A script's scale and skin belong to the old type's picture; the new one comes with its own.
 			self.setScalingOverride(null);
+			self.setScriptSkinId(null);
 			self.clearTypeOverrides();
 		}
 		game.unitUpdatedType(self, typeId, true);
@@ -244,6 +254,7 @@ final class CUnitTypes {
 			}
 			for (final CAbility persisted : persistedAbilities) {
 				self.abilities.add(persisted);
+				self.onAbilityListChanged(persisted);
 			}
 		}
 		changeGround(self, game, previousUnitType);
@@ -267,10 +278,13 @@ final class CUnitTypes {
 		self.notifyUpgradesChanged();
 		CUnitStats.computeAllDerivedFields(self);
 		CUnitStats.computeAllUnitStates(self, game);
+		if (change) {
+			CUnitStats.dropUpgradeChange(self);
+		}
 		if (keepRatios) {
 			self.life = lifeRatio * self.stats.maximumLife;
 			if (Float.isNaN(manaRatio)) {
-				self.stats.mana = self.unitType.getManaInitial();
+				self.stats.mana = Math.min(self.unitType.getManaInitial(), self.stats.maximumMana);
 			} else {
 				self.stats.mana = manaRatio * self.stats.maximumMana;
 			}
@@ -282,7 +296,7 @@ final class CUnitTypes {
 						self.stats.maximumLife), Math.min(1f, self.stats.maximumLife));
 			}
 			if (Float.isNaN(manaRatio)) {
-				self.stats.mana = self.unitType.getManaInitial();
+				self.stats.mana = Math.min(self.unitType.getManaInitial(), self.stats.maximumMana);
 			} else {
 				final int manaGrowth = self.unitType.getManaMaximum() - previousUnitType.getManaMaximum();
 				if (manaGrowth < 0) {
@@ -290,7 +304,7 @@ final class CUnitTypes {
 					self.stats.mana = Math.min(manaBefore, self.stats.maximumMana);
 				}
 				else {
-					self.stats.mana += manaGrowth;
+					self.stats.mana = Math.min(manaBefore + manaGrowth, self.stats.maximumMana);
 				}
 			}
 		}
@@ -299,6 +313,11 @@ final class CUnitTypes {
 			if (!belongsToForm(removed)) {
 				self.endChannelOf(game, removed);
 			}
+		}
+		if ((lifeBefore > 0) && self.isDead() && !self.hasEverDied()) {
+			// What was taken from its maximum is more than the new type has.
+			self.life = lifeBefore;
+			self.setLife(game, 0);
 		}
 	}
 

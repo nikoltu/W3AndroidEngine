@@ -19,18 +19,20 @@ import java.util.function.Supplier;
  * failing command would end the script's trigger, with it the render thread, so the two would play differently.
  * <p>
  * A command that changes frames (their visibility, parent, children, names) is sent with {@link #sendFrame} or
- * {@link #sendVisibility}: while one waits, a copy of the frames kept on the simulation side is not read (see
+ * {@link #sendFrameKeepingNames} or {@link #sendVisibility}: while one waits, a copy of the frames kept on the simulation side is not read (see
  * {@link #hasPending}); one that changes what frames show by {@link #sendValues}, for the copy of that. The other commands ({@link #send}) leave the frames as they are.
  */
 public final class RenderCommands {
 	private final class Command implements Runnable {
 		private final Runnable action;
 		private final AtomicInteger counter;
+		private final boolean names;
 		private boolean done;
 
-		Command(final Runnable action, final AtomicInteger counter) {
+		Command(final Runnable action, final AtomicInteger counter, final boolean names) {
 			this.action = action;
 			this.counter = counter;
+			this.names = names;
 		}
 
 		@Override
@@ -46,6 +48,9 @@ public final class RenderCommands {
 					if (this.counter != null) {
 						this.counter.decrementAndGet();
 					}
+					if (this.names) {
+						RenderCommands.this.pendingNames.decrementAndGet();
+					}
 				}
 			}
 		}
@@ -54,6 +59,7 @@ public final class RenderCommands {
 	private final LocalUiLink link;
 	private final ConcurrentLinkedQueue<Command> waiting = new ConcurrentLinkedQueue<>();
 	private final AtomicInteger pending = new AtomicInteger();
+	private final AtomicInteger pendingNames = new AtomicInteger();
 	private final AtomicInteger pendingVisibility = new AtomicInteger();
 	private final AtomicInteger pendingValues = new AtomicInteger();
 
@@ -70,32 +76,43 @@ public final class RenderCommands {
 	 * names of frames as they are.
 	 */
 	public void send(final Runnable command) {
-		send(command, null);
+		send(command, null, false);
 	}
 
 	/** A change that may alter the visibility, parent, children or names of frames. */
 	public void sendFrame(final Runnable command) {
-		send(command, this.pending);
+		send(command, this.pending, true);
+	}
+
+	/**
+	 * As {@link #sendFrame}, for a change that neither makes, destroys nor names a frame, nor moves one to or from the
+	 * top of the interface, where a frame gains or loses its name.
+	 */
+	public void sendFrameKeepingNames(final Runnable command) {
+		send(command, this.pending, false);
 	}
 
 	/** A change that can alter the visibility of frames and nothing else a copy of the frames keeps. */
 	public void sendVisibility(final Runnable command) {
-		send(command, this.pendingVisibility);
+		send(command, this.pendingVisibility, false);
 	}
 
 	/** A change of the text, the value or the opacity of frames that leaves what the other copies keep as it is. */
 	public void sendValues(final Runnable command) {
-		send(command, this.pendingValues);
+		send(command, this.pendingValues, false);
 	}
 
-	private void send(final Runnable command, final AtomicInteger counter) {
+	private void send(final Runnable command, final AtomicInteger counter, final boolean names) {
 		if (!this.link.isQueued()) {
 			command.run();
 			return;
 		}
-		final Command queued = new Command(command, counter);
+		final Command queued = new Command(command, counter, names);
 		if (counter != null) {
 			counter.incrementAndGet();
+		}
+		if (names) {
+			this.pendingNames.incrementAndGet();
 		}
 		this.waiting.add(queued);
 		this.link.send(RenderEvent.FRAME_COMMAND, queued);
@@ -115,6 +132,11 @@ public final class RenderCommands {
 	 */
 	public boolean hasPendingStructure() {
 		return this.pending.get() > 0;
+	}
+
+	/** As {@link #hasPending}, for which frame a name finds. */
+	public boolean hasPendingNames() {
+		return this.pendingNames.get() > 0;
 	}
 
 	/** As {@link #hasPending}, for what a copy keeps of the text, the value, the opacity and the enabling of frames. */

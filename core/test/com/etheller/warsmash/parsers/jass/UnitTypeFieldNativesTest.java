@@ -1,6 +1,7 @@
 package com.etheller.warsmash.parsers.jass;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -19,11 +20,21 @@ import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CRegenType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissileBounce;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissileLine;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissileSplash;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 
 /** The fields of a unit's type a script gives to one unit. */
 class UnitTypeFieldNativesTest {
@@ -96,6 +107,101 @@ class UnitTypeFieldNativesTest {
 		}
 		assertEquals(2.5f, this.unit.getDeathTime());
 		assertEquals(2.5f, this.unit.getMinimumAttackRange());
+	}
+
+	private void walk() {
+		final float x = this.unit.getX();
+		this.unit.order(this.world.game, OrderIds.move, new AbilityPointTarget(x + 200, this.unit.getY()));
+		for (int i = 0; i < 10; i++) {
+			this.world.game.update();
+		}
+		assertTrue(this.unit.getX() > x);
+	}
+
+	@Test
+	void theMovementTypeChangesHowTheOneUnitMoves() {
+		assertEquals(1, integer(this.unit, "umvt"));
+		assertEquals(true, set("umvt", 2));
+		walk();
+		assertEquals(MovementType.FLY, this.unit.getMovementType());
+		assertEquals(MovementType.FOOT, this.other.getMovementType());
+		assertEquals(true, set("umvt", 3));
+		walk();
+		assertEquals(3, integer(this.unit, "umvt"));
+		assertEquals(MovementType.FLY, this.unit.getMovementType());
+	}
+
+	@Test
+	void theTargetsOfAWeaponKeepWhatHasNoFlag() {
+		final CUnitAttack weapon = this.unit.getUnitSpecificAttacks().get(0);
+		final EnumSet<CTargetType> before = EnumSet.of(CTargetType.GROUND, CTargetType.TREE, CTargetType.ENEMIES,
+				CTargetType.NONSAPPER);
+		weapon.setTargetsAllowed(before);
+		assertEquals(true, call("BlzSetUnitWeaponIntegerField", this.unit, "ua1g", IntegerJassValue.of(0),
+				IntegerJassValue.of(1 + 4 + 128 + 512 + 1024)).visit(BooleanJassValueVisitor.getInstance()));
+		assertEquals(EnumSet.of(CTargetType.NONE, CTargetType.AIR, CTargetType.WALL, CTargetType.DECORATION,
+				CTargetType.BRIDGE, CTargetType.ENEMIES, CTargetType.NONSAPPER), weapon.getTargetsAllowed());
+		assertEquals(EnumSet.of(CTargetType.GROUND, CTargetType.TREE, CTargetType.ENEMIES, CTargetType.NONSAPPER),
+				before);
+	}
+
+	private static final EnumSet<CTargetType> NEAR = EnumSet.of(CTargetType.GROUND, CTargetType.STRUCTURE,
+			CTargetType.ENEMIES);
+
+	private static CUnitAttack[] attacksThatHurtMore() {
+		final EnumSet<CTargetType> allowed = EnumSet.of(CTargetType.GROUND);
+		final EnumSet<SecondaryTag> tags = EnumSet.noneOf(SecondaryTag.class);
+		final CUnitAttackMissileLine line = new CUnitAttackMissileLine(0, 0, CAttackType.NORMAL, 1, 1, 1, 1, 0, 100, 0,
+				true, allowed, "", CWeaponType.MLINE, tags, 0, "", false, 900, 100, 50, false);
+		line.setSpill(0, NEAR);
+		return new CUnitAttack[] {
+				new CUnitAttackMissileSplash(0, 0, CAttackType.NORMAL, 1, 1, 1, 1, 0, 100, 0, true, allowed, "",
+						CWeaponType.MSPLASH, tags, 0, "", false, 900, 10, 20, 30, NEAR, 0.5f, 0.25f, false),
+				new CUnitAttackMissileBounce(0, 0, CAttackType.NORMAL, 1, 1, 1, 1, 0, 100, 0, true, allowed, "",
+						CWeaponType.MBOUNCE, tags, 0, "", false, 900, 0.5f, 3, 100, NEAR),
+				line };
+	}
+
+	@Test
+	void theTargetsAroundTheHitOneAreFlagsAndAreSet() {
+		for (final CUnitAttack attack : attacksThatHurtMore()) {
+			this.unit.getUnitSpecificAttacks().set(0, attack);
+			for (final String field : new String[] { "ua1p", "ua2p" }) {
+				attack.setAreaOfEffectTargets(NEAR);
+				assertEquals(2 + 8, call("BlzGetUnitWeaponIntegerField", this.unit, field, IntegerJassValue.of(0))
+						.visit(IntegerJassValueVisitor.getInstance()), field);
+				assertEquals(true, call("BlzSetUnitWeaponIntegerField", this.unit, field, IntegerJassValue.of(0),
+						IntegerJassValue.of(4)).visit(BooleanJassValueVisitor.getInstance()), field);
+				assertEquals(EnumSet.of(CTargetType.AIR, CTargetType.ENEMIES), attack.getAreaOfEffectTargets());
+				assertEquals(EnumSet.of(CTargetType.GROUND, CTargetType.STRUCTURE, CTargetType.ENEMIES), NEAR);
+			}
+		}
+		assertEquals(false, call("BlzSetUnitWeaponIntegerField", this.other, "ua1p", IntegerJassValue.of(0),
+				IntegerJassValue.of(4)).visit(BooleanJassValueVisitor.getInstance()));
+	}
+
+	/** Whether a unit that stands beside an enemy of this kind hurts it when told to. */
+	private boolean hurts(final CTargetType kind) {
+		final CUnit attacker = this.world.game.createUnit(War3ID.fromString("x001"), 0, 1500, 1500, 0);
+		final CUnit enemy = this.world.game.createUnit(War3ID.fromString("x001"), 1, 1560, 1500, 0);
+		enemy.getTargetedAs().clear();
+		enemy.getTargetedAs().add(kind);
+		call("BlzSetUnitWeaponIntegerField", attacker, "ua1g", IntegerJassValue.of(0), IntegerJassValue.of(4));
+		attacker.order(this.world.game, OrderIds.attack, enemy);
+		for (int i = 0; i < 60; i++) {
+			this.world.game.update();
+		}
+		return enemy.getLife() < enemy.getMaximumLife();
+	}
+
+	@Test
+	void aWeaponMadeForTheAirHurtsWhatFlies() {
+		assertEquals(true, hurts(CTargetType.AIR));
+	}
+
+	@Test
+	void aWeaponMadeForTheAirDoesNotHurtWhatStandsOnTheGround() {
+		assertEquals(false, hurts(CTargetType.GROUND));
 	}
 
 	private static final String[] KEPT_INTEGERS = { "upra", "uori", "utar", "utyp", "ufor", "uept", "ucar", "upar",

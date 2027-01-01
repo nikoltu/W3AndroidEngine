@@ -196,6 +196,51 @@ class QuadtreeIdentityTest {
 		}
 	}
 
+	/** As SetUnitX and SetUnitY do, with others that come, go and move between the two or not. */
+	@Test
+	void sameAsBeforeForObjectsMovedByXAndThenByY() {
+		for (int seed = 1; seed <= 8; seed++) {
+			final Random random = new Random(seed);
+			final Rectangle world = new Rectangle(-1024, -1024, 2048, 2048);
+			final Quadtree<Obj> tree = new Quadtree<>(new Rectangle(world), seed == 8);
+			final ReferenceQuadtree<Obj> reference = new ReferenceQuadtree<>(new Rectangle(world), seed == 8);
+			final List<Obj> inTree = new ArrayList<>();
+			int nextId = 0;
+			for (int op = 0; op < 20000; op++) {
+				if ((inTree.size() < (5 + (seed * 8))) && (random.nextInt(4) == 0)) {
+					final Obj obj = new Obj(nextId++);
+					final int size = random.nextInt(12) == 0 ? 0 : 16 + random.nextInt(48);
+					obj.current = new Rectangle(random.nextInt(1000) - 900, random.nextInt(1000) - 900, size, size);
+					obj.reference = new Rectangle(obj.current);
+					tree.add(obj, obj.current);
+					reference.add(obj, obj.reference);
+					inTree.add(obj);
+				}
+				if (inTree.isEmpty()) {
+					continue;
+				}
+				final Obj obj = inTree.get(random.nextInt(inTree.size()));
+				if (random.nextInt(30) == 0) {
+					inTree.remove(obj);
+					tree.remove(obj, obj.current);
+					reference.remove(obj, obj.reference);
+					continue;
+				}
+				final int reach = random.nextInt(50) == 0 ? 1500 : 24;
+				for (int move = 0; move < 2; move++) {
+					final float shift = (random.nextFloat() * 2 * reach) - reach;
+					tree.translateUnwalked(obj, obj.current, move == 0 ? shift : 0, move == 0 ? 0 : shift);
+					reference.translate(obj, obj.reference, move == 0 ? shift : 0, move == 0 ? 0 : shift);
+					assertEquals(obj.reference, obj.current);
+					if (random.nextInt(4) == 0) {
+						assertEquals(enumerateReference(reference, world), enumerate(tree, world), "move " + op);
+						assertEquals(reference.nodeCount(), tree.nodeCount(), "nodes after move " + op);
+					}
+				}
+			}
+		}
+	}
+
 	@Test
 	void anObjectThatMovesInAFullNodeMakesNoNewNodes() {
 		final Quadtree<Obj> tree = new Quadtree<>(new Rectangle(0, 0, 1024, 1024));

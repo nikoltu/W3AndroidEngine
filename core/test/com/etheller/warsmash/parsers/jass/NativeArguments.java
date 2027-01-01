@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import com.etheller.interpreter.ast.value.BooleanJassValue;
+import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.InstructionCodeJassValue;
@@ -36,6 +37,8 @@ final class NativeArguments {
 	final float[] reals = new float[MOST_ARGUMENTS];
 	final String[] texts = new String[MOST_ARGUMENTS];
 	final boolean flag;
+	/** A function that has ended before its first instruction, unless a test gives another. */
+	CodeJassValue code = new InstructionCodeJassValue(-1);
 	CUnit unit;
 	final Set<Integer> objectsRead = new TreeSet<>();
 	final Set<Integer> numbersRead = new TreeSet<>();
@@ -86,8 +89,7 @@ final class NativeArguments {
 		}
 		if (visitor instanceof CodeJassValueVisitor) {
 			this.codeRead.add(index);
-			// a function that has ended before its first instruction
-			return visitor.accept(new InstructionCodeJassValue(-1));
+			return this.code == null ? null : visitor.accept(this.code);
 		}
 		if (visitor instanceof ObjectJassValueVisitor) {
 			this.handlesRead.add(index);

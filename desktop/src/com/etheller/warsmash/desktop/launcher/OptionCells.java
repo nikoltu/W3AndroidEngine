@@ -695,9 +695,10 @@ final class OptionCells {
 		return (x, y, w, h) -> {
 			final float size = this.b.small;
 			final float lineH = factsLine();
-			final float colW = w / 2;
+			final int columns = factColumns();
+			final float colW = w / columns;
 			final float nameW = colW * 0.4f;
-			final int rows = (facts.size() + 1) / 2;
+			final int rows = ((facts.size() + columns) - 1) / columns;
 			for (int i = 0; i < facts.size(); i++) {
 				final float fx = x + ((i / rows) * colW);
 				final float fy = y + ((i % rows) * lineH);
@@ -725,6 +726,12 @@ final class OptionCells {
 	}
 
 	float factsHeight(final int count) {
-		return ((count + 1) / 2) * factsLine();
+		final int columns = factColumns();
+		return (((count + columns) - 1) / columns) * factsLine();
+	}
+
+	/** Half of a narrow page is too little for a version or a path, even on two lines of the smallest letters. */
+	private int factColumns() {
+		return this.b.contentW < 1250 ? 1 : 2;
 	}
 }

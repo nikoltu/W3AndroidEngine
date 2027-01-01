@@ -21,6 +21,7 @@ import com.etheller.warsmash.units.StandardObjectData;
 import com.etheller.warsmash.units.custom.WTS;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WorldEditStrings;
 import com.etheller.warsmash.viewer5.FogSettings;
@@ -34,6 +35,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.WeatherType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.sound.KeyedSounds;
 
 /**
@@ -65,6 +67,8 @@ final class MapViewerLoading {
 		viewer.simulationMiscData = viewer.dataSource.graphicsIndependent() == viewer.dataSource ? viewer.miscData
 				: readMiscData(viewer.dataSource.graphicsIndependent(), worldEditStrings);
 		viewer.misc = viewer.miscData.get("Misc");
+		viewer.damageNumbers.moveLike(parseTextTagConfig(viewer.misc, TextTagConfigType.GOLD.getKey()),
+				parseTextTagConfig(viewer.misc, TextTagConfigType.CRITICAL_STRIKE.getKey()));
 		// What ResetTerrainFog returns a map without fog of its own to: the editor's default terrain fog.
 		final Element zFogElement = viewer.miscData.get("TerrainZFog");
 		if (zFogElement != null) {
@@ -79,6 +83,7 @@ final class MapViewerLoading {
 		try (InputStream miscDataTxtStream = viewer.dataSource.getResourceAsStream("Units\\UnitGlobalStrings.txt")) {
 			viewer.unitGlobalStrings.readTXT(miscDataTxtStream, true);
 		}
+		viewer.unitGlobalStrings.fillMissingSections(viewer.dataSource, "Units\\UnitGlobalStrings.txt", "Categories");
 		final Element categories = viewer.unitGlobalStrings.get("Categories");
 		for (final CUnitClassification unitClassification : CUnitClassification.values()) {
 			if (unitClassification.getLocaleKey() != null) {
@@ -139,6 +144,13 @@ final class MapViewerLoading {
 				miscData.readTXT(stream, true);
 			}
 		}
+		// the one read last first, as its constants win over those of the others
+		for (final String file : new String[] { "Units\\MiscGame.txt", "Units\\MiscData.txt", "UI\\MiscData.txt" }) {
+			miscData.fillMissingFields(data, file, "Misc");
+		}
+		miscData.fillMissingSections(data, "Units\\MiscData.txt", "Light", "SelectionCircle");
+		miscData.fillMissingSections(data, "UI\\MiscData.txt", "Light", "SelectionCircle");
+		fillReplacedCamera(miscData, data);
 		for (final String file : new String[] { "war3campaignMisc.txt", "war3mapMisc.txt" }) {
 			if (data.has(file)) {
 				try (InputStream stream = data.getResourceAsStream(file)) {
@@ -158,6 +170,45 @@ final class MapViewerLoading {
 			misc.setField("UpkeepLumberTax", "0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00,0.00");
 		}
 		return miscData;
+	}
+
+	/**
+	 * A map may bring a file of its own in place of one of the game's, without the camera fields later games added: a
+	 * missing rotation turns its camera east. What the map's file leaves out of the camera comes from the files below.
+	 */
+	private static void fillReplacedCamera(final DataTable miscData, final DataSource data) throws IOException {
+		for (final String file : new String[] { "UI\\MiscData.txt", "UI\\MiscUI.txt", "UI\\SoundInfo\\MiscData.txt" }) {
+			final List<DataSource> sources = data.graphicsIndependent().sourcesOf(file);
+			if (sources.size() < 2) {
+				continue;
+			}
+			final DataTable below = new DataTable(null);
+			for (int i = sources.size() - 1; i >= 1; i--) {
+				try (InputStream stream = sources.get(i).getResourceAsStream(file)) {
+					below.readTXT(stream, true);
+				}
+			}
+			fillMissingCameraFields(miscData, below);
+		}
+	}
+
+	static void fillMissingCameraFields(final DataTable miscData, final DataTable below) {
+		for (final String section : new String[] { "Camera", "CameraRates", "Listener" }) {
+			final Element base = below.get(section);
+			if (base == null) {
+				continue;
+			}
+			final Element own = miscData.get(section);
+			if (own == null) {
+				miscData.put(section, base);
+				continue;
+			}
+			for (final String field : base.keySet()) {
+				if (!own.hasField(field)) {
+					own.setField(field, base.getFieldAsList(field));
+				}
+			}
+		}
 	}
 
 	static TextTagConfig parseTextTagConfig(final Element misc, final String name) {
@@ -251,7 +302,7 @@ final class MapViewerLoading {
 	}
 
 	static void preloadSounds(final War3MapViewer viewer, final Collection<String> interfaceSoundKeys) {
-		final long started = System.currentTimeMillis();
+		final long started = SteadyClock.millis();
 		final int[] counts = queueSounds(viewer, interfaceSoundKeys, true);
 		Extensions.audio.finishLoading(War3MapViewer.SOUND_PRELOAD_WAIT_MILLIS);
 		logSoundsPreloaded(counts, started);
@@ -259,7 +310,7 @@ final class MapViewerLoading {
 
 	static void logSoundsPreloaded(final int[] counts, final long started) {
 		Log.info("Sounds preloaded for " + counts[0] + " unit types of the player, " + counts[1]
-				+ " they can make and " + counts[2] + " others in " + (System.currentTimeMillis() - started) + " ms");
+				+ " they can make and " + counts[2] + " others in " + (SteadyClock.millis() - started) + " ms");
 	}
 
 	/**

@@ -13,9 +13,12 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.interpreter.ast.execution.JassStackFrame;
+import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.interpreter.ast.util.HandleReferences;
+import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
+import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.warsmash.testing.TestObjects;
 
 class HandleIdAllocatorTest {
@@ -32,6 +35,18 @@ class HandleIdAllocatorTest {
 		assertEquals(0x100000, handle(allocator).getHandleId());
 		assertEquals(0x100001, allocator.createHandleId());
 		assertEquals(0x100002, handle(allocator).getHandleId());
+	}
+
+	@Test
+	void aConvertedConstantHasItsValueForANumberAndTakesNoneOfTheTable() {
+		final HandleIdAllocator allocator = new HandleIdAllocator();
+		for (final int value : new int[] { 77, -1, Integer.MAX_VALUE, Integer.MIN_VALUE }) {
+			assertEquals(value, allocator.handleIdOf(new ConvertedConstant("aidifficulty", value)));
+			assertEquals(value, allocator.knownHandleIdOf(new ConvertedConstant("aidifficulty", value)));
+			assertEquals(value, allocator.handleIdOf(new HandleJassType(null, "aidifficulty").getUnknownEnumValue(value)
+					.visit(ObjectJassValueVisitor.getInstance())));
+		}
+		assertEquals(0x100000, allocator.createHandleId());
 	}
 
 	@Test

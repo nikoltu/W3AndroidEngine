@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.o
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
@@ -16,6 +17,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CUni
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 
 /**
  * Cargo Hold (Devour): holds the devoured unit, digests it every second, frees it when the holder dies, and lets
@@ -34,6 +37,9 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 	private CPlayer devouredOwner;
 	private int nextDigestTick;
 	private boolean devouredWhilePaused;
+	/** Its own pause of the devoured unit: a script that ends the pause by PauseUnit does not let it act from inside. */
+	@SavedDefault("null")
+	private StateModBuff holdingPause;
 
 	public CAbilityDevourCargo(final int handleId, final War3ID alias) {
 		super(handleId, alias, alias);
@@ -58,6 +64,8 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 		this.devouredUnit = target;
 		this.devouredWhilePaused = target.isPaused();
 		target.setHidden(true);
+		this.holdingPause = new StateModBuff(StateModBuffType.PAUSED, 1);
+		target.addStateModBuff(this.holdingPause);
 		target.setPaused(true, game);
 		this.nextDigestTick = game.getGameTurnTick() + TICKS_PER_SECOND;
 		if ((digestingBuffId != null) && !War3ID.NONE.equals(digestingBuffId)) {
@@ -152,6 +160,10 @@ public class CAbilityDevourCargo extends AbstractCAbilityPassiveNoOrders impleme
 		}
 		takeSight(game);
 		this.devouredOwner = null;
+		if (this.holdingPause != null) {
+			this.devouredUnit.removeStateModBuff(this.holdingPause);
+			this.holdingPause = null;
+		}
 		this.devouredUnit = null;
 		if (this.digestingBuff != null) {
 			unit.remove(game, this.digestingBuff);

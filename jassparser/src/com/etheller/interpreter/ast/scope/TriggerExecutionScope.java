@@ -5,7 +5,7 @@ import com.etheller.interpreter.ast.scope.trigger.Trigger;
 public class TriggerExecutionScope {
 	public static final TriggerExecutionScope EMPTY = new TriggerExecutionScope(null);
 
-	private final Trigger triggeringTrigger;
+	private Trigger triggeringTrigger;
 
 	public TriggerExecutionScope(final Trigger triggeringTrigger) {
 		this.triggeringTrigger = triggeringTrigger;
@@ -13,6 +13,10 @@ public class TriggerExecutionScope {
 
 	public Trigger getTriggeringTrigger() {
 		return this.triggeringTrigger;
+	}
+
+	protected void setTriggeringTrigger(final Trigger triggeringTrigger) {
+		this.triggeringTrigger = triggeringTrigger;
 	}
 
 	/**

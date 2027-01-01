@@ -6,11 +6,15 @@ import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.SceneLightInstance;
 import com.etheller.warsmash.viewer5.SceneLightManager;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
 import com.etheller.warsmash.viewer5.handlers.mdx.LightInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 
 public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLightManager {
 	/**
@@ -56,6 +60,9 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 	private final War3MapViewer viewer;
 	private int terrainLightCount;
 	private int unitLightCount;
+	private final PointShadowManager pointShadows = new PointShadowManager(PointShadowManager.defaultOption());
+	private int preparedPointShadows;
+	private final Vector3 lookedAt = new Vector3();
 
 	public W3xSceneWorldLightManager(final War3MapViewer viewer) {
 		this.viewer = viewer;
@@ -83,6 +90,78 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 	public void dispose() {
 		this.unitLightsTexture.dispose();
 		this.terrainLightsTexture.dispose();
+		this.pointShadows.dispose();
+	}
+
+	@Override
+	public PointShadowManager getPointShadows() {
+		return this.pointShadows.isActive() ? this.pointShadows : null;
+	}
+
+	/** The shadows of the point lights, also in a frame without any. */
+	PointShadowManager pointShadows() {
+		return this.pointShadows;
+	}
+
+	private int pointShadowLights() {
+		return this.viewer.isHdGraphics()
+				? this.pointShadows.lightCount(this.viewer.scriptUiState.getMinShadowPointLights()) : 0;
+	}
+
+	@Override
+	public void preparePointShadows() {
+		final int lights = pointShadowLights();
+		final int wanted = this.viewer.dynamicShadowManager.isReceiving() ? -lights : lights;
+		if ((lights == 0) || (wanted == this.preparedPointShadows)) {
+			return;
+		}
+		this.preparedPointShadows = wanted;
+		if (!this.viewer.webGL.compileOptional("The shadows of the point lights", () -> {
+			this.pointShadows.prepare(this.viewer.webGL);
+			this.viewer.preparePointShadowShaders(lights);
+		})) {
+			this.pointShadows.unsupported();
+		}
+	}
+
+	@Override
+	public void renderPointShadows(final boolean shown) {
+		final DynamicShadowManager sunShadows = this.viewer.dynamicShadowManager;
+		final int wanted = sunShadows.isDrawingUnitShadows() ? pointShadowLights() : 0;
+		this.pointShadows.disposeCubes(wanted);
+		final int lights = shown ? wanted : 0;
+		if ((lights == 0) || !sunShadows.hasDrawnCasters()) {
+			this.pointShadows.clear();
+			return;
+		}
+		lookedAt(this.lookedAt, this.viewer.worldScene.camera, this.viewer.terrain);
+		if (!this.pointShadows.choose(this.lights, this.lookedAt.x, this.lookedAt.y, this.lookedAt.z, lights)) {
+			return;
+		}
+		preparePointShadows();
+		if (this.pointShadows.isActive()) {
+			this.pointShadows.render(this.viewer.webGL, lights, sunShadows.getDrawnCasters(),
+					sunShadows.getDrawnScenery());
+		}
+	}
+
+	/** Finds where the middle of the view meets the ground, which is what the camera is aimed at. */
+	static void lookedAt(final Vector3 out, final Camera camera, final Terrain terrain) {
+		final float[] view = camera.viewMatrix.val;
+		final float x = -view[Matrix4.M20];
+		final float y = -view[Matrix4.M21];
+		final float z = -view[Matrix4.M22];
+		final Vector3 eye = camera.location;
+		out.set(eye);
+		if (z > -0.01f) {
+			return;
+		}
+		float ground = 0;
+		for (int i = 0; i < 3; i++) {
+			final float along = Math.max(0, (ground - eye.z) / z);
+			out.set(eye.x + (x * along), eye.y + (y * along), ground);
+			ground = terrain.getGroundHeight(out.x, out.y);
+		}
 	}
 
 	@Override
@@ -97,6 +176,10 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 			this.terrainLightsTexture.reserve(4, numberOfLights + 1);
 		}
 
+		if (this.viewer.environmentMaps != null) {
+			final Vector3 sun = this.viewer.dynamicShadowManager.getSunDirection();
+			this.viewer.environmentMaps.setSky(this.viewer.dynamicShadowManager.getNight(), sun.x, sun.y, sun.z);
+		}
 		this.lightDataCopyHeap.clear();
 		int offset = bindDayNight(this.viewer.dncUnit, false, 0);
 		this.unitLightCount = offset / 16;
@@ -236,6 +319,11 @@ public class W3xSceneWorldLightManager implements SceneLightManager, W3xSceneLig
 	public com.badlogic.gdx.graphics.Texture getEnvironmentMap() {
 		final HdEnvironmentMaps maps = this.viewer.environmentMaps;
 		return maps == null ? null : maps.texture(this.viewer.dynamicShadowManager.getNight());
+	}
+
+	@Override
+	public HdEnvironmentMaps getSky() {
+		return this.viewer.environmentMaps;
 	}
 
 	@Override

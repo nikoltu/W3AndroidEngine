@@ -146,14 +146,10 @@ final class LoadPage extends LauncherViews {
 		final boolean t = b.tablet;
 		final float rowH = t ? 123 : 96;
 		rows.clear();
-		final String filter = filterText.trim().toLowerCase(Locale.ROOT);
 		final GameCatalog.SaveEntry chosen = chosenSave();
 		final DateFormat format = LauncherDates.brief();
 		int chosenRow = -1;
-		for (final GameCatalog.SaveEntry entry : this.saves) {
-			if (!entry.name.toLowerCase(Locale.ROOT).contains(filter)) {
-				continue;
-			}
+		for (final GameCatalog.SaveEntry entry : GameCatalog.savesWith(this.saves, filterText)) {
 			final int place = rows.count();
 			if (entry == chosen) {
 				chosenRow = place;
@@ -197,7 +193,7 @@ final class LoadPage extends LauncherViews {
 		deleteParams.leftMargin = px(t ? 20 : 10);
 		row.addView(rowDelete(deleteSize, glue("DELETE") + " " + entry.name,
 				v -> askDelete(entry)), deleteParams);
-		row.setContentDescription(entry.name);
+		row.setContentDescription(Spoken.words(entry.name, date.getText()));
 		onTap(row, false, v -> {
 			mark.run();
 			this.activity.preferences.edit().putString(KEY_SAVE, entry.name).apply();
@@ -346,7 +342,7 @@ final class LoadPage extends LauncherViews {
 			}
 			listAgain();
 			this.activity.dialogs.showMessage(getString(R.string.game_cannot_load),
-					entry == null ? name : entry.reasonText(LauncherText::get));
+					entry == null ? getString(R.string.map_file_gone, name) : entry.reasonText(LauncherText::get));
 		});
 	}
 

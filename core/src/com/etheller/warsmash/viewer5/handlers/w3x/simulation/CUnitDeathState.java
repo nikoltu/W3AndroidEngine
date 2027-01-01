@@ -37,6 +37,12 @@ final class CUnitDeathState {
 	ABTimedTransformationBuff formUntilRevived;
 	/** It died while it rose or came down to a form; brought back to life it has the height of its type. */
 	boolean betweenHeights;
+	/** It died as a passenger, hidden in its transport; brought back to life it is seen again. */
+	@SavedDefault("false")
+	boolean diedAboard;
+	/** Its life is gone, but the scripts that hear of its death come before its player's techtree counts it no more. */
+	@SavedDefault("false")
+	boolean stillCounted;
 
 	boolean isExploding() {
 		return this.explodesOnDeath || (this.explodingBuffs > 0);

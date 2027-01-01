@@ -42,9 +42,9 @@ final class CUnitPlacement {
 		self.placement.pathingInstance.setOpen(self.isHidden());
 		self.setX(unitX);
 		self.setY(unitY);
-		if ((self.unitType.getOccluderHeight() > 0) && !takeSharedOcclusion(self, game, buildingPathingPixelMap)) {
+		if ((self.getOccluderHeight() > 0) && !takeSharedOcclusion(self, game, buildingPathingPixelMap)) {
 			self.placement.pathingInstance.setStructure(true);
-			self.placement.pathingInstance.setOccluderHeight(self.unitType.getOccluderHeight());
+			self.placement.pathingInstance.setOccluderHeight(self.getOccluderHeight());
 		}
 	}
 
@@ -85,7 +85,7 @@ final class CUnitPlacement {
 	private static boolean standsOnSameCells(final CUnit other, final CUnit self, final ArgbImage footprint) {
 		final CUnitType type = other.getUnitType();
 		final ArgbImage pathing = type.getBuildingPathingPixelMap();
-		return (other.getX() == self.getX()) && (other.getY() == self.getY()) && (type.getOccluderHeight() > 0)
+		return (other.getX() == self.getX()) && (other.getY() == self.getY()) && (other.getOccluderHeight() > 0)
 				&& (pathing != null) && (pathing.getWidth() == footprint.getWidth())
 				&& (pathing.getHeight() == footprint.getHeight());
 	}
@@ -871,6 +871,7 @@ final class CUnitPlacement {
 		List<CRegion> takeEntered() {
 			final List<CRegion> taken = this.entered;
 			this.entered = null;
+			this.unit = null;
 			return taken;
 		}
 

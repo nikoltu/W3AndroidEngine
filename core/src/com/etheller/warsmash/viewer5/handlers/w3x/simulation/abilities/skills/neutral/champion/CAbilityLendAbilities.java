@@ -31,13 +31,19 @@ public class CAbilityLendAbilities extends CAbilityNoTargetSpellBase {
 
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
-		this.abilityIds = new ArrayList<>();
-		for (final String id : worldEditorAbility.getFieldAsList(AbilityFields.DATA_A + level)) {
+		this.abilityIds = abilityIds(worldEditorAbility, AbilityFields.DATA_A + level);
+		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
+	}
+
+	/** The abilities of the list a field holds. */
+	public static List<War3ID> abilityIds(final GameObject worldEditorAbility, final String field) {
+		final List<War3ID> abilityIds = new ArrayList<>();
+		for (final String id : worldEditorAbility.getFieldAsList(field)) {
 			if (id.trim().length() == 4) {
-				this.abilityIds.add(War3ID.fromString(id.trim()));
+				abilityIds.add(War3ID.fromString(id.trim()));
 			}
 		}
-		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
+		return abilityIds;
 	}
 
 	@Override

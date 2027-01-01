@@ -11,6 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 
 public class CAbilityCyclone extends CAbilityTargetSpellBase {
 	private boolean dispellable;
@@ -35,9 +36,16 @@ public class CAbilityCyclone extends CAbilityTargetSpellBase {
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit != null) {
+			simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
 			for (final CAbility ability : targetUnit.getAbilities()) {
 				if (ability instanceof CBuffCyclone) {
 					targetUnit.remove(simulation, (CBuffCyclone) ability);

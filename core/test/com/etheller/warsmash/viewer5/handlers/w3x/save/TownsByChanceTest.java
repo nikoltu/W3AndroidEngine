@@ -43,7 +43,7 @@ class TownsByChanceTest {
 		BUILDING, UNIT, SHOP, HERO, WORKED_MINE
 	}
 
-	private static final class Town extends ContinuedGame.Story {
+	static final class Town extends ContinuedGame.Story {
 		private static final String[] COUNTED = { "x001", "x002", "x003", "x005", "x006", "x007", "x0h1", "x0b2", "x0b4", "x0b5",
 				"x0r1", "x0m2", "x0m3" };
 		private static final String[] IN_WORK = { "x001", "x002", "x003", "x005", "x006", "x007", "x0b2", "x0m3", "Rx01", "Rx02",
@@ -515,7 +515,7 @@ class TownsByChanceTest {
 		String faults() {
 			final StringBuilder faults = new StringBuilder();
 			for (int player = 0; player < 2; player++) {
-				countPlayer(faults, player);
+				countPlayer(faults, this.story.game, player, COUNTED, IN_WORK);
 			}
 			for (final CUnit shop : all("x0s.", PASSIVE)) {
 				final CAbilitySellUnits units = this.story.game.getUnitStock(shop, false);
@@ -530,8 +530,8 @@ class TownsByChanceTest {
 			return faults.toString();
 		}
 
-		private void countPlayer(final StringBuilder faults, final int player) {
-			final CSimulation game = this.story.game;
+		static void countPlayer(final StringBuilder faults, final CSimulation game, final int player,
+				final String[] countedTypes, final String[] inWork) {
 			final CPlayer owner = game.getPlayer(player);
 			final Map<String, Integer> has = new TreeMap<>();
 			final Map<String, Integer> makes = new TreeMap<>();
@@ -548,21 +548,23 @@ class TownsByChanceTest {
 				if (!unit.isDead()) {
 					final boolean begun = unit.isConstructing() && !unit.isUpgrading();
 					final War3ID upgrade = unit.isUpgrading() ? (War3ID) TestObjects.get(production, "upgradeIdType") : null;
-					(begun ? makes : has).merge(unit.getTypeId().toString(), 1, Integer::sum);
+					(begun ? makes : has).merge(unit.getTypeId().toString(), unit.isIllusion() ? 0 : 1, Integer::sum);
 					if (upgrade != null) {
 						makes.merge(upgrade.toString(), 1, Integer::sum);
 					}
 					// What one that is to be removed uses and makes counts until it is gone.
 					used += unit.isRemovalPending() ? unit.getFoodUsed()
 							: upgrade != null ? game.getUnitData().getUnitType(upgrade).getFoodUsed()
-									: unit.getUnitType().getFoodUsed();
-					made += unit.isRemovalPending() || begun ? unit.getFoodMade() : unit.getUnitType().getFoodMade();
+									: unit.isIllusion() ? 0 : unit.getUnitType().getFoodUsed();
+					made += unit.isRemovalPending() || begun ? unit.getFoodMade()
+							: unit.isIllusion() ? 0 : unit.getUnitType().getFoodMade();
 				}
 				for (int i = 0; i < queue.length; i++) {
 					if (queue[i] == null) {
 						continue;
 					}
-					if (!isThere(unit) || ((i > 0) && (queue[i - 1] == null))) {
+					// The queue of one to be removed is paid back when it is gone.
+					if (unit.isDead() || ((i > 0) && (queue[i - 1] == null))) {
 						faults.append("the queue of ").append(unit.getTypeId()).append("; ");
 					}
 					final boolean paid = (i == 0) && (Boolean) TestObjects.get(production, "queuedUnitFoodPaid");
@@ -585,10 +587,10 @@ class TownsByChanceTest {
 				faults.append("player ").append(player).append(" has ").append(owner.getFoodUsed()).append("/")
 						.append(owner.getFoodCap()).append(" and not ").append(used).append("/").append(made).append("; ");
 			}
-			for (final String type : COUNTED) {
+			for (final String type : countedTypes) {
 				compare(faults, player, type, owner.getTechtreeUnlocked(id(type)), has.getOrDefault(type, 0));
 			}
-			for (final String type : IN_WORK) {
+			for (final String type : inWork) {
 				compare(faults, player, type + " in work", owner.getTechtreeInProgress(id(type)), makes.getOrDefault(type, 0));
 			}
 			if ((owner.getGold() < 0) || (owner.getLumber() < 0)) {

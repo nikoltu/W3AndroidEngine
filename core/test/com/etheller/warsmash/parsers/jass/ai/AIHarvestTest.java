@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -15,26 +17,33 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityAcolyteHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityWispHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityBlightedGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityEntangledMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorAcolyteHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorWispHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 
@@ -50,9 +59,15 @@ class AIHarvestTest {
 		private boolean aboard;
 		private CBehavior gathering;
 		private CBehavior behavior;
+		private COrder order;
 
 		Worker() {
 			super(0, 0, 0, 0, 0, null, 0, 0, 0, 0, 0, 0, 0, 0, null);
+		}
+
+		@Override
+		public PathingGrid.MovementType getMovementType() {
+			return PathingGrid.MovementType.FOOT;
 		}
 
 		@Override
@@ -72,7 +87,7 @@ class AIHarvestTest {
 
 		@Override
 		public COrder getCurrentOrder() {
-			return null;
+			return this.order;
 		}
 
 		@Override
@@ -107,14 +122,22 @@ class AIHarvestTest {
 
 	private final CSimulation game = TestObjects.allocate(CSimulation.class);
 	private final AIController ai = TestObjects.allocate(AIController.class);
-	private final List<CUnit> units = new ArrayList<>();
+	private final List<CUnit> units = new UnitsPutInByHand(this.game);
 	private final List<CDestructable> trees = new ArrayList<>();
 	private CUnit mine;
 
 	@BeforeEach
-	void makeTown() {
+	void makeTown() throws IOException {
+		final int cells = 128;
+		final War3MapWpm open = new War3MapWpm(null);
+		open.getSize()[0] = cells;
+		open.getSize()[1] = cells;
+		open.setPathing(new short[cells * cells]);
+		TestObjects.set(this.game, "pathingGrid", new PathingGrid(open, new float[] { -cells * 16f, -cells * 16f }));
+		TestObjects.set(this.game, "players", new ArrayList<>());
 		TestObjects.set(this.game, "units", this.units);
 		TestObjects.set(this.game, "destructables", this.trees);
+		TestObjects.set(this.game, "ownedTreeSet", new HashSet<>());
 		TestObjects.set(this.ai, "simulation", this.game);
 		TestObjects.set(this.ai, "playerIndex", US);
 		TestObjects.set(this.ai, "attackCaptain", new AICaptain());
@@ -167,6 +190,9 @@ class AIHarvestTest {
 		classifications.addAll(Arrays.asList(classes));
 		TestObjects.set(worker, "classifications", classifications);
 		TestObjects.set(worker, "life", 100f);
+		final CUnitType type = TestObjects.allocate(CUnitType.class);
+		TestObjects.set(type, "collisionSize", 16f);
+		TestObjects.set(worker, "unitType", type);
 		TestObjects.set(worker, "playerIndex", US);
 		TestObjects.set(worker, "handleId", 1000 + this.units.size());
 		this.units.add(worker);
@@ -485,6 +511,42 @@ class AIHarvestTest {
 	}
 
 	@Test
+	void anAcolyteOfferedToTheMineItWaitsAtIsLeftThere() {
+		final Worker acolyte = worker(CAbilityAcolyteHarvest.class, CUnitClassification.PEON);
+		final Worker haunted = worker(CAbilityAcolyteHarvest.class);
+		this.units.remove(haunted);
+		final CAbilityBlightedGoldMine overlay = TestObjects.allocate(CAbilityBlightedGoldMine.class);
+		TestObjects.set(overlay, "parentGoldMineUnit", this.mine);
+		TestObjects.set(overlay, "parentGoldMineAbility", this.mine.getGoldMineData());
+		TestObjects.set(overlay, "activeMiners", new CBehaviorAcolyteHarvest[5]);
+		TestObjects.set(haunted, "abilities", new ArrayList<CAbility>(Arrays.asList(overlay)));
+		acolyte.gathering = TestObjects.allocate(CBehaviorAcolyteHarvest.class);
+		this.ai.towns.get(0).setOverlay(haunted);
+		round(wood(0, 1));
+		assertEquals("gold", told(acolyte));
+		assertFalse(AIUnits.isIdle(acolyte));
+		acolyte.order = new COrderTargetWidget(0, 0, OrderIds.acolyteharvest, 0, false) {
+			@Override
+			public CWidget getTarget(final CSimulation game) {
+				return haunted;
+			}
+		};
+		round(wood(0, 1));
+		assertEquals("-", told(acolyte));
+	}
+
+	@Test
+	void aWispNoCallAsksForStaysAtTheTreeItGathersFrom() {
+		final Worker wisp = worker(CAbilityWispHarvest.class, CUnitClassification.PEON);
+		wisp.gathering = TestObjects.allocate(CBehaviorWispHarvest.class);
+		round(wood(0, 0));
+		assertEquals("wood", told(wisp));
+		wisp.order = new COrderTargetWidget(0, 0, OrderIds.wispharvest, 0, false);
+		round(wood(0, 0));
+		assertEquals("-", told(wisp));
+	}
+
+	@Test
 	void aWispComesOutOfTheEntangledMineForLumber() {
 		final Worker older = worker(CAbilityWispHarvest.class, CUnitClassification.PEON);
 		final Worker newer = worker(CAbilityWispHarvest.class, CUnitClassification.PEON);
@@ -527,5 +589,47 @@ class AIHarvestTest {
 		assertEquals("wood -", told(peon, ghoul));
 		assertFalse(this.ai.defenseCaptain.isMember(peon));
 		assertTrue(this.ai.attackCaptain.isMember(ghoul));
+	}
+
+	/** The order would end where the way ends, and be given again with each call of the script. */
+	@Test
+	void nobodyIsSentToATreeNoWayLeadsTo() {
+		final Worker[] workers = workers(1);
+		TestObjects.set(this.trees.get(0), "x", 1200f);
+		wall(PathingGrid.PathingFlags.UNWALKABLE);
+		round(wood(0, 1));
+		assertEquals("-", told(workers));
+		wall((short) 0);
+		round(wood(0, 1));
+		assertEquals("wood", told(workers));
+	}
+
+	/** Nothing around it is open, so the search for a way has nothing to judge by and says yes. */
+	@Test
+	void nobodyIsSentToATreeWithNoRoomBesideIt() {
+		final Worker[] workers = workers(1);
+		final CDestructable tree = this.trees.get(0);
+		TestObjects.set(tree, "x", 1200f);
+		final PathingGrid ground = this.game.getPathingGrid();
+		for (int x = -6; x <= 6; x++) {
+			for (int y = -6; y <= 6; y++) {
+				final int cellX = ground.getCellX(1200) + x;
+				final int cellY = ground.getCellY(tree.getY()) + y;
+				if ((cellX >= 0) && (cellY >= 0) && (cellX < ground.getWidth()) && (cellY < ground.getHeight())) {
+					ground.setCellPathing(cellX, cellY, PathingGrid.PathingFlags.UNWALKABLE);
+				}
+			}
+		}
+		round(wood(0, 1));
+		assertEquals("-", told(workers));
+	}
+
+	private void wall(final short pathing) {
+		final PathingGrid ground = this.game.getPathingGrid();
+		for (int y = 0; y < ground.getHeight(); y++) {
+			for (int x = 0; x < 4; x++) {
+				ground.setCellPathing(ground.getCellX(600) + x, y, pathing);
+			}
+		}
 	}
 }

@@ -98,7 +98,7 @@ class BehaviorCastsTest {
 			look();
 			final String[] words = what.split(" ");
 			this.effect |= what.startsWith("event " + SpellStage.EFFECT + " ");
-			if (words[0].equals("event") && words[3].equals(String.valueOf(this.caster.getHandleId()))) {
+			if (words[0].equals("event") && words[3].equals(String.valueOf(this.caster.getScriptHandleId()))) {
 				final int event = Integer.parseInt(words[1]);
 				if (SpellStage.OF_A_CAST.contains(event)) {
 					this.events.merge(event, 1, Integer::sum);
@@ -264,7 +264,12 @@ class BehaviorCastsTest {
 			if (SWITCHES.contains(this.id)) {
 				return;
 			}
-			final boolean effect = this.events.containsKey(SpellStage.EFFECT);
+			final boolean told = this.events.containsKey(SpellStage.EFFECT);
+			// Hiding raises no spell events, so its cooldown alone shows that it took effect.
+			final boolean effect = this.id.equals(HIDE) ? this.cooled : told;
+			if (told && this.id.equals(HIDE)) {
+				this.wrong.add("hiding tells of an effect");
+			}
 			if (this.paid != effect) {
 				this.wrong.add(this.paid ? "paid without an effect" : "an effect without paying");
 			}

@@ -111,6 +111,7 @@ class InterruptedWriteTest {
 	void theNextStartClearsTheFoldersOfThePlayer() throws Exception {
 		final File[] left = { leftover("Save/Player/Game.w3z", ".tmp"),
 				leftover("Save/Player/Blizzard/Zones/One.w3z", ".tmp"), leftover("Replay/Mine.wsr", ".tmp"),
+				leftover("Replay/Autosaved/Kept.wsr", ".tmp"),
 				leftover("content/Maps/Custom/Map.w3x", ".part"),
 				leftover("content/Maps/Custom/Downloaded/Map.w3x", ".part"),
 				leftover("content/Campaigns/Tale.w3n", ".part"),

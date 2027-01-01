@@ -27,7 +27,8 @@ class ShadowOnlyLayerTest {
 	}
 
 	private static boolean isShown(final int shadingFlags) {
-		final MdxModel model = new MdxModel(null, TestObjects.allocate(TestViewer.class), null, null, null);
+		final MdxModel model = new MdxModel(new MdxHandler(), TestObjects.allocate(TestViewer.class), null, null,
+				null);
 		final MdlxLayer source = new MdlxLayer();
 		TestObjects.set(source, "flags", shadingFlags);
 		final Material material = TestObjects.allocate(Material.class);

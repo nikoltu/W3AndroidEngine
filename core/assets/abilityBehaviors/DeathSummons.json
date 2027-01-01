@@ -125,7 +125,7 @@
 		"reuseActions": {
 			"setup": [{
 				"type": "createStateModBuff",
-				"buffType": "DISABLE_SPELLS"
+				"buffType": "DISABLE_SPELLS_AND_ITEMS"
 			}]
 		},
 		"onAddDisabledAbility": [{

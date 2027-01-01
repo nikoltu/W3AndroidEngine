@@ -73,11 +73,11 @@ class LanOrderDelayTest {
 				frames[i] = m.framesSeen;
 				backlog[i] = m.backlogSeen;
 			}
-			final long begun = System.nanoTime();
+			final long begun = storm.nanos();
 			final int turns = storm.machines.get(0).session.client().lastTurn();
 			final int tick = storm.machines.get(0).tick;
 			storm.sleep((seconds * 1000) / SPEED);
-			final double passed = ((System.nanoTime() - begun) * (double) SPEED) / 1e9;
+			final double passed = ((storm.nanos() - begun) * (double) SPEED) / 1e9;
 			final double stepsPerTurn = (storm.machines.get(0).tick - tick)
 					/ (double) (storm.machines.get(0).session.client().lastTurn() - turns);
 			final List<Felt> all = new ArrayList<Felt>();

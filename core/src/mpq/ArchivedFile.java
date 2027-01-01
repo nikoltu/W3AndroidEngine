@@ -103,14 +103,10 @@ public class ArchivedFile implements Serializable {
 		return singleUnit;
 	}
 	
-	// the sectors of a file stored in sectors, with the one more of checksums that the CRC flag adds
+	// the sectors of a file stored in sectors, without the one more of checksums that the CRC flag adds
 	private int sectorCount(){
 		int sectorSize = (int) Math.min(512L << archiveShift, 1 << 30);
-		int blockn = (int) (((long) fileSize + sectorSize - 1) / sectorSize);
-		
-		// if CRC is used, there is an additional checksum sector with checksums for all other sectors.
-		if( hasFlag(BlockTable.FLAG_SECTOR_CRC) ) blockn+= 1;
-		return blockn;
+		return (int) (((long) fileSize + sectorSize - 1) / sectorSize);
 	}
 	
 	/**
@@ -137,6 +133,8 @@ public class ArchivedFile implements Serializable {
 		head.order(ByteOrder.LITTLE_ENDIAN);
 		int first = head.getInt(0);
 		int second = head.getInt(4);
+		// if CRC is used, there is an additional sector with checksums for all other sectors
+		if( hasFlag(BlockTable.FLAG_SECTOR_CRC) && first == tableBytes + 4 ) tableBytes+= 4;
 		if( first != tableBytes || second < first || second > compressedSize ) return;
 		
 		singleUnit = false;
@@ -147,10 +145,12 @@ public class ArchivedFile implements Serializable {
 	}
 	
 	public void loadOffsets( SeekableByteChannel in ) throws IOException, MPQException{
-		// read sector table from file; the size of a decoy block asks for a table of up to 16 MB
+		// Read sector table from file, without the entry of the checksums: the game does not look at them, and protectors
+		// leave them out or have them anywhere. The size of a decoy block asks for a table of up to 16 MB
 		int sectors = sectorCount();
 		if( (sectors + 1) * 4L > in.size() - fileOffset ) throw new MPQException("block sector table located outside channel");
 		int[] blockOffsets = new int[sectors + 1];
+		boolean checksums = hasFlag(BlockTable.FLAG_SECTOR_CRC);
 		ByteBuffer temp = ByteBuffer.allocate(blockOffsets.length * 4);
 		in.position( fileOffset );
 		while( temp.hasRemaining() )
@@ -169,7 +169,7 @@ public class ArchivedFile implements Serializable {
 		// validate offsets in case of corruption
 		if( blockOffsets[0] >= 0 && blockOffsets[0] < blockOffsets.length * 4 ||
 				blockOffsets[0] < 0 && blockOffsets[blockOffsets.length - 1] > 0 ) throw new MPQException("block sector intersects sector offset table");
-		else if( blockOffsets[0] < 0 || blockOffsets[0] > blockOffsets.length * 4 ) 
+		else if( blockOffsets[0] < 0 || blockOffsets[0] > (blockOffsets.length + (checksums ? 1 : 0)) * 4 ) 
 			Log.errorf("block at %X has detached sectors starting at %X (%d bytes from end of sector table)%n",
 					fileOffset, fileOffset + blockOffsets[0], blockOffsets[0] - blockOffsets.length * 4);
 		if( fileOffset + blockOffsets[0] < 0 || fileOffset + blockOffsets[blockOffsets.length - 1] > in.size() )
@@ -181,7 +181,7 @@ public class ArchivedFile implements Serializable {
 		}
 		
 		// load CRC sector if present
-		if( hasFlag(BlockTable.FLAG_SECTOR_CRC) && blockOffsets[blockOffsets.length - 1] != blockOffsets[blockOffsets.length - 2] ){
+		if( checksums && blockOffsets[0] > blockOffsets.length * 4 ){
 			archive.sectorChecksumsNotRead();
 		}
 		

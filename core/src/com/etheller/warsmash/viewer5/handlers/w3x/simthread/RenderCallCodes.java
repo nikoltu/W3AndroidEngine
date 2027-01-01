@@ -151,6 +151,10 @@ public final class RenderCallCodes {
 	public static final int BLIGHT_GROUND = 165;
 	/** a = player, f0 = x, f1 = y. */
 	public static final int BOUNTY_EFFECT = 166;
+	/** a = target, b = its player, c = the source's player (else -1), d = 1 if critical, f0 = damage. */
+	public static final int UNIT_HURT = 167;
+	/** a = unit, b = its player, f0 = the life it got back. */
+	public static final int UNIT_HEALED = 168;
 
 	private RenderCallCodes() {
 	}

@@ -26,9 +26,17 @@ public final class LongSearch {
 	private int width;
 	private int goalX;
 	private int goalY;
+	/** The open square with the goal; a way enters it at the goal, not where it comes in. */
+	private int goal;
+	private int nearest;
+	private long nearestDistance;
 	private int current;
 	private int currentX;
 	private int currentY;
+
+	/** Whether the unit can walk past the ends of the side looked at last. */
+	private boolean lowEndOpen;
+	private boolean highEndOpen;
 
 	private boolean reached;
 	private boolean watchesScripts;
@@ -52,19 +60,22 @@ public final class LongSearch {
 			final int nodeLimit, final WayGateEdges gates) {
 		begin(terrain, toX, toY);
 		final int start = terrain.getNode(startX, startY);
+		this.goal = terrain.isOpen(toX, toY) ? terrain.getNode(toX, toY) : NO_NODE;
+		this.nearest = start;
+		this.nearestDistance = Long.MAX_VALUE;
 		add(start, startX, startY, 0, NO_NODE, NO_NODE);
 		if ((startX == toX) && (startY == toY)) {
 			this.reached = true;
 			collectWay(start);
 			return;
 		}
-		final int goal = terrain.isOpen(toX, toY) ? terrain.getNode(toX, toY) : NO_NODE;
-		int nearest = start;
-		long nearestDistance = Long.MAX_VALUE;
 		while (!this.open.isEmpty() && (this.nodesTaken < nodeLimit)) {
 			final int node = this.open.take();
 			this.nodesTaken++;
-			if (node == goal) {
+			if (node == OpenList.OUTDATED) {
+				continue;
+			}
+			if (node == this.goal) {
 				this.reached = true;
 				collectWay(node);
 				return;
@@ -72,16 +83,19 @@ public final class LongSearch {
 			this.current = node;
 			this.currentX = this.places[node] % this.width;
 			this.currentY = this.places[node] / this.width;
-			final long dx = this.currentX - toX;
-			final long dy = this.currentY - toY;
-			final long distance = (dx * dx) + (dy * dy);
-			if (distance < nearestDistance) {
-				nearestDistance = distance;
-				nearest = node;
-			}
 			enterNeighbours(gates);
 		}
-		collectWay(nearest);
+		collectWay(this.nearest);
+	}
+
+	private void noteNearest(final int node, final int x, final int y) {
+		final long dx = x - this.goalX;
+		final long dy = y - this.goalY;
+		final long distance = (dx * dx) + (dy * dy);
+		if (distance < this.nearestDistance) {
+			this.nearestDistance = distance;
+			this.nearest = node;
+		}
 	}
 
 	private void begin(final TerrainSquares terrain, final int toX, final int toY) {
@@ -115,6 +129,11 @@ public final class LongSearch {
 		final int y = this.current / this.width;
 		final int endX = x + size;
 		final int endY = y + size;
+		if (size > 1) {
+			enterSides(x, y, size);
+			enterGates(gates);
+			return;
+		}
 		for (int i = x; i < endX; i++) {
 			enter(i, y - 1);
 		}
@@ -131,6 +150,71 @@ public final class LongSearch {
 		enterCorner(endX, endY, endX - 1, endY - 1);
 		enterCorner(x - 1, endY, x, endY - 1);
 		enterCorner(x - 1, y - 1, x, y);
+		enterGates(gates);
+	}
+
+	/** The neighbours of a square of more than the smallest size. */
+	private void enterSides(final int x, final int y, final int size) {
+		this.lowEndOpen = false;
+		this.highEndOpen = false;
+		enterSide(true, size, this.currentX, y - 1, true, true);
+		final boolean southWest = this.lowEndOpen;
+		final boolean southEast = this.highEndOpen;
+		this.lowEndOpen = false;
+		this.highEndOpen = false;
+		enterSide(false, size, this.currentY, x + size, true, true);
+		final boolean eastSouth = this.lowEndOpen;
+		final boolean eastNorth = this.highEndOpen;
+		this.lowEndOpen = false;
+		this.highEndOpen = false;
+		enterSide(true, size, this.currentX, y + size, true, true);
+		final boolean northWest = this.lowEndOpen;
+		final boolean northEast = this.highEndOpen;
+		this.lowEndOpen = false;
+		this.highEndOpen = false;
+		enterSide(false, size, this.currentY, x - 1, true, true);
+		if (southEast && eastSouth) {
+			enter(x + size, y - 1);
+		}
+		if (eastNorth && northEast) {
+			enter(x + size, y + size);
+		}
+		if (northWest && this.highEndOpen) {
+			enter(x - 1, y + size);
+		}
+		if (this.lowEndOpen && southWest) {
+			enter(x - 1, y - 1);
+		}
+	}
+
+	/**
+	 * Enters the nodes along a part of a side, each at its place nearest to the one the unit comes from. Only an open
+	 * square of more than the smallest size at the end of a side lets the unit past that corner.
+	 */
+	private void enterSide(final boolean alongX, final int size, final int along, final int across,
+			final boolean atLowEnd, final boolean atHighEnd) {
+		final int x = alongX ? along : across;
+		final int y = alongX ? across : along;
+		if (size == 1) {
+			enter(x, y);
+			return;
+		}
+		if (!this.squares.isInside(x, y)) {
+			return;
+		}
+		if (this.squares.getNodeSize((y * this.width) + x) >= size) {
+			enter(x, y);
+			this.lowEndOpen |= atLowEnd;
+			this.highEndOpen |= atHighEnd;
+			return;
+		}
+		final int half = size / 2;
+		final int middle = (along & -size) + half;
+		enterSide(alongX, half, Math.min(along, middle - 1), across, atLowEnd, false);
+		enterSide(alongX, half, Math.max(along, middle), across, false, atHighEnd);
+	}
+
+	private void enterGates(final WayGateEdges gates) {
 		if (gates != null) {
 			for (int i = 0; i < gates.size(); i++) {
 				if (this.squares.touchesGate(this.current, gates, i)) {
@@ -164,8 +248,10 @@ public final class LongSearch {
 		final int node = this.squares.getNode(x, y);
 		final int before = this.costs[this.current];
 		if (this.stamps[node] != this.stamp) {
-			add(node, x, y, before + ((gate != NO_NODE) ? PathSearchConstants.WAY_GATE_COST
-					: measure(x - this.currentX, y - this.currentY)), this.current, gate);
+			final int inX = node == this.goal ? this.goalX : x;
+			final int inY = node == this.goal ? this.goalY : y;
+			add(node, inX, inY, before + ((gate != NO_NODE) ? PathSearchConstants.WAY_GATE_COST
+					: measure(inX - this.currentX, inY - this.currentY)), this.current, gate);
 			return;
 		}
 		final int placeX = this.places[node] % this.width;
@@ -181,6 +267,7 @@ public final class LongSearch {
 	}
 
 	private void add(final int node, final int x, final int y, final int cost, final int parent, final int gate) {
+		noteNearest(node, x, y);
 		this.stamps[node] = this.stamp;
 		this.places[node] = (y * this.width) + x;
 		this.costs[node] = cost;

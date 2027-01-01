@@ -14,6 +14,7 @@ import java.io.InputStream;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -47,7 +48,7 @@ class MapTransferTest {
 	@TempDir
 	Path tmp;
 
-	private final LanTestSupport env = new LanTestSupport();
+	private final LanTestSupport env = new LanTestSupport(false);
 	private final List<Socket> sockets = new CopyOnWriteArrayList<Socket>();
 
 	@AfterEach
@@ -496,7 +497,7 @@ class MapTransferTest {
 		final List<LanMessage> inbox = new CopyOnWriteArrayList<LanMessage>();
 		final List<String> closed = new CopyOnWriteArrayList<String>();
 		final LanConnection c = rawConnect(inbox, closed);
-		c.send(new LanMessages.MapRequest(100001));
+		c.send(new LanMessages.MapRequest(100001, hostConfig(map).map.crc32));
 		waitFor("closed", () -> !closed.isEmpty());
 		waitFor("participant gone", () -> this.env.host.participantCount() == 0);
 	}
@@ -508,11 +509,31 @@ class MapTransferTest {
 		final List<LanMessage> inbox = new CopyOnWriteArrayList<LanMessage>();
 		final List<String> closed = new CopyOnWriteArrayList<String>();
 		final LanConnection c = rawConnect(inbox, closed);
-		c.send(new LanMessages.MapRequest(100000));
+		c.send(new LanMessages.MapRequest(100000, hostConfig(map).map.crc32));
 		waitFor("closed", () -> !closed.isEmpty());
 		for (final LanMessage m : inbox) {
 			assertFalse(m instanceof LanMessages.MapChunk);
 		}
+	}
+
+	/** The guest asked before it heard of the change; bytes of the new map look broken to who waits for the old one. */
+	@Test
+	void whoStillAsksForTheMapBeforeIsNotSentTheNewOne() throws Exception {
+		final File one = MapTestFiles.writeMap(new File(dir("host"), "One.w3x"), 100000, 31);
+		final File two = MapTestFiles.writeMap(new File(dir("host"), "Two.w3x"), 60000, 32);
+		this.env.startHost(hostConfig(one));
+		final List<LanMessage> inbox = new CopyOnWriteArrayList<LanMessage>();
+		final List<String> closed = new CopyOnWriteArrayList<String>();
+		final LanConnection c = rawConnect(inbox, closed);
+		final LanHost.Config next = hostConfig(two);
+		assertTrue(this.env.host.changeMap(next.map, two, 4, false));
+		c.send(new LanMessages.MapRequest(0, hostConfig(one).map.crc32));
+		c.send(new LanMessages.MapRequest(40000, next.map.crc32));
+		waitFor("the map", () -> inbox.stream().anyMatch(m -> m instanceof LanMessages.MapChunk) || !closed.isEmpty());
+		final LanMessages.MapChunk first = (LanMessages.MapChunk) inbox.stream()
+				.filter(m -> m instanceof LanMessages.MapChunk).findFirst().get();
+		assertEquals(40000, first.offset);
+		assertTrue(closed.isEmpty());
 	}
 
 	@Test
@@ -659,6 +680,133 @@ class MapTransferTest {
 		assertOnlyThe(dl, "Resume.w3x");
 	}
 
+	private static Object field(final Object of, final String name) throws ReflectiveOperationException {
+		final java.lang.reflect.Field field = of.getClass().getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(of);
+	}
+
+	@Test
+	void aDiskThatFillsUpEndsTheOneTransferOfThreeAndTheNextGoesOnFromThere() throws Exception {
+		final long size = 4 * 1024 * 1024;
+		final File map = MapTestFiles.writeMap(new File(dir("host"), "Full.w3x"), size, 36);
+		this.env.startHost(hostConfig(map));
+		final LanFaultInjector injector = new LanFaultInjector(3);
+		injector.setDelay(100, 0);
+		this.env.hostLoop.setFaultInjector(injector);
+		final List<MapRecorder> others = new ArrayList<MapRecorder>();
+		for (int i = 0; i < 2; i++) {
+			others.add(new MapRecorder());
+			join("Other" + i, dir("other" + i), others.get(i));
+		}
+		final File dl = dir("dl");
+		final MapRecorder first = new MapRecorder();
+		final Node node = join("Thrall", dl, first);
+		waitFor("under way", 10000, () -> first.progress.size() > 1);
+		// a file that is closed cannot be written, as one on a full disk cannot
+		((java.io.RandomAccessFile) field(field(node.client, "download"), "out")).close();
+		waitFor("the failure", 10000, () -> first.state == LanClient.MAP_FAILED);
+		assertEquals(MapDownload.FAIL_IO, first.failure);
+		assertEquals(1, countParts(dl));
+		final long left = filesIn(dl)[0].length();
+		assertTrue(left > 0 && left < size, "part holds " + left);
+		waitFor("out of the lobby", () -> !first.disconnects.isEmpty());
+
+		final MapRecorder second = new MapRecorder();
+		join("Thrall", dl, second);
+		for (final MapRecorder rec : Arrays.asList(others.get(0), others.get(1), second)) {
+			waitFor("ready", 20000, () -> rec.state == LanClient.MAP_READY);
+			assertSameContent(map, rec.file);
+		}
+		assertEquals(left, (long) second.progress.get(0));
+		assertOnlyThe(dl, "Full.w3x");
+	}
+
+	/** A folder on a disk with so much room left. */
+	private static final class Disk extends File {
+		private volatile long free;
+
+		Disk(final File folder, final long free) {
+			super(folder.getPath());
+			this.free = free;
+		}
+
+		@Override
+		public long getUsableSpace() {
+			return this.free;
+		}
+	}
+
+	@Test
+	void aMapThatHasNoRoomSaysSo() throws Exception {
+		final File map = MapTestFiles.writeMap(new File(dir("host"), "Room.w3x"), 4 * 1024 * 1024, 39);
+		this.env.startHost(hostConfig(map));
+		final MapRecorder before = new MapRecorder();
+		join("Thrall", new Disk(dir("dl"), 1024 * 1024), before);
+		waitFor("the failure", 10000, () -> before.state == LanClient.MAP_FAILED);
+		assertEquals(MapDownload.FAIL_STORAGE, before.failure);
+
+		final LanFaultInjector injector = new LanFaultInjector(3);
+		injector.setDelay(100, 0);
+		this.env.hostLoop.setFaultInjector(injector);
+		final Disk filling = new Disk(dir("dl2"), Long.MAX_VALUE);
+		final MapRecorder during = new MapRecorder();
+		final Node node = join("Jaina", filling, during);
+		waitFor("under way", 10000, () -> during.progress.size() > 1);
+		filling.free = 0;
+		((java.io.RandomAccessFile) field(field(node.client, "download"), "out")).close();
+		waitFor("the failure", 10000, () -> during.state == LanClient.MAP_FAILED);
+		assertEquals(MapDownload.FAIL_STORAGE, during.failure);
+	}
+
+	/** Such as a folder that has the map's name: the map is there, and is not sent once more when that is mended. */
+	@Test
+	void aMapThatCannotGetItsNameIsNotSentAgain() throws Exception {
+		final File map = MapTestFiles.writeMap(new File(dir("host"), "Named.w3x"), 400000, 37);
+		this.env.startHost(hostConfig(map));
+		final File dl = dir("dl");
+		final File inTheWay = new File(dl, "Named.w3x/x");
+		assertTrue(inTheWay.mkdirs());
+		final MapRecorder first = new MapRecorder();
+		join("Thrall", dl, first);
+		waitFor("the failure", 10000, () -> first.state == LanClient.MAP_FAILED);
+		assertEquals(MapDownload.FAIL_IO, first.failure);
+		waitFor("out of the lobby", () -> !first.disconnects.isEmpty());
+		assertTrue(inTheWay.delete() && inTheWay.getParentFile().delete());
+
+		final MapRecorder second = new MapRecorder();
+		join("Thrall", dl, second);
+		waitFor("ready", 10000, () -> second.state == LanClient.MAP_READY);
+		assertFalse(second.states.contains(LanClient.MAP_DOWNLOADING), second.states.toString());
+		assertSameContent(map, second.file);
+		assertOnlyThe(dl, "Named.w3x");
+	}
+
+	/** The app stands still in the background for longer than the host's silence may last, and than its own may. */
+	@Test
+	void aDeviceThatSleptDuringTheTransferGetsTheRestOfTheMap() throws Exception {
+		for (final int sleep : new int[] { 700, 2500 }) {
+			final File map = MapTestFiles.writeMap(new File(dir("host" + sleep), "Slept.w3x"), 8 * 1024 * 1024, 38);
+			this.env.timings.silenceMs = 1000;
+			this.env.timings.keepaliveMs = 200;
+			this.env.startHost(hostConfig(map));
+			final LanFaultInjector injector = new LanFaultInjector(5);
+			injector.setDelay(100, 0);
+			this.env.hostLoop.setFaultInjector(injector);
+			final LanClient.Config cfg = clientConfig("Thrall", dir("dl" + sleep));
+			cfg.mapStallMs = sleep - 200;
+			cfg.hostTemplate = LanTestSupport.hostConfig();
+			cfg.reconnectMs = 20000;
+			final MapRecorder rec = new MapRecorder();
+			final Node node = this.env.join(cfg, rec);
+			waitFor("under way", 10000, () -> rec.progress.size() > 1);
+			node.loop.execute(() -> java.util.concurrent.locks.LockSupport.parkNanos(sleep * 1_000_000L));
+			waitFor("an end", 30000, () -> rec.state == LanClient.MAP_READY || rec.state == LanClient.MAP_FAILED);
+			assertEquals(LanClient.MAP_READY, rec.state, sleep + " ms: failure " + rec.failure);
+			assertSameContent(map, rec.file);
+		}
+	}
+
 	@Test
 	void silentHostFailsTheDownloadButKeepsThePart() throws Exception {
 		final File map = MapTestFiles.writeMap(new File(dir("host"), "Quiet.w3x"), 8 * 1024 * 1024, 35);
@@ -711,7 +859,7 @@ class MapTransferTest {
 		h.dataChecksum = LanTestSupport.DATA;
 		h.playerName = "Slow";
 		out.write(LanCodec.encodeFrame(h));
-		out.write(LanCodec.encodeFrame(new LanMessages.MapRequest(0)));
+		out.write(LanCodec.encodeFrame(new LanMessages.MapRequest(0, hostConfig(map).map.crc32)));
 		out.flush();
 		// the socket is not read for a while; the host must stop at its high-water mark, not buffer 48 MB
 		long stalled = -1;
@@ -824,6 +972,67 @@ class MapTransferTest {
 	@Test
 	void turnsKeepFlowingWhileObserversReceiveAMap() throws Exception {
 		runWithObserversDownloading(24L * 1024 * 1024, 38, 20, 250);
+	}
+
+	/**
+	 * A map for eleven guests: one on a slow link, one who leaves, one without room and one with another map under the
+	 * name. Each of the others has it as soon as its own link allows, and the host holds little of it in memory.
+	 */
+	@Test
+	void elevenGuestsGetAMapWhateverOneOfThemDoes() throws Exception {
+		final long size = Long.getLong("lan.map.mb", 12) * 1024 * 1024;
+		final File map = MapTestFiles.writeMap(new File(dir("host"), "Crowd.w3x"), size, 41);
+		final LanHost.Config hc = hostConfig(map);
+		hc.maxSlots = 12;
+		this.env.startHost(hc);
+		join("Host", dir("dlHost"), new MapRecorder(), map.getParentFile());
+		final List<MapRecorder> recs = new ArrayList<MapRecorder>();
+		final List<Node> nodes = new ArrayList<Node>();
+		final long[] at = new long[11];
+		final LanFaultInjector slow = new LanFaultInjector(5);
+		slow.setDelay(60, 0);
+		System.gc();
+		final Runtime memory = Runtime.getRuntime();
+		final long before = memory.totalMemory() - memory.freeMemory();
+		final long start = System.nanoTime();
+		for (int i = 0; i < 11; i++) {
+			final File folder = dir("dl" + i);
+			if (i == 3) {
+				Files.write(new File(folder, "Crowd.w3x").toPath(), new byte[5000]);
+			}
+			recs.add(new MapRecorder());
+			nodes.add(join("G" + i, i == 2 ? new Disk(folder, size / 2) : folder, recs.get(i)));
+			if (i == 0) {
+				nodes.get(0).loop.setFaultInjector(slow);
+			}
+		}
+		waitFor("the first bytes", 20000, () -> recs.get(1).progress.size() > 1);
+		nodes.get(1).client.leave(LanProtocol.LEAVE_QUIT);
+		long most = 0;
+		final long deadline = start + 600_000_000_000L;
+		for (int left = 9; left > 0 && System.nanoTime() < deadline; Thread.sleep(20)) {
+			left = 0;
+			for (int i = 0; i < 11; i++) {
+				if (at[i] == 0 && recs.get(i).state == LanClient.MAP_READY) {
+					at[i] = (System.nanoTime() - start) / 1000000L;
+				}
+				left += i == 1 || i == 2 || at[i] != 0 ? 0 : 1;
+			}
+			most = Math.max(most, memory.totalMemory() - memory.freeMemory() - before);
+		}
+		System.out.println("map transfer " + (size >> 20) + " MB to 11: " + Arrays.toString(at) + " ms, at most "
+				+ (most >> 20) + " MB in use, garbage included");
+		assertEquals(LanClient.MAP_FAILED, recs.get(2).state);
+		assertEquals(MapDownload.FAIL_STORAGE, recs.get(2).failure);
+		for (int i = 0; i < 11; i++) {
+			if (i != 1 && i != 2) {
+				assertEquals(LanClient.MAP_READY, recs.get(i).state, "G" + i);
+				assertEquals(size, recs.get(i).file.length());
+				assertOnlyThe(dir("dl" + i), "Crowd.w3x");
+			}
+		}
+		assertSameContent(map, recs.get(0).file);
+		assertSameContent(map, recs.get(3).file);
 	}
 
 	@Tag("slow")

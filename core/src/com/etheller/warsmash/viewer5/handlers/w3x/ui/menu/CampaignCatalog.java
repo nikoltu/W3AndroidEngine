@@ -183,6 +183,7 @@ public final class CampaignCatalog {
 		private CCampaignProgress.Snapshot customProgress;
 		/** Whether a custom campaign is played on the difficulty chosen; else it has the one it was made for. */
 		private boolean variableDifficulty = true;
+		private String difficultyName = "";
 		/** Whether the campaign names a background model of its own instead of the look of a game campaign. */
 		private boolean ownBackground;
 		/** The look of the chapters the campaign gives a background of their own, by the chapter's lower-case title. */
@@ -190,6 +191,8 @@ public final class CampaignCatalog {
 		/** Whether the campaign file's missions are Forsaken Kingdom's. */
 		private boolean forsakenKingdom;
 		private List<Part> parts = Collections.emptyList();
+		/** What a custom campaign's file lacks, by the name of the text that says it; null for a whole one. */
+		private String problem;
 
 		private Entry(final CampaignMenuData data, final int number, final String section) {
 			this.data = data;
@@ -200,6 +203,16 @@ public final class CampaignCatalog {
 
 		public boolean isCustom() {
 			return this.customFile != null;
+		}
+
+		/** What the custom campaign's file lacks, by the name of the text that says it; null for a whole one. */
+		public String getProblem() {
+			return this.problem;
+		}
+
+		/** Whether nothing of the custom campaign can be shown but its file and what it lacks. */
+		public boolean isLeftOut() {
+			return (this.problem != null) && this.data.getMissions().isEmpty();
 		}
 
 		/** Whether the custom campaign is made of Forsaken Kingdom's missions, which need that game data. */
@@ -244,6 +257,11 @@ public final class CampaignCatalog {
 		/** Whether the difficulty chosen is played; a custom campaign may be made for one difficulty only. */
 		public boolean isVariableDifficulty() {
 			return this.variableDifficulty;
+		}
+
+		/** What a campaign of fixed difficulty calls it; empty when it does not say, which is played as normal. */
+		public String getDifficultyName() {
+			return this.difficultyName;
 		}
 
 		/** The progress the entry's missions are opened and won in: a custom campaign's own, else the one given. */
@@ -530,6 +548,14 @@ public final class CampaignCatalog {
 	 *
 	 * @param progress the campaign's own progress
 	 */
+	/** A custom campaign that cannot be played, under the name it is found by. */
+	public static Entry leftOut(final File file, final String name, final String problem) {
+		final Entry entry = customEntry(new CampaignMenuData("", name, null, Collections.emptyList()), "", file,
+				new boolean[0], CCampaignProgress.emptySnapshot());
+		entry.problem = problem;
+		return entry;
+	}
+
 	public Entry customEntry(final War3Campaign campaign, final CCampaignProgress.Snapshot progress) {
 		final War3CampaignW3f info = campaign.getInfo();
 		final String race = raceSection(info.getInterfaceRace());
@@ -552,8 +578,8 @@ public final class CampaignCatalog {
 		final boolean[] visible = new boolean[buttons.size()];
 		for (int i = 0; i < buttons.size(); i++) {
 			final War3CampaignW3f.Button button = buttons.get(i);
-			missions.add(new CampaignMission(campaign.text(button.getChapter()), campaign.text(button.getTitle()),
-					button.getMapPath()));
+			missions.add(new CampaignMission(MapNames.readable(campaign.text(button.getChapter()), ""),
+					MapNames.readable(campaign.text(button.getTitle()), button.getMapPath()), button.getMapPath()));
 			visible[i] = button.isVisibleFromStart();
 		}
 		final String author = campaign.text(info.getAuthor());
@@ -565,6 +591,8 @@ public final class CampaignCatalog {
 				MapNames.readable(campaign.getName(), campaign.getFile().getName()), look != null ? look.data : null, background, missions);
 		final Entry entry = customEntry(data, look != null ? look.section : "", campaign.getFile(), visible, progress);
 		entry.variableDifficulty = info.isVariableDifficulty();
+		entry.difficultyName = MapNames.readable(campaign.text(info.getDifficulty()), "");
+		entry.problem = info.getProblem() != null ? "campaign_problem_incomplete" : null;
 		entry.ownBackground = background != null;
 		entry.forsakenKingdom = isForsakenKingdomFile(missions);
 		entry.parts = entry.forsakenKingdom ? parts(entry) : Collections.emptyList();
@@ -787,11 +815,14 @@ public final class CampaignCatalog {
 		return this.entries;
 	}
 
-	/** The numbers scripts know these campaigns by, for the campaigns of this list among the section names given. */
+	/**
+	 * The numbers scripts know these campaigns by, for the campaigns of this list among the
+	 * {@link Entry#getProgressSection() sections of the progress} given.
+	 */
 	public Set<Integer> numbersOf(final Set<String> sections) {
 		final Set<Integer> numbers = new HashSet<>();
 		for (final Entry entry : this.entries) {
-			if (sections.contains(entry.section)) {
+			if (sections.contains(entry.getProgressSection())) {
 				numbers.add(entry.number);
 			}
 		}
@@ -882,7 +913,11 @@ public final class CampaignCatalog {
 			// One file holds two campaigns: the end of its last button is the end of only one of them.
 			return entry.getParts().stream().allMatch(part -> part.isCompleted(entry));
 		}
-		return isMissionWon(entry, entry.getMissions(reforged).size() - 1, progress, reforged);
+		int last = entry.getMissions(reforged).size() - 1;
+		while (entry.isCustom() && (last > 0) && !entry.getMissions(reforged).get(last).hasMap()) {
+			last--;
+		}
+		return isMissionWon(entry, last, progress, reforged);
 	}
 
 	/**

@@ -515,7 +515,7 @@ final class AIMapKnowledge {
 		float hallDistance = Float.MAX_VALUE;
 		CUnit mine = null;
 		float mineDistance = Float.MAX_VALUE;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(owner)) {
 			if ((unit.getPlayerIndex() != owner) || unit.isDead() || !unit.isBuilding()) {
 				continue;
 			}

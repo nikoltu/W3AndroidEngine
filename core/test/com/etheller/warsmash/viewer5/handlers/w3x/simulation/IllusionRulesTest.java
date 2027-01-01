@@ -403,7 +403,7 @@ class IllusionRulesTest {
 
 	@Test
 	void bootsAndItemsOfRegeneration() {
-		assertFollows(SPEED, 60f, passive(StatBuffType.MVSPD, "60", (game, unit) -> unit.getSpeed()));
+		assertAlwaysGiven(SPEED, 60f, passive(StatBuffType.MVSPD, "60", (game, unit) -> unit.getSpeed()));
 		assertFollows(LIFE, 2f, passive(StatBuffType.HPGEN, "2", (game, unit) -> lifeRegeneration(unit)));
 		assertFollows(MANA, 3f, passive(StatBuffType.MPGEN, "3", (game, unit) -> manaRegeneration(unit)));
 	}

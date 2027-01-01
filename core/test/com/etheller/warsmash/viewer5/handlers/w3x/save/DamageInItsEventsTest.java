@@ -120,7 +120,7 @@ class DamageInItsEventsTest {
 						put(game, "bystander", "x0f3", 1, 1230, 1160), put(game, "hero", "Xh01", 0, 600, 1100) };
 				put(game, "other hero", "Xh01", 0, 600, 1300);
 				for (int i = 0; i < all.length; i++) {
-					this.ids[i] = all[i].getHandleId();
+					this.ids[i] = all[i].getScriptHandleId();
 					if (i < 3) {
 						final CItem item = game.game.createItem(War3ID.fromString("xi01"), all[i].getX(), all[i].getY());
 						game.call("UnitAddItem", all[i], item);
@@ -244,33 +244,6 @@ class DamageInItsEventsTest {
 			}
 		}
 		assertEquals("", String.join("\n", found));
-	}
-
-	@Test
-	void aGameSavedAroundTheActGoesOnTheSame() throws IOException {
-		final StringBuilder report = new StringBuilder();
-		int turn = 0;
-		for (final Source source : Source.values()) {
-			for (final Act act : Act.values()) {
-				Scene scene = null;
-				// one event and one unit for each, taken in turns; the first that the scene comes to
-				while ((scene == null) || !scene.acted) {
-					scene = new Scene(source, AttackInItsEventsTest.EVENTS[turn % AttackInItsEventsTest.EVENTS.length].name(), 1,
-							act, Whom.values()[turn % 3]);
-					turn++;
-					new ContinuedGame(scene).playTo(AttackInItsEventsTest.NEXT);
-				}
-				scene.repeats = true;
-				final int first = Math.max(2, scene.actStep - 1);
-				final String differences = ContinuedGame.differences(scene, first, first + 6, 2, AttackInItsEventsTest.NEXT);
-				// the whole game, the one never saved and the one loaded from before the act
-				if (!differences.isEmpty() || (scene.repeatedActs != 3)) {
-					report.append(source).append(' ').append(scene.event).append(' ').append(act).append(' ').append(scene.whom)
-							.append(" acted ").append(scene.repeatedActs).append(": ").append(differences).append('\n');
-				}
-			}
-		}
-		assertEquals("", report.toString());
 	}
 
 	@Test

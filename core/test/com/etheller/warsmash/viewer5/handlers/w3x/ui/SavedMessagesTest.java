@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -20,23 +21,39 @@ import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.ScreenlessGameUI;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitTypeData;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMessage;
 
 /** The texts on the screen of a saved game are on the screen of the loaded one, for as long as they had left. */
 class SavedMessagesTest {
 	private static final class Screen {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		final ScreenlessGameUI root = new ScreenlessGameUI(Collections.emptyMap());
 		final MeleeUIMessages messages = new MeleeUIMessages(this.ui);
+		final MeleeUICinematics cinematics = new MeleeUICinematics(this.ui);
 
 		Screen() {
 			TestObjects.set(this.ui, "rootFrame", this.root.gameUI);
-			TestObjects.set(this.ui, "uiViewport", new HudViewport(1600, 1200, new OrthographicCamera()));
+			final HudViewport viewport = new HudViewport(1600, 1200, new OrthographicCamera());
+			viewport.setWorldSize(1600, 1200);
+			TestObjects.set(this.ui, "uiViewport", viewport);
 			final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 			TestObjects.set(viewer, "fastForwardTarget", -1);
+			final RenderUnitTypeData types = TestObjects.allocate(RenderUnitTypeData.class);
+			TestObjects.set(types, "unitIdToTypeData", new HashMap<>());
+			TestObjects.set(types, "objectData", InterfaceStage.nothing(ObjectData.class));
+			TestObjects.set(viewer, "renderUnitTypeData", types);
 			TestObjects.set(this.ui, "war3MapViewer", viewer);
+			TestObjects.set(this.ui, "messages", this.messages);
+			TestObjects.set(this.ui, "portrait", MadeInterface.portrait());
+			TestObjects.set(this.ui, "cinematicPortrait",
+					new MeleeUICinematics.CinematicPortrait(null, new SimpleFrame("CinematicScenePanel", null)));
+			final SimpleFrame letterbox = new SimpleFrame("CinematicPanel", null);
+			letterbox.setVisible(false);
+			TestObjects.set(this.ui, "cinematicPanel", letterbox);
 			final MeleeMessageLog log = TestObjects.allocate(MeleeMessageLog.class);
 			final SimpleFrame closed = new SimpleFrame("log", null);
 			closed.setVisible(false);
@@ -48,6 +65,12 @@ class SavedMessagesTest {
 			final StringFrame error = this.root.gameUI.createStringFrame("Error", this.root.gameUI, Color.YELLOW,
 					TextJustify.LEFT, TextJustify.BOTTOM, 0.01f);
 			error.setVisible(false);
+			for (final String line : new String[] { "cinematicSpeakerText", "cinematicDialogueText" }) {
+				final StringFrame text = this.root.gameUI.createStringFrame(line, this.root.gameUI, Color.WHITE,
+						TextJustify.LEFT, TextJustify.TOP, 0.01f);
+				text.setVisible(false);
+				TestObjects.set(this.cinematics, line, text);
+			}
 			TestObjects.set(this.messages, "errorMessageFrame", error);
 			TestObjects.set(this.messages, "worldFrameUnitMessageFontHeight", 0.013f);
 		}
@@ -119,6 +142,28 @@ class SavedMessagesTest {
 		final Screen loaded = new Screen();
 		loaded.messages.restoreMessages(state);
 		assertEquals(Arrays.asList("stays"), log(loaded));
+	}
+
+	@Test
+	void aLineSaidOutsideACinematicIsThereOnce() {
+		final Screen screen = new Screen();
+		screen.cinematics.forceCinematicSubtitles(true);
+		screen.cinematics.setCinematicScene(0, null, "Thrall", "Stay close.", 9, 8);
+		assertEquals(1, screen.texts().size());
+		final SavedInterfaceState state = new SavedInterfaceState();
+		screen.messages.captureMessages(state);
+		screen.cinematics.captureScene(state);
+		for (final boolean older : new boolean[] { false, true }) {
+			if (older) {
+				state.messages = null;
+			}
+			final Screen loaded = new Screen();
+			loaded.messages.restoreMessages(state);
+			loaded.cinematics.forceCinematicSubtitles(true);
+			loaded.cinematics.restoreScene(state);
+			assertEquals(1, loaded.texts().size(), "older save: " + older);
+			assertEquals(log(screen), log(loaded), "older save: " + older);
+		}
 	}
 
 	@Test

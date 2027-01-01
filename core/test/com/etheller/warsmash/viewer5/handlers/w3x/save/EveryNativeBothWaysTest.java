@@ -1,7 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.AbstractList;
@@ -42,7 +47,8 @@ import com.etheller.warsmash.NoSurvivedErrors;
 
 /**
  * Every native the engine has code for, called by a script played as JASS and written out as Lua with ordinary values,
- * with nothing, with numbers out of range, with empty and long texts and with handles of another kind. There is no list
+ * with nothing, with numbers out of range, with empty and long texts, with handles of another kind and with handles of
+ * what was destroyed just before or at the start. There is no list
  * of the natives here: what each takes is what it reads when it is called in a game that is thrown away afterwards.
  */
 @NoSurvivedErrors.Expected("Natives called with everything they cannot use")
@@ -52,7 +58,7 @@ class EveryNativeBothWaysTest {
 	 * The way the calls are made, what the tests themselves give scripts, FourCC, which JASS does not have and a Lua
 	 * script gets from the game's helper file, and what tells the time of the day.
 	 */
-	private static final Set<String> LEFT_OUT = new HashSet<>(Arrays.asList("ExecuteFunc", "Say", "LocalValue", "Transform", "Board",
+	static final Set<String> LEFT_OUT = new HashSet<>(Arrays.asList("ExecuteFunc", "Say", "LocalValue", "Transform", "Board",
 			"MakeIllusion", "NewDialog", "NewButton", "NewSound", "PlaySound", "FourCC", "JNGetLocalDateTime", "JNGetLocalUnixTime",
 			"JNServerTime", "JNServerUnixTime",
 			// the switch of the model cinematics belongs to the viewer, which is not saved here
@@ -62,7 +68,7 @@ class EveryNativeBothWaysTest {
 	private static final Pattern CAST = Pattern.compile("class (\\S+) cannot be cast to class (\\S+)");
 
 	/** A handle of each kind and how a script makes it. */
-	private static final Map<String, String> MADE = new LinkedHashMap<>();
+	static final Map<String, String> MADE = new LinkedHashMap<>();
 	static {
 		for (final String[] kind : HandlesUsedAgainTest.KINDS) {
 			MADE.put(kind[0], kind[1]);
@@ -72,7 +78,19 @@ class EveryNativeBothWaysTest {
 		MADE.put("hashtable", "InitHashtable()");
 	}
 
-	private static final class Signature {
+	/** How a script destroys what is in h_ or g_ of the kind. */
+	static final Map<String, String> DESTROYED = new LinkedHashMap<>();
+	static {
+		for (final String[] kind : HandlesUsedAgainTest.KINDS) {
+			DESTROYED.put(kind[0], kind[2].replace("?", "h_" + kind[0]));
+		}
+		DESTROYED.put("button", "DialogClear(h_dialog)");
+		DESTROYED.put("questitem", "DestroyQuest(h_quest)");
+		DESTROYED.put("event", "DestroyTrigger(h_trigger)");
+		DESTROYED.keySet().removeAll(Arrays.asList("trackable", "framehandle"));
+	}
+
+	static final class Signature {
 		final String name;
 		final TreeMap<Integer, String> types = new TreeMap<>();
 		String returns;
@@ -147,7 +165,7 @@ class EveryNativeBothWaysTest {
 	}
 
 	/** Holds one handle of each kind in the variables h_kind. */
-	private static String holding(final boolean withFrames) {
+	static String holding(final boolean withFrames) {
 		final StringBuilder text = new StringBuilder("globals\nhashtable table = null\nunit walker = null\nmultiboard board = null\n"
 				+ "trigger host = null\nconditionfunc counting = null\ntimer clock = null\nrect place = null\ninteger counter = 0\n");
 		for (final String kind : MADE.keySet()) {
@@ -409,19 +427,41 @@ class EveryNativeBothWaysTest {
 				? ((HandleJassValue) value).getType().getName() : "nothing";
 	}
 
-	private static List<Signature> signatures(final Map<String, String> enums) throws IOException {
+	/**
+	 * The natives with the types of the list native-types.txt, where a name(type,type) and what it returns are a line: what
+	 * a native reads does not always tell what a script has to give it. One that is not in the list is read as above.
+	 */
+	static List<Signature> listedSignatures(final Map<String, String> enums) throws IOException {
+		final Map<String, Signature> listed = new HashMap<>();
+		try (BufferedReader in = new BufferedReader(new InputStreamReader(
+				EveryNativeBothWaysTest.class.getResourceAsStream("/native-types.txt"), StandardCharsets.UTF_8))) {
+			for (String line = in.readLine(); line != null; line = in.readLine()) {
+				final Signature signature = new Signature(line.substring(0, line.indexOf('(')));
+				final String types = line.substring(line.indexOf('(') + 1, line.indexOf(')'));
+				for (final String type : types.isEmpty() ? new String[0] : types.split(",")) {
+					signature.types.put(signature.types.size(), type);
+				}
+				signature.returns = line.substring(line.indexOf(')') + 2);
+				listed.put(signature.name, signature);
+				missingTypes.addAll(signature.types.values());
+			}
+		}
+		return readAll(enums, listed);
+	}
+
+	static List<Signature> signatures(final Map<String, String> enums) throws IOException {
 		int missing;
 		do {
 			missing = missingTypes.size();
-			readAll(new HashMap<>());
+			readAll(new HashMap<>(), declared());
 		} while (missingTypes.size() > missing);
-		return readAll(enums);
+		return readAll(enums, declared());
 	}
 
-	private static List<Signature> readAll(final Map<String, String> enums) throws IOException {
+	private static List<Signature> readAll(final Map<String, String> enums, final Map<String, Signature> declared)
+			throws IOException {
 		final List<Signature> all = new ArrayList<>();
 		Scratch scratch = new Scratch(enums);
-		final Map<String, Signature> declared = declared();
 		int count = 0;
 		for (final String name : new TreeSet<>(scratch.natives())) {
 			if (LEFT_OUT.contains(name)) {
@@ -508,13 +548,13 @@ class EveryNativeBothWaysTest {
 		}
 	});
 
-	private static final Set<String> PLAIN = new HashSet<>(
+	static final Set<String> PLAIN = new HashSet<>(
 			Arrays.asList("integer", "real", "string", "boolean", "code"));
 	/** Types nobody has to declare. */
 	private static final Set<String> BUILT_IN = new HashSet<>(
 			Arrays.asList("integer", "real", "string", "boolean", "code", "handle", "nothing"));
 
-	private static String said(final String returns, final String call) {
+	static String said(final String returns, final String call) {
 		switch (returns) {
 		case "nothing":
 		case "code":
@@ -532,21 +572,27 @@ class EveryNativeBothWaysTest {
 		}
 	}
 
-	private static String script(final List<Signature> natives, final Map<String, String> enums) {
+	/** The types and natives of a script; the natives that load a handle of a type out of a table go to the loaders. */
+	static String declarations(final List<Signature> natives, final Map<String, String> enums,
+			final Map<String, String> loaders) {
 		final Set<String> known = new HashSet<>();
 		final StringBuilder declarations = new StringBuilder(declarationsOf(known));
+		for (final String line : ContinuedGame.SCRIPT.split("\n")) {
+			if (line.startsWith("type ")) {
+				known.add(line.split(" ")[1]);
+			}
+		}
 		final Set<String> types = new TreeSet<>(enums.keySet());
 		types.addAll(missingTypes);
 		types.removeAll(BUILT_IN);
 		for (final String type : types) {
 			if (known.add(type)) {
-				declarations.append("type ").append(type).append(" extends handle\n");
+				declarations.append("type ").append(type).append(parentOf(type)).append('\n');
 			}
 		}
-		final Map<String, String> loaders = new HashMap<>();
 		for (final Signature signature : natives) {
 			if (!BUILT_IN.contains(signature.returns) && known.add(signature.returns)) {
-				declarations.append("type ").append(signature.returns).append(" extends handle\n");
+				declarations.append("type ").append(signature.returns).append(parentOf(signature.returns)).append('\n');
 			}
 			if (known.add(signature.name)) {
 				declarations.append(signature.declaration());
@@ -555,11 +601,25 @@ class EveryNativeBothWaysTest {
 				loaders.putIfAbsent(signature.returns, signature.name);
 			}
 		}
-		final StringBuilder text = new StringBuilder(declarations).append(holding(false)).append(String.join("\n",
+		return declarations.toString();
+	}
+
+	private static String parentOf(final String type) {
+		return type.equals("filterfunc") ? " extends boolexpr" : type.endsWith("event") ? " extends eventid" : " extends handle";
+	}
+
+	private static String script(final List<Signature> natives, final Map<String, String> enums) {
+		final Map<String, String> loaders = new HashMap<>();
+		final StringBuilder text = new StringBuilder(declarations(natives, enums, loaders)).append(holding(false)).append(String.join("\n",
 				"globals", "string long = \"\"", "integer batch = 0", "hashtable mixed = null", "endglobals",
 				"function Truth takes boolean b returns string", "if b then", "return \"yes\"", "endif", "return \"no\"",
 				"endfunction", "function Text takes string s returns string", "if s == null then", "return \"null\"", "endif",
 				"return \"'\" + s + \"'\"", "endfunction", ""));
+		text.append("globals\n");
+		for (final String kind : DESTROYED.keySet()) {
+			text.append(kind).append(" g_").append(kind).append(" = null\n");
+		}
+		text.append("endglobals\n");
 		final List<StringBuilder> batches = new ArrayList<>();
 		int count = 0;
 		for (final Signature signature : natives) {
@@ -568,25 +628,35 @@ class EveryNativeBothWaysTest {
 			}
 			final StringBuilder batch = batches.get(batches.size() - 1);
 			final Set<String> kinds = new TreeSet<>(signature.types.values());
-			for (int round = 0; round <= ROUNDS.size(); round++) {
+			for (int round = 0; round <= ROUNDS.size() + 2; round++) {
 				final boolean mixed = round == ROUNDS.size();
+				final boolean destroyed = round > ROUNDS.size();
+				final boolean destroyedNow = round == ROUNDS.size() + 1;
 				final List<String> arguments = new ArrayList<>();
-				boolean differs = !mixed && ((round == 0) || (signature.count() > 0));
+				boolean differs = !mixed && !destroyed && ((round == 0) || (signature.count() > 0));
 				for (int i = 0; i < signature.count(); i++) {
 					final String type = signature.type(i);
 					if (PLAIN.contains(type)) {
-						arguments.add(ROUNDS.get(mixed ? 0 : round).apply(type));
+						arguments.add(ROUNDS.get(mixed || destroyed ? 0 : round).apply(type));
 					}
 					else if (mixed && loaders.containsKey(type)) {
 						arguments.add(loaders.get(type) + "(mixed, " + (type.equals("group") ? 1 : 0) + ", 0)");
 						differs = true;
 					}
+					else if (destroyed && DESTROYED.containsKey(type)) {
+						arguments.add((destroyedNow ? "h_" : "g_") + type);
+						differs = true;
+					}
 					else if (enums.containsKey(type)) {
-						arguments.add(round == 1 ? "null" : enums.get(type) + "(" + new int[] { 1, 0, 9999, 0, 2, 1 }[round] + ")");
+						arguments.add(round == 1 ? "null" : enums.get(type) + "(" + new int[] { 1, 0, 9999, 0, 2, 1, 1, 1 }[round] + ")");
 					}
 					else {
 						arguments.add((round == 1) || !MADE.containsKey(type) ? "null" : "h_" + type);
 					}
+				}
+				if (destroyed && signature.name.startsWith("GetLightningColor")) {
+					// The id of a lightning never goes back, so nothing tells when a script in Lua lets go of a destroyed one.
+					continue;
 				}
 				if (!differs || TOO_LARGE.contains("R" + round + "_" + signature.name)) {
 					continue;
@@ -597,6 +667,11 @@ class EveryNativeBothWaysTest {
 				for (final String kind : kinds) {
 					if (MADE.containsKey(kind)) {
 						text.append("call Make_").append(kind).append("()\n");
+					}
+				}
+				for (final String kind : kinds) {
+					if (destroyedNow && DESTROYED.containsKey(kind)) {
+						text.append("call ").append(DESTROYED.get(kind)).append('\n');
 					}
 				}
 				final String returned = said(signature.returns, call);
@@ -614,10 +689,16 @@ class EveryNativeBothWaysTest {
 			text.append("function Batch").append(i).append(" takes nothing returns nothing\n").append(batches.get(i))
 					.append("endfunction\n");
 		}
+		text.append("function DestroyEach takes nothing returns nothing\n");
+		for (final Map.Entry<String, String> kind : DESTROYED.entrySet()) {
+			text.append("call Make_").append(kind.getKey()).append("()\nset g_").append(kind.getKey()).append(" = h_")
+					.append(kind.getKey()).append("\ncall ").append(kind.getValue()).append('\n');
+		}
+		text.append("endfunction\n");
 		return text.append("function Next takes nothing returns nothing\ncall ExecuteFunc(\"Again\")\n"
 				+ "call ExecuteFunc(\"Batch\" + I2S(batch))\nset batch = batch + 1\nendfunction\n"
 				+ "function main takes nothing returns nothing\nloop\nexitwhen StringLength(long) > 3000\n"
-				+ "set long = long + \"0123456789\"\nendloop\nset mixed = InitHashtable()\ncall Make_group()\ncall Make_timer()\n"
+				+ "set long = long + \"0123456789\"\nendloop\nset mixed = InitHashtable()\ncall ExecuteFunc(\"Again\")\ncall ExecuteFunc(\"DestroyEach\")\ncall Make_group()\ncall Make_timer()\n"
 				+ "call SaveGroupHandle(mixed, 0, 0, h_group)\ncall SaveTimerHandle(mixed, 1, 0, h_timer)\n"
 				+ "call TimerStart(CreateTimer(), 0.05, true, function Next)\nendfunction\n").toString();
 	}
@@ -628,5 +709,101 @@ class EveryNativeBothWaysTest {
 		final List<Signature> natives = signatures(enums);
 		final String script = script(natives, enums);
 		SameScriptBothWays.assertAlike(() -> told(script), (natives.size() / IN_A_STEP) + 3, 9, 27);
+	}
+
+	/** The script as someone would write it in Lua: without the arithmetic and the counting that JASS written out has. */
+	private static String byHand(final String jass) {
+		final StringBuilder lua = new StringBuilder();
+		boolean globals = false;
+		for (final String line : jass.split("\n")) {
+			if (line.startsWith("type ") || line.startsWith("native ")) {
+				continue;
+			}
+			if (line.equals("globals") || line.equals("endglobals")) {
+				globals = line.equals("globals");
+				continue;
+			}
+			String text = globals ? line.substring(line.indexOf(' ') + 1) : line;
+			final Matcher head = Pattern.compile("function (\\w+) takes (.*) returns \\w+").matcher(text);
+			if (head.matches()) {
+				final String takes = head.group(2);
+				text = "function " + head.group(1) + "(" + (takes.equals("nothing") ? "" : takes.replaceAll("\\w+ (\\w+)", "$1"))
+						+ ")";
+			}
+			else {
+				text = text.replaceFirst("^(call|set) ", "").replaceFirst("^exitwhen (.*)$", "if $1 then break end")
+						.replaceFirst("^loop$", "while true do").replaceFirst("^end(if|loop|function)$", "end")
+						.replaceAll("\\bfunction (\\w+)", "$1").replaceAll("\\bnull\\b(?!\")", "nil")
+						.replaceAll("(?<!\")'(\\w{4})'", "FourCC('$1')")
+						// a literal of JASS keeps 32 bits of its whole part
+						.replace("100000000000000000000.0", "1661992960.0");
+				if (text.contains("\"")) {
+					text = text.replace(" + ", " .. ");
+				}
+			}
+			lua.append(text).append('\n');
+		}
+		return lua.toString();
+	}
+
+	/**
+	 * What a map written in Lua reads otherwise: it holds nothing of what is destroyed, and gets an object also for a
+	 * filter without a function. The difficulty is the player's own, which the game before has set.
+	 */
+	private static final Set<String> OTHERWISE_IN_LUA = new HashSet<>(Arrays.asList("R1_Filter", "R4_Filter",
+			"R6_BlzGetLocalSpecialEffectX", "R7_BlzGetLocalSpecialEffectX", "R6_BlzGetLocalSpecialEffectY",
+			"R7_BlzGetLocalSpecialEffectY", "R6_BlzGetSpecialEffectScale", "R7_BlzGetSpecialEffectScale", "R6_GetItemType",
+			"R7_GetItemType", "R6_IsQuestDiscovered", "R7_IsQuestDiscovered", "R6_IsQuestEnabled", "R7_IsQuestEnabled",
+			"R6_IsQuestRequired", "R7_IsQuestRequired", "R0_GetDefaultDifficulty"));
+
+	private static List<String> answers(final String script, final boolean lua, final int steps) throws IOException {
+		final ContinuedGame game = new ContinuedGame(new SameScriptBothWays.Told(script) {
+			@Override
+			boolean inLua() {
+				return lua;
+			}
+
+			@Override
+			String lua() {
+				return lua ? byHand(script) : null;
+			}
+		});
+		game.playTo(steps);
+		final List<String> said = new ArrayList<>();
+		for (final String line : game.said) {
+			// A map in Lua keeps the ids of what it holds, so new things get others; a text that is none is empty to it.
+			said.add(line.replaceAll("\\b10[45]\\d{4}\\b", "a handle").replaceFirst(" null$", " ''"));
+		}
+		game.close();
+		return said;
+	}
+
+	@Test
+	void aMapWrittenInLuaGetsTheSameAnswers() throws IOException {
+		final Map<String, String> enums = new TreeMap<>();
+		final List<Signature> natives = signatures(enums);
+		final String script = script(natives, enums);
+		final int steps = (natives.size() / IN_A_STEP) + 3;
+		final List<String> jass = answers(script, false, steps);
+		final List<String> lua = answers(script, true, steps);
+		assertTrue(jass.size() > (4 * natives.size()), jass.size() + " answers");
+		// A text that is nil is an error to a native in Lua, which ends the function.
+		final Set<String> noText = new HashSet<>();
+		for (final Signature signature : natives) {
+			if (signature.types.containsValue("string")) {
+				noText.add("R1_" + signature.name);
+			}
+		}
+		for (final List<String> answers : Arrays.asList(jass, lua)) {
+			answers.removeIf(line -> noText.contains(line.split(" ")[1]));
+		}
+		final List<String> different = new ArrayList<>(jass);
+		lua.forEach(different::remove);
+		final List<String> other = new ArrayList<>(lua);
+		jass.forEach(other::remove);
+		other.replaceAll(line -> "in Lua " + line);
+		different.addAll(other);
+		different.removeIf(line -> OTHERWISE_IN_LUA.contains(line.replaceFirst("^(in Lua )?\\d+: (\\S+).*$", "$2")));
+		assertEquals("", String.join("\n", different));
 	}
 }

@@ -56,6 +56,9 @@ public class CBehaviorOrcBuild extends AbstractCBehaviorBuild {
 		this.unit.setAcceptingOrders(false);
 		this.unit.setInvulnerableSource(simulation, CUnit.INSIDE_INVULNERABLE, true);
 		onStructureCreated(simulation, constructedStructure, abilityBuildInProgress);
+		// Measured: a worker inside has the position of the building.
+		this.unit.setPoint(constructedStructure.getX(), constructedStructure.getY(), simulation.getWorldCollision(),
+				simulation.getRegionManager());
 	}
 
 	protected void onStructureCreated(final CSimulation game, final CUnit constructedStructure,

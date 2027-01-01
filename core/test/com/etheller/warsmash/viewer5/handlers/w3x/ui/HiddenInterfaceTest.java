@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -18,10 +19,12 @@ import org.junit.jupiter.api.io.TempDir;
 import com.badlogic.gdx.Gdx;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.TouchLayout;
+import com.etheller.warsmash.input.touch.VirtualModifiers;
 import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.ScriptUiState;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 
@@ -149,6 +152,31 @@ class HiddenInterfaceTest {
 		}
 	}
 
+	/** What the player was aiming or carrying when a scene took the control is over, also after the scene. */
+	@Test
+	void nothingWaitsForAClickAfterAScene() throws IOException {
+		for (final boolean carried : new boolean[] { false, true }) {
+			try (GameFingers fingers = fingers(HudStage.Data.WIDE, TouchLayout.SMART)) {
+				final SpriteFrame cursor = TestObjects.allocate(SpriteFrame.class);
+				TestObjects.set(cursor, "childFrames", new ArrayList<>());
+				TestObjects.set(fingers.ui, "cursorFrame", cursor);
+				fingers.aimCommand();
+				if (carried) {
+					fingers.ui.draggingItem = TestObjects.allocate(CItem.class);
+				}
+				fingers.ui.minimapSignalTargeting = true;
+				final CommandCardIcon cancel = fingers.ui.commandCard[2][3];
+				cancel.setVisible(true);
+				fingers.ui.cinematics.enableUserControl(false);
+				fingers.ui.cinematics.enableUserControl(true);
+				assertNull(fingers.ui.activeCommand);
+				assertNull(fingers.ui.draggingItem, "the item is back in its slot");
+				assertFalse(fingers.ui.minimapSignalTargeting, "a signal");
+				assertFalse(cancel.isVisible(), "the button that called the command off");
+			}
+		}
+	}
+
 	@Test
 	void everyPartOfTheInterfaceIsOffTheScreen() throws IOException {
 		for (final TouchLayout layout : layouts()) {
@@ -166,6 +194,76 @@ class HiddenInterfaceTest {
 					assertFalse(fingers.ui.meleeUIMinimap.isVisible(), at);
 					assertTrue(fingers.ui.cinematicPanel.isVisible(), at);
 				}
+			}
+		}
+	}
+
+	/** As BlzHideOriginFrames does, by itself or when a game is loaded in which a script had called it. */
+	private static void hideFrames(final MeleeUI ui, final boolean hide) {
+		if (hide) {
+			ui.originFramesHidden();
+		}
+		ui.war3MapViewer.scriptUiState.setOriginFramesHidden(hide);
+		if (!hide) {
+			ui.originFramesShown();
+		}
+	}
+
+	@Test
+	void theTouchButtonsGoAndComeWithTheFramesAScriptHides() throws IOException {
+		for (final TouchLayout layout : layouts()) {
+			try (GameFingers fingers = fingers(HudStage.Data.WIDE, layout)) {
+				final float[] group = fingers.middle(fingers.windows.hud.part("group 0").at);
+				final int x = Math.round(group[0]);
+				final int y = Math.round(group[1]);
+				for (int i = 0; i < 2; i++) {
+					assertTrue(fingers.ui.touchOverlaySlotAt(x, y) >= 0, layout.toString());
+					hideFrames(fingers.ui, true);
+					assertEquals(-1, fingers.ui.touchOverlaySlotAt(x, y), layout.toString());
+					hideFrames(fingers.ui, false);
+				}
+				assertTrue(fingers.ui.touchOverlaySlotAt(x, y) >= 0, layout.toString());
+			}
+		}
+	}
+
+	@Test
+	void nothingWaitsForAClickOnceTheInterfaceIsHidden() throws IOException {
+		for (final boolean frames : new boolean[] { false, true }) {
+			try (GameFingers fingers = fingers(HudStage.Data.WIDE, TouchLayout.SMART)) {
+				fingers.aimCommand();
+				fingers.ui.minimapSignalTargeting = true;
+				if (frames) {
+					hideFrames(fingers.ui, true);
+				}
+				else {
+					fingers.ui.cinematics.showInterface(false, 2);
+				}
+				assertNull(fingers.ui.activeCommand, "frames " + frames);
+				assertFalse(fingers.ui.minimapSignalTargeting, "frames " + frames);
+			}
+		}
+	}
+
+	@Test
+	void aHeldShiftEndsWithItsButton() throws IOException {
+		for (final boolean frames : new boolean[] { false, true }) {
+			try (GameFingers fingers = fingers(HudStage.Data.WIDE, TouchLayout.SMART)) {
+				final float[] shift = fingers.middle(fingers.windows.hud.part("shift").at);
+				fingers.down(0, shift);
+				fingers.pass(100);
+				assertTrue(VirtualModifiers.isShiftDown());
+				if (frames) {
+					hideFrames(fingers.ui, true);
+				}
+				else {
+					fingers.ui.cinematics.showInterface(false, 0);
+				}
+				fingers.pass(50);
+				assertFalse(VirtualModifiers.isShiftDown(), "frames " + frames);
+				fingers.up(0, shift);
+				fingers.pass(50);
+				assertFalse(VirtualModifiers.isShiftDown(), "frames " + frames);
 			}
 		}
 	}

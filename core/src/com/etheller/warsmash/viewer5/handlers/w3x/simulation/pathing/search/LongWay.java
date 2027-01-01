@@ -97,10 +97,10 @@ public final class LongWay {
 	}
 
 	/** Moves the point ahead on when the unit has come to it. */
-	void aim(final PathingGrid grid, final UnitField field) {
+	void aim() {
 		followGoal();
 		if (this.walked && this.comesToAhead && hasMore()) {
-			goAhead(grid, field);
+			goAhead();
 		}
 		this.walked = false;
 	}
@@ -109,7 +109,7 @@ public final class LongWay {
 	 * Moves the point ahead on along the way, to the next bend when the unit has no room where it ends up, and no
 	 * further than into a way gate.
 	 */
-	void goAhead(final PathingGrid grid, final UnitField field) {
+	public void goAhead() {
 		if (this.gate != null) {
 			this.aheadX = this.gate.toX;
 			this.aheadY = this.gate.toY;
@@ -122,16 +122,6 @@ public final class LongWay {
 			final float dx = pointX - this.aheadX;
 			final float dy = pointY - this.aheadY;
 			final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
-			if (length > left) {
-				final float x = this.aheadX + (dx * (left / length));
-				final float y = this.aheadY + (dy * (left / length));
-				if (field.isTerrainFree(grid.getCellX(x), grid.getCellY(y))) {
-					this.aheadX = x;
-					this.aheadY = y;
-					return;
-				}
-				left = 0;
-			}
 			this.aheadX = pointX;
 			this.aheadY = pointY;
 			this.gate = this.points.getGate(this.next);
@@ -146,16 +136,20 @@ public final class LongWay {
 		}
 	}
 
+	public boolean hasMoreAhead() {
+		return hasMore();
+	}
+
 	/** Whether the way goes on behind the point ahead. */
 	boolean hasMore() {
 		return (this.gate != null) || (this.next < this.points.size());
 	}
 
-	float getAheadX() {
+	public float getAheadX() {
 		return this.aheadX;
 	}
 
-	float getAheadY() {
+	public float getAheadY() {
 		return this.aheadY;
 	}
 

@@ -72,6 +72,10 @@ class LostContextTest extends WorldFrameRig {
 				.getDeclaredConstructor();
 		banks.setAccessible(true);
 		TestObjects.set(ground, "groundBanks", banks.newInstance());
+		final Constructor<?> waves = Class.forName(Terrain.class.getPackage().getName() + ".WaterDetail")
+				.getDeclaredConstructor();
+		waves.setAccessible(true);
+		TestObjects.set(ground, "waterDetail", waves.newInstance());
 		TestObjects.set(ground, "cliffMeshes", new ArrayList<>());
 		TestObjects.set(ground, "groundTextures", new ArrayList<>());
 		return ground;
@@ -358,7 +362,25 @@ class LostContextTest extends WorldFrameRig {
 			scaler.setSharpen(kind == 0 ? 0 : 1);
 			assertTrue(scaler.begin(800, 600, 0.5f, kind == 1));
 			scaler.end(this.map.webGL, new Rectangle(0, 0, 800, 600), 0.5f);
+			scaler.smoothEdges(this.map.webGL, new Rectangle(0, 0, 800, 600), true);
 			assertEquals(expected[kind], context.alive().get("Framebuffer"));
+			final RecordedContext lost = context;
+			context = lost.lose();
+			scaler.disposeAll();
+			assertEquals(Collections.emptyList(), lost.faults);
+			assertEquals(Collections.emptyList(), context.faults);
+		}
+	}
+
+	@Test
+	void theTargetsOfTheAmbientOcclusionAndTheDepthOfFieldAreLetGoWithTheirContext() {
+		for (int kind = 0; kind < 3; kind++) {
+			final RenderScaler scaler = new RenderScaler();
+			scaler.setSharpen(kind == 0 ? 0 : 1);
+			assertTrue(scaler.begin(800, 600, 0.5f, kind == 1, true, true));
+			scaler.occlude(this.map.webGL, this.map.worldScene.camera, this.map.worldScene.fogSettings, 0.5f);
+			scaler.focus(this.map.webGL, this.map.worldScene.camera, 0.5f, 1000f, 500f);
+			assertEquals(4, context.alive().get("Framebuffer"));
 			final RecordedContext lost = context;
 			context = lost.lose();
 			scaler.disposeAll();

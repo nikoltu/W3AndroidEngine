@@ -88,6 +88,11 @@ class DataContentCheckTest {
 				.with("UI\\war3skins.txt", "x").with("UI\\MiscData.txt", "x").with("Units\\CommandFunc.txt", "x")
 				.with("Units\\CommandStrings.txt", "x").with("Units\\Human\\Footman\\Footman.mdx", "x")
 				.with("UI\\MiniMap\\minimap-gold-entangled.dds", "x").with("UI\\MiniMap\\minimap-gold-haunted.blp", "x")
+				.with("UI\\FrameDef\\FrameDef.toc", "x").with("UI\\WorldEditData.txt", "x")
+				.with("Units\\MiscData.txt", "x").with("Units\\UnitGlobalStrings.txt", "x")
+				.with("Units\\UnitUI.slk", "x").with("Units\\UnitBalance.slk", "x")
+				.with("Units\\UnitAbilities.slk", "x").with("Units\\UnitWeapons.slk", "x")
+				.with("Units\\AbilityData.slk", "x")
 				.with("UI\\CampaignInfo.txt", LIST).with("Campaign\\Human01.w3m", "m")
 				.with("Maps\\Melee\\(2)Lost Temple.w3m", "m");
 	}
@@ -149,6 +154,19 @@ class DataContentCheckTest {
 		assertEquals("UI\\MiniMap\\minimap-gold-haunted.blp", DataContentCheck.missingRequiredFile(noPatch));
 	}
 
+	/** Without any of the first four a game ends in an error as its map or its windows are read. */
+	@Test
+	void theFilesAMapIsReadWithAreNamed() {
+		for (final String file : Arrays.asList("UI\\FrameDef\\FrameDef.toc", "UI\\WorldEditData.txt",
+				"Units\\MiscData.txt", "Units\\UnitGlobalStrings.txt", "Units\\UnitUI.slk", "Units\\UnitBalance.slk",
+				"Units\\UnitAbilities.slk", "Units\\UnitWeapons.slk", "Units\\AbilityData.slk")) {
+			final FakeData data = complete();
+			data.files.remove(file.toLowerCase(Locale.ROOT));
+			assertEquals(Arrays.asList(Problem.REQUIRED_FILES), DataContentCheck.check(data, "UI\\CampaignInfo.txt"));
+			assertEquals(file, DataContentCheck.missingRequiredFile(data));
+		}
+	}
+
 	@Test
 	void missingUiFilesAreToldOnceAndNamed() {
 		final FakeData data = complete();
@@ -206,7 +224,9 @@ class DataContentCheckTest {
 		final List<String> files = Arrays.asList("UI/WorldEditGameStrings.txt", "Units/UnitData.slk",
 				"Scripts/common.j", "Scripts/Blizzard.j", "UI/war3skins.txt", "UI/MiscData.txt", "Units/CommandFunc.txt",
 				"Units/CommandStrings.txt", "Units/Human/Footman/Footman.mdx", "UI/MiniMap/minimap-gold-entangled.blp",
-				"UI/MiniMap/minimap-gold-haunted.blp", "UI/CampaignInfo.txt", "Campaign/Human01.w3m",
+				"UI/MiniMap/minimap-gold-haunted.blp", "UI/FrameDef/FrameDef.toc", "UI/WorldEditData.txt",
+				"Units/MiscData.txt", "Units/UnitGlobalStrings.txt", "Units/UnitUI.slk", "Units/UnitBalance.slk",
+				"Units/UnitAbilities.slk", "Units/UnitWeapons.slk", "Units/AbilityData.slk", "UI/CampaignInfo.txt", "Campaign/Human01.w3m",
 				"Maps/Melee/(2)Lost Temple.w3m");
 		for (final String file : files) {
 			final File target = new File(this.temp, file);
@@ -226,7 +246,9 @@ class DataContentCheckTest {
 		final List<String> files = Arrays.asList("ui/WorldEditGameStrings.txt", "units/UnitData.slk",
 				"Scripts/common.j", "Scripts/Blizzard.j", "UI/war3skins.txt", "UI/MiscData.txt", "Units/CommandFunc.txt",
 				"Units/CommandStrings.txt", "Units/Human/Footman/Footman.mdx", "UI/MiniMap/minimap-gold-entangled.blp",
-				"UI/MiniMap/minimap-gold-haunted.blp", "UI/CampaignInfo.txt", "Maps/Melee/(2)Lost Temple.w3m");
+				"UI/MiniMap/minimap-gold-haunted.blp", "UI/FrameDef/FrameDef.toc", "UI/WorldEditData.txt",
+				"Units/MiscData.txt", "Units/UnitGlobalStrings.txt", "Units/UnitUI.slk", "Units/UnitBalance.slk",
+				"Units/UnitAbilities.slk", "Units/UnitWeapons.slk", "Units/AbilityData.slk", "UI/CampaignInfo.txt", "Maps/Melee/(2)Lost Temple.w3m");
 		for (final String file : files) {
 			final File target = new File(this.temp, file);
 			target.getParentFile().mkdirs();

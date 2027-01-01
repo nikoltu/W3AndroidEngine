@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
@@ -160,6 +161,21 @@ class DamageAmountTest extends BuildingTestWorld {
 			hit(10);
 			assertLife("last part", 500);
 		}
+	}
+
+	@Test
+	void aHitOnAnInvulnerableUnitIsToldWithoutDamage() throws IOException {
+		start(Reducer.NONE, 1);
+		final List<Float> told = new ArrayList<>();
+		onDamage(JassGameEventsWar3.EVENT_PLAYER_UNIT_DAMAGED, (event) -> {
+			told.add(event.getDamage());
+			event.setDamage(50);
+		});
+		this.target.setLife(this.game, 500);
+		this.target.setInvulnerable(this.game, true);
+		hit(10);
+		assertLife("invulnerable", 500);
+		assertEquals(Collections.singletonList(0f), told);
 	}
 
 	/** A unit's life set above its maximum reads the maximum. */

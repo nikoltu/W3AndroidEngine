@@ -226,6 +226,10 @@
 		"reuseCallbacks": {
 			"defaultBuffId": {
 				"type": "null"
+			},
+			"onlyOwnForms": {
+				"type": "rawBoolean",
+				"value": "false"
 			}
 		},
 		"reuseActions": {
@@ -608,6 +612,13 @@
 				},
 				"alternateUnitId": {
 					"type": "getAbilityUnitId"
+				},
+				"onlyOwnForms": {
+					"type": "reuseBoolean",
+					"name": {
+						"type": "rawString",
+						"value": "onlyOwnForms"
+					}
 				},
 				"immediateLanding": {
 					"type": "i2b",
@@ -1096,7 +1107,51 @@
 		"ids": [{"id":"Aetf", "castId": "etherealform", "uncastId": "unetherealform"}],
 		"type": "INHERIT",
 		"parentId": "Arav",
+		"displayFields": {
+			"noFinishEvent": {
+				"type": "rawBoolean",
+				"value": "true"
+			}
+		},
+		"reuseCallbacks": {
+			"onlyOwnForms": {
+				"type": "rawBoolean",
+				"value": "true"
+			}
+		},
 		"reuseActions": {
+			"storeBaseType": [{
+				"type": "if",
+				"condition": {
+					"type": "isNull",
+					"value": {
+						"type": "getStoredIDByKey",
+						"key": {
+							"type": "rawString",
+							"value": "baseType"
+						},
+						"instanceValue": {
+							"type": "rawBoolean",
+							"value": "false"
+						}
+					}
+				},
+				"thenActions": [{
+					"type": "storeValueLocally",
+					"key": {
+						"type": "rawString",
+						"value": "baseType"
+					},
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"valueToStore": {
+						"type": "getAbilityDataAsID",
+						"dataField": "A"
+					}
+				}]
+			}],
 			"setup": [{
 				"type": "createStateModBuff",
 				"buffType": "ETHEREAL"
@@ -1553,7 +1608,51 @@
 		"ids": [{"id":"ANrg", "castId": "robogoblin", "uncastId": "unrobogoblin"}],
 		"type": "INHERIT",
 		"parentId": "Arav",
+		"displayFields": {
+			"noFinishEvent": {
+				"type": "rawBoolean",
+				"value": "true"
+			}
+		},
+		"reuseCallbacks": {
+			"onlyOwnForms": {
+				"type": "rawBoolean",
+				"value": "true"
+			}
+		},
 		"reuseActions": {
+			"storeBaseType": [{
+				"type": "if",
+				"condition": {
+					"type": "isNull",
+					"value": {
+						"type": "getStoredIDByKey",
+						"key": {
+							"type": "rawString",
+							"value": "baseType"
+						},
+						"instanceValue": {
+							"type": "rawBoolean",
+							"value": "false"
+						}
+					}
+				},
+				"thenActions": [{
+					"type": "storeValueLocally",
+					"key": {
+						"type": "rawString",
+						"value": "baseType"
+					},
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					},
+					"valueToStore": {
+						"type": "getAbilityDataAsID",
+						"dataField": "A"
+					}
+				}]
+			}],
 			"setup": [{
 					"type": "createNonStackingStatBuff",
 					"buffType": {

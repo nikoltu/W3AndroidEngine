@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.etheller.warsmash.input.touch.VirtualCursor;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableFrame;
@@ -17,11 +19,16 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 	// Fingers need more than the thin track of a slider to land on.
 	private static final float SLIDER_GRAB_HEIGHT = 0.024f;
 	private static final float SLIDER_GRAB_SIDE = 0.006f;
+	/** Half a finger tip, about 3.5 mm, and what a finger may miss a bar by above and below, in density-independent pixels. */
+	private static final float HALF_FINGER_DP = 22;
+	private static final float FINGER_ENDS_DP = 6;
 	private UIFrame controlBackdrop;
 	private UIFrame controlDisabledBackdrop;
 	private boolean enabled = true;
 	private float grabMarginX;
 	private float grabMarginY;
+	/** What a vertical bar was last laid out on, null until then and for a slider. */
+	private Viewport laidOutOn;
 	private float pressX;
 	private float pressY;
 	private UIFrame incButtonFrame;
@@ -74,10 +81,22 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 	}
 
 	private boolean isInGrabArea(final float screenX, final float screenY) {
-		return isVisible() && this.enabled && (screenX >= (this.renderBounds.x - this.grabMarginX))
-				&& (screenX <= (this.renderBounds.x + this.renderBounds.width + this.grabMarginX))
-				&& (screenY >= (this.renderBounds.y - this.grabMarginY))
-				&& (screenY <= (this.renderBounds.y + this.renderBounds.height + this.grabMarginY));
+		if (!isVisible() || !this.enabled) {
+			return false;
+		}
+		float marginX = this.grabMarginX;
+		float marginY = this.grabMarginY;
+		// The bar of a list box is asked before the lines it stands on, so it does not reach further over them.
+		if ((this.laidOutOn != null) && VirtualCursor.isFingerInput() && !(getParent() instanceof ListBoxFrame)) {
+			final float density = Gdx.graphics.getDensity();
+			marginX = Math.max(marginX, ((HALF_FINGER_DP * density * this.laidOutOn.getWorldWidth())
+					/ this.laidOutOn.getScreenWidth()) - (this.renderBounds.width / 2));
+			marginY = (FINGER_ENDS_DP * density * this.laidOutOn.getWorldHeight()) / this.laidOutOn.getScreenHeight();
+		}
+		return (screenX >= (this.renderBounds.x - marginX))
+				&& (screenX <= (this.renderBounds.x + this.renderBounds.width + marginX))
+				&& (screenY >= (this.renderBounds.y - marginY))
+				&& (screenY <= (this.renderBounds.y + this.renderBounds.height + marginY));
 	}
 
 	public void setIncButtonFrame(final UIFrame incButtonFrame) {
@@ -258,7 +277,12 @@ public class ScrollBarFrame extends AbstractRenderableFrame implements Clickable
 		if (this.controlDisabledBackdrop != null) {
 			this.controlDisabledBackdrop.positionBounds(gameUI, viewport);
 		}
-		if (!this.vertical) {
+		if (this.vertical) {
+			// a press misses a bar this narrow; a finger has more, see isInGrabArea
+			this.grabMarginX = this.renderBounds.width / 2;
+			this.laidOutOn = viewport;
+		}
+		else {
 			this.grabMarginX = GameUI.convertX(viewport, SLIDER_GRAB_SIDE);
 			this.grabMarginY = Math.max(0,
 					(GameUI.convertY(viewport, SLIDER_GRAB_HEIGHT) - this.renderBounds.height) / 2);

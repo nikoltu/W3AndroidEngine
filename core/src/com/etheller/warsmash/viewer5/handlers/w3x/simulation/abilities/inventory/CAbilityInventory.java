@@ -1,9 +1,11 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.inventory;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.util.War3ID;
@@ -12,31 +14,49 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.abil
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CEquipmentType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItemType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldValues;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.AutocastType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractCAbilityDoNothing;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractCAbilityPassiveNoOrders;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericNoIconAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.SingleOrderAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.AbstractCAbilityItemInstantUse;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemBundleOfLumber;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemChestOfGold;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemGlyph;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemHeal;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemManaRegain;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemSpellBook;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemWeb;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.CAbilityType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderPassiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveAutoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveFlexTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActivePointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveUnitTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorAbilityBuilderBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorAbilityBuilderNoTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorDropItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityUnitOrPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.inventory.CBehaviorGetItem;
@@ -172,6 +192,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 
 	}
@@ -202,7 +223,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			}
 			final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 			if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-				final CAbility cAbility = itemsHeldAbilitiesForSlot.get(0);
+				final CAbility cAbility = usedAbility(itemsHeldAbilitiesForSlot);
 				int forwardedOrderId = orderId;
 				if (cAbility instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) cAbility).getBaseOrderId();
@@ -243,8 +264,51 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				}
 				return checkResult;
 			}
+			// A script took the item away when it heard of the order.
+			return false;
 		}
 		return super.checkBeforeQueue(game, caster, playerIndex, orderId, autoOrder, target);
+	}
+
+	/** The slot whose item the order uses, -1 for an order of another kind. */
+	private int slotOfUseOrder(final int orderId) {
+		// The slot ids of a six-slot and of a nine-slot inventory have none in common.
+		final boolean nineSlots = orderId >= OrderIds.itemUseFirst(true);
+		final int slot = orderId - OrderIds.itemUseFirst(nineSlots);
+		return (slot >= 0) && (orderId <= OrderIds.itemUseLast(nineSlots)) && (slot < this.itemsHeld.length) ? slot : -1;
+	}
+
+	/**
+	 * The item an order to use a slot finds there now, null for none or another order. A script that hears the order
+	 * first may put another item into the slot, which is not the one that was ordered: nothing is used then.
+	 */
+	public static CItem itemOfUseOrder(final CAbility ability, final int orderId) {
+		if (!(ability instanceof CAbilityInventory)) {
+			return null;
+		}
+		final CAbilityInventory inventory = (CAbilityInventory) ability;
+		final int slot = inventory.slotOfUseOrder(orderId);
+		return slot < 0 ? null : inventory.itemsHeld[slot];
+	}
+
+	/** Measured on 1.29: the order to use an item that acts at once is told before the spell events of the item. */
+	@Override
+	public boolean firesOrderEventsBeforeQueueCheck(final int orderId) {
+		final int slot = slotOfUseOrder(orderId);
+		if ((slot < 0) || this.itemsHeldAbilities[slot].isEmpty()) {
+			return false;
+		}
+		final CAbility ability = usedAbility(this.itemsHeldAbilities[slot]);
+		if (ability instanceof CAbilityAbilityBuilderActiveFlexTarget) {
+			return ((CAbilityAbilityBuilderActiveFlexTarget) ability).isCastInOrder();
+		}
+		if ((ability instanceof AbstractCAbilityItemInstantUse) || (ability instanceof CAbilityItemHeal)
+				|| (ability instanceof CAbilityItemManaRegain) || (ability instanceof CAbilityItemChestOfGold)
+				|| (ability instanceof CAbilityItemBundleOfLumber)) {
+			return !(ability instanceof CAbilityItemSpellBook);
+		}
+		return (ability instanceof SingleOrderAbility)
+				&& ability.firesOrderEventsBeforeQueueCheck(((SingleOrderAbility) ability).getBaseOrderId());
 	}
 
 	private static boolean isCasting(final CBehavior behavior) {
@@ -414,13 +478,40 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		return this.itemsHeld[slotIndex];
 	}
 
+	/**
+	 * The ability of an item that using it casts: the item's list may name bonuses before its spell. An item with
+	 * nothing but those answers with its first.
+	 */
+	public static CAbility usedAbility(final List<CAbility> itemAbilities) {
+		for (final CAbility ability : itemAbilities) {
+			if (!isBonusOnly(ability)) {
+				return ability;
+			}
+		}
+		return itemAbilities.get(0);
+	}
+
+	private static boolean isBonusOnly(final CAbility ability) {
+		return (ability instanceof AbstractCAbilityPassiveNoOrders) || (ability instanceof AbstractCAbilityDoNothing)
+				|| (ability instanceof AbilityBuilderPassiveAbility) || (ability instanceof CAbilityItemManaBonus);
+	}
+
+	/**
+	 * Whether a unit casts the ability by itself (Slow, Heal, Bloodlust, Inner Fire): no item can be used for one,
+	 * researched or not. The web of an item is made for items and only shares the code of the autocast one.
+	 */
+	private static boolean isAutocast(final CAbility ability) {
+		return (ability instanceof CAutocastAbility) && !(ability instanceof CAbilityItemWeb)
+				&& (((CAutocastAbility) ability).getAutocastType() != AutocastType.NONE);
+	}
+
 	/** The ability that an item-use order casts, null when the slot it names has none to use. */
 	public CAbility getUsedAbility(final CSimulation game, final int orderId) {
 		if ((orderId < OrderIds.itemUseFirst(nineSlots(game))) || (orderId > OrderIds.itemUseLast(nineSlots(game)))) {
 			return null;
 		}
 		final int slot = itemUseSlot(game, orderId);
-		return (slot < 0) || this.itemsHeldAbilities[slot].isEmpty() ? null : this.itemsHeldAbilities[slot].get(0);
+		return (slot < 0) || this.itemsHeldAbilities[slot].isEmpty() ? null : usedAbility(this.itemsHeldAbilities[slot]);
 	}
 
 	/** The spell book carried in the slot an item-use order names, or null if the order is not for one. */
@@ -489,13 +580,15 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			}
 			final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 			if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-				final CAbility ability = itemsHeldAbilitiesForSlot.get(0);
+				final CAbility ability = usedAbility(itemsHeldAbilitiesForSlot);
 				int forwardedOrderId = orderId;
 				if (ability instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
 				}
 				final CItem usedItem = this.itemsHeld[slot];
-				caster.endChannelBeforeRecast(game, ability);
+				if (!caster.endCastBeforeRecast(game, ability)) {
+					return caster.getCurrentBehavior();
+				}
 				final CBehavior behavior = ability.begin(game, caster, playerIndex, forwardedOrderId, false, target);
 				useItemCharge(game, caster, usedItem, ability, behavior);
 				return behavior;
@@ -509,6 +602,11 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			return this.behaviorGetItem.reset(game, (CItem) target);
 		}
 		return caster.pollNextOrderBehavior(game);
+	}
+
+	/** The walk towards an item the unit is sent to while it has no room for it. */
+	public CBehavior beginFollowItem(final CSimulation game, final CItem item) {
+		return this.behaviorGetItem.resetToFollow(game, item);
 	}
 
 	public CBehavior beginDropItem(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
@@ -531,13 +629,15 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			}
 			final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 			if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-				final CAbility ability = itemsHeldAbilitiesForSlot.get(0);
+				final CAbility ability = usedAbility(itemsHeldAbilitiesForSlot);
 				int forwardedOrderId = orderId;
 				if (ability instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
 				}
 				final CItem usedItem = this.itemsHeld[slot];
-				caster.endChannelBeforeRecast(game, ability);
+				if (!caster.endCastBeforeRecast(game, ability)) {
+					return caster.getCurrentBehavior();
+				}
 				final CBehavior behavior = ability.begin(game, caster, playerIndex, forwardedOrderId, false, point);
 				useItemCharge(game, caster, usedItem, ability, behavior);
 				return behavior;
@@ -556,13 +656,15 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			}
 			final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 			if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-				final CAbility ability = itemsHeldAbilitiesForSlot.get(0);
+				final CAbility ability = usedAbility(itemsHeldAbilitiesForSlot);
 				int forwardedOrderId = orderId;
 				if (ability instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
 				}
 				final CItem usedItem = this.itemsHeld[slot];
-				caster.endChannelBeforeRecast(game, ability);
+				if (!caster.endCastBeforeRecast(game, ability)) {
+					return caster.getCurrentBehavior();
+				}
 				final CBehavior behavior = ability.beginNoTarget(game, caster, playerIndex, forwardedOrderId, false);
 				useItemCharge(game, caster, usedItem, ability, behavior);
 				return behavior;
@@ -646,7 +748,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 					}
 					final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 					if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-						final CAbility ability = itemsHeldAbilitiesForSlot.get(0);
+						final CAbility ability = usedAbility(itemsHeldAbilitiesForSlot);
 						int forwardedOrderId = orderId;
 						if (ability instanceof SingleOrderAbility) {
 							forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
@@ -705,7 +807,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				}
 				final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 				if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-					final CAbility ability = itemsHeldAbilitiesForSlot.get(0);
+					final CAbility ability = usedAbility(itemsHeldAbilitiesForSlot);
 					int forwardedOrderId = orderId;
 					if (ability instanceof SingleOrderAbility) {
 						forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
@@ -736,7 +838,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			}
 			final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 			if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-				final CAbility ability = itemsHeldAbilitiesForSlot.get(0);
+				final CAbility ability = usedAbility(itemsHeldAbilitiesForSlot);
 				int forwardedOrderId = orderId;
 				if (ability instanceof SingleOrderAbility) {
 					forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
@@ -760,9 +862,9 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			return;
 		}
 		if ((orderId >= OrderIds.itemUseFirst(nineSlots(game))) && (orderId <= OrderIds.itemUseLast(nineSlots(game)))) {
-			if (unit.isUnitType(CUnitTypeJass.POLYMORPHED) || unit.isChannelOrdersLocked()) {
+			if (unit.isUnitType(CUnitTypeJass.POLYMORPHED) || unit.isChannelOrdersLocked() || unit.isKeptFromItems()) {
 				// Measured on 1.29: a polymorphed or hexed unit keeps its items but cannot use them, and neither can a
-				// unit whose channel disables its other orders.
+				// unit whose channel disables its other orders or a doomed one; a silenced one can.
 				receiver.disabled();
 			}
 			else if (this.canUseItems) {
@@ -773,7 +875,11 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				else {
 					final List<CAbility> itemsHeldAbilitiesForSlot = this.itemsHeldAbilities[slot];
 					if (!itemsHeldAbilitiesForSlot.isEmpty()) {
-						final CAbility ability = itemsHeldAbilitiesForSlot.get(0);
+						final CAbility ability = usedAbility(itemsHeldAbilitiesForSlot);
+						if (isAutocast(ability)) {
+							receiver.activationCheckFailed(CommandStringErrorKeys.UNABLE_TO_USE_THIS_ITEM);
+							return;
+						}
 						int forwardedOrderId = orderId;
 						if (ability instanceof SingleOrderAbility) {
 							forwardedOrderId = ((SingleOrderAbility) ability).getBaseOrderId();
@@ -811,6 +917,16 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	 */
 	public int giveItem(final CSimulation simulation, final CUnit hero, final CItem item, final int slotPreference,
 			final boolean playUserUISounds) {
+		return giveItem(simulation, hero, item, slotPreference, playUserUISounds, true);
+	}
+
+	/** Gives back an item that a game cache kept: the stacks of the hero are as they were, each in its slot. */
+	public void giveStoredItem(final CSimulation simulation, final CUnit hero, final CItem item, final int slot) {
+		giveItem(simulation, hero, item, slot, false, false);
+	}
+
+	private int giveItem(final CSimulation simulation, final CUnit hero, final CItem item, final int slotPreference,
+			final boolean playUserUISounds, final boolean stacking) {
 		if ((item != null) && !item.isDead() && !item.isHidden() && isOpen(simulation, hero)) {
 			final CItemType itemType = item.getItemType();
 			if (this.canUseItems && item.isUseAutomaticallyWhenAcquired()) {
@@ -843,9 +959,13 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 									final BooleanAbilityTargetCheckReceiver<CWidget> booleanUnitTargetReceiver = new BooleanAbilityTargetCheckReceiver<CWidget>();
 									abilityFromItem.checkCanTarget(simulation, hero, hero.getPlayerIndex(), baseOrderId,
 											false, hero, booleanUnitTargetReceiver);
-									if ((abilityFromItem instanceof CAbilityNoTargetSpellBase)
-											&& ((CAbilityNoTargetSpellBase) abilityFromItem).isActingAtTouch()) {
-										((CAbilityNoTargetSpellBase) abilityFromItem).actAtTouch(simulation, hero);
+									if (isSpellAtTouch(abilityFromItem)) {
+										castAtTouch(simulation, hero, (CAbilitySpellBase) abilityFromItem,
+												booleanUnitTargetReceiver.isTargetable());
+									}
+									else if (booleanUnitTargetReceiver.isTargetable()
+											&& (abilityFromItem instanceof CAbilityAbilityBuilderActiveUnitTarget)) {
+										actAtTouch(simulation, hero, (AbilityBuilderActiveAbility) abilityFromItem, hero);
 									}
 									else if (booleanUnitTargetReceiver.isTargetable()) {
 										hero.order(simulation, new COrderTargetWidget(hero.getPlayerIndex(),
@@ -859,15 +979,25 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 										abilityFromItem.checkCanTarget(simulation, hero, hero.getPlayerIndex(),
 												baseOrderId, false, tar, booleanTargetReceiver);
 
-										if (booleanTargetReceiver.isTargetable()) {
+										if (booleanTargetReceiver.isTargetable()
+												&& (abilityFromItem instanceof CAbilityAbilityBuilderActivePointTarget)) {
+											actAtTouch(simulation, hero, (AbilityBuilderActiveAbility) abilityFromItem, tar);
+										}
+										else if (booleanTargetReceiver.isTargetable()) {
 											hero.order(simulation,
 													new COrderTargetPoint(hero.getPlayerIndex(),
 															abilityFromItem.getHandleId(), baseOrderId, tar, false),
 													false);
 										}
 										else {
-											hero.order(simulation, new COrderNoTarget(hero.getPlayerIndex(),
-													abilityFromItem.getHandleId(), baseOrderId, false), false);
+											// one that finds nothing to work on takes no order from the hero
+											final BooleanAbilityTargetCheckReceiver<Void> noTargetReceiver = new BooleanAbilityTargetCheckReceiver<>();
+											abilityFromItem.checkCanTargetNoTarget(simulation, hero, hero.getPlayerIndex(),
+													baseOrderId, false, noTargetReceiver);
+											if (noTargetReceiver.isTargetable()) {
+												hero.order(simulation, new COrderNoTarget(hero.getPlayerIndex(),
+														abilityFromItem.getHandleId(), baseOrderId, false), false);
+											}
 										}
 									}
 								}
@@ -916,7 +1046,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 				}
 			}
 			else {
-				final int stackedSlot = stackCharges(simulation, hero, item);
+				final int stackedSlot = stacking ? stackCharges(simulation, hero, item) : -1;
 				if (stackedSlot != -1) {
 					return stackedSlot;
 				}
@@ -955,6 +1085,64 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			}
 		}
 		return -1;
+	}
+
+	/** The spells that are cast without a target, at a unit or at a point; the others do their work in the order. */
+	private static boolean isSpellAtTouch(final CAbility ability) {
+		return ((ability instanceof CAbilityNoTargetSpellBase) || (ability instanceof CAbilityTargetSpellBase)
+				|| (ability instanceof CAbilityPointTargetSpellBase)
+				|| (ability instanceof CAbilityUnitOrPointTargetSpellBase))
+				&& ((CAbilitySpellBase) ability).isActingAtTouch();
+	}
+
+	/** The spell of a power up on the hero that takes it or at its place; one that can do neither does nothing. */
+	private static void castAtTouch(final CSimulation game, final CUnit hero, final CAbilitySpellBase ability,
+			final boolean targetsHero) {
+		if (ability instanceof CAbilityNoTargetSpellBase) {
+			ability.actAtTouch(game, hero, null);
+			return;
+		}
+		if (targetsHero && !(ability instanceof CAbilityPointTargetSpellBase)) {
+			ability.actAtTouch(game, hero, hero);
+			return;
+		}
+		final AbilityPointTarget place = new AbilityPointTarget(hero.getX(), hero.getY());
+		final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> receiver = new BooleanAbilityTargetCheckReceiver<>();
+		ability.checkCanTarget(game, hero, hero.getPlayerIndex(), ability.getBaseOrderId(), false, place, receiver);
+		if (receiver.isTargetable()) {
+			ability.actAtTouch(game, hero, place);
+		}
+	}
+
+	/**
+	 * The effect of a power up's spell on the hero that takes it or at its place, with its price and cooldown: no script
+	 * hears of a spell, and the hero goes on with what it does. A channel has nobody to keep it up.
+	 */
+	private static void actAtTouch(final CSimulation game, final CUnit hero, final AbilityBuilderActiveAbility ability,
+			final AbilityTarget target) {
+		final int orderId = ability.getBaseOrderId();
+		final Map<String, Object> localStore = ability.getLocalStore();
+		// The effect may change the numbers of the ability.
+		final int manaCost = CReleaseCheats.manaCost(game, hero, ability.getChargedManaCost());
+		final War3ID cooldownKey = CBehaviorAbilityBuilderBase.cooldownKey(ability);
+		final float cooldown = CUnitBonuses.cooldown(hero, ability, ability.getCooldown());
+		localStore.put(ABLocalStoreKeys.CHANNELING, false);
+		ability.internalBegin(game, hero, hero.getPlayerIndex(), orderId, false, target);
+		ability.runBeginCastingActions(game, hero, orderId);
+		game.unitSoundEffectEvent(hero, ability.getAlias());
+		hero.setMana(Math.max(0, hero.getMana() - manaCost));
+		CBehaviorAbilityBuilderBase.showCastTimeTargetArt(game, ability, target);
+		ability.runEndCastingActions(game, hero, orderId);
+		if (!hero.isRemovedFromGame() && !CBehaviorAbilityBuilderBase.hasEndedOwnCooldown(ability)) {
+			hero.beginCooldown(game, cooldownKey, cooldown);
+		}
+		if ((boolean) localStore.get(ABLocalStoreKeys.CHANNELING)) {
+			localStore.put(ABLocalStoreKeys.CHANNELING, false);
+			localStore.put(ABLocalStoreKeys.INTERRUPTED, true);
+			ability.runEndChannelActions(game, hero, orderId);
+		}
+		localStore.remove(ABLocalStoreKeys.NEWBEHAVIOR);
+		ability.cleanupInputs();
 	}
 
 	private CAbility createItemAbility(final CSimulation simulation, final CUnit hero, final CItem item,
@@ -1088,11 +1276,11 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 			if (item.getItemType().isIgnoreCooldown()) {
 				return null;
 			}
-			final War3ID group = item.getItemType().getCooldownGroup();
+			final War3ID group = item.getCooldownGroup();
 			return (group != null) ? group : ability.getCode();
 		}
 		if (ability instanceof CAbilitySpellBase) {
-			final War3ID group = item.getItemType().isIgnoreCooldown() ? null : item.getItemType().getCooldownGroup();
+			final War3ID group = item.getItemType().isIgnoreCooldown() ? null : item.getCooldownGroup();
 			return (group != null) ? group : ability.getCode();
 		}
 		if (ability instanceof CAbilityItemHeal) {
@@ -1193,6 +1381,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 		for (final CAbility ability : itemAbilities) {
 			// A new form in the event of the drop has ended them already when the inventory was on its way out.
 			hero.remove(simulation, ability);
+			hero.endCastWithoutItem(simulation, ability);
 		}
 		return true;
 	}
@@ -1222,10 +1411,11 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 
 	/**
 	 * RemoveUnit fires the drop event of each item inside the call. The unit does not hold the item any
-	 * more then, and it is gone afterwards instead of lying on the ground.
+	 * more then, and it is gone afterwards instead of lying on the ground. Measured on 1.29: a dead illusion's
+	 * too.
 	 */
 	public void removeItemsWithUnit(final CSimulation simulation, final CUnit hero) {
-		if (hero.isIllusion()) {
+		if (hero.isIllusion() && !hero.isDead()) {
 			removeItemsOfIllusion(simulation, hero);
 			return;
 		}
@@ -1264,7 +1454,7 @@ public class CAbilityInventory extends AbstractGenericNoIconAbility {
 	@Override
 	public void onDeath(final CSimulation game, final CUnit hero) {
 		if (hero.isIllusion()) {
-			removeItemsOfIllusion(game, hero);
+			// Measured on 1.29: a dead illusion holds its copies until it is gone.
 			return;
 		}
 		if (this.dropItemsOnDeath) {

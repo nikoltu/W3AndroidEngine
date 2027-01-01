@@ -56,8 +56,23 @@ class LightningDrawingTest {
 		return node;
 	}
 
+	private static final class PackageViewer extends War3MapViewer {
+		private PackageViewer() {
+			super(null, null, null, null);
+		}
+
+		@Override
+		public boolean isPackageInterface() {
+			return true;
+		}
+	}
+
 	private static LightningEffectBatch batch() {
-		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
+		return batch(War3MapViewer.class);
+	}
+
+	private static LightningEffectBatch batch(final Class<? extends War3MapViewer> kind) {
+		final War3MapViewer viewer = TestObjects.allocate(kind);
 		viewer.gl = Gdx.gl;
 		viewer.webGL = TestObjects.allocate(WebGL.class);
 		viewer.webGL.gl = Gdx.gl;
@@ -101,6 +116,36 @@ class LightningDrawingTest {
 		final LightningEffectBatch batch = batch();
 		final LightningEffectNode[] sources = sources(batch, 40);
 		assertEquals(0, AllocatedBytes.perRun(() -> draw(batch, sources, 40)));
+	}
+
+	@Test
+	void aBoltFadesFromTheColorItHas() {
+		final LightningEffectBatch batch = batch();
+		final LightningEffectNode bolt = sources(batch, 1)[0];
+		TestObjects.set(batch.model, "duration", 2f);
+		bolt.setColor(1, 1, 1, 0.5f);
+		bolt.setLifeSpanRemaining(6);
+		bolt.age(1);
+		assertEquals(0.5f, bolt.color[3]);
+		bolt.age(4);
+		assertEquals(0.25f, bolt.color[3]);
+		bolt.age(0.5f);
+		assertEquals(0.125f, bolt.color[3]);
+		TestObjects.set(batch.model, "duration", 0f);
+		bolt.age(0.1f);
+		assertEquals(0.5f, bolt.color[3]);
+		assertTrue(bolt.age(1));
+	}
+
+	@Test
+	void aBoltOfAPackageWithoutLengthIsAtItsPlace() {
+		final LightningEffectBatch batch = batch(PackageViewer.class);
+		final LightningEffectNode[] sources = sources(batch, 2);
+		sources[0].friend.worldLocation.set(sources[0].worldLocation);
+		draw(batch, sources, 2);
+		for (int i = 0; i < (this.drawnVertices * 10); i++) {
+			assertTrue(Float.isFinite(batch.model.viewer.buffer.floatView.get(i)));
+		}
 	}
 
 	@Test

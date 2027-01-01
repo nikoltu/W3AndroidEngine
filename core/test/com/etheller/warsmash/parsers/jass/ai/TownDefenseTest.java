@@ -38,6 +38,7 @@ import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -45,6 +46,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -65,6 +67,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.region.CRegionManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 
@@ -77,7 +80,7 @@ class TownDefenseTest {
 	private static final float HOME = 2000;
 
 	private CSimulation game;
-	private final List<CUnit> units = new ArrayList<>();
+	private List<CUnit> units;
 	private AIController ai;
 	private AIController ally;
 	private int nextHandleId = 1;
@@ -152,6 +155,7 @@ class TownDefenseTest {
 		constants.readTXT(new ByteArrayInputStream(
 				"[Misc]\nCallForHelp=600\nAICallForHelp=900\n".getBytes(StandardCharsets.UTF_8)), true);
 		this.game = TestObjects.allocate(CSimulation.class);
+		this.units = new UnitsPutInByHand(this.game);
 		TestObjects.set(this.game, "gameplayConstants", new CGameplayConstants(constants));
 		TestObjects.set(this.game, "worldCollision", new CWorldCollision(new Rectangle(0, 0, 8192, 8192), 64f));
 		TestObjects.set(this.game, "units", this.units);
@@ -246,6 +250,7 @@ class TownDefenseTest {
 		@SuppressWarnings("unchecked")
 		final List<Object> abilities = (List<Object>) TestObjects.get(hero, "abilities");
 		abilities.add(data);
+		TestObjects.call(hero, "onAbilityListChanged", new Class<?>[] { CAbility.class }, data);
 		return hero;
 	}
 
@@ -436,6 +441,42 @@ class TownDefenseTest {
 		assertEquals(Collections.emptyList(), defenderSeeing(NEUTRAL_HOSTILE, 640, 3, false), "an idle creep");
 	}
 
+	/** What a defender is told about an enemy 600 to the right of the hall, the marked cells being closed to walkers. */
+	private List<String> defenderSeeingAcross(final boolean water, final int owner, final boolean seen)
+			throws IOException {
+		setUpAgain();
+		final short[] pathing = new short[256 * 256];
+		for (int y = 0; y < 256; y++) {
+			for (int x = 0; x < 256; x++) {
+				final float ring = Math.max(Math.abs(((x * 32f) + 16) - (HOME + 600)), Math.abs(((y * 32f) + 16) - HOME));
+				if (water ? (x >= 72) && (x < 76) : (ring > 64) && (ring < 160)) {
+					pathing[(y * 256) + x] = PathingFlags.UNWALKABLE;
+				}
+			}
+		}
+		final War3MapWpm wpm = new War3MapWpm(null);
+		wpm.getSize()[0] = 256;
+		wpm.getSize()[1] = 256;
+		wpm.setPathing(pathing);
+		TestObjects.set(this.game, "pathingGrid", new PathingGrid(wpm, new float[] { 0, 0 }));
+		assertTrue(AIWalking.of(this.ai, HOME, HOME).distanceTo(HOME + 600, HOME) < 0, "no way to it");
+		building(HOME, 1000);
+		this.ai.towns.get(0).setHall(this.units.get(this.units.size() - 1));
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		unit(owner, HOME + 600, HOME, 1000, 2, false).seen = seen;
+		AIDefense.updateDefense(this.ai);
+		return defender.orders;
+	}
+
+	@Test
+	void anEnemyInSightThatNobodyCanWalkToIsAnsweredToo() throws IOException {
+		for (final boolean water : new boolean[] { true, false }) {
+			assertEquals(Arrays.asList("attack 2300,2000"), defenderSeeingAcross(water, ENEMY, true));
+			assertEquals(Collections.emptyList(), defenderSeeingAcross(water, ENEMY, false), "not in sight");
+			assertEquals(Collections.emptyList(), defenderSeeingAcross(water, NEUTRAL_HOSTILE, true), "an idle creep");
+		}
+	}
+
 	/** Steps from the enemy's coming into view, so many steps after the last look, until the defender sets out. */
 	private int answerAfter(final float away, final int before) {
 		setUpAgain();
@@ -480,6 +521,127 @@ class TownDefenseTest {
 		place(enemy, HOME + 820);
 		steps(20);
 		assertEquals(Arrays.asList("attack 2240,2000", "attack 2410,2000"), defender.orders);
+	}
+
+	@Test
+	void aDefenderThatStandsHalfwayToTheThreatIsNotSentThereAgain() {
+		building(HOME, 1000);
+		this.ai.towns.get(0).setHall(this.units.get(0));
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		final TownUnit threat = enemy(HOME + 700, 2);
+		AIDefense.updateDefense(this.ai);
+		assertEquals(List.of("attack 2350,2000"), defender.orders);
+		defender.arrive();
+		TestObjects.set(defender, "x", 2350f);
+		TestObjects.set(defender, "y", HOME);
+		place(threat, HOME + 720);
+		AIDefense.updateDefense(this.ai);
+		assertEquals(1, defender.orders.size());
+		place(threat, HOME + 780);
+		AIDefense.updateDefense(this.ai);
+		assertEquals(List.of("attack 2350,2000", "attack 2390,2000"), defender.orders);
+	}
+
+	@Test
+	void aDefenderThatStandsAtTheAttackerIsNotSentThereAgain() {
+		final TownUnit hall = building(HOME, 1000);
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		final TownUnit attacker = enemy(HOME + 400, 2);
+		hit(hall, attacker);
+		steps(1);
+		assertEquals(List.of("attack 2400,2000"), defender.orders);
+		defender.arrive();
+		place(defender, HOME + 390);
+		TestObjects.set(defender, "y", HOME);
+		TestObjects.set(this.game, "gameTurnTick", this.game.getGameTurnTick() + 100);
+		AIDefense.pulse(this.ai);
+		hit(hall, attacker);
+		steps(1);
+		assertEquals(List.of("attack 2400,2000"), defender.orders);
+	}
+
+	/** An enemy hero no weapon hurts is stood beside, not fought, and calls go on. */
+	@Test
+	void aDefenderThatStandsBesideTheAttackerStaysThere() {
+		final TownUnit hall = building(HOME, 1000);
+		this.ai.towns.get(0).setHall(hall);
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		final TownUnit attacker = enemy(HOME + 400, 2);
+		final CUnitType wide = TestObjects.allocate(CUnitType.class);
+		TestObjects.set(wide, "collisionSize", 32f);
+		TestObjects.set(attacker, "unitType", wide);
+		hit(hall, attacker);
+		steps(1);
+		defender.arrive();
+		place(defender, HOME + 340);
+		TestObjects.set(defender, "y", HOME);
+		for (int i = 0; i < 3; i++) {
+			TestObjects.set(this.game, "gameTurnTick", this.game.getGameTurnTick() + 100);
+			AIDefense.pulse(this.ai);
+			AIDefense.updateDefense(this.ai);
+			hit(hall, attacker);
+			steps(1);
+		}
+		assertEquals(List.of("attack 2400,2000"), defender.orders);
+		place(attacker, HOME + 600);
+		TestObjects.set(this.game, "gameTurnTick", this.game.getGameTurnTick() + 100);
+		AIDefense.pulse(this.ai);
+		hit(hall, attacker);
+		steps(1);
+		assertEquals(List.of("attack 2400,2000", "attack 2600,2000"), defender.orders);
+	}
+
+	@Test
+	void aDefenderWithALongWayToGoIsNotOrderedAnewForEachStepOfTheThreat() {
+		building(HOME, 1000);
+		this.ai.towns.get(0).setHall(this.units.get(0));
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		place(defender, HOME - 1500);
+		final TownUnit threat = enemy(HOME + 700, 2);
+		AIDefense.updateDefense(this.ai);
+		place(threat, HOME + 600);
+		AIDefense.updateDefense(this.ai);
+		assertEquals(List.of("attack 2350,2000"), defender.orders);
+		place(defender, HOME + 200);
+		TestObjects.set(defender, "y", HOME);
+		AIDefense.updateDefense(this.ai);
+		assertEquals(List.of("attack 2350,2000", "attack 2300,2000"), defender.orders);
+	}
+
+	@Test
+	void anInjuredDefenderOnItsWayToRestIsNotCalledBack() {
+		building(HOME, 1000);
+		this.ai.towns.get(0).setHall(this.units.get(0));
+		final TownUnit defender = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		enemy(HOME + 700, 2);
+		this.ai.injured.add(defender);
+		this.ai.homeWalks.put(defender, this.ai.ticks);
+		defender.order(this.game, OrderIds.move, new AbilityPointTarget(HOME - 500, HOME));
+		defender.orders.clear();
+		AIDefense.updateDefense(this.ai);
+		assertEquals(List.of(), defender.orders);
+		defender.arrive();
+		AIDefense.updateDefense(this.ai);
+		assertEquals(List.of("attack 2350,2000"), defender.orders);
+	}
+
+	/** The calls come from another place each time, and it does not get away from its own. */
+	@Test
+	void aUnitThatCannotLeaveItsPlaceIsNotSentWithEveryCall() {
+		final TownUnit held = group(this.ai, this.ai.defenseCaptain, 1, HOME).get(0);
+		final TownUnit hall = building(HOME, 1000);
+		final TownUnit attacker = enemy(HOME + 400, 2);
+		for (int i = 0; i < 20; i++) {
+			place(attacker, HOME + 400 + (i * 40));
+			hit(hall, attacker);
+			steps(1);
+			held.arrive();
+			TestObjects.set(this.game, "gameTurnTick", this.game.getGameTurnTick() + 60);
+			this.ai.ticks += 60;
+			AIDefense.pulse(this.ai);
+		}
+		assertTrue(held.orders.size() < 9, held.orders.toString());
+		assertTrue(held.orders.size() > 3, held.orders.toString());
 	}
 
 	@Test
@@ -544,12 +706,153 @@ class TownDefenseTest {
 		assertSent(null, attackGroupAfterASeriousHit(3, 6000));
 	}
 
+	private void call(final TownUnit attacker) {
+		AIAttack.defendTown(this.ai, attacker, new AbilityPointTarget(attacker.getX(), attacker.getY()));
+	}
+
+	@Test
+	void twoTownsUnderAttackDoNotTurnTheGroupToAndFro() {
+		final List<TownUnit> attackers = group(this.ai, this.ai.attackCaptain, 3, 4500);
+		final TownUnit here = enemy(3300, 2);
+		final TownUnit there = enemy(6600, 2);
+		for (int i = 0; i < 5; i++) {
+			call(here);
+			call(there);
+			this.ai.ticks += 40;
+		}
+		assertSent("attack 3300,2000", attackers);
+		this.ai.ticks += 200;
+		call(there);
+		for (final TownUnit unit : attackers) {
+			assertEquals(List.of("attack 3300,2000", "attack 6600,2000"), unit.orders);
+		}
+	}
+
+	@Test
+	void aGroupFarOffIsNotOrderedAnewForEachAttackerInTheSamePlace() {
+		final List<TownUnit> attackers = group(this.ai, this.ai.attackCaptain, 3, 6000);
+		call(enemy(3300, 2));
+		call(enemy(3500, 2));
+		assertSent("attack 3300,2000", attackers);
+		for (int i = 0; i < attackers.size(); i++) {
+			place(attackers.get(i), 4000 + (i * 40));
+		}
+		call(enemy(3600, 2));
+		for (final TownUnit unit : attackers) {
+			assertEquals(List.of("attack 3300,2000", "attack 3600,2000"), unit.orders);
+		}
+	}
+
+	@Test
+	void onALongWayAnAttackerThatWalkedALittleOnIsNoNewOrder() {
+		final List<TownUnit> attackers = group(this.ai, this.ai.attackCaptain, 3, 6600);
+		call(enemy(1000, 2));
+		call(enemy(2000, 2));
+		assertSent("attack 1000,2000", attackers);
+		for (int i = 0; i < attackers.size(); i++) {
+			place(attackers.get(i), 4000 + (i * 40));
+		}
+		call(enemy(2000, 2));
+		for (final TownUnit unit : attackers) {
+			assertEquals(List.of("attack 1000,2000", "attack 2000,2000"), unit.orders);
+		}
+	}
+
+	@Test
+	void aTownMuchNearerTurnsTheGroupRound() {
+		final List<TownUnit> attackers = group(this.ai, this.ai.attackCaptain, 3, 3000);
+		call(enemy(6600, 2));
+		call(enemy(3300, 2));
+		for (final TownUnit unit : attackers) {
+			assertEquals(List.of("attack 6600,2000", "attack 3300,2000"), unit.orders);
+		}
+	}
+
+	@Test
+	void aGroupOnItsWayToAHitIsNotCalledBackHalfway() {
+		final List<TownUnit> attackers = group(this.ai, this.ai.attackCaptain, 3, HOME);
+		final TownUnit hall = building(2600, 500);
+		hit(hall, hero(2700, 10));
+		steps(1);
+		this.ai.towns.get(0).setHall(hall);
+		AIDefense.pulse(this.ai);
+		AIDefense.updateDefense(this.ai);
+		assertTrue(this.ai.isTownThreatened());
+		assertSent("attack 2700,2000", attackers);
+	}
+
 	@Test
 	void theAttackGroupOfAnAlliedComputerComesInAMeleeGame() {
 		final List<TownUnit> allies = group(this.ally, this.ally.attackCaptain, 3, HOME);
 		hit(building(3000, 500), enemy(3300, 2));
 		steps(1);
 		assertSent("attack 3300,2000", allies);
+	}
+
+	@Test
+	void anAttackGroupOnItsWayToAHitIsNotTurnedRoundByOneFartherOff() {
+		final List<TownUnit> attackers = attackGroupAfterASeriousHit(3, HOME);
+		final TownUnit other = building(1000, 500);
+		for (int i = 0; i < 4; i++) {
+			steps(41);
+			hit(other, enemy(500, 2));
+			steps(1);
+			assertSent("attack 3300,2000", attackers);
+		}
+		attackers.forEach(TownUnit::arrive);
+		steps(41);
+		attackers.forEach((unit) -> unit.orders.clear());
+		hit(other, enemy(500, 2));
+		steps(1);
+		assertSent("attack 500,2000", attackers);
+	}
+
+	@Test
+	void membersThatStandWhereTheHitWasFollowTheAttackerTheOthersFight() {
+		final List<TownUnit> attackers = attackerMovesOn(enemy(3300, 9));
+		assertEquals(List.of(), attackers.get(0).orders);
+		assertSent("attack 3700,2000", attackers.subList(1, 3));
+	}
+
+	@Test
+	void membersThatStandWhereTheHitWasDoNotFollowACreepToItsCamp() {
+		assertSent(null, attackerMovesOn(unit(NEUTRAL_HOSTILE, 3300, HOME, 1000, 9, false)));
+	}
+
+	/** The first of three is still on its way, the others stand where the attacker was. */
+	private List<TownUnit> attackerMovesOn(final TownUnit attacker) {
+		final List<TownUnit> attackers = group(this.ai, this.ai.attackCaptain, 3, HOME);
+		hit(building(3000, 500), attacker);
+		steps(1);
+		assertSent("attack 3300,2000", attackers);
+		attackers.get(1).arrive();
+		attackers.get(2).arrive();
+		attackers.forEach((unit) -> unit.orders.clear());
+		attacker.setX(3700, this.game.getWorldCollision(),
+				new CRegionManager(new Rectangle(0, 0, 8192, 8192), this.game.getPathingGrid()));
+		steps(41);
+		return attackers;
+	}
+
+	@Test
+	void anAttackGroupDefendingItsOwnTownDoesNotLeaveItForAnAllysCall() {
+		final List<TownUnit> allies = group(this.ally, this.ally.attackCaptain, 3, HOME);
+		final TownUnit attacker = enemy(3300, 9);
+		hit(unit(ALLY, 3000, HOME, 500, 0, true), attacker);
+		this.ally.update();
+		steps(1);
+		assertSent("attack 3300,2000", allies);
+		final TownUnit farm = building(800, 500);
+		hit(farm, enemy(500, 9));
+		steps(1);
+		assertSent("attack 3300,2000", allies);
+		this.ally.helpPlace = null;
+		this.ally.hitThreat = null;
+		this.ally.threat = null;
+		steps(41);
+		hit(farm, enemy(500, 9));
+		steps(1);
+		assertEquals("attack 500,2000", allies.get(0).orders.get(allies.get(0).orders.size() - 1));
 	}
 
 	@Test
@@ -764,6 +1067,18 @@ class TownDefenseTest {
 		for (final TownUnit unit : group) {
 			assertEquals(1, unit.orders.size());
 			assertEquals(OrderIds.AImove, unit.order.getOrderId());
+		}
+	}
+
+	@Test
+	void aGroupOnItsWayToHelpIsNotDrawnUpAnewTowardsItsGoal() {
+		final List<TownUnit> group = marching(12);
+		call(enemy(500, 2));
+		place(group.get(0), 6000);
+		place(group.get(1), 6000);
+		steps(20);
+		for (final TownUnit unit : group) {
+			assertEquals(List.of("attack 500,2000"), unit.orders);
 		}
 	}
 

@@ -17,12 +17,16 @@ import java.util.Map;
 import java.util.Set;
 
 import com.etheller.warsmash.parsers.jass.triggers.UnitGroup;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityWispHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.mine.CAbilityBlightedGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root.CAbilityEntangleGoldMine;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorRepair;
@@ -43,12 +47,30 @@ final class AIHarvest {
 	static final int GOLD = 0;
 	static final int WOOD = 1;
 	private static final int TREE_CACHE_TICKS = CTimer.wholeSteps(20);
+	/** How many steps later each next player, and each next town of a player, looks its trees up; no two of them meet. */
+	private static final int PLAYER_TICKS = 16;
+	private static final int TOWN_TICKS = 53;
+	/** In so many steps after the towns are known the players look for their first trees, before the scripts ask. */
+	private static final int FIRST_LOOK_TICKS = 14;
+	/** The trees are looked up ahead for a minute after a worker was last sent to one. */
+	private static final int TREES_WANTED_TICKS = CTimer.wholeSteps(60);
+	/** More changes of the ground than this since the last search, and the ways are searched again. */
+	private static final int MOST_CHANGES = 256;
+	private static final float TREE_RANGE = 2500f;
+	/** A wood a little way round something is walked to, one behind a cliff or a lake is left alone. */
+	private static final float TREE_WALK = 3000f;
+	private static final float HALF_TREE = 64f;
+	/** A worker beside a tree stands within this of its middle. */
+	private static final float TREE_REACH = 128f;
+	/** More trees than workers cut at in the time until they are looked for again; the search goes no farther. */
+	private static final int MOST_TREES = 32;
 	/** The first tick with refreshed towns, see AIController.update. */
 	private static final int FIRST_PASS_TICK = 5;
 	private static final int SETTLE_TICKS = 5;
 	private static final int LEFTOVER_RETRY_TICKS = CTimer.wholeSteps(30);
 	private static final int LEFTOVER_STEP_TICKS = CTimer.wholeSteps(2);
 	private static final int REPAIR_TICKS = CTimer.wholeSteps(2);
+	private static final int UNFINISHED_TICKS = CTimer.wholeSteps(60);
 	private static final float REPAIR_MISSING_LIFE = 10f;
 	private static final float REPAIR_MOVABLE_RANGE = 1500f;
 
@@ -114,8 +136,8 @@ final class AIHarvest {
 			return;
 		}
 		final List<CUnit> workers = new ArrayList<>();
-		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (!ai.harvestJobs.containsKey(unit) && canBeDealt(ai, unit)
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
+			if (ai.isOurs(unit) && !ai.harvestJobs.containsKey(unit) && canBeDealt(ai, unit)
 					&& (resource == WOOD ? canHarvestLumber(unit) : canMine(unit, aiTown))) {
 				workers.add(unit);
 			}
@@ -152,7 +174,9 @@ final class AIHarvest {
 			}
 			if (ai.harvestJobs.containsKey(worker)
 					|| (!isGathering(ai, worker) && (worker.isHidden() || !isFree(worker)))
-					|| ((resource == WOOD) && isInMine(worker))) {
+					|| ((resource == WOOD) && isInMine(worker))
+					|| ((resource == GOLD) && isFull(aiTown.getOverlay())
+							&& !isSentTo(ai, worker, aiTown.getOverlay()))) {
 				continue;
 			}
 			ai.harvestJobs.put(worker, new int[] { resource, town });
@@ -299,7 +323,7 @@ final class AIHarvest {
 		}
 		final List<CUnit> workers = new ArrayList<>();
 		int withJob = 0;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit) && !unit.isGuardPositionRemoved() && !ai.isBuildJobWorker(unit)
 					&& !ai.attackCaptain.isMember(unit) && (canHarvestGold(unit) || canHarvestLumber(unit))) {
 				workers.add(unit);
@@ -331,12 +355,14 @@ final class AIHarvest {
 					final int town = canDo(ai, worker, GOLD, 0) ? 0 : Math.max(AITowns.townWithMine(ai), 0);
 					// Measured: a leftover Wisp does not enter the Entangled Mine, it goes to the trees.
 					if (isWisp(worker)) {
-						if (canDo(ai, worker, WOOD, town)) {
+						// Sent on in every round it would go from tree to tree and gather nothing.
+						if (canDo(ai, worker, WOOD, town) && !isGathering(ai, worker)) {
 							ai.harvestLeftoverWisps.put(worker, new int[] { ai.ticks, 0, ai.ticks });
 							orderHarvest(ai, worker, WOOD, town);
 						}
 					}
-					else if (canDo(ai, worker, GOLD, town)) {
+					else if (canDo(ai, worker, GOLD, town) && !isFull(AITowns.getTown(ai, town).getOverlay())
+							&& !isGathering(ai, worker)) {
 						orderHarvest(ai, worker, GOLD, town);
 					}
 				}
@@ -396,12 +422,20 @@ final class AIHarvest {
 	}
 
 	/**
-	 * Idle, or a worker busy with something other than gathering, like the walk of a freshly made one.
+	 * Idle, or a worker busy with something other than gathering, like the walk of a freshly made one, but not one that
+	 * mends: taken off it at each call and sent back after it, it would do neither.
 	 */
 	private static boolean isFree(final CUnit worker) {
 		return isIdle(worker) || (isWorkerType(worker) && (currentResource(worker) == -1) && !isBuilding(worker)
+				&& !isSentToRepair(worker)
 				&& !(worker.getCurrentBehavior() instanceof CBehaviorHarvest)
 				&& !(worker.getCurrentBehavior() instanceof CBehaviorReturnResources));
+	}
+
+	private static boolean isSentToRepair(final CUnit worker) {
+		final AbstractCAbilityRepair repair = AIUnits.getRepairAbility(worker);
+		return (repair != null) && (worker.getCurrentOrder() != null)
+				&& (worker.getCurrentOrder().getOrderId() == repair.getBaseOrderId());
 	}
 
 	private static int currentResource(final CUnit worker) {
@@ -445,17 +479,44 @@ final class AIHarvest {
 			final CDestructable tree = iterator.next();
 			if (tree.isDead()) {
 				iterator.remove();
+				// It may be brought back to life.
+				town.treesInRange = null;
+				continue;
+			}
+			// One tree takes one Wisp; the next would look for another from where it stands, also across a cliff.
+			if (isWisp(worker) && ai.simulation.isTreeOwned(tree)) {
 				continue;
 			}
 			if (skipped < skipTrees) {
 				skipped++;
 				continue;
 			}
+			if (!isWisp(worker) && !hasOpenGroundBeside(ai, worker, tree)) {
+				continue;
+			}
 			tries++;
-			if (orderHarvestTarget(ai, worker, tree)) {
+			// The order would end where the way ends, and be given again with each call of the script.
+			if (ai.simulation.canWalkNear(worker, tree.getX(), tree.getY(), TREE_REACH)
+					&& orderHarvestTarget(ai, worker, tree)) {
 				return;
 			}
 		}
+	}
+
+	/** The search for a way takes a tree with no ground beside it that has room for the worker for one it can get to. */
+	private static boolean hasOpenGroundBeside(final AIController ai, final CUnit worker, final CDestructable tree) {
+		final PathingGrid grid = ai.simulation.getPathingGrid();
+		final int maxX = Math.min(grid.getWidth() - 1, grid.getCellX(tree.getX() + TREE_REACH));
+		final int maxY = Math.min(grid.getHeight() - 1, grid.getCellY(tree.getY() + TREE_REACH));
+		for (int x = Math.max(0, grid.getCellX(tree.getX() - TREE_REACH)); x <= maxX; x++) {
+			for (int y = Math.max(0, grid.getCellY(tree.getY() - TREE_REACH)); y <= maxY; y++) {
+				if (grid.isPathable(grid.getWorldX(x), grid.getWorldY(y), worker.getMovementType(),
+						worker.getUnitType().getCollisionSize())) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -471,6 +532,12 @@ final class AIHarvest {
 				: (harvest.getCarriedResourceType() == ResourceType.LUMBER)
 						&& (harvest.getCarriedResourceAmount() >= harvest.getLumberCapacity());
 		return full && (harvest.getBehaviorReturnResources().findNearestDropoffPoint(ai.simulation) == null);
+	}
+
+	/** A haunted mine with all its places taken turns away whoever comes. */
+	private static boolean isFull(final CUnit overlay) {
+		return (overlay != null) && (overlay.getOverlayedGoldMineData() instanceof CAbilityBlightedGoldMine)
+				&& ((CAbilityBlightedGoldMine) overlay.getOverlayedGoldMineData()).isFull();
 	}
 
 	private static boolean isWisp(final CUnit worker) {
@@ -495,7 +562,7 @@ final class AIHarvest {
 
 	private static void entangle(final AIController ai, final AITown town) {
 		final int entangleOrder = OrderIdUtils.getOrderId("entangleinstant");
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit) && AIUnits.isReady(unit)
 					&& unit.getClassifications().contains(CUnitClassification.TOWNHALL)
 					&& (distance(unit.getX(), unit.getY(), town.getMine().getX(), town.getMine().getY()) < 1200)
@@ -512,31 +579,163 @@ final class AIHarvest {
 		return hall.isUprooted() || ((entangle != null) && entangle.uprootsFor(hall, mine));
 	}
 
-	private static List<CDestructable> getTrees(final AIController ai, final AITown town) {
-		final Integer cachedTick = ai.townTreesTick.get(town.getId());
-		List<CDestructable> trees = ai.townTrees.get(town.getId());
-		if ((trees == null) || (cachedTick == null) || ((ai.ticks - cachedTick) > TREE_CACHE_TICKS)
-				|| trees.isEmpty()) {
-			trees = new ArrayList<>();
-			final float cx = town.getCenterX();
-			final float cy = town.getCenterY();
-			for (final CDestructable destructable : ai.simulation.getDestructables()) {
-				if (!destructable.isDead() && destructable.getDestType().getTargetedAs().contains(CTargetType.TREE)
-						&& (distance(cx, cy, destructable.getX(), destructable.getY()) < 2500)) {
-					trees.add(destructable);
+	/**
+	 * The trees of each town workers are sent to are looked up once in so many steps, every player and town at a step of
+	 * its own: the search for the ways to them is long, and the scripts of all players ask in the same step.
+	 */
+	static void lookUpTreesAhead(final AIController ai) {
+		if (ai.ticks == (FIRST_PASS_TICK + 1 + (ai.playerIndex % FIRST_LOOK_TICKS))) {
+			for (final AITown town : ai.towns) {
+				if ((ai.townTrees.get(town.getId()) == null) && hasLumberWorker(ai)) {
+					town.treesAskedTick = ai.ticks;
+					lookUpTrees(ai, town);
 				}
 			}
-			trees.sort((a, b) -> Float.compare(distance(cx, cy, a.getX(), a.getY()),
-					distance(cx, cy, b.getX(), b.getY())));
-			ai.townTrees.put(town.getId(), trees);
-			ai.townTreesTick.put(town.getId(), ai.ticks);
+			return;
+		}
+		for (int i = 0; i < ai.towns.size(); i++) {
+			final AITown town = ai.towns.get(i);
+			if ((((ai.ticks + (ai.playerIndex * PLAYER_TICKS) + (town.getId() * TOWN_TICKS)) % TREE_CACHE_TICKS) == 0)
+					&& (ai.townTrees.get(town.getId()) != null)
+					&& ((ai.ticks - town.treesAskedTick) <= TREES_WANTED_TICKS)) {
+				lookUpTrees(ai, town);
+			}
+		}
+	}
+
+	private static boolean hasLumberWorker(final AIController ai) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
+			if (ai.isOurs(unit) && !unit.isDead() && canHarvestLumber(unit)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static List<CDestructable> getTrees(final AIController ai, final AITown town) {
+		town.treesAskedTick = ai.ticks;
+		final Integer cachedTick = ai.townTreesTick.get(town.getId());
+		final List<CDestructable> trees = ai.townTrees.get(town.getId());
+		if ((trees == null) || (cachedTick == null) || ((ai.ticks - cachedTick) > TREE_CACHE_TICKS)
+				|| trees.isEmpty()) {
+			return lookUpTrees(ai, town);
 		}
 		return trees;
 	}
 
+	static List<CDestructable> lookUpTrees(final AIController ai, final AITown town) {
+		final List<CDestructable> trees = new ArrayList<>();
+		final float cx = town.getCenterX();
+		final float cy = town.getCenterY();
+		for (final CDestructable destructable : ai.simulation.getDestructables()) {
+			if (!destructable.isDead() && destructable.getDestType().getTargetedAs().contains(CTargetType.TREE)
+					&& (distance(cx, cy, destructable.getX(), destructable.getY()) < TREE_RANGE)) {
+				trees.add(destructable);
+			}
+		}
+		ai.townTreesTick.put(town.getId(), ai.ticks);
+		final int mostFree = mostFreeTrees(ai);
+		final List<CDestructable> before = ai.townTrees.get(town.getId());
+		if ((before != null) && wouldBeFoundAgain(ai, town, trees, before, mostFree)) {
+			return before;
+		}
+		town.treesInRange = new ArrayList<>(trees);
+		town.treesVersion = ai.simulation.getPathingGrid().getOverlayVersion();
+		town.treesX = cx;
+		town.treesY = cy;
+		trees.sort((a, b) -> Float.compare(distance(cx, cy, a.getX(), a.getY()),
+				distance(cx, cy, b.getX(), b.getY())));
+		town.treesEnough = keepWithinWalk(ai, trees, cx, cy, mostFree);
+		ai.townTrees.put(town.getId(), trees);
+		return trees;
+	}
+
 	/**
-	 * A building whose builder is gone gets one idle worker to go on with it. The buildings that build themselves are
-	 * never without a builder.
+	 * Whether a search for the ways to the trees would end with the same ones: the trees are those of the last search,
+	 * no cell it could have come to has changed, and it would stop at the same tree.
+	 */
+	private static boolean wouldBeFoundAgain(final AIController ai, final AITown town, final List<CDestructable> inRange,
+			final List<CDestructable> before, final int mostFree) {
+		if ((town.treesInRange == null) || (town.treesX != town.getCenterX()) || (town.treesY != town.getCenterY())
+				|| !inRange.equals(town.treesInRange)) {
+			return false;
+		}
+		int free = 0;
+		for (int i = 0; (i < before.size()) && (free < mostFree); i++) {
+			if (!ai.simulation.isTreeOwned(before.get(i)) && (++free == mostFree) && (i < (before.size() - 1))) {
+				return false;
+			}
+		}
+		if (town.treesEnough && (free < mostFree)) {
+			return false;
+		}
+		final PathingGrid grid = ai.simulation.getPathingGrid();
+		if (grid.getOverlayVersion() == town.treesVersion) {
+			return true;
+		}
+		final int[] changes = new int[MOST_CHANGES * 4];
+		final int count = grid.collectOverlayChanges(town.treesVersion, changes);
+		if (count < 0) {
+			return false;
+		}
+		final int reach = (int) (TREE_WALK / AIWalking.CELL) + AIWalking.HOME_OPEN_CELLS + 4;
+		final int x = grid.getCellX(town.treesX);
+		final int y = grid.getCellY(town.treesY);
+		for (int i = 0; i < (count * 4); i += 4) {
+			if ((changes[i] <= (x + reach)) && (changes[i + 2] >= (x - reach)) && (changes[i + 1] <= (y + reach))
+					&& (changes[i + 3] >= (y - reach))) {
+				return false;
+			}
+		}
+		town.treesVersion = grid.getOverlayVersion();
+		return true;
+	}
+
+	/** Room for as many as may each want a tree of its own until the trees are looked up again. */
+	private static int mostFreeTrees(final AIController ai) {
+		int wisps = 0;
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
+			if (ai.isOurs(unit) && !unit.isDead() && isWisp(unit)) {
+				wisps++;
+			}
+		}
+		return Math.max(MOST_TREES, wisps);
+	}
+
+	/**
+	 * Leaves out the trees no way from the town leads to, unless that is all of them, and those behind so many nearer
+	 * ones without a Wisp.
+	 *
+	 * @return whether it ended at so many
+	 */
+	private static boolean keepWithinWalk(final AIController ai, final List<CDestructable> trees, final float x,
+			final float y, final int mostFree) {
+		if (trees.isEmpty()) {
+			return false;
+		}
+		final AIWalking ways = AIWalking.borrow(ai, x, y);
+		final List<CDestructable> near = new ArrayList<>(trees.size());
+		int free = 0;
+		for (final CDestructable tree : trees) {
+			if (ways.reachesSide(tree.getX(), tree.getY(), HALF_TREE, TREE_WALK)) {
+				near.add(tree);
+				if (!ai.simulation.isTreeOwned(tree) && (++free == mostFree)) {
+					break;
+				}
+			}
+		}
+		AIWalking.giveBack(ai, ways, TREE_WALK);
+		if (!near.isEmpty()) {
+			trees.clear();
+			trees.addAll(near);
+		}
+		return free == mostFree;
+	}
+
+	/**
+	 * A building whose builder is gone gets one idle worker to go on with it, and one that gathers lumber once it has
+	 * waited long: it would stand there for ever, and count as the one that is being built. The buildings that build
+	 * themselves are never without a builder.
 	 */
 	private static void finishBuilding(final AIController ai, final List<CUnit> workers) {
 		CUnit idle = null;
@@ -545,16 +744,45 @@ final class AIHarvest {
 				idle = worker;
 			}
 		}
-		if (idle == null) {
-			return;
-		}
-		final int repair = AIUnits.getRepairAbility(idle).getBaseOrderId();
-		for (final CUnit unit : ai.simulation.getUnits()) {
-			if (ai.isOurs(unit) && unit.isConstructing() && !unit.isUpgrading() && unit.isConstructingPaused()
-					&& (unit.getWorker() == null) && idle.order(ai.simulation, repair, unit)) {
-				return;
+		CUnit waiting = null;
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
+			if (ai.isOurs(unit) && unit.isBuilding() && unit.isConstructing() && !unit.isUpgrading()
+					&& unit.isConstructingPaused() && (unit.getWorker() == null)) {
+				if ((idle != null)
+						&& idle.order(ai.simulation, AIUnits.getRepairAbility(idle).getBaseOrderId(), unit)) {
+					return;
+				}
+				if (waiting == null) {
+					waiting = unit;
+				}
 			}
 		}
+		if (waiting != ai.unfinishedBuilding) {
+			ai.unfinishedBuilding = waiting;
+			ai.unfinishedTick = ai.ticks;
+		}
+		if ((waiting != null) && ((ai.ticks - ai.unfinishedTick) >= UNFINISHED_TICKS)
+				&& !isAnySentTo(ai, workers, waiting)
+				&& (AITowns.findFoe(ai, waiting.getX(), waiting.getY()) == null)) {
+			final CUnit worker = nearestRepairer(ai, workers, waiting, false);
+			if (worker != null) {
+				worker.order(ai.simulation, AIUnits.getRepairAbility(worker).getBaseOrderId(), waiting);
+			}
+		}
+	}
+
+	private static boolean isAnySentTo(final AIController ai, final List<CUnit> workers, final CUnit building) {
+		for (final CUnit worker : workers) {
+			if (isSentTo(ai, worker, building)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isSentTo(final AIController ai, final CUnit worker, final CUnit building) {
+		return !isIdle(worker) && (worker.getCurrentOrder() != null)
+				&& (worker.getCurrentOrder().getTarget(ai.simulation) == building);
 	}
 
 	/**
@@ -573,8 +801,9 @@ final class AIHarvest {
 		final CUnit anyWorker = workers.get(0);
 		final Set<CTargetType> repairable = AIUnits.getRepairAbility(anyWorker).getTargetsAllowed();
 		final List<CUnit> damaged = new ArrayList<>();
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit) && ((unit.getMaxLife() - unit.getLife()) > REPAIR_MISSING_LIFE)
+					&& canPayRepair(ai, unit.getUnitType())
 					&& (unit.isBuilding() || ai.peonsRepair) && !unit.isConstructing() && !unit.isHidden()
 					&& unit.canBeTargetedBy(ai.simulation, anyWorker, repairable)) {
 				damaged.add(unit);
@@ -588,6 +817,12 @@ final class AIHarvest {
 				return;
 			}
 		}
+	}
+
+	/** Without one of each that a repair costs the worker stops as it begins, and would be sent again for ever. */
+	private static boolean canPayRepair(final AIController ai, final CUnitType type) {
+		return ((type.getGoldRepairCost() <= 0) || (ai.player.getGold() > 0))
+				&& ((type.getLumberRepairCost() <= 0) || (ai.player.getLumber() > 0));
 	}
 
 	private static boolean isRepairing(final CUnit worker) {

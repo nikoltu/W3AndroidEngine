@@ -17,8 +17,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.DisabledOnOs;
-import org.junit.jupiter.api.condition.OS;
 
 import net.warsmash.lan.LanTestSupport.Node;
 import net.warsmash.lan.LanTestSupport.Recorder;
@@ -125,9 +123,9 @@ class LanMigrationTest {
 		waitFor("some turns", () -> a.client.lastTurn() > 20 && b.client.lastTurn() > 20);
 		final int hostId = hostPlayer.client.participantId();
 		killHostMachine(hostPlayer);
-		sa.join();
-		sb.join();
-		sc.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
+		LanTestSupport.join(sc);
 		settle(150, a, b, c);
 
 		assertNotNull(ra.promoted, "the first player after the host takes the game over");
@@ -173,11 +171,11 @@ class LanMigrationTest {
 		waitFor("turns", () -> b.client.lastTurn() > 60);
 		// its network stands still for a moment: the host sends on to the others, up to its sync limit
 		slow.freeze(800);
-		Thread.sleep(250);
+		LanTestSupport.sleep(250);
 		final int bHad = b.client.lastTurn();
 		killHostMachine(hostPlayer);
-		sa.join();
-		sb.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
 		settle(100, a, b);
 		assertNotNull(ra.promoted);
 		assertConsistent(100, a, b);
@@ -214,8 +212,8 @@ class LanMigrationTest {
 		waitFor("go", () -> ra.go && rb.go);
 		final Thread sa = sender(a, 0, 50, 1);
 		final Thread sb = sender(b, 1, 50, 2);
-		sa.join();
-		sb.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
 		settle(50, a, b);
 		assertConsistent(50, a, b);
 	}
@@ -327,12 +325,7 @@ class LanMigrationTest {
 	private java.util.concurrent.CountDownLatch stallHost() {
 		final java.util.concurrent.CountDownLatch dead = new java.util.concurrent.CountDownLatch(1);
 		this.env.hostLoop.execute(() -> {
-			try {
-				dead.await();
-			}
-			catch (final InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
+			LanTestSupport.standStill(dead);
 		});
 		return dead;
 	}
@@ -348,7 +341,7 @@ class LanMigrationTest {
 		final int chats = rec.chats.size();
 		final long[] next = new long[1];
 		waitFor("the requests heard", () -> {
-			final long now = System.currentTimeMillis();
+			final long now = LanTestSupport.nanos() / 1000000L;
 			if (now >= next[0]) {
 				next[0] = now + 500;
 				node.client.chat(LanProtocol.CHAT_ALL, "heard");
@@ -369,7 +362,7 @@ class LanMigrationTest {
 		b.client.slotRequest(2, 3, 2, 2, 100);
 		b.client.slotRequest(2, 0, 2, 9, 100);
 		b.client.slotRequest(2, 0, 2, 2, 70);
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		killHostMachine(hostPlayer);
 		dead.countDown();
 		waitForNextHost(a, ra, b, rb);
@@ -439,7 +432,7 @@ class LanMigrationTest {
 		assertEquals(3, seatOf(rb).race);
 		assertEquals(2, seatOf(rb).color);
 		// a round trip more than the chat needs
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		killHostMachine(hostPlayer);
 		waitForNextHost(a, ra, b, rb);
 		assertEquals(2, seatOf(rb).index);
@@ -465,7 +458,7 @@ class LanMigrationTest {
 		assertTrue(this.env.host.changeMap(now.map, null, now.maxSlots, false));
 		waitFor("B back", () -> rb.reconnected > 0);
 		waitUntilHeard(b, rb);
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		return seatOf(rb).race;
 	}
 
@@ -649,8 +642,8 @@ class LanMigrationTest {
 		waitFor("the new host", () -> ra.promoted != null && rb.changed.size() >= 1);
 		final Thread sa = sender(a, 0, 40, 1);
 		final Thread sb = sender(b, 1, 40, 2);
-		sa.join();
-		sb.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
 		settle(40, a, b);
 		assertConsistent(40, a, b);
 		boolean left = false;
@@ -745,7 +738,7 @@ class LanMigrationTest {
 		final LanClient.Config config = candidate("A");
 		config.rejoinKey = key;
 		// somebody else has the old port meanwhile, as another device would have the old address
-		try (java.net.ServerSocket other = new java.net.ServerSocket(port)) {
+		try (java.net.ServerSocket other = this.env.network().serverSocket(port)) {
 			final Hosts again = new Hosts();
 			final Node a2 = this.env.join(config, again);
 			waitFor("A is back", () -> again.caughtUp > 0
@@ -813,8 +806,8 @@ class LanMigrationTest {
 		waitFor("turns", () -> b.client.lastTurn() > 20);
 		a.loop.shutdown();
 		killHostMachine(hostPlayer);
-		sb.join();
-		sc.join();
+		LanTestSupport.join(sb);
+		LanTestSupport.join(sc);
 		settle(80, b, c);
 		assertNull(ra.promoted);
 		assertNotNull(rb.promoted, "the second one in the order takes over");
@@ -852,7 +845,7 @@ class LanMigrationTest {
 		final LanFaultInjector faults = silence(a.loop);
 		waitFor("the search for a host", () -> ra.migrating > 0);
 		// longer than it takes to find out that nobody answers
-		Thread.sleep(1000);
+		LanTestSupport.sleep(1000);
 		assertNull(ra.promoted, "a player that is cut off made a game of its own");
 		faults.thaw();
 		final int from = a.client.lastTurn();
@@ -890,24 +883,23 @@ class LanMigrationTest {
 		waitFor("welcome of A", () -> ra.welcome != null);
 		this.env.startGame(hostPlayer, a);
 		silence(this.env.hostLoop);
-		final long silent = System.nanoTime();
+		final long silent = LanTestSupport.nanos();
 		waitFor("the new host", () -> ra.promoted != null && !ra.changed.isEmpty());
-		assertTrue(System.nanoTime() - silent < 8_000_000_000L);
+		assertTrue(LanTestSupport.nanos() - silent < 8_000_000_000L);
 		final int from = a.client.lastTurn();
 		waitFor("turns", () -> a.client.lastTurn() > from + 20);
 	}
 
-	// Windows refuses who connects to a full queue instead of leaving it without an answer.
-	@DisabledOnOs(OS.WINDOWS)
 	@Test
 	void aPlayerAloneWhoseRouterIsSilentTooWaits() throws Exception {
 		shortSilence();
 		this.env.startHost();
 		final Node hostPlayer = this.env.joinAndWait("Host");
 		// its queue is full, so that who connects gets no answer
-		try (java.net.ServerSocket router = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.2"));
-				java.nio.channels.SocketChannel first = java.nio.channels.SocketChannel.open();
-				java.nio.channels.SocketChannel second = java.nio.channels.SocketChannel.open()) {
+		try (java.net.ServerSocket router = this.env.network().serverSocket(0, 1,
+				java.net.InetAddress.getByName("127.0.0.2"));
+				java.nio.channels.SocketChannel first = this.env.network().openSocketChannel();
+				java.nio.channels.SocketChannel second = this.env.network().openSocketChannel()) {
 			first.connect(router.getLocalSocketAddress());
 			second.connect(router.getLocalSocketAddress());
 			final Hosts ra = new Hosts();
@@ -919,7 +911,7 @@ class LanMigrationTest {
 			this.env.startGame(hostPlayer, a);
 			silence(this.env.hostLoop);
 			waitFor("the search for a host", () -> ra.migrating > 0);
-			Thread.sleep(1500);
+			LanTestSupport.sleep(1500);
 			assertNull(ra.promoted, "a player that is cut off made a game of its own");
 		}
 	}
@@ -935,9 +927,9 @@ class LanMigrationTest {
 		final Node b = join("B", rb);
 		this.env.startGame(hostPlayer, a, b);
 		silence(this.env.hostLoop);
-		final long silent = System.nanoTime();
+		final long silent = LanTestSupport.nanos();
 		waitFor("the new host", () -> ra.promoted != null && !ra.changed.isEmpty() && !rb.changed.isEmpty());
-		assertTrue(System.nanoTime() - silent < 15_000_000_000L);
+		assertTrue(LanTestSupport.nanos() - silent < 15_000_000_000L);
 		assertNull(rb.promoted);
 	}
 
@@ -1050,7 +1042,7 @@ class LanMigrationTest {
 		final int before = a.client.lastTurn();
 		waitFor("its turns", () -> a.client.lastTurn() > before + 5);
 		final LanHost first = ra.promoted;
-		final java.net.ServerSocket nobody = new java.net.ServerSocket(0);
+		final java.net.ServerSocket nobody = this.env.network().serverSocket(0);
 		final InetSocketAddress gone = new InetSocketAddress("127.0.0.1", nobody.getLocalPort());
 		nobody.close();
 		final java.lang.reflect.Field conn = LanClient.class.getDeclaredField("conn");
@@ -1122,7 +1114,7 @@ class LanMigrationTest {
 		}
 		else {
 			waitFor("the search", () -> again.migrating > 0);
-			Thread.sleep(500);
+			LanTestSupport.sleep(500);
 			assertNull(again.promoted, "it does not have the game yet");
 		}
 		assertEquals(0, again.disconnects.size());
@@ -1187,7 +1179,8 @@ class LanMigrationTest {
 		}
 
 		LanConnection link() throws Exception {
-			return this.link.get(5, java.util.concurrent.TimeUnit.SECONDS);
+			waitFor("a link", 5000, this.link::isDone);
+			return this.link.get();
 		}
 
 		void comes(final int id, final int lastTurn) throws Exception {
@@ -1198,8 +1191,8 @@ class LanMigrationTest {
 		/** The next message of one of these types. */
 		LanMessage next(final Integer... types) throws Exception {
 			while (true) {
-				final LanMessage m = this.heard.poll(5, java.util.concurrent.TimeUnit.SECONDS);
-				assertTrue(m != null, "nothing more comes");
+				waitFor("another message", 5000, () -> !this.heard.isEmpty());
+				final LanMessage m = this.heard.poll();
 				if (java.util.Arrays.asList(types).contains(m.type())) {
 					return m;
 				}
@@ -1583,12 +1576,7 @@ class LanMigrationTest {
 		waitFor("some turns", () -> b.client.lastTurn() > 20);
 		final java.util.concurrent.CountDownLatch wakes = new java.util.concurrent.CountDownLatch(1);
 		b.loop.execute(() -> {
-			try {
-				wakes.await();
-			}
-			catch (final InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
+			LanTestSupport.standStill(wakes);
 		});
 		killHostMachine(hostPlayer);
 		waitFor("the change", () -> !ra.changed.isEmpty());
@@ -1712,7 +1700,7 @@ class LanMigrationTest {
 		first.next(LanProtocol.RESYNC);
 		first.link().send(new LanMessages.Resync(LanProtocol.RESYNC_ACK, -1));
 		first.next(LanProtocol.REJOIN);
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		first.link().close("the link breaks");
 		final Bare again = new Bare(players, port);
 		again.comes(4, 3);
@@ -1787,6 +1775,8 @@ class LanMigrationTest {
 	/** A game longer than what may wait to be sent on a link is given piece by piece. */
 	@Test
 	void aGameLargerThanTheSendQueueIsGivenWhole() throws Exception {
+		// the host puts more and more into the queue until the time goes on
+		this.env.clock().lookTakes(250_000);
 		final java.util.Random random = new java.util.Random(1);
 		final TurnArchive archive = new TurnArchive();
 		while (archive.bytes() <= 2 * LanProtocol.MAX_OUT_QUEUE_BYTES) {
@@ -1806,7 +1796,7 @@ class LanMigrationTest {
 		comes.comes(3, -1);
 		comes.next(LanProtocol.REJOIN);
 		// its link takes nothing for a moment
-		players.execute(() -> java.util.concurrent.locks.LockSupport.parkNanos(1_000_000_000L));
+		players.execute(() -> LanTestSupport.standStill(1000));
 		for (int given = 0; given < turns;) {
 			final LanMessage m = comes.next(LanProtocol.TURN, LanProtocol.TURN_BLOCK);
 			final int first = m instanceof LanMessages.Turn ? ((LanMessages.Turn) m).turn.n
@@ -1872,6 +1862,56 @@ class LanMigrationTest {
 		assertTrue(own.heard.stream().noneMatch(m -> m.type() == LanProtocol.START), "it goes on loading");
 	}
 
+	@Test
+	void whoMissesTheStartOfAHostThatTookTheLobbyOverIsToldItAgain() throws Exception {
+		final LanHost.Takeover lobby = new LanHost.Takeover();
+		lobby.gameId = 5;
+		lobby.gameState = LanProtocol.STATE_LOBBY;
+		lobby.selfId = 2;
+		lobby.selfToken = tokenOf(2);
+		lobby.previousHost = 1;
+		lobby.lobby = new LanMessages.LobbyState();
+		lobby.lobby.ownerId = 1;
+		for (int id = 1; id <= 3; id++) {
+			final SlotInfo seat = new SlotInfo();
+			seat.index = id - 1;
+			seat.kind = LanProtocol.SLOT_HUMAN;
+			seat.participantId = id;
+			seat.name = "P" + id;
+			lobby.lobby.slots.add(seat);
+		}
+		final LanLoop loop = this.env.newLoop("host");
+		final LanHost host = loop.call(() -> new LanHost(loop, LanTestSupport.hostConfig(), lobby));
+		final LanLoop.ServerHandle server = loop.listen(0, 1, c -> c.setListener(new LanConnection.Listener() {
+			@Override
+			public void onMessage(final LanConnection connection, final LanMessage m) {
+				host.adopt(c, m);
+			}
+
+			@Override
+			public void onClosed(final LanConnection connection, final String reason) {
+			}
+		}));
+		final LanLoop players = this.env.newLoop("players");
+		final Bare own = new Bare(players, server.port());
+		own.comes(2, -1);
+		own.next(LanProtocol.WELCOME);
+		final Bare guest = new Bare(players, server.port());
+		guest.comes(3, -1);
+		guest.next(LanProtocol.WELCOME);
+		guest.link().send(new LanMessages.Ready(true));
+		own.link().send(new LanMessages.Chat(LanProtocol.CHAT_ALL, 0, "ready"));
+		waitFor("the lobby of both", () -> host.participantCount() == 2);
+		LanTestSupport.sleep(200);
+		own.link().send(new LanMessages.StartRequest());
+		own.next(LanProtocol.START);
+		// The start was on its way when the link broke.
+		final Bare back = new Bare(players, server.port());
+		back.comes(3, -1);
+		assertEquals(LanProtocol.STATE_LOADING, ((LanMessages.Welcome) back.next(LanProtocol.WELCOME)).gameState);
+		back.next(LanProtocol.START);
+	}
+
 	/** Two bring turns the new host lacks: only those that go on from what the first one brought are taken. */
 	@Test
 	void turnsOfTwoGamesAreNotPutTogether() throws Exception {
@@ -1921,7 +1961,7 @@ class LanMigrationTest {
 		final List<java.net.Socket> silent = new java.util.ArrayList<java.net.Socket>();
 		try {
 			for (int i = 0; i < 200; i++) {
-				silent.add(new java.net.Socket("127.0.0.1", port));
+				silent.add(this.env.network().socket("127.0.0.1", port));
 			}
 			int open = 0;
 			for (final java.net.Socket s : silent) {
@@ -2033,16 +2073,16 @@ class LanMigrationTest {
 		final int gone = hostPlayer.client.participantId();
 		killHostMachine(hostPlayer);
 		waitFor("the new host", 20000, () -> !ra.changed.isEmpty());
-		final long since = System.nanoTime();
+		final long since = LanTestSupport.nanos();
 		assertEquals(LanProtocol.PRESENCE_ABSENT, ra.promoted.presenceOf(gone));
 		a.client.vote(LanProtocol.VOTE_CLAIM_VICTORY);
-		Thread.sleep(1000);
+		LanTestSupport.sleep(1000);
 		assertEquals(LanProtocol.PRESENCE_ABSENT, ra.promoted.presenceOf(gone), "claimed before the claim time");
 		waitFor("the win", 20000, () -> {
 			a.client.vote(LanProtocol.VOTE_CLAIM_VICTORY);
 			return ra.promoted.presenceOf(gone) == LanProtocol.PRESENCE_LEFT;
 		});
-		assertTrue(System.nanoTime() - since > 2_800_000_000L);
+		assertTrue(LanTestSupport.nanos() - since > 2_800_000_000L);
 	}
 
 	@Test
@@ -2086,7 +2126,7 @@ class LanMigrationTest {
 					public void onFailed(final java.io.IOException error) {
 					}
 				});
-		assertTrue(closed.await(5, java.util.concurrent.TimeUnit.SECONDS));
+		waitFor("the close", 5000, () -> closed.getCount() == 0);
 		assertEquals(false, this.env.host.hasGivenWay());
 		assertEquals(LanProtocol.STATE_IN_GAME, this.env.host.state());
 	}
@@ -2131,7 +2171,7 @@ class LanMigrationTest {
 					public void onFailed(final java.io.IOException error) {
 					}
 				});
-		assertTrue(closed.await(5, java.util.concurrent.TimeUnit.SECONDS));
+		waitFor("the close", 5000, () -> closed.getCount() == 0);
 		assertEquals(false, this.env.host.hasGivenWay());
 		assertEquals(LanProtocol.STATE_LOBBY, this.env.host.state());
 	}

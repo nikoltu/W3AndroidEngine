@@ -455,6 +455,20 @@ class HeldUnitsTest {
 		assertEquals(before[2], sights(2));
 	}
 
+	/** The pause a script ends is not the one its devourer holds it with: free of both it would walk out unseen. */
+	@Test
+	void aDevouredUnitAScriptUnpausesIsStillHeld() throws Exception {
+		goIn(DEVOUR);
+		this.held.pauseByScript(true, this.game);
+		this.held.pauseByScript(false, this.game);
+		steps(4);
+		assertTrue(this.held.isPaused());
+		assertTrue(isInside());
+		this.holder.kill(this.game);
+		steps(1);
+		assertOut("its devourer killed");
+	}
+
 	private interface ScriptAct {
 		void on(CUnit unit, boolean begins);
 	}

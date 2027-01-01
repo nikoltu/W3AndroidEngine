@@ -20,12 +20,20 @@ public final class BoxFont {
 	/** The font's letters in the order of their codes, after the missing glyph: left bearing, box width, advance. */
 	private final int[][] glyphs;
 	private final char[] letters;
+	/** Each three are a pair, by the places of its letters, and how far they stand apart beside their advance. */
+	private int[] kerning = new int[0];
 
 	public BoxFont(final char[] letters, final int[][] metrics) {
 		this.letters = letters;
 		this.glyphs = new int[metrics.length + 1][];
 		this.glyphs[0] = new int[] { 50, 400, 500 };
 		System.arraycopy(metrics, 0, this.glyphs, 1, metrics.length);
+	}
+
+	/** @param pairs in the order of the glyphs, three numbers each: the first letter, the second and the units */
+	BoxFont kerned(final int... pairs) {
+		this.kerning = pairs;
+		return this;
 	}
 
 	/** The font's file, mapped as a copy: Windows deletes no file that is mapped, and so no folder of a test. */
@@ -67,6 +75,14 @@ public final class BoxFont {
 			shorts(out, left, 0, width, 0, 0, 700, 0, -700);
 			out.writeShort(0);
 		});
+	}
+
+	private int glyphOf(final int letter) {
+		int place = 0;
+		while (this.letters[place] != letter) {
+			place++;
+		}
+		return place + 1;
 	}
 
 	public byte[] bytes() throws IOException {
@@ -111,6 +127,15 @@ public final class BoxFont {
 				shorts(out, glyph[2], glyph[0]);
 			}
 		}));
+		final int pairs = this.kerning.length / 3;
+		if (pairs > 0) {
+			tables.put("kern", table(out -> {
+				shorts(out, 0, 1, 0, 14 + (pairs * 6), 1, pairs, 0, 0, 0);
+				for (int i = 0; i < this.kerning.length; i += 3) {
+					shorts(out, glyphOf(this.kerning[i]), glyphOf(this.kerning[i + 1]), this.kerning[i + 2]);
+				}
+			}));
+		}
 		tables.put("loca", table(out -> {
 			for (final int offset : offsets) {
 				out.writeInt(offset);

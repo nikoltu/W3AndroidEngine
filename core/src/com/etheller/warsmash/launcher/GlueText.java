@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ public final class GlueText {
 			"COLOR_VIOLET", "COLOR_WHEAT", "COLOR_PEACH", "COLOR_MINT", "COLOR_LAVENDER", "COLOR_COAL", "COLOR_SNOW",
 			"COLOR_EMERALD", "COLOR_PEANUT", "LEVEL", "UNRANKED", "PROFILE_LIST", "COLON_WINS", "COLON_LOSSES",
 			"COLON_WIN_PERCENTAGE", "COLON_CURRENT_ICON", "KEY_SELECT_ICON", "BNET_ICON_TIP2", "DIFFICULTY_TEXT"));
+	private static final Pattern MARKS = Pattern.compile("\\p{M}+");
 	private static final Pattern STRING_LINE = Pattern.compile("^\\s*([A-Za-z0-9_]+)\\s+\"(.*)\"\\s*,?\\s*$");
 
 	/** A piece of text in one colour; colour 0 is the text's own colour. */
@@ -179,7 +181,8 @@ public final class GlueText {
 					try {
 						final int next = (int) Long.parseLong(value.substring(i + 2, i + 10), 16);
 						flush(runs, text, colour);
-						colour = next;
+						// As in the game, a code's alpha is not used: map names have "|c00......" and are seen.
+						colour = next | 0xFF000000;
 						i += 10;
 						continue;
 					}
@@ -203,11 +206,26 @@ public final class GlueText {
 
 	/** A glue string without its colour codes. */
 	public static String plain(final String value) {
+		if (value.indexOf('|') < 0) {
+			return value;
+		}
 		final StringBuilder text = new StringBuilder();
 		for (final Run run : runs(value)) {
 			text.append(run.text);
 		}
 		return text.toString();
+	}
+
+	/** What a name is searched and sorted by: without colour codes, capitals and accents. */
+	public static String searched(final String value) {
+		final String plain = plain(value);
+		for (int i = 0; i < plain.length(); i++) {
+			if (plain.charAt(i) >= 0x80) {
+				return MARKS.matcher(Normalizer.normalize(plain, Normalizer.Form.NFD)).replaceAll("")
+						.toLowerCase(Locale.ROOT);
+			}
+		}
+		return plain.toLowerCase(Locale.ROOT);
 	}
 
 	private static void flush(final List<Run> runs, final StringBuilder text, final int colour) {

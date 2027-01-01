@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -26,6 +27,7 @@ public final class SessionLog implements Closeable {
 	public static final long TOTAL_LIMIT = (long) SESSIONS * SESSION_LIMIT;
 	/** The folder's name under the program's own files. */
 	public static final String FOLDER = "session-logs";
+	static final String UNWRITTEN = "[lines are missing here: the storage was full or could not be written]";
 	static final String DROPPED = "[earlier lines of this session were dropped to keep it under 2 MB]";
 	private static final String PREFIX = "session-";
 	private static final String SUFFIX = ".log";
@@ -34,16 +36,26 @@ public final class SessionLog implements Closeable {
 	private static final int PENDING_LIMIT = 64 << 10;
 	private static final DateTimeFormatter NAME_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT);
 
+	/** Opens the file of a session for lines at its end. */
+	interface Opener {
+		OutputStream open(File file) throws IOException;
+	}
+
 	private final File file;
 	private final byte[] header;
+	private final Opener opener;
 	private final ByteArrayOutputStream pending = new ByteArrayOutputStream(8192);
+	/** Null when closed, and after the storage refused the last lines. */
 	private OutputStream out;
+	private boolean closed;
+	private boolean missing;
 	private long size;
 
-	private SessionLog(final File file, final byte[] header) throws IOException {
+	SessionLog(final File file, final byte[] header, final Opener opener) throws IOException {
 		this.file = file;
 		this.header = header;
-		this.out = new FileOutputStream(file, false);
+		this.opener = opener;
+		this.out = opener.open(file);
 		this.out.write(header);
 		this.out.flush();
 		this.size = header.length;
@@ -67,6 +79,16 @@ public final class SessionLog implements Closeable {
 		for (final File session : sessions(folder)) {
 			session.delete();
 		}
+		slowness(folder).delete();
+	}
+
+	/** Beside the session logs: what the last game spent its time on. */
+	public static File slowness(final File folder) {
+		return new File(folder, "slowness.txt");
+	}
+
+	private static String name(final long timeMillis, final ZoneId zone) {
+		return PREFIX + NAME_TIME.format(Instant.ofEpochMilli(timeMillis).atZone(zone)) + SUFFIX;
 	}
 
 	public static boolean isSession(final String name) {
@@ -76,6 +98,11 @@ public final class SessionLog implements Closeable {
 
 	/** The kept session logs, newest first. */
 	public static List<File> sessions(final File folder) {
+		return sessions(folder, name(System.currentTimeMillis(), ZoneId.systemDefault()));
+	}
+
+	/** @param now the name of a session begun now */
+	private static List<File> sessions(final File folder, final String now) {
 		final List<String> names = new ArrayList<>();
 		final String[] listed = folder.list();
 		if (listed != null) {
@@ -85,7 +112,7 @@ public final class SessionLog implements Closeable {
 				}
 			}
 		}
-		names.sort((a, b) -> b.compareTo(a));
+		DatedNames.newestFirst(names, now);
 		final List<File> files = new ArrayList<>(names.size());
 		for (final String name : names) {
 			files.add(new File(folder, name));
@@ -104,7 +131,9 @@ public final class SessionLog implements Closeable {
 		if (!folder.isDirectory() && !folder.mkdirs()) {
 			throw new IOException("The folder " + folder + " cannot be made");
 		}
-		final List<File> kept = sessions(folder);
+		final String name = name(timeMillis, zone);
+		File file = new File(folder, name);
+		final List<File> kept = sessions(folder, file.getName());
 		long total = 0;
 		for (int i = 0; i < kept.size(); i++) {
 			final File session = kept.get(i);
@@ -113,16 +142,14 @@ public final class SessionLog implements Closeable {
 				session.delete();
 			}
 		}
-		final String stamp = NAME_TIME.format(Instant.ofEpochMilli(timeMillis).atZone(zone));
-		File file = new File(folder, PREFIX + stamp + SUFFIX);
 		for (int n = 2; file.exists(); n++) {
-			file = new File(folder, PREFIX + stamp + "-" + n + SUFFIX);
+			file = new File(folder, name.substring(0, name.length() - SUFFIX.length()) + "-" + n + SUFFIX);
 		}
 		String text = header == null ? "" : header;
 		if (!text.isEmpty() && !text.endsWith("\n")) {
 			text += "\n";
 		}
-		return new SessionLog(file, text.getBytes(StandardCharsets.UTF_8));
+		return new SessionLog(file, text.getBytes(StandardCharsets.UTF_8), at -> new FileOutputStream(at, true));
 	}
 
 	public File file() {
@@ -130,8 +157,8 @@ public final class SessionLog implements Closeable {
 	}
 
 	/** Adds text as it came; it reaches the file at the next {@link #flush()}, or once enough is waiting. */
-	public synchronized void write(final byte[] bytes, final int offset, final int length) throws IOException {
-		if (this.out == null) {
+	public synchronized void write(final byte[] bytes, final int offset, final int length) {
+		if (this.closed) {
 			return;
 		}
 		this.pending.write(bytes, offset, length);
@@ -141,26 +168,59 @@ public final class SessionLog implements Closeable {
 	}
 
 	/** Adds one line. */
-	public synchronized void line(final String text) throws IOException {
+	public synchronized void line(final String text) {
 		final byte[] bytes = (text + "\n").getBytes(StandardCharsets.UTF_8);
 		write(bytes, 0, bytes.length);
 	}
 
-	/** Puts what is waiting into the file; a session past its limit keeps its header and its newest lines. */
-	public synchronized void flush() throws IOException {
-		if ((this.out == null) || (this.pending.size() == 0)) {
+	/**
+	 * Puts what is waiting into the file; a session past its limit keeps its header and its newest lines. Lines that a
+	 * full storage refuses are left out without a word (one in the program's output would be a line of the log again),
+	 * and the log goes on when there is room.
+	 */
+	public synchronized void flush() {
+		if (this.closed || (this.pending.size() == 0)) {
 			return;
 		}
 		final byte[] bytes = this.pending.toByteArray();
 		this.pending.reset();
+		try {
+			if (this.out == null) {
+				this.out = this.opener.open(this.file);
+			}
+			if (this.missing) {
+				append(("\n" + UNWRITTEN + "\n").getBytes(StandardCharsets.UTF_8));
+				this.missing = false;
+			}
+			append(bytes);
+		}
+		catch (final IOException e) {
+			this.missing = true;
+			closeQuietly();
+			this.size = this.file.length();
+		}
+	}
+
+	private void closeQuietly() {
+		final OutputStream closing = this.out;
+		this.out = null;
+		if (closing != null) {
+			try {
+				closing.close();
+			}
+			catch (final IOException e) {
+				// What did not reach the file is told of with the next lines that do.
+			}
+		}
+	}
+
+	private void append(final byte[] bytes) throws IOException {
 		if ((this.size + bytes.length) <= SESSION_LIMIT) {
 			this.out.write(bytes);
 			this.out.flush();
 			this.size += bytes.length;
 			return;
 		}
-		this.out.close();
-		this.out = null;
 		final byte[] old = java.nio.file.Files.readAllBytes(this.file.toPath());
 		final byte[] body = new byte[(old.length - Math.min(old.length, this.header.length)) + bytes.length];
 		final int oldBody = old.length - Math.min(old.length, this.header.length);
@@ -170,28 +230,35 @@ public final class SessionLog implements Closeable {
 		// Half the limit stays, so that the file is not cut again at every flush.
 		final byte[] kept = ProblemReport.tail(body,
 				Math.max(0, (SESSION_LIMIT / 2) - this.header.length - dropped.length));
-		this.out = new FileOutputStream(this.file, false);
-		this.out.write(this.header);
-		this.out.write(dropped);
-		this.out.write(kept);
-		this.out.flush();
-		this.size = this.header.length + dropped.length + kept.length;
+		closeQuietly();
+		// Written over in place: emptied first, a full storage or the end of the process would take the whole log.
+		try (RandomAccessFile over = new RandomAccessFile(this.file, "rw")) {
+			over.write(this.header);
+			over.write(dropped);
+			over.write(kept);
+			over.setLength(over.getFilePointer());
+			this.size = over.getFilePointer();
+		}
+		this.out = this.opener.open(this.file);
 	}
 
 	@Override
 	public synchronized void close() throws IOException {
-		if (this.out == null) {
+		if (this.closed) {
 			return;
 		}
-		try {
-			flush();
-		}
-		finally {
-			if (this.out != null) {
-				this.out.close();
-			}
+		flush();
+		this.closed = true;
+		if (this.out != null) {
+			this.out.close();
 			this.out = null;
 		}
+	}
+
+	/** The lines at the end of a session log, about so many bytes of them. */
+	public static List<String> lastLines(final File session, final int bytes) throws IOException {
+		final byte[] end = ProblemReport.tail(java.nio.file.Files.readAllBytes(session.toPath()), bytes);
+		return java.util.Arrays.asList(new String(end, StandardCharsets.UTF_8).split("\r?\n"));
 	}
 
 	/**

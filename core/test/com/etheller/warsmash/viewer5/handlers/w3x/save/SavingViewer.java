@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -56,6 +57,7 @@ class SavingViewer extends War3MapViewer {
 			TestObjects.set(viewer, list, new ArrayList<>());
 		}
 		TestObjects.set(viewer, "createdDestructables", new LinkedHashMap<>());
+		TestObjects.set(viewer, "finishedSaves", new ConcurrentLinkedQueue<>());
 	}
 
 	/** Saves the game as a request between two steps does and returns how long the game stood still, in nanoseconds. */
@@ -81,9 +83,18 @@ class SavingViewer extends War3MapViewer {
 
 	/** The end of a step, when what was asked for in it is saved and loaded. */
 	void makeRequests() {
+		callSaves("runPendingSaveRequests");
+	}
+
+	/** What a frame tells of the files written since the one before. */
+	void tellFinishedSaves() {
+		callSaves("tellFinishedSaves");
+	}
+
+	private void callSaves(final String name) {
 		try {
 			final Method run = Class.forName("com.etheller.warsmash.viewer5.handlers.w3x.MapViewerSaves")
-					.getDeclaredMethod("runPendingSaveRequests", War3MapViewer.class);
+					.getDeclaredMethod(name, War3MapViewer.class);
 			run.setAccessible(true);
 			run.invoke(null, this);
 		}
@@ -139,7 +150,7 @@ class SavingViewer extends War3MapViewer {
 	}
 
 	@Override
-	public void finishLoadingSavedGame(final Collection<CDestructable> preparedDestructables) {
+	public void beginLoadedPeers(final Collection<CDestructable> preparedDestructables) {
 		this.simulation.destructablesRestored();
 		if (this.simulation.getTerrainData().getBlightGroundTile() == 0) {
 			// a drawn map would name it by its terrain tables
@@ -148,6 +159,15 @@ class SavingViewer extends War3MapViewer {
 		for (final CUnit unit : this.simulation.getUnitsIncludingNew()) {
 			unit.setUnitAnimationListener(OldSaveWorld.ANIMATIONS);
 		}
+	}
+
+	@Override
+	public boolean loadedPeersNext(final long budgetNanos) {
+		return true;
+	}
+
+	@Override
+	public void finishLoadingSavedGame() {
 	}
 
 	@Override

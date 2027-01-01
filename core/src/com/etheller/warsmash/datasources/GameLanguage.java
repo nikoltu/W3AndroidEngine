@@ -29,8 +29,8 @@ public final class GameLanguage {
 	private static final String[][] NAMES = { { "enUS", "English (US)" }, { "enGB", "English (UK)" },
 			{ "deDE", "Deutsch" }, { "esES", "Español" }, { "esMX", "Español (México)" },
 			{ "frFR", "Français" }, { "itIT", "Italiano" }, { "plPL", "Polski" },
-			{ "ptBR", "Português (Brasil)" }, { "ruRU", "Russian" }, { "koKR", "Korean" },
-			{ "zhTW", "Chinese (Traditional)" }, { "zhCN", "Chinese (Simplified)" }, { "jaJP", "Japanese" } };
+			{ "ptBR", "Português (Brasil)" }, { "ruRU", "Русский" }, { "koKR", "한국어" },
+			{ "zhTW", "繁體中文" }, { "zhCN", "简体中文" }, { "jaJP", "日本語" } };
 
 	private static final Pattern CODE = Pattern.compile("(?i)[a-z]{4}");
 	private static final Pattern MODULE_LAYER = Pattern.compile("(?i)(.*\\\\_locales\\\\)([a-z]{4})(\\.w3mod)");

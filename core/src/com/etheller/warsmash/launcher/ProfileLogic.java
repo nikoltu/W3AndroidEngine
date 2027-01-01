@@ -21,6 +21,8 @@ public final class ProfileLogic {
 	public static final int CAMPAIGN = 4;
 	/** How long after a game ended its replay may still be said to be its replay: the score screen stays open a while. */
 	public static final long REPLAY_GRACE_MILLIS = 10 * 60 * 1000L;
+	/** The game's clock and its replay, which ends with a step, may be that far apart. */
+	private static final float REPLAY_LENGTH_SECONDS = 2;
 
 	public static final int CAT_CAMPAIGN = 0;
 	public static final int CAT_CHAPTERS = 1;
@@ -149,10 +151,14 @@ public final class ProfileLogic {
 		if (game.cheat) {
 			return NO_XP_CHEAT;
 		}
+		if (game.observer || game.continued) {
+			return -1;
+		}
 		if (!game.campaign() && (game.seconds >= 0) && ((game.seconds / 60.0) < AccountXp.MIN_MINUTES)) {
 			return NO_XP_SHORT;
 		}
-		if (!game.campaign() && (game.actions >= 0) && (game.seconds > 0)
+		// A loaded game counts its actions from the load on, but its time from the start.
+		if (!game.campaign() && !game.saveLoaded && (game.actions >= 0) && (game.seconds > 0)
 				&& ((game.actions / (game.seconds / 60.0)) < AccountXp.MIN_ACTIONS_PER_MINUTE)) {
 			return NO_XP_AWAY;
 		}
@@ -161,23 +167,26 @@ public final class ProfileLogic {
 
 	/**
 	 * The replay of a game: the file the log names, or else the one recorded while the game was played (the replay of
-	 * the latest game is overwritten by the next one, so an older game has none).
+	 * the latest game is overwritten by the next one, so an older game has none). A named file that is not there may
+	 * have another name by now: it is as long as the game was.
 	 */
 	public static GameCatalog.ReplayEntry replayOf(final ProfileGame game,
 			final List<GameCatalog.ReplayEntry> replays) {
 		if ((replays == null) || game.observer) {
 			return null;
 		}
+		if (!game.replayFile.isEmpty()) {
+			for (final GameCatalog.ReplayEntry entry : replays) {
+				if (!entry.warcraft && !entry.damaged && entry.file.getName().equalsIgnoreCase(game.replayFile)) {
+					return entry;
+				}
+			}
+		}
 		GameCatalog.ReplayEntry best = null;
 		long bestGap = Long.MAX_VALUE;
 		for (final GameCatalog.ReplayEntry entry : replays) {
-			if (entry.warcraft || entry.damaged) {
-				continue;
-			}
-			if (!game.replayFile.isEmpty()) {
-				if (entry.file.getName().equalsIgnoreCase(game.replayFile)) {
-					return entry;
-				}
+			if (entry.warcraft || entry.damaged || (!game.replayFile.isEmpty()
+					&& (Math.abs(entry.length - game.seconds) > REPLAY_LENGTH_SECONDS))) {
 				continue;
 			}
 			final long end = entry.recorded + Math.round(entry.length * 1000f);

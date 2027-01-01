@@ -304,7 +304,7 @@ public final class SkinArt {
 	}
 
 	public static String portraitFile(final int index) {
-		return String.format(Locale.ROOT, "portrait-%02d.png", index);
+		return numbered("portrait-", index, 2);
 	}
 
 	/**
@@ -315,8 +315,16 @@ public final class SkinArt {
 		if (reforgedPortrait == reforgedSkin) {
 			return portraitFile(index);
 		}
-		return reforgedPortrait ? String.format(Locale.ROOT, "portrait-reforged-%03d.png", index + 1)
-				: String.format(Locale.ROOT, "portrait-classic-%02d.png", index);
+		return reforgedPortrait ? numbered("portrait-reforged-", index + 1, 3) : numbered("portrait-classic-", index, 2);
+	}
+
+	/** Asked for with every frame for every portrait of a page, which is no place for a format. */
+	private static String numbered(final String name, final int number, final int digits) {
+		final StringBuilder file = new StringBuilder(name.length() + digits + 4).append(name);
+		for (int least = digits == 3 ? 100 : 10; (least > 1) && (number < least); least /= 10) {
+			file.append('0');
+		}
+		return file.append(number).append(".png").toString();
 	}
 
 	/** How many portraits a skin offers; the files the game data lacks are left out where they are listed. */
@@ -775,7 +783,7 @@ public final class SkinArt {
 		public static final int DISABLED = 0xFF808080;
 		public static final int OK = 0xFF6FCF6F;
 		public static final int OFF = 0xFF55524A;
-		public static final int ERROR = 0xFFE0564E;
+		public static final int ERROR = 0xFFFF7A6E;
 		public static final int REFORGED_BUTTON_TEXT = 0xFFF6E7B8;
 		public static final int DANGER_TEXT = 0xFFFF8A7A;
 

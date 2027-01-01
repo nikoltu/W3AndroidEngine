@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.firelord;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -51,7 +52,7 @@ public class CAbilityLavaSpawn extends CAbilityNoTargetSpellBase {
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final float facing = caster.getFacing();
-		final float facingRad = (float) StrictMath.toRadians(facing);
+		final float facingRad = (float) Angles.toRadians(facing);
 		final float x = caster.getX() + ((float) StrictMath.cos(facingRad) * this.areaOfEffect);
 		final float y = caster.getY() + ((float) StrictMath.sin(facingRad) * this.areaOfEffect);
 		final CUnit spawn = simulation.createUnitSimple(this.summonUnitId, caster.getPlayerIndex(), x, y, facing);

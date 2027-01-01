@@ -65,8 +65,18 @@ final class UnitFrameView {
 		this.units = frame.units;
 		// the handle may still name the unit that had it before, while the peer of the new one waits for its frame
 		final CUnit simulationUnit = unit.getSimulationUnit();
-		this.row = this.units.indexOf(simulationUnit.getHandleId(), simulationUnit.getCreationSerial());
+		final int handle = simulationUnit.getHandleId();
+		final int serial = simulationUnit.getCreationSerial();
+		// the bars of a unit ask for it several times, and those of the next one mostly for the next row
+		if (!isRow(this.row, handle, serial)) {
+			this.row = isRow(this.row + 1, handle, serial) ? this.row + 1 : this.units.indexOf(handle, serial);
+		}
 		return this.row >= 0;
+	}
+
+	private boolean isRow(final int row, final int handle, final int serial) {
+		return (row >= 0) && (row < this.units.count) && (this.units.handle[row] == handle)
+				&& (this.units.serial[row] == serial);
 	}
 
 	/** Any widget the interface shows a bar over; an item has no life to show. */
@@ -201,12 +211,31 @@ final class UnitFrameView {
 		return this.liveUnit.getSimulationUnit().isBuilding();
 	}
 
+	boolean isHero() {
+		if (this.units != null) {
+			return (this.units.flags[this.row] & UnitFrameState.HERO) != 0;
+		}
+		return this.liveUnit.getSimulationUnit().isHero();
+	}
+
 	/** The local player's ally (or the local player) as the targeting rules see it. */
 	boolean isAllyOfLocal() {
 		if (this.units != null) {
 			return (this.units.targetClass[this.row] & UnitFrameState.TARGET_ALLY) != 0;
 		}
 		return this.liveUnit.getSimulationUnit().isUnitAlly(localPlayer());
+	}
+
+	/** The unit belongs to the player or to one the player is allied with. */
+	boolean isOnSideOf(final int playerIndex) {
+		final int owner = ownerIndex();
+		if (owner == playerIndex) {
+			return true;
+		}
+		if (this.units != null) {
+			return (presentedFrame().ui.alliancePassive[playerIndex] & (1 << owner)) != 0;
+		}
+		return this.viewer.simulation.getPlayer(playerIndex).hasAlliance(owner, CAllianceType.PASSIVE);
 	}
 
 	/** A mine that gives gold itself. */

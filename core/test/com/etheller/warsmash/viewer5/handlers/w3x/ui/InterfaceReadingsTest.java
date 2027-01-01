@@ -14,6 +14,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.input.touch.TapOrders;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.OldSaveWorld;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.ArenaHudModel;
@@ -155,6 +157,22 @@ class InterfaceReadingsTest {
 		}
 		for (final boolean outside : footprint.at(tower, this.hero, 16, 16, 1, 1).blocked) {
 			assertTrue(outside);
+		}
+	}
+
+	@Test
+	void aShipyardFarFromWaterIsShownAsBlocked() {
+		final PlacementFootprint footprint = new PlacementFootprint(this.game, 0, Runnable::run);
+		final CUnitType tower = this.game.getUnitData().getUnitType(OldSaveWorld.TOWER);
+		tower.setRequireWaterRadius(384f);
+		for (final boolean blocked : footprint.at(tower, this.hero, 2048, 2048, 1, 0).blocked) {
+			assertTrue(blocked);
+		}
+		final PathingGrid grid = this.game.getPathingGrid();
+		grid.setCellPathing(grid.getCellX(2048 + 300), grid.getCellY(2048),
+				(short) (PathingFlags.UNWALKABLE | PathingFlags.UNBUILDABLE));
+		for (final boolean blocked : footprint.at(tower, this.hero, 2048, 2048, 2, 1).blocked) {
+			assertFalse(blocked);
 		}
 	}
 

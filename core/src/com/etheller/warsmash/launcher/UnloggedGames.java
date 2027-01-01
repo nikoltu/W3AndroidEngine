@@ -95,6 +95,7 @@ public final class UnloggedGames {
 	/** Puts a game aside that the match log could not take; false when the disk did not take it. */
 	public boolean add(final GameResult result) {
 		try {
+			this.folder.mkdirs();
 			AtomicFileWrite.write(fileOf(result), result.toJson().getBytes(StandardCharsets.UTF_8));
 			return true;
 		}

@@ -17,7 +17,10 @@ public class CUnitDeathVisionFogModifier extends CFogModifier {
 	@Override
 	public void onAdd(final CSimulation game, final CPlayer player) {
 		this.endTurnTick = game.getGameTurnTick()
-				+ CTimer.wholeSteps(game.getGameplayConstants().getFogFlashTime());
+				+ CTimer.wholeSteps(game.getGameplayConstants().getFogFlashTime())
+				// Measured on 1.29: the sight is gone at the first update at or after its end. The last look stays
+				// until the update after it.
+				- CTimer.wholeSteps(FOG_UPDATE_TIME);
 	}
 
 	@Override

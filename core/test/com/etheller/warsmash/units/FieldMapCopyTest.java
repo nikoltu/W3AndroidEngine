@@ -1,12 +1,15 @@
 package com.etheller.warsmash.units;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,26 @@ class FieldMapCopyTest {
 		}
 		assertEquals(map.size(), fields.size());
 		return fields.toString();
+	}
+
+	/** Rows of a big map that are the same in most columns were each compared with all of those before. */
+	@Test
+	void rowsThatDifferInOneFieldAreToldApartWithoutComparingThem() {
+		final Map<FieldMap.SameElements, FieldMap.SameElements> known = new HashMap<>();
+		final Set<Integer> hashes = new HashSet<>();
+		for (int row = 0; row < 500; row++) {
+			final FieldMap map = new FieldMap();
+			for (int column = 0; column < 40; column++) {
+				map.put(HashedGameObject.sharedKey("Field" + column),
+						HashedGameObject.sharedList(column == 17 ? "own" + row : "same"));
+			}
+			map.compact();
+			map.share(known);
+		}
+		for (final FieldMap.SameElements row : known.keySet()) {
+			hashes.add(row.hashCode());
+		}
+		assertTrue(hashes.size() > 490, hashes.size() + " kinds of 501 arrays");
 	}
 
 	@Test

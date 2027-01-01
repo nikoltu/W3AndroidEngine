@@ -253,7 +253,8 @@ class FractionalSpeedTest {
 			member.moveBehavior.reset(OrderIds.move, new AbilityPointTarget(2000f, 2000f));
 		}
 		CGroupMove.linkMoving(Arrays.asList(slow, fast), true);
-		assertEquals(270.5f, fast.moveBehavior.getGroup().limitSpeed(fast, fast.getSpeed()));
+		assertEquals(270.5f, fast.moveBehavior.getGroup().limitSpeed(TestObjects.allocate(CSimulation.class), fast,
+				fast.getSpeed()));
 	}
 
 	/** Calls the native of a script. */

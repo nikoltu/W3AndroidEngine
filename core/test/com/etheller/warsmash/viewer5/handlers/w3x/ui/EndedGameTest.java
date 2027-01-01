@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -22,28 +21,28 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.input.touch.OnscreenKeyboard;
-import com.etheller.warsmash.input.touch.TouchLayout;
-import com.etheller.warsmash.launcher.CustomKeys;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameDefinition;
-import com.etheller.warsmash.parsers.fdf.frames.AbstractUIFrame;
 import com.etheller.warsmash.parsers.fdf.frames.EditBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
-import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
-import com.etheller.warsmash.parsers.fdf.frames.SpriteFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
-import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataUI;
+import com.etheller.warsmash.units.ObjectData;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitTypeData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerColor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderExecutor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.FocusableFrame;
@@ -85,29 +84,7 @@ class EndedGameTest {
 
 	private GameFingers fingers(final int[] screen, final HudStage.Data data, final int[] left, final int players)
 			throws IOException {
-		final HudStage hud = new HudStage(screen[0], screen[1], 100, data, false, 3, WindowFrames.all(0.4f));
-		final GameFingers fingers = new GameFingers(new GameWindows(hud, players, this.saves), TouchLayout.SMART);
-		fingers.windows.menu();
-		for (final String part : new String[] { "consoleUI", "resourceBar", "timeIndicator", "minimapButtonBar",
-				"smashSimpleInfoPanel", "smashCommandButtons", "upperButtonBar", "cursorFrame" }) {
-			if (TestObjects.get(fingers.ui, part) == null) {
-				TestObjects.set(fingers.ui, part, part.endsWith("Indicator") || part.startsWith("cursor")
-						? TestObjects.allocate(SpriteFrame.class) : new SimpleFrame(part, null));
-			}
-			final Object frame = TestObjects.get(fingers.ui, part);
-			if ((frame instanceof AbstractUIFrame) && (((AbstractUIFrame) frame).getChildFrames() == null)) {
-				TestObjects.set(frame, "childFrames", new ArrayList<>());
-			}
-		}
-		fingers.windows.hud.portrait();
-		TestObjects.set(fingers.ui, "cineFilter", new CineFilter());
-		final AbilityDataUI abilities = TestObjects.allocate(AbilityDataUI.class);
-		TestObjects.set(abilities, "customKeys", TestObjects.allocate(CustomKeys.class));
-		TestObjects.set(fingers.windows.hud.stage.viewer, "abilityDataUI", abilities);
-		TestObjects.set(fingers.windows.hud.stage.viewer, "pendingSaves", new ArrayDeque<>());
-		TestObjects.set(fingers.ui, "commandCardGridHotkeys", new int[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH]);
-		fingers.windows.closedScoreScreen(() -> left[0]++);
-		return fingers;
+		return GameFingers.ofAWholeGame(screen, 100, data, players, this.saves, () -> left[0]++);
 	}
 
 	@Test
@@ -317,6 +294,44 @@ class EndedGameTest {
 			fingers.ui.quitMission();
 			fingers.ui.endGame(true);
 			assertEquals(1, left[0]);
+		}
+	}
+
+	/** Without the score screen too, and from it: what the interface was in the middle of does not hold the game. */
+	@Test
+	void theGameIsLeftFromAnyMoment() throws IOException {
+		final Map<String, Consumer<GameFingers>> all = moments();
+		all.put("the score screen", fingers -> fingers.ui.endGame(true));
+		all.put("a transmission", fingers -> {
+			final RenderUnitTypeData types = TestObjects.allocate(RenderUnitTypeData.class);
+			TestObjects.set(types, "unitIdToTypeData", new HashMap<>());
+			TestObjects.set(types, "objectData", InterfaceStage.nothing(ObjectData.class));
+			TestObjects.set(fingers.windows.hud.stage.viewer, "renderUnitTypeData", types);
+			TestObjects.set(fingers.ui, "cinematicPortrait",
+					new MeleeUICinematics.CinematicPortrait(null, new SimpleFrame("CinematicScenePanel", null)));
+			for (final String line : new String[] { "cinematicSpeakerText", "cinematicDialogueText" }) {
+				final StringFrame text = fingers.ui.rootFrame.createStringFrame(line, fingers.ui.rootFrame, Color.WHITE,
+						TextJustify.LEFT, TextJustify.TOP, 0.01f);
+				text.setVisible(false);
+				TestObjects.set(fingers.ui.cinematics, line, text);
+			}
+			fingers.ui.setCinematicScene(0, CPlayerColor.getColorByIndex(1), "Captain", "Hold the line!", 9, 8);
+		});
+		for (final Map.Entry<String, Consumer<GameFingers>> moment : all.entrySet()) {
+			final int[] left = new int[1];
+			try (GameFingers fingers = fingers(SHAPES[0], HudStage.Data.values()[0], new int[1])) {
+				TestObjects.set(fingers.ui, "exitGameRunnable", (Runnable) () -> left[0]++);
+				moment.getValue().accept(fingers);
+				fingers.ui.quitMission();
+				assertEquals(1, left[0], moment.getKey());
+				// the frame the game is left in goes on to its end
+				fingers.pass(50);
+				fingers.up(0, fingers.point(fingers.windows.hud.screen(), 0.45f, 0.6f));
+				fingers.ui.keyDown(Input.Keys.ESCAPE);
+				fingers.ui.gameClosed();
+				assertEquals(1, left[0], moment.getKey());
+				assertFalse(OnscreenKeyboard.isTextFieldFocused(), moment.getKey());
+			}
 		}
 	}
 

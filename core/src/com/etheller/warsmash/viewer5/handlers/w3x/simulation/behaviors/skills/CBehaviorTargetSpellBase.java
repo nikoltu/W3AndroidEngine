@@ -159,6 +159,10 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 					this.ability.getCastingSecondaryTags(), 1.0f, true);
 		}
 		if (this.castStartTick == 0) {
+			if (this.ability.isDisabled()) {
+				// silenced on the way, as with the spells of the behavior files
+				return this.unit.pollNextOrderBehavior(simulation);
+			}
 			if (!hasMana(simulation)) {
 				return endForLackOfMana(simulation);
 			}
@@ -411,7 +415,7 @@ public class CBehaviorTargetSpellBase extends CAbstractRangedBehavior {
 				this.unit.endIfInterrupted(simulation, castingBehavior);
 				return this.unit.getCurrentBehavior();
 			}
-			this.channeling = this.ability.doEffect(simulation, this.unit, this.target);
+			this.channeling = this.ability.doEffectUnlessShielded(simulation, this.unit, this.target);
 			CAbilityInventory.spendItemCharge(simulation, this.unit, item);
 			if (!this.unit.isRemovedFromGame()) {
 				this.unit.beginCooldown(simulation, cooldownKey, cooldown);

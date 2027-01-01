@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -30,7 +32,7 @@ class UpkeepNoticeTest {
 	private static final long START = 1000;
 
 	private final ScreenlessGameUI root = new ScreenlessGameUI(Collections.emptyMap());
-	private final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+	private final MeleeUI ui = MadeInterface.ui();
 	private final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 	private final UpkeepNotice notice = new UpkeepNotice(this.ui);
 
@@ -70,7 +72,7 @@ class UpkeepNoticeTest {
 		assertEquals("", at(PLAYER, 0, 0), "a game begins without one");
 		assertEquals("UPKEEP_LOW", at(PLAYER, 1, 100));
 		assertEquals(new Color(0xFFFF00FF), text().getColor());
-		assertEquals(1200 - GameUI.convertY(this.ui.uiViewport, 0.048f), text().getFramePointY(FramePoint.TOP), 0.01f, "under the clock");
+		assertEquals(1200 - GameUI.convertY(this.ui.uiViewport, 0.053f), text().getFramePointY(FramePoint.TOP), 0.01f, "as far under the clock as in 1.29");
 		assertEquals("UPKEEP_LOW", at(PLAYER, 1, 9000));
 		assertEquals(1f, (float) TestObjects.get(text(), "alpha"));
 		assertEquals("UPKEEP_LOW", at(PLAYER, 1, 9600));
@@ -82,6 +84,24 @@ class UpkeepNoticeTest {
 		assertEquals(new Color(0x00FF00FF), text().getColor());
 		this.ui.timeIndicator.setVisible(false);
 		assertEquals("", at(PLAYER, 0, 20200), "a script hides the interface");
+	}
+
+	@Test
+	void theNoticeHasTheTimeItHadLeftBehindAnotherApp() {
+		at(PLAYER, 0, 0);
+		assertEquals("UPKEEP_LOW", at(PLAYER, 1, 100));
+		final MeleeUIMinimapPanel minimap = TestObjects.allocate(MeleeUIMinimapPanel.class);
+		TestObjects.set(this.ui, "minimapPanel", minimap);
+		TestObjects.set(this.ui, "messages", TestObjects.allocate(MeleeUIMessages.class));
+		TestObjects.set(this.ui.messages, "gameMessages", new ArrayDeque<>());
+		TestObjects.set(minimap, "minimapPings", new ArrayList<>());
+		final MeleeUIMenus menus = TestObjects.allocate(MeleeUIMenus.class);
+		TestObjects.set(menus, "upkeepNotice", this.notice);
+		TestObjects.set(this.ui, "menus", menus);
+		this.ui.screenWasAway(60000);
+		assertEquals("UPKEEP_LOW", at(PLAYER, 1, 69000));
+		assertEquals(1f, (float) TestObjects.get(text(), "alpha"));
+		assertEquals("", at(PLAYER, 1, 70200));
 	}
 
 	@Test

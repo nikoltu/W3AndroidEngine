@@ -66,6 +66,11 @@ public class CAbilityControlMagic extends CAbilityTargetSpellBase {
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target instanceof CUnit ? (CUnit) target : null;
 		if ((targetUnit == null) || targetUnit.isDead()) {

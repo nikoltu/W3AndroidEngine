@@ -38,9 +38,14 @@ import java.nio.IntBuffer;
 import org.lwjgl.BufferUtils;
 
 import com.badlogic.gdx.audio.Sound;
+import com.badlogic.gdx.files.FileHandle;
+import com.etheller.warsmash.util.Log;
 
 /** @author Nathan Sweet */
 public class OpenALSound implements Sound {
+	/** Instead of the loudness of a sound that is not heard from a place in the world: it never gives way. */
+	static final float OF_THE_INTERFACE = Float.MAX_VALUE;
+
 	private int bufferID = -1;
 	/** The buffers of a sound filled a few at a time (see {@link #beginSpread}), played queued in this order. */
 	private int[] spreadBuffers;
@@ -50,9 +55,73 @@ public class OpenALSound implements Sound {
 	private int spreadUploaded;
 	private final OpenALAudio audio;
 	private float duration;
+	private long decodedBytes;
+	private boolean mono = true;
+	/** What the sound is read from again for another device; null for one made of samples. */
+	private FileHandle file;
+	private int deviceNumber;
+	private boolean reading;
+	private boolean disposed;
 
 	public OpenALSound(final OpenALAudio audio) {
 		this.audio = audio;
+		this.deviceNumber = audio.noDevice ? 0 : audio.deviceNumber;
+	}
+
+	void setFile(final FileHandle file) {
+		this.file = file;
+	}
+
+	/** Whether the device the sound was made on is gone, and its samples with it. */
+	private boolean isOfAnotherDevice() {
+		return this.audio.noDevice || (this.deviceNumber != this.audio.deviceNumber);
+	}
+
+	/**
+	 * Has a sound of a device that is gone read again, off this thread where that can be done; plays until then are
+	 * not heard.
+	 *
+	 * @return whether the sound can play now
+	 */
+	boolean isReady() {
+		if (!isOfAnotherDevice()) {
+			return true;
+		}
+		if (this.disposed || this.reading || (this.file == null)) {
+			return false;
+		}
+		this.reading = true;
+		try {
+			if (this.audio.newSoundLater(this.file, this::takeOver)) {
+				return false;
+			}
+			takeOver(this.audio.newSound(this.file));
+		}
+		catch (final RuntimeException e) {
+			Log.error(e);
+			return false;
+		}
+		return !isOfAnotherDevice();
+	}
+
+	private void takeOver(final OpenALSound made) {
+		if (made == null) {
+			// not readable, and not tried again
+			return;
+		}
+		this.reading = false;
+		if (this.disposed || made.isOfAnotherDevice()) {
+			made.dispose();
+			return;
+		}
+		this.bufferID = made.bufferID;
+		this.spreadBuffers = made.spreadBuffers;
+		this.spreadQueue = made.spreadQueue;
+		this.spreadSource = null;
+		this.duration = made.duration;
+		this.decodedBytes = made.decodedBytes;
+		this.mono = made.mono;
+		this.deviceNumber = made.deviceNumber;
 	}
 
 	void setup(final byte[] pcm, final int channels, final int sampleRate) {
@@ -61,8 +130,10 @@ public class OpenALSound implements Sound {
 
 	void setup(final OggPcm pcm) {
 		final ByteBuffer buffer = pcm.buffer();
+		this.mono = pcm.channels <= 1;
 		final int samples = buffer.limit() / (2 * pcm.channels);
 		this.duration = samples / (float) pcm.sampleRate;
+		this.decodedBytes = buffer.limit();
 
 		if (this.bufferID == -1) {
 			this.bufferID = alGenBuffers();
@@ -79,8 +150,10 @@ public class OpenALSound implements Sound {
 	void beginSpread(final OggPcm pcm, final int chunkBytes) {
 		final int total = pcm.buffer().limit();
 		this.spreadSource = pcm;
+		this.mono = pcm.channels <= 1;
 		this.spreadChunkBytes = chunkBytes;
 		this.spreadUploaded = 0;
+		this.decodedBytes = total;
 		this.duration = (total / (2 * pcm.channels)) / (float) pcm.sampleRate;
 		this.spreadBuffers = new int[(total + chunkBytes - 1) / chunkBytes];
 		for (int i = 0; i < this.spreadBuffers.length; i++) {
@@ -113,7 +186,7 @@ public class OpenALSound implements Sound {
 		return this.spreadBuffers != null ? this.spreadBuffers : new int[] { this.bufferID };
 	}
 
-	private void attach(final int sourceID) {
+	void attach(final int sourceID) {
 		if (this.spreadBuffers == null) {
 			alSourcei(sourceID, AL_BUFFER, this.bufferID);
 		}
@@ -130,26 +203,24 @@ public class OpenALSound implements Sound {
 
 	@Override
 	public long play(final float volume) {
+		return start(volume, OF_THE_INTERFACE);
+	}
+
+	private long start(final float volume, final float loudness) {
 		if (this.audio.noDevice) {
 			return 0;
 		}
-		int sourceID = this.audio.obtainSource(false);
-		if (sourceID == -1) {
-			// Attempt to recover by stopping the least recently played sound
-			this.audio.retain(this, true);
-			sourceID = this.audio.obtainSource(false);
+		if (!isReady()) {
+			return -1;
 		}
-		else {
-			this.audio.retain(this, false);
-		}
-		// In case it still didn't work
+		final int sourceID = this.audio.obtainSource(this, false, loudness);
 		if (sourceID == -1) {
 			return -1;
 		}
 		final long soundId = this.audio.getSoundId(sourceID);
 		attach(sourceID);
 		alSourcei(sourceID, AL_LOOPING, AL_FALSE);
-		alSourcef(sourceID, AL_GAIN, volume);
+		this.audio.setSoundGain(soundId, volume);
 		alSourcePlay(sourceID);
 		return soundId;
 	}
@@ -161,24 +232,26 @@ public class OpenALSound implements Sound {
 
 	@Override
 	public long loop(final float volume) {
-		if (this.audio.noDevice) {
-			return 0;
+		// one heard from a place asks again later
+		if (this.audio.noDevice || !isReady()) {
+			return -1;
 		}
-		final int sourceID = this.audio.obtainSource(false);
+		final int sourceID = this.audio.obtainSource(this, true, OF_THE_INTERFACE);
 		if (sourceID == -1) {
 			return -1;
 		}
 		final long soundId = this.audio.getSoundId(sourceID);
 		attach(sourceID);
 		alSourcei(sourceID, AL_LOOPING, AL_TRUE);
-		alSourcef(sourceID, AL_GAIN, volume);
+		this.audio.setSoundGain(soundId, volume);
 		alSourcePlay(sourceID);
 		return soundId;
 	}
 
 	@Override
 	public void stop() {
-		if (this.audio.noDevice) {
+		this.audio.stopCarriedOver(this);
+		if (isOfAnotherDevice()) {
 			return;
 		}
 		this.audio.stopSourcesWithBuffer(bufferIds());
@@ -186,7 +259,9 @@ public class OpenALSound implements Sound {
 
 	@Override
 	public void dispose() {
-		if (this.audio.noDevice) {
+		this.audio.stopCarriedOver(this);
+		this.disposed = true;
+		if (isOfAnotherDevice()) {
 			return;
 		}
 		if (this.bufferID == -1) {
@@ -204,20 +279,17 @@ public class OpenALSound implements Sound {
 			alDeleteBuffers(this.bufferID);
 		}
 		this.bufferID = -1;
-		this.audio.forget(this);
 	}
 
 	@Override
 	public void stop(final long soundId) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.stopSound(soundId);
 	}
 
 	@Override
 	public void pause() {
-		if (this.audio.noDevice) {
+		this.audio.pauseCarriedOver(this, true);
+		if (isOfAnotherDevice()) {
 			return;
 		}
 		this.audio.pauseSourcesWithBuffer(bufferIds());
@@ -225,15 +297,13 @@ public class OpenALSound implements Sound {
 
 	@Override
 	public void pause(final long soundId) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.pauseSound(soundId);
 	}
 
 	@Override
 	public void resume() {
-		if (this.audio.noDevice) {
+		this.audio.pauseCarriedOver(this, false);
+		if (isOfAnotherDevice()) {
 			return;
 		}
 		this.audio.resumeSourcesWithBuffer(bufferIds());
@@ -241,56 +311,35 @@ public class OpenALSound implements Sound {
 
 	@Override
 	public void resume(final long soundId) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.resumeSound(soundId);
 	}
 
 	@Override
 	public void setPitch(final long soundId, final float pitch) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.setSoundPitch(soundId, pitch);
 	}
 
 	@Override
 	public void setVolume(final long soundId, final float volume) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.setSoundGain(soundId, volume);
 	}
 
 	@Override
 	public void setLooping(final long soundId, final boolean looping) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.setSoundLooping(soundId, looping);
 	}
 
 	@Override
 	public void setPan(final long soundId, final float pan, final float volume) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.setSoundPan(soundId, pan, volume);
 	}
 
 	public void setPosition(final long soundId, final float x, final float y, final float z, final boolean is3DSound,
 			final float maxDistance, final float refDistance) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.setSoundPosition(soundId, x, y, z, is3DSound, maxDistance, refDistance);
 	}
 
 	public void setOffset(final long soundId, final float seconds) {
-		if (this.audio.noDevice) {
-			return;
-		}
 		this.audio.setSoundOffset(soundId, seconds);
 	}
 
@@ -304,10 +353,24 @@ public class OpenALSound implements Sound {
 
 	public long play(final float volume, final float pitch, final float x, final float y, final float z,
 			final boolean is3DSound, final float maxDistance, final float refDistance, final boolean looping) {
-		final long id = looping ? loop() : play();
+		final long id = looping ? loop() : start(volume,
+				is3DSound ? this.audio.loudnessAt(volume, x, y, z, maxDistance, refDistance)
+						: OF_THE_INTERFACE);
 		setPitch(id, pitch);
 		setVolume(id, volume);
 		setPosition(id, x, y, z, is3DSound, maxDistance, refDistance);
+		return id;
+	}
+
+	/** A sound of the world whose loudness was worked out by the caller. */
+	public long playInWorld(final float volume, final float pitch, final boolean looping) {
+		final long id = looping ? loop() : start(volume, volume);
+		setPitch(id, pitch);
+		setVolume(id, volume);
+		setPosition(id, 0, 0, 0, false, 1, 1);
+		if (!this.audio.noDevice) {
+			this.audio.setPlaced(id, true);
+		}
 		return id;
 	}
 
@@ -317,6 +380,16 @@ public class OpenALSound implements Sound {
 		setPitch(id, pitch);
 		setPan(id, pan, volume);
 		return id;
+	}
+
+	/** The bytes of its samples, which OpenAL holds. */
+	public long decodedBytes() {
+		return this.decodedBytes;
+	}
+
+	/** Whether OpenAL places the sound: it plays stereo as loud from any distance. */
+	public boolean isMono() {
+		return this.mono;
 	}
 
 	/** Returns the length of the sound in seconds. */

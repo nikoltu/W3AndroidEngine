@@ -19,6 +19,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
 final class StepAside {
 	private static final int REACH = 14;
 	private static final int SIZE = (2 * REACH) + 1;
+	/** How far units go back out of a narrow place where others come the other way. */
+	private static final int FAR_REACH = 40;
 	/** This much of the way of the other unit is left free. */
 	private static final float WAY_LENGTH = 512f;
 	private static final int NOT_A_TICK = Integer.MIN_VALUE;
@@ -77,10 +79,10 @@ final class StepAside {
 			final int current = queue[next];
 			final int column = current % SIZE;
 			final int row = current / SIZE;
-			if ((current != start) && isClear(needed, column, row, cells)
+			if ((current != start) && isClear(needed, SIZE + cells, column, row, cells)
 					&& (StrictMath.hypot(middleX(grid, firstX + column, cells) - awayFromX,
 							middleY(grid, firstY + row, cells) - awayFromY) >= leastAway)) {
-				return wayTo(grid, from, current, start, firstX, firstY, cells);
+				return wayTo(grid, from, current, start, firstX, firstY, cells, SIZE, REACH);
 			}
 			for (int i = 0; i < STEP_X.length; i++) {
 				final int x = column + STEP_X[i];
@@ -90,7 +92,7 @@ final class StepAside {
 					continue;
 				}
 				final int neighbor = (y * SIZE) + x;
-				if ((from[neighbor] == 0) && ((closed == null) || isClear(closed, x, y, cells))
+				if ((from[neighbor] == 0) && ((closed == null) || isClear(closed, SIZE + cells, x, y, cells))
 						&& grid.isFootprintPathable(firstX + x, firstY + y, cells, movementType)
 						&& !worldCollision.intersectsFootprintOtherThan(grid, middleX(grid, firstX + x, cells),
 								middleY(grid, firstY + y, cells), cells, unit, null, movementType, walkingTick)) {
@@ -102,20 +104,73 @@ final class StepAside {
 		return null;
 	}
 
+	/**
+	 * The way to the nearest free place that is on the way of none of the units that come the other way. It may lead
+	 * through units on their way to the same side: those go out of the way in turn. Null when there is no such place.
+	 */
+	static List<CPathPoint> findOffWayOfOncoming(final CSimulation simulation, final CUnit unit) {
+		final PathingGrid grid = simulation.getPathingGrid();
+		final CWorldCollision worldCollision = simulation.getWorldCollision();
+		final MovementType movementType = unit.getMovementType();
+		final int cells = PathingGrid.getFootprintCells(unit.getUnitType().getCollisionSize());
+		final int size = (2 * FAR_REACH) + 1;
+		final int firstX = grid.getFootprintCellX(unit.getX(), cells) - FAR_REACH;
+		final int firstY = grid.getFootprintCellY(unit.getY(), cells) - FAR_REACH;
+		final boolean[] closed = cellsOfOncoming(simulation, unit, firstX, firstY, size + cells);
+		final int[] from = new int[size * size];
+		final int[] queue = new int[size * size];
+		final int start = (FAR_REACH * size) + FAR_REACH;
+		from[start] = start + 1;
+		queue[0] = start;
+		int count = 1;
+		worldCollision.leaveOutHeldUpUnitsThatMakeRoom();
+		try {
+			for (int next = 0; next < count; next++) {
+				final int current = queue[next];
+				final int column = current % size;
+				final int row = current / size;
+				if ((current != start) && isClear(closed, size + cells, column, row, cells)
+						&& !worldCollision.intersectsFootprintOtherThan(grid, middleX(grid, firstX + column, cells),
+								middleY(grid, firstY + row, cells), cells, unit, null, movementType, NOT_A_TICK)) {
+					return wayTo(grid, from, current, start, firstX, firstY, cells, size, FAR_REACH);
+				}
+				for (int i = 0; i < STEP_X.length; i++) {
+					final int x = column + STEP_X[i];
+					final int y = row + STEP_Y[i];
+					if ((x < 0) || (y < 0) || (x >= size) || (y >= size)) {
+						continue;
+					}
+					final int neighbor = (y * size) + x;
+					if ((from[neighbor] == 0) && grid.isFootprintPathable(firstX + x, firstY + y, cells, movementType)
+							&& !worldCollision.intersectsFootprintOtherThan(grid, middleX(grid, firstX + x, cells),
+									middleY(grid, firstY + y, cells), cells, unit, null, movementType,
+									simulation.getGameTurnTick())) {
+						from[neighbor] = current + 1;
+						queue[count++] = neighbor;
+					}
+				}
+			}
+			return null;
+		}
+		finally {
+			worldCollision.leaveOutHeldUpUnits(false);
+		}
+	}
+
 	private static List<CPathPoint> wayTo(final PathingGrid grid, final int[] from, final int end, final int start,
-			final int firstX, final int firstY, final int cells) {
+			final int firstX, final int firstY, final int cells, final int size, final int reach) {
 		final List<CPathPoint> way = new ArrayList<>();
 		int step = 0;
 		for (int at = end; at != start; at = from[at] - 1) {
 			// only the corners of the way
 			if ((at - (from[at] - 1)) != step) {
 				step = at - (from[at] - 1);
-				way.add(new CPathPoint(middleX(grid, firstX + (at % SIZE), cells),
-						middleY(grid, firstY + (at / SIZE), cells)));
+				way.add(new CPathPoint(middleX(grid, firstX + (at % size), cells),
+						middleY(grid, firstY + (at / size), cells)));
 			}
 		}
 		// off the straight line between two of its cells the unit could touch a third
-		way.add(new CPathPoint(middleX(grid, firstX + REACH, cells), middleY(grid, firstY + REACH, cells)));
+		way.add(new CPathPoint(middleX(grid, firstX + reach, cells), middleY(grid, firstY + reach, cells)));
 		Collections.reverse(way);
 		return way;
 	}
@@ -123,6 +178,35 @@ final class StepAside {
 	private static boolean[] cellsOnTheWay(final PathingGrid grid, final CUnit other, final List<CPathPoint> way,
 			final int firstX, final int firstY, final int size) {
 		final boolean[] needed = new boolean[size * size];
+		markWay(needed, grid, other, way, firstX, firstY, size);
+		return needed;
+	}
+
+	/** The ways of those that come the other way, and of those that make room for them already. */
+	private static boolean[] cellsOfOncoming(final CSimulation simulation, final CUnit unit, final int firstX,
+			final int firstY, final int size) {
+		final PathingGrid grid = simulation.getPathingGrid();
+		final boolean[] closed = new boolean[size * size];
+		final float width = size * 32f;
+		simulation.getWorldCollision().enumUnitsInRect(
+				new Rectangle(grid.getWorldX(firstX) - 16f, grid.getWorldY(firstY) - 16f, width, width), found -> {
+					if ((found == unit) || !(found.getCurrentBehavior() instanceof CBehaviorMove)
+							|| (found.getMovementType() == MovementType.FLY)) {
+						return false;
+					}
+					final CBehaviorMove move = (CBehaviorMove) found.getCurrentBehavior();
+					final List<CPathPoint> way = move.getPath();
+					// all the way of one that makes room: on a cell of it this unit would be asked to go again and again
+					if ((way != null) && (move.isSteppingAside() || CBehaviorMove.meetsOncoming(unit, found))) {
+						markWay(closed, grid, found, way, firstX, firstY, size);
+					}
+					return false;
+				});
+		return closed;
+	}
+
+	private static void markWay(final boolean[] needed, final PathingGrid grid, final CUnit other,
+			final List<CPathPoint> way, final int firstX, final int firstY, final int size) {
 		final int cells = PathingGrid.getFootprintCells(other.getUnitType().getCollisionSize());
 		float x = other.getX();
 		float y = other.getY();
@@ -141,7 +225,6 @@ final class StepAside {
 			x = point.x;
 			y = point.y;
 		}
-		return needed;
 	}
 
 	private static boolean[] cellsOfUnitsSteppingAside(final CSimulation simulation, final CUnit unit,
@@ -170,8 +253,8 @@ final class StepAside {
 		}
 	}
 
-	private static boolean isClear(final boolean[] needed, final int column, final int row, final int cells) {
-		final int size = SIZE + cells;
+	private static boolean isClear(final boolean[] needed, final int size, final int column, final int row,
+			final int cells) {
 		for (int y = row; y < (row + cells); y++) {
 			for (int x = column; x < (column + cells); x++) {
 				if (needed[(y * size) + x]) {

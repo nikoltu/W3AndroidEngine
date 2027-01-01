@@ -54,4 +54,26 @@ class DataTableSlkTest {
 		assertEquals("180", table.get("ANin").getField("Cool1"));
 		assertNull(table.get("-"));
 	}
+
+	@Test
+	void aColumnNamedAfterTheFirstRowsKeepsItsCells() throws Exception {
+		final String[] names = { "C;X1;Y1;K\"alias\"", "C;X2;K\"Cool1\"" };
+		final String[] rows = { "C;X1;Y2;K\"ANvc\"", "C;X2;K90", "C;X3;K\"800,900\"", //
+				"C;X1;Y3;K\"ANin\"", "C;X2;K180", "C;X3;K700" };
+		final String late = "C;X3;Y1;K\"Rng1\"";
+		final DataTable first = read("ID;PWXL;N;E", "B;X3;Y3;D0", names[0], names[1], late, rows[0], rows[1], rows[2],
+				rows[3], rows[4], rows[5], "E");
+		final DataTable between = read("ID;PWXL;N;E", "B;X3;Y3;D0", names[0], names[1], rows[0], rows[1], rows[2], late,
+				rows[3], rows[4], rows[5], "E");
+		final DataTable last = read("ID;PWXL;N;E", "B;X3;Y3;D0", names[0], names[1], rows[0], rows[1], rows[2],
+				rows[3], rows[4], rows[5], late, "E");
+		for (final DataTable table : new DataTable[] { first, between, last }) {
+			assertEquals(2, table.keySet().size());
+			assertEquals("90", table.get("ANvc").getField("Cool1"));
+			assertEquals("800", table.get("ANvc").getField("Rng1", 0));
+			assertEquals("900", table.get("ANvc").getField("Rng1", 1));
+			assertEquals("180", table.get("ANin").getField("Cool1"));
+			assertEquals("700", table.get("ANin").getField("Rng1"));
+		}
+	}
 }

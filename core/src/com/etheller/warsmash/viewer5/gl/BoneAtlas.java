@@ -1,11 +1,10 @@
 package com.etheller.warsmash.viewer5.gl;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
 
 import com.badlogic.gdx.graphics.GL20;
+import com.etheller.warsmash.util.OffHeapBlock;
 
 /**
  * The bone matrices of every instance a scene draws in a frame, packed one after another into one texture and sent
@@ -38,6 +37,9 @@ public class BoneAtlas {
 		private int calm;
 		/** Its number among the kept ones, or -1. */
 		private int kept = -1;
+		/** Whether they were packed in the frame before as well. */
+		private boolean follows;
+		private long version;
 
 		public Place(final BoneAtlas atlas) {
 			this.atlas = atlas;
@@ -51,6 +53,11 @@ public class BoneAtlas {
 		public int getBase() {
 			return this.base;
 		}
+
+		/** Another number, of no other place of the atlas, for as long as the matrices may be other ones. */
+		public long getVersion() {
+			return this.version;
+		}
 	}
 
 	private final GL20 gl;
@@ -58,6 +65,8 @@ public class BoneAtlas {
 	private int textureIndex;
 	/** Starts at one row and grows: each of the small scenes of the interface has an atlas, with a model or two. */
 	private float[] data = new float[WIDTH * 4];
+	/** As large as the matrices, so it is kept out of the Java heap, where Android puts a direct buffer. */
+	private OffHeapBlock heapBlock;
 	private FloatBuffer heap;
 	/** What is packed behind the kept rows. */
 	private int usedTexels;
@@ -68,6 +77,7 @@ public class BoneAtlas {
 	private int uploadedTexels;
 	private int uploadedKeptRows;
 	private int skippedUploads;
+	private long versions;
 
 	private float[] keptData = new float[0];
 	private int keptRows;
@@ -102,6 +112,7 @@ public class BoneAtlas {
 				texture.dispose();
 			}
 		}
+		freeHeap();
 	}
 
 	public void begin() {
@@ -143,7 +154,8 @@ public class BoneAtlas {
 	 */
 	public boolean keeps(final Place place, final int floatCount, final boolean changed) {
 		final int texels = floatCount / 4;
-		final boolean same = !changed && (place.stamp == (this.stamp - 1)) && (place.texels == texels);
+		place.follows = (place.stamp == (this.stamp - 1)) && (place.texels == texels);
+		final boolean same = !changed && place.follows;
 		place.stamp = this.stamp;
 		if (same) {
 			place.calm++;
@@ -185,7 +197,11 @@ public class BoneAtlas {
 			System.arraycopy(matrices, 0, this.data, base * 4, texels * 4);
 		}
 		this.usedTexels = end;
+		final int before = place.base;
 		place.base = (this.keptRows * WIDTH) + base;
+		if ((place.calm == 0) && (this.changed || !place.follows || (place.base != before))) {
+			place.version = ++this.versions;
+		}
 	}
 
 	private static int start(final int used, final int texels) {
@@ -338,14 +354,23 @@ public class BoneAtlas {
 		if (this.keptData.length > floats) {
 			this.keptData = Arrays.copyOf(this.keptData, floats);
 		}
+		freeHeap();
+	}
+
+	private void freeHeap() {
 		this.heap = null;
+		if (this.heapBlock != null) {
+			this.heapBlock.free();
+			this.heapBlock = null;
+		}
 	}
 
 	private void start(final int rows) {
 		final int floats = rows * WIDTH * 4;
 		if ((this.heap == null) || (this.heap.capacity() < floats)) {
-			this.heap = ByteBuffer.allocateDirect(Math.max(floats, this.data.length) * 4).order(ByteOrder.nativeOrder())
-					.asFloatBuffer();
+			freeHeap();
+			this.heapBlock = OffHeapBlock.allocate(Math.max(floats, this.data.length) * 4);
+			this.heap = this.heapBlock.buffer().asFloatBuffer();
 		}
 		this.heap.clear();
 	}

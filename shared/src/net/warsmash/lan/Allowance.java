@@ -17,8 +17,12 @@ public final class Allowance {
 	}
 
 	public boolean take() {
-		final long now = LanLoop.nowMs();
-		this.thousandths = Math.min(this.most * 1000L, this.thousandths + (now - this.filledAt) * this.perSecond);
+		return take(LanLoop.nowMs());
+	}
+
+	/** As {@link #take()}, for one whose loop has a clock of its own. */
+	public boolean take(final long now) {
+		this.thousandths = Math.min(this.most * 1000L, this.thousandths + Math.max(0, now - this.filledAt) * this.perSecond);
 		this.filledAt = now;
 		if (this.thousandths < 1000) {
 			return false;

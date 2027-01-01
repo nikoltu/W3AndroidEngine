@@ -57,9 +57,16 @@ import com.etheller.interpreter.ast.type.*;
 import com.etheller.interpreter.ast.util.JassProgram;
 import java.io.IOException;
 import java.io.Reader;
+import java.util.List;
+import java.util.ArrayList;
 import java.util.LinkedList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
 import com.etheller.interpreter.ast.util.JassSettings;
+import com.etheller.interpreter.ast.util.ScriptNesting;
 
 /* "SmashJassParser.java":68  */
 
@@ -717,12 +724,134 @@ public class SmashJassParser
 	// parser tables.
 	@Override
 	public int yylex() throws IOException {
-		int token = jflexLexer.yylex();
+		int token = nextToken();
 		while (token == PLUS && !endsOperand(previousToken)) {
-			token = jflexLexer.yylex();
+			token = nextToken();
 		}
+		followNesting(token);
 		previousToken = token;
 		return token;
+	}
+
+	private int nextToken() throws IOException {
+		try {
+			return jflexLexer.yylex();
+		}
+		catch (final IllegalStateException e) {
+			// The lexer's errors name the line, but not the file.
+			throw new IllegalStateException(this.currentFile + ":" + e.getMessage(), e.getCause());
+		}
+	}
+
+	private int nesting;
+	private int deepest;
+	/** What the ifs, the loops and the open brackets around this place add, and the signs before the operand. */
+	private int blocks;
+	private int signs;
+	private int brackets;
+	/** For each open bracket the signs before it, or -1 - signs for one that is no deeper than what it is in. */
+	private int[] signsBefore = new int[16];
+
+	/** @return how deep the last function or globals block went, once */
+	int takeNesting() {
+		final int nesting = this.deepest;
+		this.deepest = this.nesting;
+		return nesting;
+	}
+
+	/** Follows how deep the expression tree of what is read will be; chains to the left and elseifs add nothing. */
+	private void followNesting(final int token) {
+		switch (token) {
+		case ID:
+			return;
+		case NEWLINE:
+			this.nesting = this.blocks;
+			this.signs = 0;
+			this.brackets = 0;
+			return;
+		case IF:
+		case LOOP:
+			this.blocks++;
+			this.nesting++;
+			break;
+		case ENDIF:
+		case ENDLOOP:
+			this.blocks = Math.max(0, this.blocks - 1);
+			return;
+		case ENDFUNCTION:
+		case ENDMETHOD:
+			this.blocks = 0;
+			return;
+		case NOT:
+		case DOT:
+			this.signs++;
+			this.nesting++;
+			break;
+		case MINUS:
+			if (endsOperand(this.previousToken)) {
+				endOperand();
+				return;
+			}
+			this.signs++;
+			this.nesting++;
+			break;
+		case OPEN_PAREN:
+		case OPEN_BRACKET: {
+			final boolean deeper = this.previousToken != OPEN_PAREN;
+			if (this.brackets == this.signsBefore.length) {
+				this.signsBefore = Arrays.copyOf(this.signsBefore, this.brackets * 2);
+			}
+			if ((token == OPEN_BRACKET) && (this.previousToken == CLOSE_BRACKET)) {
+				// an element of an element lies in it, as with a sign before it
+				this.signs++;
+				this.nesting++;
+			}
+			this.signsBefore[this.brackets++] = deeper ? this.signs : -1 - this.signs;
+			this.signs = 0;
+			if (deeper) {
+				this.nesting++;
+			}
+			break;
+		}
+		case CLOSE_PAREN:
+		case CLOSE_BRACKET:
+			endOperand();
+			if (this.brackets > 0) {
+				final int before = this.signsBefore[--this.brackets];
+				this.signs = before < 0 ? -1 - before : before;
+				if (before >= 0) {
+					this.nesting--;
+				}
+			}
+			return;
+		case PLUS:
+		case TIMES:
+		case DIVIDE:
+		case LESS:
+		case GREATER:
+		case LESS_EQUALS:
+		case GREATER_EQUALS:
+		case DOUBLE_EQUALS:
+		case NOT_EQUALS:
+		case AND:
+		case OR:
+		case COMMA:
+			endOperand();
+			return;
+		default:
+			return;
+		}
+		if (this.nesting > this.deepest) {
+			this.deepest = this.nesting;
+			if (this.nesting > ScriptNesting.LIMIT) {
+				throw new IllegalStateException(this.currentFile + ":" + getLine() + ": Nested too deeply");
+			}
+		}
+	}
+
+	private void endOperand() {
+		this.nesting -= this.signs;
+		this.signs = 0;
 	}
 
 	private boolean endsOperand(int token) {
@@ -975,7 +1104,7 @@ public class SmashJassParser
   if (yyn == 4)
     /* "SmashJassParser.y":129  */
         {
-		yyval = new PrimitiveJassTypeToken(((String)(yystack.valueAt (0))));
+		yyval = primitive(((String)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1076,7 +1205,7 @@ public class SmashJassParser
   if (yyn == 15)
     /* "SmashJassParser.y":191  */
         {
-		yyval = EnumSet.noneOf(JassQualifier.class);
+		yyval = noQualifiers;
 	};
   break;
 
@@ -1085,7 +1214,7 @@ public class SmashJassParser
   if (yyn == 16)
     /* "SmashJassParser.y":198  */
         {
-		yyval = new JassGlobalStatement(((EnumSet<JassQualifier>)(yystack.valueAt (2))), ((String)(yystack.valueAt (0))), ((JassTypeToken)(yystack.valueAt (1))));
+		yyval = new JassGlobalStatement(getLine(), ((EnumSet<JassQualifier>)(yystack.valueAt (2))), ((String)(yystack.valueAt (0))), ((JassTypeToken)(yystack.valueAt (1))));
 	};
   break;
 
@@ -1094,7 +1223,7 @@ public class SmashJassParser
   if (yyn == 17)
     /* "SmashJassParser.y":203  */
         {
-		yyval = new JassGlobalDefinitionStatement(((EnumSet<JassQualifier>)(yystack.valueAt (3))), ((String)(yystack.valueAt (1))), ((JassTypeToken)(yystack.valueAt (2))), ((JassExpression)(yystack.valueAt (0))));
+		yyval = new JassGlobalDefinitionStatement(getLine(), ((EnumSet<JassQualifier>)(yystack.valueAt (3))), ((String)(yystack.valueAt (1))), ((JassTypeToken)(yystack.valueAt (2))), ((JassExpression)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1292,7 +1421,7 @@ public class SmashJassParser
   if (yyn == 45)
     /* "SmashJassParser.y":343  */
         {
-		yyval = new ReferenceJassExpression(((String)(yystack.valueAt (0))));
+		yyval = reference(((String)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1301,7 +1430,7 @@ public class SmashJassParser
   if (yyn == 46)
     /* "SmashJassParser.y":348  */
         {
-		yyval = new ReferenceJassExpression("struct");
+		yyval = reference("struct");
 	};
   break;
 
@@ -1319,7 +1448,7 @@ public class SmashJassParser
   if (yyn == 48)
     /* "SmashJassParser.y":358  */
         {
-		yyval = new LiteralJassExpression(IntegerJassValue.of(((int)(yystack.valueAt (0)))));
+		yyval = integer(((int)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1328,7 +1457,7 @@ public class SmashJassParser
   if (yyn == 49)
     /* "SmashJassParser.y":363  */
         {
-		yyval = new LiteralJassExpression(IntegerJassValue.of(((int)(yystack.valueAt (0)))));
+		yyval = integer(((int)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1337,7 +1466,7 @@ public class SmashJassParser
   if (yyn == 50)
     /* "SmashJassParser.y":368  */
         {
-		yyval = new LiteralJassExpression(IntegerJassValue.of(((int)(yystack.valueAt (0)))));
+		yyval = integer(((int)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1346,7 +1475,7 @@ public class SmashJassParser
   if (yyn == 51)
     /* "SmashJassParser.y":373  */
         {
-		yyval = new LiteralJassExpression(IntegerJassValue.of(((int)(yystack.valueAt (0)))));
+		yyval = integer(((int)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1492,7 +1621,7 @@ public class SmashJassParser
   if (yyn == 67)
     /* "SmashJassParser.y":460  */
         {
-		yyval = new FunctionCallJassExpression(((String)(yystack.valueAt (3))), ((LinkedList<JassExpression>)(yystack.valueAt (1))));
+		yyval = new FunctionCallJassExpression(((String)(yystack.valueAt (3))), compact(((LinkedList<JassExpression>)(yystack.valueAt (1)))));
 	};
   break;
 
@@ -1640,7 +1769,7 @@ public class SmashJassParser
   if (yyn == 83)
     /* "SmashJassParser.y":558  */
         {
-		yyval = new JassSetStatement(((String)(yystack.valueAt (1))), new ArithmeticJassExpression(new ReferenceJassExpression(((String)(yystack.valueAt (1)))), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.ADD));
+		yyval = new JassSetStatement(((String)(yystack.valueAt (1))), new ArithmeticJassExpression(reference(((String)(yystack.valueAt (1)))), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.ADD));
 	};
   break;
 
@@ -1658,7 +1787,7 @@ public class SmashJassParser
   if (yyn == 85)
     /* "SmashJassParser.y":568  */
         {
-		yyval = new JassSetStatement(((String)(yystack.valueAt (1))), new ArithmeticJassExpression(new ReferenceJassExpression(((String)(yystack.valueAt (1)))), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.SUBTRACT));
+		yyval = new JassSetStatement(((String)(yystack.valueAt (1))), new ArithmeticJassExpression(reference(((String)(yystack.valueAt (1)))), new LiteralJassExpression(IntegerJassValue.of(1)), ArithmeticSigns.SUBTRACT));
 	};
   break;
 
@@ -1712,7 +1841,7 @@ public class SmashJassParser
   if (yyn == 91)
     /* "SmashJassParser.y":598  */
         {
-		yyval = new JassLoopStatement(((LinkedList<JassStatement>)(yystack.valueAt (1))));
+		yyval = new JassLoopStatement(compact(((LinkedList<JassStatement>)(yystack.valueAt (1)))));
 	};
   break;
 
@@ -1739,7 +1868,7 @@ public class SmashJassParser
   if (yyn == 94)
     /* "SmashJassParser.y":616  */
         {
-		yyval = new JassIfStatement(((JassExpression)(yystack.valueAt (3))), ((LinkedList<JassStatement>)(yystack.valueAt (1))));
+		yyval = new JassIfStatement(((JassExpression)(yystack.valueAt (3))), compact(((LinkedList<JassStatement>)(yystack.valueAt (1)))));
 	};
   break;
 
@@ -1748,7 +1877,7 @@ public class SmashJassParser
   if (yyn == 95)
     /* "SmashJassParser.y":621  */
         {
-		yyval = new JassIfElseStatement(((JassExpression)(yystack.valueAt (5))), ((LinkedList<JassStatement>)(yystack.valueAt (3))), ((LinkedList<JassStatement>)(yystack.valueAt (1))));
+		yyval = new JassIfElseStatement(((JassExpression)(yystack.valueAt (5))), compact(((LinkedList<JassStatement>)(yystack.valueAt (3)))), compact(((LinkedList<JassStatement>)(yystack.valueAt (1)))));
 	};
   break;
 
@@ -1757,7 +1886,7 @@ public class SmashJassParser
   if (yyn == 96)
     /* "SmashJassParser.y":626  */
         {
-		yyval = new JassIfElseIfStatement(((JassExpression)(yystack.valueAt (4))), ((LinkedList<JassStatement>)(yystack.valueAt (2))), ((JassStatement)(yystack.valueAt (0))));
+		yyval = new JassIfElseIfStatement(((JassExpression)(yystack.valueAt (4))), compact(((LinkedList<JassStatement>)(yystack.valueAt (2)))), ((JassStatement)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1904,7 +2033,7 @@ public class SmashJassParser
   if (yyn == 111)
     /* "SmashJassParser.y":728  */
         {
-		yyval = new JassGlobalsDefinitionBlock(getLine(), currentParsingFilePath, ((LinkedList<JassStatement>)(yystack.valueAt (1))));
+		yyval = new JassGlobalsDefinitionBlock(getLine(), currentParsingFilePath, ((LinkedList<JassStatement>)(yystack.valueAt (1))), ((YYLexer)yylexer).takeNesting());
 	};
   break;
 
@@ -1914,7 +2043,7 @@ public class SmashJassParser
     /* "SmashJassParser.y":734  */
         {
 		final String text = ((String)(yystack.valueAt (4)));
-		yyval = new JassNativeDefinitionBlock(getLine(), currentParsingFilePath, text, ((LinkedList<JassParameterDefinition>)(yystack.valueAt (2))), ((JassTypeToken)(yystack.valueAt (0))));
+		yyval = new JassNativeDefinitionBlock(getLine(), currentParsingFilePath, text, compact(((LinkedList<JassParameterDefinition>)(yystack.valueAt (2)))), ((JassTypeToken)(yystack.valueAt (0))));
 	};
   break;
 
@@ -1923,7 +2052,7 @@ public class SmashJassParser
   if (yyn == 113)
     /* "SmashJassParser.y":742  */
         {
-		yyval = new JassFunctionDefinitionBlock(getLine(), currentParsingFilePath, ((EnumSet<JassQualifier>)(yystack.valueAt (8))), ((String)(yystack.valueAt (6))), ((LinkedList<JassStatement>)(yystack.valueAt (1))), ((LinkedList<JassParameterDefinition>)(yystack.valueAt (4))), ((JassTypeToken)(yystack.valueAt (2))));
+		yyval = new JassFunctionDefinitionBlock(getLine(), currentParsingFilePath, ((EnumSet<JassQualifier>)(yystack.valueAt (8))), ((String)(yystack.valueAt (6))), compact(((LinkedList<JassStatement>)(yystack.valueAt (1)))), compact(((LinkedList<JassParameterDefinition>)(yystack.valueAt (4)))), ((JassTypeToken)(yystack.valueAt (2))), ((YYLexer)yylexer).takeNesting());
 	};
   break;
 
@@ -3141,6 +3270,38 @@ private static final short[] yycheck_ = yycheck_init();
 	private JassProgram jassProgram;
 	private JassStructLikeDefinitionBlock currentStruct;
 	
+	/** Names, types and numbers come again and again in a script: the parse of a big one is mostly these. */
+	private final Map<String, ReferenceJassExpression> references = new HashMap<>();
+	private final Map<String, PrimitiveJassTypeToken> types = new HashMap<>();
+	private final Map<Integer, LiteralJassExpression> integers = new HashMap<>();
+	private final EnumSet<JassQualifier> noQualifiers = EnumSet.noneOf(JassQualifier.class);
+
+	private ReferenceJassExpression reference(final String name) {
+		return this.references.computeIfAbsent(name, ReferenceJassExpression::new);
+	}
+
+	private PrimitiveJassTypeToken primitive(final String name) {
+		return this.types.computeIfAbsent(name, PrimitiveJassTypeToken::new);
+	}
+
+	private LiteralJassExpression integer(final int value) {
+		return this.integers.computeIfAbsent(value, number -> new LiteralJassExpression(IntegerJassValue.of(number)));
+	}
+
+	/** The finished list in as little memory as it takes; most hold one element. */
+	private static <T> List<T> compact(final LinkedList<T> list) {
+		if (list.isEmpty()) {
+			return Collections.emptyList();
+		}
+		return list.size() == 1 ? Collections.singletonList(list.getFirst()) : new ArrayList<>(list);
+	}
+
+	/** @param linesBefore the lines of the file before what is read, if it is a part of one */
+	public void scanAndParse(String currentParsingFilePath, JassProgram jassProgram, int linesBefore) throws IOException {
+		((YYLexer)yylexer).jflexLexer.startAfter(linesBefore);
+		scanAndParse(currentParsingFilePath, jassProgram);
+	}
+
 	public void scanAndParse(String currentParsingFilePath, JassProgram jassProgram) throws IOException {
 		this.currentParsingFilePath = currentParsingFilePath;
 		this.globalScope = jassProgram.globalScope;

@@ -22,7 +22,7 @@ class ScriptedWavesTest {
 			+ "set u = CreateUnit(Player(side), 'sold', 800 + 6600 * side, 1200 + 1400 * lane, 0)\n"
 			+ "if IssuePointOrder(u, \"attack\", 7400 - 6600 * side, 1200 + 1400 * lane) then\nendif\n"
 			+ "set made = made + 1\nset i = i + 1\nendloop\nset lane = lane + 1\nendloop\nset side = side + 1\nendloop\n"
-			+ "endfunction\nfunction Died takes nothing returns nothing\nset lost = lost + 1\nendfunction\n"
+			+ "endfunction\nfunction Died takes nothing returns nothing\nif GetUnitTypeId(GetTriggerUnit()) == 'sold' then\nset lost = lost + 1\nendif\nendfunction\n"
 			+ "function main takes nothing returns nothing\nlocal integer side = 0\nlocal integer lane\nlocal unit u\n"
 			+ "local trigger d = CreateTrigger()\ncall TriggerAddAction(d, function Died)\nloop\nexitwhen side == 2\n"
 			+ "call TriggerRegisterPlayerUnitEvent(d, Player(side), ConvertPlayerUnitEvent(20), null)\nset lane = 0\n"

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.etheller.interpreter.ast.util.RealText;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.LevelFieldNames;
 import com.etheller.warsmash.units.ObjectData;
@@ -292,7 +293,7 @@ public class CollapsedObjectData {
 		}
 		case War3ObjectDataChangeset.VAR_TYPE_REAL:
 		case War3ObjectDataChangeset.VAR_TYPE_UNREAL: {
-			gameObject.setField(slk, slkKey, Float.toString(change.getRealval()), index);
+			gameObject.setField(slk, slkKey, RealText.of(change.getRealval()), index);
 			break;
 		}
 		case War3ObjectDataChangeset.VAR_TYPE_STRING: {

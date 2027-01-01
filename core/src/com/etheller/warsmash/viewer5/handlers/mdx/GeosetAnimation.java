@@ -5,6 +5,7 @@ import com.hiveworkshop.rms.parsers.mdlx.MdlxGeosetAnimation;
 
 public class GeosetAnimation extends AnimatedObject {
 
+	private static final int USES_COLOR = 0x2;
 	private final float alpha;
 	private final float[] color;
 	public final int geosetId;
@@ -15,7 +16,9 @@ public class GeosetAnimation extends AnimatedObject {
 		final float[] color = geosetAnimation.getColor();
 
 		this.alpha = geosetAnimation.getAlpha();
-		this.color = new float[] { color[2], color[1], color[0] }; // Stored as RGB, but animated colors are stored as
+		// without its flag the colour in the file is not used, unless keys give it
+		this.color = (geosetAnimation.getFlags() & USES_COLOR) == 0 ? new float[] { 1, 1, 1 }
+				: new float[] { color[2], color[1], color[0] }; // Stored as RGB, but animated colors are stored as
 																	// BGR, so sizzle.
 		this.geosetId = geosetAnimation.getGeosetId();
 

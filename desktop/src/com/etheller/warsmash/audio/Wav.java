@@ -82,9 +82,6 @@ public class Wav {
 		public Music(final OpenALAudio audio, final FileHandle file) {
 			super(audio, file);
 			this.input = open(file);
-			if (audio.noDevice) {
-				return;
-			}
 			setup(this.input.channels, this.input.sampleRate);
 		}
 

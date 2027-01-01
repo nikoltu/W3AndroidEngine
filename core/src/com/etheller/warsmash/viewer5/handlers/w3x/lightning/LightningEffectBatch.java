@@ -65,7 +65,7 @@ public class LightningEffectBatch extends RenderBatch {
 			final int points = straight ? 4 : LightningShape.points(length, model.getAvgSegLen());
 			final float[] jitter = straight ? source.slideOnly() : source.animate(from, to, points);
 			final float halfWidth = Math.min(length / 2, model.getWidth());
-			final float tip = halfWidth / length;
+			final float tip = length > 0 ? halfWidth / length : 0;
 			final float slide = -source.textureAnimationPosition;
 			final float[] color = source.color;
 

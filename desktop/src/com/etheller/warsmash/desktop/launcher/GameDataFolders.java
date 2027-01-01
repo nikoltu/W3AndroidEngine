@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
@@ -73,6 +74,11 @@ final class GameDataFolders {
 
 	/** Window thread only: a borderless window stands in for fullscreen while a chooser is open. */
 	private static boolean standingIn;
+
+	/** The player chose how the window stands while the chooser was open: that stays. */
+	static void endStandingIn() {
+		standingIn = false;
+	}
 
 	/** Event thread only. */
 	private static final OneAtATime CHOOSER = new OneAtATime();
@@ -171,32 +177,36 @@ final class GameDataFolders {
 		}
 		final Rectangle window = new Rectangle(Display.getX(), Display.getY(), Gdx.graphics.getWidth(),
 				Gdx.graphics.getHeight());
-		SwingUtilities.invokeLater(() -> CHOOSER.ask(forward -> {
+		SwingUtilities.invokeLater(() -> CHOOSER.ask(forward -> answered(() -> {
 			final FrontChooser chooser = new FrontChooser(start, window, forward);
 			setup.accept(chooser);
-			final File file = asking.apply(chooser);
-			Gdx.app.postRunnable(() -> {
-				if (fullscreen) {
-					Gdx.graphics.setFullscreenMode(Gdx.graphics.getDisplayMode());
-					Display.setResizable(true);
-					standingIn = false;
-				}
-				chosen.accept(file);
-			});
-		}));
+			return asking.apply(chooser);
+		}, file -> Gdx.app.postRunnable(() -> {
+			if (standingIn) {
+				LauncherWindow.fill();
+				Display.setResizable(true);
+				standingIn = false;
+			}
+			chosen.accept(file);
+		}))));
+	}
+
+	/** Tells the answer, or null also when the asking fails: the window waits for it to be fullscreen again. */
+	static void answered(final Supplier<File> asking, final Consumer<File> told) {
+		File file = null;
+		try {
+			file = asking.get();
+		}
+		finally {
+			told.accept(file);
+		}
 	}
 
 	/** A window without a frame over the whole screen: it looks as fullscreen does and stays when others are used. */
 	private static void borderlessWindow() {
 		standingIn = true;
-		// A resizable window keeps a thin frame even without its title.
-		Display.setResizable(false);
-		final String key = "org.lwjgl.opengl.Window.undecorated";
-		final String before = System.setProperty(key, "true");
 		final Graphics.DisplayMode screen = Gdx.graphics.getDisplayMode();
-		Gdx.graphics.setWindowedMode(screen.width, screen.height);
-		Display.setLocation(0, 0);
-		System.setProperty(key, before == null ? "false" : before);
+		LauncherWindow.cover(new int[] { 0, 0, screen.width, screen.height });
 	}
 
 	private static final class FrontChooser extends JFileChooser {

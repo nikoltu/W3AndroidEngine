@@ -62,6 +62,7 @@ public class CAbilityFrostNova extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CGameplayConstants constants = simulation.getGameplayConstants();
 		// Measured on 1.29: the nova stands where the target was, also when its model has no attachment points.
 		simulation.spawnTemporarySpellEffectOnPoint(targetUnit.getX(), targetUnit.getY(), 0, getAlias(),

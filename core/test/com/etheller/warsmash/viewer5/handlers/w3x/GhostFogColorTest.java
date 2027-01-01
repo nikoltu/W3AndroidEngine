@@ -5,7 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.datasources.GraphicsSet;
@@ -67,22 +68,14 @@ class GhostFogColorTest extends WorldFrameRig {
 				this.instance.vertexColor[2] }, 0.0001f);
 	}
 
-	@Test
-	void theFogAtTheEdgeSwitchedOffAndOnShowsOnWhatIsLeftInIt() throws Exception {
-		leaveABuilding(GraphicsSet.REFORGED);
+	@ParameterizedTest
+	@EnumSource(value = GraphicsSet.class, names = { "CLASSIC", "REFORGED" })
+	void theFogAtTheEdgeSwitchedOffAndOnShowsOnWhatIsLeftInIt(final GraphicsSet graphics) throws Exception {
+		leaveABuilding(graphics);
 		assertColor(FOGGED_AT_THE_EDGE);
 		this.map.terrain.setWorldFogBoundary(false);
 		assertColor(FOGGED);
 		this.map.terrain.setWorldFogBoundary(true);
 		assertColor(FOGGED_AT_THE_EDGE);
-	}
-
-	@Test
-	void theClassicGraphicsDarkenItWhicheverWayItIsSwitched() throws Exception {
-		leaveABuilding(GraphicsSet.CLASSIC);
-		final float shade = (255 - 170) / 255f;
-		assertColor(shade, shade, shade);
-		this.map.terrain.setWorldFogBoundary(false);
-		assertColor(shade, shade, shade);
 	}
 }

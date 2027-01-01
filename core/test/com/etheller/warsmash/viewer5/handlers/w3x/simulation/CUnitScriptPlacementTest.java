@@ -35,6 +35,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorAbilityBuilderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorFinishTransformation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderConfiguration;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorFollow;
@@ -146,9 +147,15 @@ class CUnitScriptPlacementTest {
 
 	/** A part whose answers do not matter here: nothing, 0 or false. */
 	private static <T> T silent(final Class<T> type) {
+		return silent(type, null);
+	}
+
+	/** One that answers with the given object wherever it fits. */
+	private static <T> T silent(final Class<T> type, final Object part) {
 		return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, (proxy, method, args) -> {
 			final Class<?> result = method.getReturnType();
-			return result == boolean.class ? (Object) false : result == int.class ? (Object) 0 : null;
+			return result == boolean.class ? (Object) false : result == int.class ? (Object) 0
+					: result.isInstance(part) && (result != Object.class) ? part : null;
 		}));
 	}
 
@@ -337,7 +344,8 @@ class CUnitScriptPlacementTest {
 	/** A cast whose end a trigger answers by placing the unit again. */
 	private CBehavior castOfAbilityBuilder() {
 		final CBehavior cast = new CBehaviorAbilityBuilderNoTarget(this.unit, new HashMap<>(),
-				silent(AbilityBuilderActiveAbility.class));
+				silent(AbilityBuilderActiveAbility.class,
+						TestObjects.allocate(AbilityBuilderConfiguration.class)));
 		// Under way: its channel event has been fired.
 		TestObjects.set(cast, "castEventsFired", true);
 		busyWith(cast, OrderIds.roar);

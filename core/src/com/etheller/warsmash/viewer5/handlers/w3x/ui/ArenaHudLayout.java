@@ -8,7 +8,8 @@ import com.etheller.warsmash.input.touch.TouchHudDivider;
  * phone 411, so a button is as large under the thumb on every screen of the form. A screen too narrow for the console
  * at that size shows more of them, as many as the console takes across, and a small tablet fewer, so that an item
  * slot is never narrower than a finger. The round buttons on the right are
- * one block the player can move and resize; {@link #placeBlock} puts them where the player's layout has the block.
+ * one block the player can move and resize; {@link #placeBlock} puts them where the player's layout has the block, and
+ * with them the Attribute Bonus button, which usually stands by the bars.
  */
 final class ArenaHudLayout {
 	static final int INVENTORY_SLOTS = 6;
@@ -26,6 +27,9 @@ final class ArenaHudLayout {
 	/** Buttons of minions no skill made (hired units, an item's): a column left of the spells. */
 	static final int MINION_SLOTS = 3;
 	private static final float MINION_GAP = 6;
+	/** How finely a free place for the courier's button is looked for, in density-independent pixels. */
+	private static final float COURIER_STEP = 4;
+	private static final float MINION_MIN_SCALE = 0.75f;
 	private static final float[] INNER_ANGLES = { 180, 150, 120, 90 };
 	private static final float INNER_MIDDLE = 135;
 	/** The direction of Deny from Attack's middle, in degrees: left and a little below. */
@@ -95,8 +99,12 @@ final class ArenaHudLayout {
 	float buffBottom;
 	float shownBuffBottom;
 	float buffMiddle;
-	/** The Attribute Bonus button right of the bars: middle x, middle y, radius. */
+	/** The Attribute Bonus button, usually right of the bars: middle x, middle y, radius. */
 	final float[] attribute = new float[3];
+	private final float[] usualAttribute = new float[3];
+	/** Whether the player has moved or resized the block, so that the Attribute Bonus button goes with it. */
+	private boolean attributeWithBlock;
+	private float barBottom = Float.MAX_VALUE;
 	/** The block of round buttons as it usually stands: x, y, width, height. */
 	final float[] blockUsual = new float[4];
 	/** The block where the player's layout has it. */
@@ -112,6 +120,8 @@ final class ArenaHudLayout {
 	/** The minion buttons beside the inner arc, and further out for a hero whose outer arc is shown. */
 	final float[][] minions = new float[MINION_SLOTS][3];
 	final float[][] minionsFar = new float[MINION_SLOTS][3];
+	/** The courier's button at the edge of the screen: middle x, middle y, radius. */
+	final float[] courier = new float[3];
 	/** How large the block is drawn against its usual size. */
 	float blockScale = 1;
 	private final float[] usualAttack = new float[3];
@@ -247,6 +257,7 @@ final class ArenaHudLayout {
 			this.attribute[1] = inventoryTop + this.frameRing + d(4) + attributeRadius;
 		}
 		this.attribute[2] = attributeRadius;
+		System.arraycopy(this.attribute, 0, this.usualAttribute, 0, 3);
 
 		final float attackRadius = attackRadius(t);
 		final float spellRadius = spellRadius(t);
@@ -291,15 +302,19 @@ final class ArenaHudLayout {
 		final float minionPitch = (2 * minionRadius) + minionGap;
 		final float nearX = cx - arc - spellRadius - minionGap - minionRadius;
 		final float overBuffs = this.buffBottom + this.buffSize + minionGap + minionRadius;
-		final float nearY = roomBesideBars
+		// A column over the row of a selection of several stands above it, where it is highest: over a unit with items.
+		final float[] lastInRow = this.row[ROW_SLOTS - 1];
+		final float rowRight = lastInRow[0] + lastInRow[2];
+		final float overRow = lastInRow[1] + lastInRow[3] + minionGap + minionRadius;
+		final float usualNearY = roomBesideBars
 				? Math.max(cy, this.attribute[1] + attributeRadius + minionGap + minionRadius)
 				: overBuffs;
+		final float nearY = (nearX - minionRadius) < rowRight ? Math.max(usualNearY, overRow) : usualNearY;
 		final float farX = cx - outerArc - outerRadius - minionGap - minionRadius;
-		final float farY = Math.max(nearY, overBuffs);
-		for (int i = 0; i < MINION_SLOTS; i++) {
-			set3(this.usualMinions[i], nearX, nearY + (i * minionPitch), minionRadius);
-			set3(this.usualMinionsFar[i], farX, farY + (i * minionPitch), minionRadius);
-		}
+		final float usualFarY = Math.max(usualNearY, overBuffs);
+		final float farY = (farX - minionRadius) < rowRight ? Math.max(usualFarY, overRow) : usualFarY;
+		placeMinions(this.usualMinions, nearX, nearY - minionRadius, minionRadius, minionPitch);
+		placeMinions(this.usualMinionsFar, farX, farY - minionRadius, minionRadius, minionPitch);
 		// The block's box holds the inner arc; the outer one, shown only for a hero with more spells, may reach past it.
 		final float blockLeft = cx - arc - spellRadius;
 		final float blockBottom = Math.min(cy - attackRadius, this.usualDeny[1] - denyRadius);
@@ -434,6 +449,30 @@ final class ArenaHudLayout {
 		return Math.max(Math.min(wanted, 1f), gap);
 	}
 
+	/** A column of minions from this height up, with smaller buttons where the bar of the heroes leaves less room. */
+	private void placeMinions(final float[][] column, final float x, final float bottom, final float radius,
+			final float pitch) {
+		final float height = ((MINION_SLOTS - 1) * pitch) + (2 * radius);
+		final float scale = Math.max(MINION_MIN_SCALE, Math.min(1, (this.barBottom - bottom) / height));
+		for (int i = 0; i < MINION_SLOTS; i++) {
+			set3(column[i], x, bottom + (((i * pitch) + radius) * scale), radius * scale);
+		}
+	}
+
+	/** Where the bar of the teams' heroes ends, in pixels from below, before {@link #layout}. */
+	void setBarBottom(final float bottom) {
+		this.barBottom = bottom;
+	}
+
+	/**
+	 * Whether the Attribute Bonus button moves and scales with the block: only where the player has changed it, so that
+	 * it keeps its place by the bars while the block is only nudged off the groups or the outer spells. Set before
+	 * {@link #placeBlock}.
+	 */
+	void setAttributeWithBlock(final boolean withBlock) {
+		this.attributeWithBlock = withBlock;
+	}
+
 	/**
 	 * Moves the block of round buttons, which keeps its shape: everything in it is scaled and shifted from its usual box
 	 * to this one.
@@ -485,6 +524,31 @@ final class ArenaHudLayout {
 		}
 		keepOnScreen(this.minions, INNER_SLOTS, freeTop);
 		keepOnScreen(this.minionsFar, ABILITY_SLOTS, freeTop);
+		placeAttribute(placed, scale, freeTop);
+	}
+
+	/** It stands out of the block's box like the minions: with no room left of the block it goes to its other side. */
+	private void placeAttribute(final float[] placed, final float scale, final float freeTop) {
+		if (!this.attributeWithBlock) {
+			System.arraycopy(this.usualAttribute, 0, this.attribute, 0, 3);
+			return;
+		}
+		move(this.usualAttribute, this.attribute, placed, scale);
+		final float radius = this.attribute[2];
+		if ((this.attribute[0] - radius) < this.side) {
+			this.attribute[0] = rightOfButtons(INNER_SLOTS) + radius;
+		}
+		this.attribute[0] = Math.min(this.attribute[0], this.width - this.side - radius);
+		this.attribute[1] = Math.max(radius, Math.min(freeTop - radius, this.attribute[1]));
+	}
+
+	/** Where a button beside the block's right side starts, a gap from Attack and the shown spells. */
+	private float rightOfButtons(final int spells) {
+		float right = this.attack[0] + this.attack[2];
+		for (int i = 0; i < spells; i++) {
+			right = Math.max(right, this.abilities[i][0] + this.abilities[i][2]);
+		}
+		return right + (d(MINION_GAP) * this.blockScale);
 	}
 
 	/**
@@ -496,11 +560,7 @@ final class ArenaHudLayout {
 	private void keepOnScreen(final float[][] column, final int spells, final float freeTop) {
 		final float radius = column[0][2];
 		if ((column[0][0] - radius) < this.side) {
-			float right = this.attack[0] + this.attack[2];
-			for (int i = 0; i < spells; i++) {
-				right = Math.max(right, this.abilities[i][0] + this.abilities[i][2]);
-			}
-			final float x = right + (d(MINION_GAP) * this.blockScale) + radius;
+			final float x = rightOfButtons(spells) + radius;
 			for (final float[] button : column) {
 				button[0] = x;
 			}
@@ -538,6 +598,79 @@ final class ArenaHudLayout {
 		}
 		placed[0] = Math.max(placed[0], this.side + (outLeft * placed[2]));
 		placed[1] = Math.min(placed[1], highest - (outTop * placed[2]));
+	}
+
+	/**
+	 * Puts the courier's button at the edge of the screen over the group buttons, or higher and then further in where
+	 * another button of the console is in its way. It goes by all of them, shown or not, so that it stands still while
+	 * another unit's commands come up.
+	 *
+	 * @param groups left, bottom, right and top of the group buttons in use
+	 * @param wanted how high it starts where nothing is in its way
+	 * @param top the highest it may reach
+	 * @param stick middle and radius of the hero stick
+	 * @param edge the boxes of the buttons that stand at the edge too, each as the groups'
+	 */
+	void placeCourier(final float[] groups, final float wanted, final float top, final float[] stick,
+			final float[] edge) {
+		final float radius = this.usualMinions[0][2];
+		final float gap = d(MINION_GAP);
+		final float step = d(COURIER_STEP);
+		final float right = Math.min(groups[2], this.width - this.side) - radius;
+		final float highest = top - radius;
+		final float lowest = Math.min(wanted + radius, highest);
+		set3(this.courier, right, lowest, radius);
+		for (float x = right; (x - radius) >= this.side; x -= step) {
+			for (float y = lowest; y <= highest; y += step) {
+				set3(this.courier, x, y, radius);
+				if (isCourierClear(groups, stick, edge, gap)) {
+					return;
+				}
+			}
+		}
+		set3(this.courier, right, lowest, radius);
+	}
+
+	private boolean isCourierClear(final float[] groups, final float[] stick, final float[] edge,
+			final float gap) {
+		if (onBox(groups[0], groups[1], groups[2], groups[3], gap) || onCircle(stick, gap)
+				|| onCircle(this.attack, gap) || onCircle(this.deny, gap) || onCircle(this.lastHit, gap)
+				|| onCircle(this.heroes, gap) || onCircle(this.attribute, gap)) {
+			return false;
+		}
+		for (int i = 0; i < edge.length; i += 4) {
+			if (onBox(edge[i], edge[i + 1], edge[i + 2], edge[i + 3], gap)) {
+				return false;
+			}
+		}
+		for (final float[] ability : this.abilities) {
+			if (onCircle(ability, gap)) {
+				return false;
+			}
+		}
+		for (int i = 0; i < MINION_SLOTS; i++) {
+			if (onCircle(this.minions[i], gap) || onCircle(this.minionsFar[i], gap)) {
+				return false;
+			}
+		}
+		for (final float[] square : this.grid) {
+			if (onBox(square[0], square[1], square[0] + square[2], square[1] + square[3], gap)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private boolean onCircle(final float[] circle, final float gap) {
+		return insideCircle(circle, this.courier[0], this.courier[1], this.courier[2] + gap);
+	}
+
+	private boolean onBox(final float left, final float bottom, final float right, final float top, final float gap) {
+		final float dx = this.courier[0] - Math.max(left, Math.min(right, this.courier[0]));
+		final float dy = this.courier[1] - Math.max(bottom, Math.min(top, this.courier[1]));
+		// The box of the groups is measured to a hair, and the button stands exactly this gap over it.
+		final float reach = (this.courier[2] + gap) - 0.01f;
+		return ((dx * dx) + (dy * dy)) < (reach * reach);
 	}
 
 	private void move(final float[] from, final float[] to, final float[] placed, final float scale) {

@@ -16,7 +16,6 @@ import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.lua.LuaState;
 import com.etheller.warsmash.parsers.w3x.w3e.Corner;
 import com.etheller.warsmash.testing.TestObjects;
-import com.etheller.warsmash.viewer5.Shaders;
 import com.etheller.warsmash.viewer5.handlers.mdx.GroundFog;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxShaders;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -63,9 +62,8 @@ class ObjectFogTest {
 
 	/** Runs the shader's own text for one channel: its arithmetic reads the same in Lua. */
 	private static float channel(final String shader, final int mode, final float shade, final float maskShade) {
-		final Matcher matcher = Pattern.compile("vec3 objectFog\\(float shade\\) \\{\\s*(?:if \\((u_groundFog > .*?)\\) \\{\\s*return (.*?);\\s*\\}\\s*)?"
-				+ "if \\((.*?)\\) \\{\\s*return (.*?);\\s*\\}"
-				+ "\\s*(.*?)return (.*?)\\s*\\? (.*?)\\s*: (.*?);\\s*\\}", Pattern.DOTALL).matcher(shader);
+		final Matcher matcher = Pattern.compile("vec3 objectFog\\(float shade\\) \\{\\s*"
+				+ "(.*?)return (.*?)\\s*\\? (.*?)\\s*: (.*?);\\s*\\}", Pattern.DOTALL).matcher(shader);
 		assertTrue(matcher.find());
 		try (LuaState state = new LuaState()) {
 			final String lua = "max = math.max function mix(a, b, t) return a * (1 - t) + b * t end function vec3(v) return v end "
@@ -73,12 +71,9 @@ class ObjectFogTest {
 					+ "u_groundFog = " + mode + " u_boundaryObject = 0 u_foggedBoundaryObject = 0.375 "
 					+ "u_foggedObject = {a = " + FOGGED + ", rgb = 0.25} u_maskedObject = {a = " + maskShade
 					+ ", rgb = 0.125} local shade = " + shade
-					+ (matcher.group(1) == null ? " if "
-							: " if " + matcher.group(1) + " then result = " + matcher.group(2) + " elseif ")
-					+ matcher.group(3) + " then result = " + matcher.group(4) + " else "
-					+ matcher.group(5).replace("vec3 ", "local ").replaceAll("= (.*?) \\? (.*?) : (.*?);", "= $1 and $2 or $3;")
-					+ " if " + matcher.group(6) + " then result = " + matcher.group(7) + " else result = "
-					+ matcher.group(8) + " end end";
+					+ " " + matcher.group(1).replace("vec3 ", "local ").replaceAll("= (.*?) \\? (.*?) : (.*?);", "= $1 and $2 or $3;")
+					+ " if " + matcher.group(2) + " then result = " + matcher.group(3) + " else result = "
+					+ matcher.group(4) + " end";
 			state.run(lua, "=object");
 			state.getGlobal("result");
 			return (float) state.toNumber(-1);
@@ -100,16 +95,17 @@ class ObjectFogTest {
 				assertEquals(0.375f, channel(shader, GroundFog.COLOURED_ON_BOUNDARY, FOGGED, maskShade), 0.0001f);
 				assertEquals(0.125f, channel(shader, GroundFog.COLOURED_ON_BOUNDARY, maskShade, maskShade), 0.0001f);
 			}
-			for (float shade = 0; shade <= 1; shade += 0.125f) {
-				assertEquals(1 - shade, channel(shader, GroundFog.DARKENED, shade, 1));
-			}
 		}
 	}
 
 	@Test
-	void theTileAModelStandsOnChoosesItsColoursInTheReforgedGraphics() {
-		final Terrain terrain = terrain(GraphicsSet.REFORGED);
-		terrain.bindGroundFog(9);
+	void theTileAModelStandsOnChoosesItsColoursInEveryGraphicsSet() {
+		for (final GraphicsSet graphics : GraphicsSet.values()) {
+			theTileChoosesTheColours(terrain(graphics));
+		}
+	}
+
+	private static void theTileChoosesTheColours(final Terrain terrain) {
 		assertEquals(GroundFog.COLOURED_ON_BOUNDARY, terrain.groundFogMode(LEFT + 64, BOTTOM + 320));
 		assertEquals(GroundFog.COLOURED_ON_BOUNDARY, terrain.groundFogMode(LEFT + 384, BOTTOM + 256));
 		assertEquals(GroundFog.COLOURED_ON_BOUNDARY, terrain.groundFogMode(LEFT + 511, BOTTOM + 383));
@@ -125,55 +121,12 @@ class ObjectFogTest {
 	void aModelPastTheEndOfTheGroundTakesTheTileAtTheEnd() {
 		for (final GraphicsSet graphics : GraphicsSet.values()) {
 			final Terrain terrain = terrain(graphics);
-			terrain.bindGroundFog(9);
-			final boolean coloured = graphics == GraphicsSet.REFORGED;
-			final int dark = coloured ? GroundFog.COLOURED_ON_BOUNDARY : GroundFog.DARKENED_ON_BOUNDARY;
-			final int plain = coloured ? GroundFog.COLOURED : GroundFog.DARKENED;
+			final int dark = GroundFog.COLOURED_ON_BOUNDARY;
+			final int plain = GroundFog.COLOURED;
 			assertEquals(dark, terrain.groundFogMode(LEFT - 10, BOTTOM + 320));
 			assertEquals(dark, terrain.groundFogMode(LEFT - 5000, BOTTOM + 320));
 			assertEquals(plain, terrain.groundFogMode(LEFT - 10, BOTTOM - 10));
 			assertEquals(plain, terrain.groundFogMode(5000, 5000));
-		}
-	}
-
-	/** What is left of the brightness of the ground on a boundary tile, from the ground's own shader text. */
-	private static float groundBrightness(final float mark, final float fog) {
-		final Matcher matcher = Pattern.compile("float groundShade\\(vec2 shadow, float fog\\) \\{(.*?)\\}", Pattern.DOTALL)
-				.matcher(Shaders.GROUND_SHADE);
-		assertTrue(matcher.find());
-		try (LuaState state = new LuaState()) {
-			state.run("max = math.max u_fogOverlay = 0 "
-					+ "function clamp(v, low, high) return math.min(math.max(v, low), high) end "
-					+ "function mix(a, b, t) return a * (1 - t) + b * t end function groundShade(shadow, fog) "
-					+ matcher.group(1).replace("float ", "local ") + " end result = groundShade({r = 0, g = " + mark + "}, "
-					+ fog + ")", "=shade");
-			state.getGlobal("result");
-			return 1 - (float) state.toNumber(-1);
-		}
-	}
-
-	/** With the fog switched off (0) no less than in fog and under the mask. */
-	@Test
-	void theOtherGraphicsDarkenModelsAsTheGroundAlsoOnABoundaryTile() {
-		for (final GraphicsSet graphics : new GraphicsSet[] { GraphicsSet.CLASSIC, GraphicsSet.DE }) {
-			final Terrain terrain = terrain(graphics);
-			terrain.bindGroundFog(9);
-			assertEquals(GroundFog.DARKENED, terrain.groundFogMode(LEFT + 200, BOTTOM + 320));
-			assertEquals(GroundFog.DARKENED_ON_BOUNDARY, terrain.groundFogMode(LEFT + 64, BOTTOM + 320));
-			assertEquals(GroundFog.DARKENED_ON_BOUNDARY, terrain.groundFogMode(LEFT + 384, BOTTOM + 256));
-			for (final int shade : new int[] { 0, 85, 170, 200, 230, 255 }) {
-				for (final float x : new float[] { LEFT + 64, LEFT + 200 }) {
-					final float ground = groundBrightness(x == (LEFT + 64) ? 1 : 0, shade / 255f);
-					final float[] color = new float[3];
-					terrain.readObjectFogColor(shade, x, BOTTOM + 320, color);
-					assertArrayEquals(new float[] { ground, ground, ground }, color, 0.0001f);
-					for (final String shader : new String[] { MdxShaders.vsComplex(), MdxShaders.fsHd(false, false) }) {
-						assertEquals(ground, channel(shader, terrain.groundFogMode(x, BOTTOM + 320), shade / 255f, 1), 0.0001f);
-					}
-				}
-			}
-			terrain.setWorldFogBoundary(false);
-			assertEquals(GroundFog.DARKENED, terrain.groundFogMode(LEFT + 64, BOTTOM + 320));
 		}
 	}
 
@@ -186,7 +139,7 @@ class ObjectFogTest {
 
 	@Test
 	void aBuildingLeftInTheFogHasTheColoursOfTheModelsBesideIt() {
-		final Terrain terrain = terrain(GraphicsSet.REFORGED);
+		final Terrain terrain = terrain(GraphicsSet.CLASSIC);
 		final float[] color = new float[3];
 		terrain.readObjectFogColor(170, LEFT + 200, BOTTOM + 320, color);
 		assertArrayEquals(new float[] { 64 / 255f, 64 / 255f, 96 / 255f }, color, 0.0001f);

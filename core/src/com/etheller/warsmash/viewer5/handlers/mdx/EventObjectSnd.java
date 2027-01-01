@@ -4,12 +4,15 @@ import java.util.List;
 
 import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.viewer5.AudioBufferSource;
 import com.etheller.warsmash.viewer5.AudioContext;
 import com.etheller.warsmash.viewer5.AudioPanner;
 import com.etheller.warsmash.viewer5.EmittedObject;
 import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.Scene;
+import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.handlers.w3x.PlayLimit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundMixer;
 
 public class EventObjectSnd extends EmittedObject<MdxComplexInstance, EventObjectSndEmitter> {
@@ -41,13 +44,13 @@ public class EventObjectSnd extends EmittedObject<MdxComplexInstance, EventObjec
 			final float x = location.x;
 			final float y = location.y;
 			final float z = location.z;
-			decodedBuffers.get((int) (Math.random() * decodedBuffers.size()))
-					.whenReady(buffer -> start(audioContext, emitterObject, buffer, x, y, z));
+			final EventObjectSound sound = decodedBuffers.get((int) (Math.random() * decodedBuffers.size()));
+			sound.whenReady(buffer -> start(audioContext, emitterObject, buffer, sound.limit, x, y, z));
 		}
 	}
 
 	static void start(final AudioContext audioContext, final EventObjectEmitterObject emitterObject,
-			final Sound buffer, final float x, final float y, final float z) {
+			final Sound buffer, final PlayLimit limit, final float x, final float y, final float z) {
 		if ((buffer == null) || (emitterObject.pitch <= 0)) {
 			// at no pitch it would hold a voice of the sound device for good
 			return;
@@ -59,6 +62,14 @@ public class EventObjectSnd extends EmittedObject<MdxComplexInstance, EventObjec
 		panner.setPosition(x, y, z);
 		panner.setDistances(emitterObject.distanceCutoff, emitterObject.minDistance);
 		panner.connect(audioContext.destination);
+		// one that is not heard must not count for the limit, or a far army silences a near one
+		if (panner.isPositional() && !panner.isWithinListenerDistance()) {
+			return;
+		}
+		if (!limit.tryStart(SteadyClock.millis(), (long) (1000 * Extensions.audio.length(buffer)),
+				PlayLimit.MAX_PLAYS_OF_A_FILE)) {
+			return;
+		}
 
 		// Source.
 		source.buffer = buffer;

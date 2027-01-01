@@ -41,6 +41,7 @@ public class SpriteFrame2 extends AbstractUIFrame {
 	private float zDepth;
 	private final PortraitCameraManager portraitCameraManager;
 	private final ModelViewer viewer;
+	private boolean childrenOverModel;
 
 	public SpriteFrame2(final String name, final UIFrame parent, final Viewport uiViewport, ModelViewer viewer) {
 		super(name, parent);
@@ -50,6 +51,11 @@ public class SpriteFrame2 extends AbstractUIFrame {
 		this.portraitCameraManager = new PortraitCameraManager();
 		this.portraitCameraManager.setupCamera(this.scene);
 		this.uiViewport = uiViewport;
+	}
+
+	/** For the frames of a map's script: the engine's own draw their children under the model. */
+	public void setChildrenOverModel(final boolean childrenOverModel) {
+		this.childrenOverModel = childrenOverModel;
 	}
 
 	public void dispose() {
@@ -84,7 +90,17 @@ public class SpriteFrame2 extends AbstractUIFrame {
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
-		super.internalRender(batch, baseFont, glyphLayout);
+		if (this.childrenOverModel) {
+			renderModel(batch);
+			super.internalRender(batch, baseFont, glyphLayout);
+		}
+		else {
+			super.internalRender(batch, baseFont, glyphLayout);
+			renderModel(batch);
+		}
+	}
+
+	private void renderModel(final SpriteBatch batch) {
 		this.portraitCameraManager.updateCamera();
 		if (this.portraitCameraManager.modelCamera == null) {
 			viewportUpdated();

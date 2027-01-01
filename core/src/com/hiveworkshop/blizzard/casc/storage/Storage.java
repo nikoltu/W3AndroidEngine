@@ -12,14 +12,14 @@ import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileChannel.MapMode;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.TreeMap;
-import java.util.Locale;
 import java.util.BitSet;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.regex.Pattern;
 
 import com.hiveworkshop.blizzard.casc.Key;
 import com.hiveworkshop.blizzard.casc.nio.MalformedCASCStructureException;
@@ -50,13 +51,6 @@ public class Storage implements AutoCloseable {
 	private static final int INDEX_COUNT = 16;
 
 	/**
-	 * Usual number of copies of a specific index located in the folder. This is an
-	 * estimate only used to increase search performance and will not effect
-	 * results.
-	 */
-	private static final int INDEX_COPIES = 2;
-
-	/**
 	 * Size of the header in front of each file's data in a data file.
 	 */
 	private static final int CONTAINER_HEADER_SIZE = 30;
@@ -77,6 +71,8 @@ public class Storage implements AutoCloseable {
 	 * File extension used by storage index files.
 	 */
 	public static final String INDEX_FILE_EXTENSION = "idx";
+
+	private static final Pattern INDEX_FILE_NAME = Pattern.compile("[0-9a-fA-F]{10}\\.[iI][dD][xX]");
 
 	/**
 	 * File name of data files. 3 character extension is the index.
@@ -117,11 +113,6 @@ public class Storage implements AutoCloseable {
 	private final IndexFile[] indicies = new IndexFile[INDEX_COUNT];
 
 	/**
-	 * Index file versions loaded. Possibly useful for debugging.
-	 */
-	private final long[] idxVersions = new long[INDEX_COUNT];
-
-	/**
 	 * Older copies of each index, newest first, read only when the current one
 	 * points at data that cannot be the file.
 	 */
@@ -153,66 +144,16 @@ public class Storage implements AutoCloseable {
 		folder = dataFolder.resolve(DATA_FOLDER_NAME);
 		this.useMemoryMapping = useMemoryMapping;
 
-		final ArrayList<Path> indexFiles = new ArrayList<Path>(INDEX_COUNT * INDEX_COPIES);
-		try (final DirectoryStream<Path> indexFileIterator = Files.newDirectoryStream(folder,
-				"*." + INDEX_FILE_EXTENSION)) {
-			for (final Path indexFile : indexFileIterator) {
-				indexFiles.add(indexFile);
-			}
-		}
-
-		class IndexFileNameMeta {
-			private Path filePath;
-			private int index;
-			private long version;
-		}
-
-		final HashMap<Integer, ArrayList<IndexFileNameMeta>> metaMap = new HashMap<Integer, ArrayList<IndexFileNameMeta>>(
-				INDEX_COUNT);
-
-		for (final Path indexFile : indexFiles) {
-			final String fileName = indexFile.getFileName().toString();
-
-			final IndexFileNameMeta fileMeta = new IndexFileNameMeta();
-			fileMeta.filePath = indexFile;
-			fileMeta.index = Integer.parseUnsignedInt(fileName.substring(0, 2), 16);
-			fileMeta.version = Long.parseUnsignedLong(fileName.substring(2, 10), 16);
-
-			ArrayList<IndexFileNameMeta> bucketList = metaMap.get(fileMeta.index);
-			if (bucketList == null) {
-				bucketList = new ArrayList<>();
-				metaMap.put(fileMeta.index, bucketList);
-			}
-
-			bucketList.add(fileMeta);
-		}
-
-		Comparator<IndexFileNameMeta> bucketOrder = (left, right) -> {
-			return (int) (left.version - right.version);
-		};
-		if (!useOld) {
-			bucketOrder = Collections.reverseOrder(bucketOrder);
-		}
-
-		final Path[] currentPaths = new Path[indicies.length];
+		final TreeMap<Integer, List<Path>> buckets = indexFiles(folder, !useOld);
+		final List<List<Path>> copies = new ArrayList<>();
 		for (int index = 0; index < indicies.length; index += 1) {
-			final ArrayList<IndexFileNameMeta> bucketList = metaMap.get(index);
-			if (bucketList == null) {
+			final List<Path> bucket = buckets.get(index);
+			if (bucket == null) {
 				throw new MalformedCASCStructureException("storage index file missing");
 			}
-
-			Collections.sort(bucketList, bucketOrder);
-
-			final IndexFileNameMeta fileMeta = bucketList.get(0);
-			final List<Path> older = new ArrayList<>();
-			for (int copy = 1; copy < bucketList.size(); copy += 1) {
-				older.add(bucketList.get(copy).filePath);
-			}
-			olderIndexPaths.add(older);
-			idxVersions[index] = fileMeta.version;
-			currentPaths[index] = fileMeta.filePath;
+			copies.add(bucket);
 		}
-		loadIndexFiles(currentPaths);
+		loadIndexFiles(copies);
 
 		// resolve index key length being used
 		int index = 0;
@@ -225,14 +166,86 @@ public class Storage implements AutoCloseable {
 	}
 
 	/**
+	 * The index files of each bucket, the current one first. Bucket and version are the ten hexadecimal digits of the
+	 * name; a copy or a file of the system beside them is no index.
+	 */
+	private static TreeMap<Integer, List<Path>> indexFiles(final Path folder, final boolean newestFirst)
+			throws IOException {
+		final TreeMap<Integer, List<Path>> buckets = new TreeMap<>();
+		try (final DirectoryStream<Path> files = Files.newDirectoryStream(folder, "*." + INDEX_FILE_EXTENSION)) {
+			for (final Path file : files) {
+				final String name = file.getFileName().toString();
+				if (INDEX_FILE_NAME.matcher(name).matches()) {
+					buckets.computeIfAbsent(Integer.parseInt(name.substring(0, 2), 16), bucket -> new ArrayList<>())
+							.add(file);
+				}
+			}
+		}
+		final Comparator<Path> byVersion = Comparator
+				.comparingLong(file -> Long.parseLong(file.getFileName().toString().substring(2, 10), 16));
+		for (final List<Path> bucket : buckets.values()) {
+			bucket.sort(newestFirst ? byVersion.reversed() : byVersion);
+		}
+		return buckets;
+	}
+
+	/** An index and its older copies. */
+	private static final class Bucket {
+		private final IndexFile index;
+		private final List<Path> older;
+
+		private Bucket(final IndexFile index, final List<Path> older) {
+			this.index = index;
+			this.older = older;
+		}
+	}
+
+	/**
+	 * Reads the first of the copies that is whole: an update that was stopped, or a power loss, leaves the newest cut off
+	 * or filled with zeros, and the one before it still names the files of the game.
+	 */
+	private static Bucket loadBucket(final List<Path> copies, final IndexReader reader) throws IOException {
+		IOException damage = null;
+		Bucket partial = null;
+		for (int copy = 0; copy < copies.size(); copy += 1) {
+			try {
+				final Bucket bucket = new Bucket(reader.read(copies.get(copy)), copies.subList(copy + 1, copies.size()));
+				if (bucket.index.isWhole()) {
+					return bucket;
+				}
+				if (partial == null) {
+					partial = bucket;
+				}
+			} catch (final MalformedCASCStructureException | EOFException | FileSystemException e) {
+				if (damage == null) {
+					damage = e;
+				}
+			}
+		}
+		if (partial != null) {
+			return partial;
+		}
+		throw damage;
+	}
+
+	private interface IndexReader {
+		IndexFile read(Path file) throws IOException;
+	}
+
+	private void setBucket(final int index, final Bucket bucket) {
+		indicies[index] = bucket.index;
+		olderIndexPaths.add(bucket.older);
+	}
+
+	/**
 	 * Reads and decodes the current index of every bucket. They are independent files, and decoding them one after
 	 * the other was most of the time it took to open the storage; a few at a time keep the buffers held at once small.
 	 */
-	private void loadIndexFiles(final Path[] paths) throws IOException {
+	private void loadIndexFiles(final List<List<Path>> copies) throws IOException {
 		final int workers = Math.min(INDEX_LOAD_THREADS, Runtime.getRuntime().availableProcessors());
 		if (workers < 2) {
-			for (int index = 0; index < paths.length; index += 1) {
-				indicies[index] = new IndexFile(loadFileFully(paths[index]));
+			for (int index = 0; index < copies.size(); index += 1) {
+				setBucket(index, loadBucket(copies.get(index), file -> new IndexFile(loadFileFully(file))));
 			}
 			return;
 		}
@@ -242,13 +255,13 @@ public class Storage implements AutoCloseable {
 			return thread;
 		});
 		try {
-			final List<Future<IndexFile>> loading = new ArrayList<>(paths.length);
-			for (final Path path : paths) {
-				loading.add(executor.submit(() -> new IndexFile(loadFileFully(path))));
+			final List<Future<Bucket>> loading = new ArrayList<>(copies.size());
+			for (final List<Path> bucket : copies) {
+				loading.add(executor.submit(() -> loadBucket(bucket, file -> new IndexFile(loadFileFully(file)))));
 			}
-			for (int index = 0; index < paths.length; index += 1) {
+			for (int index = 0; index < copies.size(); index += 1) {
 				try {
-					indicies[index] = loading.get(index).get();
+					setBucket(index, loading.get(index).get());
 				}
 				catch (final InterruptedException e) {
 					Thread.currentThread().interrupt();
@@ -327,7 +340,7 @@ public class Storage implements AutoCloseable {
 
 		try {
 			return openBanks(index, indexEntry, scratch);
-		} catch (final MalformedCASCStructureException e) {
+		} catch (final MalformedCASCStructureException | EOFException | NoSuchFileException e) {
 			// Some installs keep a key in more than one index entry, or in an older index, with only one of them
 			// pointing at the file.
 			for (final IndexFile candidate : candidateIndices(bucketIndex)) {
@@ -337,7 +350,7 @@ public class Storage implements AutoCloseable {
 					}
 					try {
 						return openBanks(candidate, entry, scratch);
-					} catch (final MalformedCASCStructureException | EOFException again) {
+					} catch (final MalformedCASCStructureException | EOFException | NoSuchFileException again) {
 						continue;
 					}
 				}
@@ -406,7 +419,11 @@ public class Storage implements AutoCloseable {
 		final List<IndexFile> candidates = new ArrayList<>();
 		candidates.add(indicies[bucketIndex]);
 		for (final Path olderPath : olderIndexPaths.get(bucketIndex)) {
-			candidates.add(loadOlderIndex(olderPath));
+			try {
+				candidates.add(loadOlderIndex(olderPath));
+			} catch (final MalformedCASCStructureException | EOFException | NoSuchFileException e) {
+				// says nothing about the file asked for
+			}
 		}
 		return candidates;
 	}
@@ -498,19 +515,9 @@ public class Storage implements AutoCloseable {
 	 */
 	public static List<String> missingDataFiles(final Path dataFolder) throws IOException {
 		final Path folder = dataFolder.resolve(DATA_FOLDER_NAME);
-		// the bucket and then the version, both in hexadecimal digits of a fixed number, make the name
-		final Map<String, Path> current = new TreeMap<>();
-		try (final DirectoryStream<Path> indexFiles = Files.newDirectoryStream(folder, "*." + INDEX_FILE_EXTENSION)) {
-			for (final Path indexFile : indexFiles) {
-				final String name = indexFile.getFileName().toString();
-				current.merge(name.substring(0, 2).toLowerCase(Locale.ROOT), indexFile,
-						(left, right) -> left.getFileName().toString().compareToIgnoreCase(
-								right.getFileName().toString()) >= 0 ? left : right);
-			}
-		}
 		final BitSet stores = new BitSet();
-		for (final Path indexFile : current.values()) {
-			new IndexFile(ByteBuffer.wrap(Files.readAllBytes(indexFile))).markStores(stores);
+		for (final List<Path> bucket : indexFiles(folder, true).values()) {
+			loadBucket(bucket, file -> new IndexFile(ByteBuffer.wrap(Files.readAllBytes(file)))).index.markStores(stores);
 		}
 		final List<String> missing = new ArrayList<>();
 		for (int index = stores.nextSetBit(0); index >= 0; index = stores.nextSetBit(index + 1)) {
@@ -604,6 +611,10 @@ public class Storage implements AutoCloseable {
 			mappedBuffer.load();
 			storageBuffer = mappedBuffer;
 		} else {
+			// the size in a damaged index asks for up to 2 GB
+			if ((length > SCRATCH_MAX_BYTES) && (length > (fileChannel.size() - offset))) {
+				throw new EOFException("unexpected end of file");
+			}
 			storageBuffer = ByteBuffer.allocate((int) length);
 			readFully(fileChannel, storageBuffer, offset);
 

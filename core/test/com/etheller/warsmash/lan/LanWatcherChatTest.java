@@ -82,6 +82,22 @@ class LanWatcherChatTest {
 		assertNull(play.pollChat());
 	}
 
+	/** They travel outside the turns, so nothing else would bring them back. */
+	@Test
+	void whatWatchersSayWhileThePlayerCatchesUpIsReadAfterwards() {
+		final LanPlay play = play(1);
+		play.setCatchUp(true, 0, 1000);
+		for (int i = 0; i < 10; i++) {
+			play.onWatcherChat(3, LanProtocol.CHAT_ALL, "line " + i);
+			assertNull(play.pollChat());
+		}
+		play.setCatchUp(false, 1000, 1000);
+		for (int i = 2; i < 10; i++) {
+			assertEquals("line " + i, play.pollChat().text);
+		}
+		assertNull(play.pollChat());
+	}
+
 	@Test
 	void ownEchoAndPlayersLinesAreDropped() {
 		final LanPlay play = play(2);

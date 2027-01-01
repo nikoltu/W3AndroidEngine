@@ -76,12 +76,9 @@ class OrderTakersTest {
 		TestObjects.set(PEASANT, "abilityList", new ArrayList<>());
 		viewer.terrain = TestObjects.allocate(FlatTerrain.class);
 		viewer.worldScene = TestObjects.allocate(com.etheller.warsmash.viewer5.WorldScene.class);
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", viewer);
 		TestObjects.set(this.ui, "localPlayer", TestObjects.allocate(CPlayer.class));
-		TestObjects.set(this.ui, "input", new MeleeUIInput(this.ui));
-		TestObjects.set(this.ui, "commands", new MeleeUICommands(this.ui));
-		TestObjects.set(this.ui, "subMenuOrderIdStack", new ArrayList<>());
 		TestObjects.set(this.ui, "meleeUIAbilityActivationReceiver",
 				TestObjects.allocate(SilentActivationReceiver.class));
 		TestObjects.set(this.ui, "unitOrderListener", Proxy.newProxyInstance(getClass().getClassLoader(),

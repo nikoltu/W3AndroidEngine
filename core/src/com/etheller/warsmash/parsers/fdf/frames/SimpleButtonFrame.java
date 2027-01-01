@@ -3,11 +3,16 @@ package com.etheller.warsmash.parsers.fdf.frames;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableFrame;
 
-public class SimpleButtonFrame extends AbstractRenderableFrame implements ClickableFrame {
+public class SimpleButtonFrame extends AbstractRenderableFrame implements ClickableFrame, LayeredFrame {
+	private static final int LAYER_BACKDROP = 0;
+	private static final int LAYER_TEXT = 1;
+	private static final int LAYER_HIGHLIGHT = 2;
+	private static final int LAYER_COUNT = 3;
 
 	private UIFrame controlBackdrop;
 	private UIFrame controlPushedBackdrop;
@@ -19,6 +24,8 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 	private boolean mouseOver = false;
 	private boolean pushed = false;
 	private float glow;
+	private int drawnLayer = ALL_LAYERS;
+	private final Rectangle drawnBounds = new Rectangle();
 
 	private UIFrame activeChild;
 	private UIFrame activeTextChild;
@@ -128,17 +135,52 @@ public class SimpleButtonFrame extends AbstractRenderableFrame implements Clicka
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
-		if (this.activeChild != null) {
+		if ((this.activeChild != null) && draws(LAYER_BACKDROP)) {
 			this.activeChild.render(batch, baseFont, glyphLayout);
 		}
-		if (this.activeTextChild != null) {
+		if ((this.activeTextChild != null) && draws(LAYER_TEXT)) {
 			this.activeTextChild.render(batch, baseFont, glyphLayout);
 		}
-		if ((this.mouseOver || (this.glow > 0)) && (this.controlMouseOverHighlight != null)) {
+		if (highlighted() && draws(LAYER_HIGHLIGHT)) {
 			if (this.controlMouseOverHighlight instanceof TextureFrame) {
 				((TextureFrame) this.controlMouseOverHighlight).setFaded(this.mouseOver ? 0 : 1 - this.glow);
 			}
 			this.controlMouseOverHighlight.render(batch, baseFont, glyphLayout);
+		}
+	}
+
+	private boolean highlighted() {
+		return (this.mouseOver || (this.glow > 0)) && (this.controlMouseOverHighlight != null);
+	}
+
+	private boolean draws(final int layer) {
+		return (this.drawnLayer == ALL_LAYERS) || (this.drawnLayer == layer);
+	}
+
+	@Override
+	public int getLayerCount() {
+		return LAYER_COUNT;
+	}
+
+	@Override
+	public void setDrawnLayer(final int layer) {
+		this.drawnLayer = layer;
+	}
+
+	@Override
+	public Rectangle getDrawnBounds() {
+		this.drawnBounds.set(this.renderBounds);
+		addBounds(this.activeChild);
+		addBounds(this.activeTextChild);
+		if (highlighted()) {
+			addBounds(this.controlMouseOverHighlight);
+		}
+		return this.drawnBounds;
+	}
+
+	private void addBounds(final UIFrame part) {
+		if ((part instanceof AbstractRenderableFrame) && part.isVisible()) {
+			this.drawnBounds.merge(((AbstractRenderableFrame) part).renderBounds);
 		}
 	}
 

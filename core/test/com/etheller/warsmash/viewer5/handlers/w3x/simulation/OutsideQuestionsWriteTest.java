@@ -42,6 +42,9 @@ class OutsideQuestionsWriteTest {
 			"in CWorldCollision.otherEnumSets", "in CWorldCollision.foundLists");
 	/** The fog has its cells twice, and the second form is brought up to date when it is asked for. */
 	private static final Set<String> SAME_WHENEVER_ASKED = Set.of("CPlayerFogOfWar.detectionChanged",
+			// and the first form is made only while somebody asks for it
+			"CPlayerFogOfWar.bitsOf", "CPlayerFogOfWar.updatesSinceLook", "CPlayerFogOfWar.writtenExplored",
+			"CPlayerFogOfWar.writtenVisible",
 			"CPlayerFogOfWar.firstChanged", "CPlayerFogOfWar.lastChanged", "CPlayerFogOfWar.fogOfWar",
 			"CPlayerFogOfWar.fogOfWarBuffer", "in CPlayerFogOfWar.fogOfWarBuffer", "in CPlayerFogOfWar.bitsOf", "in CPlayerFogOfWar.detectedByOf",
 			"in CPlayerFogOfWar.detection", "in CPlayerFogOfWar.fogOfWar", "in CPlayerFogOfWar.writtenExplored",

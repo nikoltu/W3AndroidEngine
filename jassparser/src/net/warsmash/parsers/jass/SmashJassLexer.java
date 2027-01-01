@@ -542,6 +542,10 @@ class SmashJassLexer {
 	public int getLine() {
 		return yyline;
 	}
+
+	public void startAfter(final int lines) {
+		yyline = lines;
+	}
 	
 	public int getColumn() {
 		return yycolumn;
@@ -699,7 +703,7 @@ class SmashJassLexer {
 			}
 			return escaped;
 		}
-		final byte[] rawcodeBytes = content.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		final byte[] rawcodeBytes = com.etheller.interpreter.ast.util.JassStrings.toBytes(content);
 		if ((rawcodeBytes.length != 1) && (rawcodeBytes.length != 4)) {
 			throw new IllegalStateException((getLine() + 1) + ":" + getColumn() + ": Invalid rawcode " + text);
 		}
@@ -729,6 +733,22 @@ class SmashJassLexer {
 		default:
 			return -1;
 		}
+	}
+
+	/* "a--b" is a minus the negative of b, as map optimisers write it; only at the end of a statement is "--" one sign. */
+	private int minuses() throws java.io.IOException {
+		int blanks = 0;
+		int next;
+		while (((next = peekNext()) == ' ') || (next == '\t')) {
+			zzMarkedPos++;
+			blanks++;
+		}
+		zzMarkedPos -= blanks;
+		if ((next == -1) || (next == '\r') || (next == '\n') || (next == '/')) {
+			return SmashJassParser.Lexer.MINUSMINUS;
+		}
+		zzMarkedPos--;
+		return SmashJassParser.Lexer.MINUS;
 	}
 
 	/*
@@ -1288,7 +1308,7 @@ class SmashJassLexer {
             // fall through
           case 108: break;
           case 24: 
-            { return SmashJassParser.Lexer.MINUSMINUS;
+            { return minuses();
             } 
             // fall through
           case 109: break;

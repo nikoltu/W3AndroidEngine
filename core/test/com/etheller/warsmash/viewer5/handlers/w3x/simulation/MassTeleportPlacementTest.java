@@ -29,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.Moveme
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemRecall;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityItemTownPortal;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.archmage.CAbilityMassTeleport;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
@@ -97,6 +98,9 @@ class MassTeleportPlacementTest {
 		final Rectangle bounds = new Rectangle(LEFT, BOTTOM, CELLS * 32f, CELLS * 32f);
 		final CGameplayConstants constants = TestObjects.allocate(CGameplayConstants.class);
 		TestObjects.set(constants, "massTeleportCluster", clusterConstant);
+		TestObjects.set(constants, "townPortalCluster", clusterConstant);
+		TestObjects.set(constants, "amuletOfRecallCluster", clusterConstant);
+		TestObjects.set(constants, "darkSummoningCluster", clusterConstant);
 		this.game = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(this.game, "pathingGrid", grid);
 		TestObjects.set(this.game, "gameplayConstants", constants);
@@ -224,6 +228,56 @@ class MassTeleportPlacementTest {
 		assertFalse(first.orders.isEmpty());
 		assertFalse(second.orders.isEmpty());
 		assertTrue(stayed(last, AWAY, AWAY + 200));
+	}
+
+	/** Whether a follower 300 to the left and 200 up lands beside the caster with this constant alone switched off. */
+	private boolean gathered(final String switchedOff, final int kind, final boolean clustering) throws IOException {
+		start(true);
+		if (switchedOff != null) {
+			TestObjects.set(this.game.getGameplayConstants(), switchedOff, false);
+		}
+		final TestUnit caster = archmage();
+		final float fromX = kind == 1 ? AWAY : TARGET_X;
+		final float fromY = kind == 1 ? AWAY : TARGET_Y;
+		final TestUnit follower = footman(fromX - 300, fromY + 200);
+		if (kind == 1) {
+			final CAbilityItemTownPortal portal = new CAbilityItemTownPortal(1, War3ID.fromString("AItp"));
+			TestObjects.set(portal, "numberOfUnits", 3);
+			TestObjects.set(portal, "useClustering", clustering);
+			TestObjects.set(portal, "areaOfEffect", this.area);
+			TestObjects.set(portal, "destination", spot(TARGET_X, TARGET_Y));
+			TestObjects.set(portal, "destinationX", TARGET_X);
+			TestObjects.set(portal, "destinationY", TARGET_Y);
+			assertFalse(portal.doChannelTick(this.game, caster, null));
+		}
+		else {
+			final CAbilityItemRecall recall = kind == 2
+					? new CAbilityItemRecall(1, War3ID.fromString("AIrt"), OrderIds.itemrecall, "DataB", null)
+					: new CAbilityItemRecall(1, War3ID.fromString("AUds"), OrderIds.darksummoning, "DataC", "DataB");
+			TestObjects.set(recall, "numberOfUnits", 3);
+			TestObjects.set(recall, "useClustering", clustering);
+			TestObjects.set(recall, "areaOfEffect", this.area);
+			assertFalse(recall.doChannelTick(this.game, caster, new AbilityPointTarget(TARGET_X, TARGET_Y)));
+		}
+		assertEquals(Arrays.asList(OrderIds.stop), follower.orders);
+		if (follower.distance(caster) < 150) {
+			return true;
+		}
+		assertAt(caster.getX() - 300, caster.getY() + 200, follower);
+		return false;
+	}
+
+	@Test
+	void theItemsGatherOnlyWhenTheirOwnConstantAndTheirDataSaySo() throws IOException {
+		final String[] constants = { "massTeleportCluster", "townPortalCluster", "amuletOfRecallCluster",
+				"darkSummoningCluster" };
+		for (int kind = 1; kind < constants.length; kind++) {
+			assertTrue(gathered(null, kind, true), constants[kind]);
+			assertFalse(gathered(null, kind, false), constants[kind]);
+			for (int off = 0; off < constants.length; off++) {
+				assertEquals(off != kind, gathered(constants[off], kind, true), constants[kind] + " " + constants[off]);
+			}
+		}
 	}
 
 	@Test

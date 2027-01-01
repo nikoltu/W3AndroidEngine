@@ -35,6 +35,7 @@ public final class NoSurvivedErrors implements BeforeEachCallback, AfterEachCall
 	}
 
 	private static final int SHOWN = 5;
+	private static final int PASSED_ON = 64 * 1024;
 
 	/** What the log says before or instead of the error itself, where the game goes on. */
 	private static final Pattern SURVIVED = Pattern.compile("Ability builder .* failed and was skipped .*"
@@ -103,10 +104,41 @@ public final class NoSurvivedErrors implements BeforeEachCallback, AfterEachCall
 		return false;
 	}
 
-	/** Passes on what is printed and hears each object of it, an error also from its own printStackTrace. */
+	/**
+	 * Passes on what is printed and hears each object of it, an error also from its own printStackTrace. A test that
+	 * logs more than anyone reads is heard to its end, but only the first {@link #PASSED_ON} characters are passed on.
+	 */
 	private abstract static class Listening extends PrintStream {
+		private int left = PASSED_ON;
+
 		private Listening(final PrintStream to) {
 			super(to, true);
+		}
+
+		private synchronized boolean passes(final int length) {
+			if (this.left <= 0) {
+				return false;
+			}
+			this.left -= length + 1;
+			if (this.left <= 0) {
+				super.println("[the log of this test goes on]");
+				return false;
+			}
+			return true;
+		}
+
+		@Override
+		public void println(final String text) {
+			if (passes(text == null ? 4 : text.length())) {
+				super.println(text);
+			}
+		}
+
+		@Override
+		public void print(final String text) {
+			if (passes(text == null ? 4 : text.length())) {
+				super.print(text);
+			}
 		}
 
 		abstract void heard(Object said);
@@ -114,7 +146,7 @@ public final class NoSurvivedErrors implements BeforeEachCallback, AfterEachCall
 		@Override
 		public void println(final Object said) {
 			heard(said);
-			super.println(said);
+			println(String.valueOf(said));
 		}
 	}
 

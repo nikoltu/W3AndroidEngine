@@ -71,18 +71,20 @@ public class COrderNoTarget implements COrder {
 			ability.checkCanTargetNoTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder, targetReceiver.reset());
 			if (targetReceiver.getExternStringKey() == null) { 
 				caster.fireOrderEvents(game, this);
-				if (!caster.goesOnWithOrder(this, ability)) {
+				if (!caster.goesOnWithOrder(game, this, ability)) {
 					return caster.pollNextOrderBehavior(game);
 				}
-				caster.endChannelBeforeRecast(game, ability);
+				if (!caster.endCastBeforeRecast(game, ability)) {
+					return caster.getCurrentBehavior();
+				}
 				return ability.beginNoTarget(game, caster, this.playerIndex, this.orderId, this.autoOrder);
 			} else {
-				game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
+				game.getCommandErrorListener().showInterfaceError(this.playerIndex,
 						targetReceiver.getExternStringKey());
 				return caster.pollNextOrderBehavior(game);
 			}
 		} else {
-			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
+			game.getCommandErrorListener().showInterfaceError(this.playerIndex,
 					activation.getExternStringKey());
 			return caster.pollNextOrderBehavior(game);
 		}

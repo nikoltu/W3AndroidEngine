@@ -1098,11 +1098,12 @@ final class ArenaShopWindow implements Disposable {
 			this.gives.add(first);
 		}
 		final AbilityDataUI dataUI = this.ui.war3MapViewer.getAbilityDataUI();
+		final War3ID attributeBonus = HeroArenaHud.attributeBonus(game.getAbilityData(), type.getHeroAbilityList());
 		for (final War3ID skill : type.getHeroAbilityList()) {
 			if (this.abilityCount >= this.abilityIcons.length) {
 				break;
 			}
-			if (HeroArenaHud.isAttributeBonus(game.getAbilityData(), skill)) {
+			if (skill.equals(attributeBonus)) {
 				continue;
 			}
 			final AbilityUI abilityUI = dataUI.getUI(skill);

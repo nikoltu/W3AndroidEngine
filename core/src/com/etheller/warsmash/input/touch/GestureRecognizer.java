@@ -44,8 +44,25 @@ public final class GestureRecognizer {
 	private boolean panStarted;
 	private boolean zoomActive;
 	private boolean panLocked;
+	/** The second finger came to one that was moving the camera, which goes on with it when the other only touched. */
+	private boolean joinedPan;
 	private boolean twoFingerDirty;
 	private long twoFingerMoveTime;
+	/** A finger that only rests on the field while another one taps, -1 for none; by itself it means nothing. */
+	private int restId = -1;
+	private float restX;
+	private float restY;
+	/** Where it was when a finger last came down beside it. */
+	private float restFromX;
+	private float restFromY;
+	/** It may move the camera again once it is alone. */
+	private boolean restPans;
+	/** The two fingers are a resting one and one that came down beside it. */
+	private boolean joinedRest;
+	/** Since when and where the finger that moves the camera has stood still. */
+	private long panStillTime;
+	private float panStillX;
+	private float panStillY;
 	private int holdTapPointer = -1;
 	private long holdTapDownTime;
 	private float holdTapDownX;
@@ -97,6 +114,9 @@ public final class GestureRecognizer {
 			else if (event.pointerId == this.holdTapPointer) {
 				this.holdTapPointer = -1;
 			}
+			else if (event.pointerId == this.restId) {
+				this.restId = -1;
+			}
 			break;
 		default:
 			break;
@@ -105,7 +125,7 @@ public final class GestureRecognizer {
 
 	public void update(final long nowMillis) {
 		judgeTwoFingers();
-		if (this.cameraOrBox && !this.boxArmed && ((this.state == State.PENDING) || (this.state == State.LONG))
+		if (this.cameraOrBox && !this.boxArmed && (this.restId == -1) && ((this.state == State.PENDING) || (this.state == State.LONG))
 				&& ((nowMillis - this.downTime) >= this.boxHoldMs)) {
 			// Still inside the slop, so the finger learns by itself that moving it now draws a box.
 			this.boxArmed = true;
@@ -123,15 +143,85 @@ public final class GestureRecognizer {
 
 	private void timePassed(final long nowMillis) {
 		if ((this.state == State.PENDING) && ((nowMillis - this.downTime) >= this.settings.longPressMs)) {
+			if (this.restId != -1) {
+				// Two fingers that rest may be a pinch to come: the later one gives nothing by resting.
+				joinRest();
+				return;
+			}
 			this.state = State.LONG;
 			final float[] position = this.pointers.get(this.primaryId);
 			this.listener.longPress(position[0], position[1]);
 		}
 	}
 
+	/** Whether the finger that is down rests on the field since before the other came: two at once are one gesture. */
+	private boolean isResting(final long since, final long now) {
+		return !this.pen && ((now - since) > this.settings.twoFingerWindowMs)
+				&& this.listener.restsOnField(this.downX, this.downY);
+	}
+
+	/** The finger that is down goes on as a resting one, and the next one is judged as if it were alone. */
+	private void rest(final boolean pans) {
+		final Map.Entry<Integer, float[]> resting = this.pointers.entrySet().iterator().next();
+		this.restId = resting.getKey();
+		this.restX = this.restFromX = resting.getValue()[0];
+		this.restY = this.restFromY = resting.getValue()[1];
+		this.restPans = pans;
+		this.pointers.clear();
+		this.state = State.IDLE;
+	}
+
+	/** The resting finger and the one beside it turn out to be one gesture of two. */
+	private void joinRest() {
+		final int other = this.primaryId;
+		final float[] otherNow = this.pointers.get(other);
+		final float[] restNow = { this.restX, this.restY };
+		final boolean pans = this.restPans;
+		this.primaryId = this.restId;
+		this.pointers.clear();
+		this.pointers.put(this.restId, new float[] { this.restFromX, this.restFromY });
+		// The gesture is the first finger's again, which holds the camera where it rests.
+		this.listener.pressedBefore(this.restFromX, this.restFromY, this.downTime);
+		startTwoFinger(other, this.downX, this.downY, this.downTime);
+		this.joinedRest = true;
+		this.restPans = pans;
+		this.downX = this.restFromX;
+		this.downY = this.restFromY;
+		this.pointers.put(this.primaryId, restNow);
+		this.pointers.put(other, otherNow);
+	}
+
+	private void restMoved(final PointerEvent event) {
+		this.restX = event.x;
+		this.restY = event.y;
+		if (Math.hypot(event.x - this.restFromX, event.y - this.restFromY) <= this.settings.tapSlopPx) {
+			return;
+		}
+		if (this.state == State.PENDING) {
+			joinRest();
+			this.twoFingerDirty = true;
+			this.twoFingerMoveTime = event.timeMillis;
+		}
+		else if ((this.state == State.IDLE) && this.restPans && this.listener.panOnDrag(this.restX, this.restY)) {
+			this.primaryId = this.restId;
+			this.restId = -1;
+			this.downX = this.restFromX;
+			this.downY = this.restFromY;
+			this.pointers.clear();
+			this.pointers.put(this.primaryId, new float[] { event.x, event.y });
+			this.listener.pressedBefore(this.downX, this.downY, event.timeMillis);
+			startOnePan(event.x, event.y, event.timeMillis);
+		}
+	}
+
 	private void down(final PointerEvent event) {
+		if (event.pointerId == this.restId) {
+			this.restId = -1;
+		}
 		switch (this.state) {
 		case IDLE:
+			this.restFromX = this.restX;
+			this.restFromY = this.restY;
 			this.pointers.clear();
 			this.pointers.put(event.pointerId, new float[] { event.x, event.y });
 			this.primaryId = event.pointerId;
@@ -149,20 +239,35 @@ public final class GestureRecognizer {
 			this.listener.pointerAt(event.x, event.y);
 			break;
 		case PENDING:
-			if (!this.pen && this.listener.secondFingerJoins(this.downX, this.downY, false)) {
-				startTwoFinger(event);
+			if (isResting(this.downTime, event.timeMillis)) {
+				rest(this.cameraOrBox);
+				down(event);
+			}
+			else if (!this.pen && this.listener.secondFingerJoins(this.downX, this.downY, false)) {
+				startTwoFinger(event.pointerId, event.x, event.y, event.timeMillis);
 			}
 			break;
 		case PAN_REMAINING:
-			if (this.onePan && !this.pen) {
-				// A second finger during a one finger pan turns it into the two finger gesture, so pinch still works.
-				final float[] panning = this.pointers.get(this.primaryId);
-				this.listener.panEnd(panning[0], panning[1]);
-				startTwoFinger(event);
+			if (!this.pen) {
+				// A second finger during a one finger pan turns it into the two finger gesture, so pinch still works, also
+				// for a finger that is put down again.
+				final float[] panning = this.pointers.values().iterator().next();
+				this.listener.panEnd(panning[0] + this.remainingOffsetX, panning[1] + this.remainingOffsetY);
+				if (isResting(this.panStillTime, event.timeMillis)) {
+					rest(true);
+					down(event);
+					break;
+				}
+				startTwoFinger(event.pointerId, event.x, event.y, event.timeMillis);
+				this.joinedPan = true;
 			}
 			break;
 		case LONG:
-			if (this.holdTapPointer == -1) {
+			if (isResting(this.downTime, event.timeMillis)) {
+				rest(this.cameraOrBox);
+				down(event);
+			}
+			else if (this.holdTapPointer == -1) {
 				this.holdTapPointer = event.pointerId;
 				this.holdTapDownTime = event.timeMillis;
 				this.holdTapDownX = event.x;
@@ -173,7 +278,7 @@ public final class GestureRecognizer {
 			if (!this.pen && ((event.timeMillis - this.downTime) <= this.settings.twoFingerWindowMs)
 					&& this.listener.secondFingerJoins(this.downX, this.downY, true)) {
 				this.listener.cancel();
-				startTwoFinger(event);
+				startTwoFinger(event.pointerId, event.x, event.y, event.timeMillis);
 			}
 			break;
 		default:
@@ -181,12 +286,14 @@ public final class GestureRecognizer {
 		}
 	}
 
-	private void startTwoFinger(final PointerEvent event) {
-		this.pointers.put(event.pointerId, new float[] { event.x, event.y });
+	private void startTwoFinger(final int pointerId, final float x, final float y, final long timeMillis) {
+		this.pointers.put(pointerId, new float[] { x, y });
+		this.restId = -1;
+		this.joinedRest = false;
 		this.onePan = false;
 		this.cameraOrBox = false;
 		this.state = State.TWO_FINGER;
-		this.twoFingerStart = event.timeMillis;
+		this.twoFingerStart = timeMillis;
 		final float[] centroid = centroid();
 		this.twoStartCentroidX = centroid[0];
 		this.twoStartCentroidY = centroid[1];
@@ -195,11 +302,15 @@ public final class GestureRecognizer {
 		this.panStarted = false;
 		this.zoomActive = false;
 		this.panLocked = false;
+		this.joinedPan = false;
 	}
 
 	private void move(final PointerEvent event) {
 		final float[] position = this.pointers.get(event.pointerId);
 		if (position == null) {
+			if (event.pointerId == this.restId) {
+				restMoved(event);
+			}
 			return;
 		}
 		position[0] = event.x;
@@ -211,9 +322,15 @@ public final class GestureRecognizer {
 			if (penRightButton(event)) {
 				this.rightClick = true;
 			}
-			if ((Math.hypot(event.x - this.downX, event.y - this.downY) > slop) && this.cameraOrBox
+			if ((this.restId != -1) && !this.pen
+					&& (Math.hypot(event.x - this.downX, event.y - this.downY) > slop)) {
+				joinRest();
+				this.twoFingerDirty = true;
+				this.twoFingerMoveTime = event.timeMillis;
+			}
+			else if ((Math.hypot(event.x - this.downX, event.y - this.downY) > slop) && this.cameraOrBox
 					&& !boxByTime(event.timeMillis)) {
-				startOnePan(event.x, event.y);
+				startOnePan(event.x, event.y, event.timeMillis);
 			}
 			else if (Math.hypot(event.x - this.downX, event.y - this.downY) > slop) {
 				this.state = State.DRAG;
@@ -234,7 +351,7 @@ public final class GestureRecognizer {
 					this.listener.drag(event.x, event.y);
 				}
 				else {
-					startOnePan(event.x, event.y);
+					startOnePan(event.x, event.y, event.timeMillis);
 				}
 			}
 			else if ((event.pointerId == this.primaryId)
@@ -253,6 +370,7 @@ public final class GestureRecognizer {
 			this.twoFingerMoveTime = event.timeMillis;
 			break;
 		case PAN_REMAINING:
+			standsStill(event.x, event.y, event.timeMillis);
 			this.listener.pan(event.x + this.remainingOffsetX, event.y + this.remainingOffsetY);
 			break;
 		default:
@@ -265,9 +383,21 @@ public final class GestureRecognizer {
 		return this.boxArmed || ((nowMillis - this.downTime) >= this.boxHoldMs);
 	}
 
+	/** A resting finger trembles, so only one that leaves the slop has moved. */
+	private void standsStill(final float x, final float y, final long timeMillis) {
+		if (Math.hypot(x - this.panStillX, y - this.panStillY) > this.settings.tapSlopPx) {
+			this.panStillTime = timeMillis;
+			this.panStillX = x;
+			this.panStillY = y;
+		}
+	}
+
 	/** The camera is grabbed where the finger crossed the slop, so it does not jump by the slop distance. */
-	private void startOnePan(final float x, final float y) {
+	private void startOnePan(final float x, final float y, final long timeMillis) {
 		this.state = State.PAN_REMAINING;
+		this.panStillTime = timeMillis;
+		this.panStillX = x;
+		this.panStillY = y;
 		this.onePan = true;
 		this.remainingOffsetX = 0;
 		this.remainingOffsetY = 0;
@@ -320,6 +450,10 @@ public final class GestureRecognizer {
 	}
 
 	private void up(final PointerEvent event) {
+		if (event.pointerId == this.restId) {
+			this.restId = -1;
+			return;
+		}
 		final float[] position = this.pointers.get(event.pointerId);
 		if ((position != null) && ((position[0] != event.x) || (position[1] != event.y))) {
 			// The lift can bring the last bit of the way, which counts like any other.
@@ -371,7 +505,14 @@ public final class GestureRecognizer {
 			}
 			final float[] centroid = centroid();
 			this.pointers.remove(event.pointerId);
-			if (!this.twoMoved && ((event.timeMillis - this.twoFingerStart) <= this.settings.twoFingerTapMs)) {
+			if (this.zoomActive) {
+				this.listener.zoomEnd();
+			}
+			if (!this.twoMoved && this.joinedPan) {
+				final float[] remaining = this.pointers.values().iterator().next();
+				startOnePan(remaining[0], remaining[1], event.timeMillis);
+			}
+			else if (!this.twoMoved && !this.joinedRest && ((event.timeMillis - this.twoFingerStart) <= this.settings.twoFingerTapMs)) {
 				this.listener.twoFingerTap(centroid[0], centroid[1]);
 				this.state = State.IGNORE;
 			}
@@ -380,11 +521,19 @@ public final class GestureRecognizer {
 				this.remainingOffsetX = centroid[0] - remaining[0];
 				this.remainingOffsetY = centroid[1] - remaining[1];
 				this.state = State.PAN_REMAINING;
+				this.panStillTime = event.timeMillis;
+				this.panStillX = remaining[0];
+				this.panStillY = remaining[1];
 			}
 			else {
 				// Two fingers that rested mean nothing, which a tap waiting for this press must learn.
 				this.listener.cancel();
-				this.state = State.IGNORE;
+				if (this.joinedRest) {
+					rest(this.restPans);
+				}
+				else {
+					this.state = State.IGNORE;
+				}
 			}
 			break;
 		}
@@ -406,7 +555,7 @@ public final class GestureRecognizer {
 	/** Drops the gesture in progress; its fingers mean nothing more until they lift. */
 	void cancel() {
 		if ((this.state == State.PAN_REMAINING) && this.onePan) {
-			final float[] panning = this.pointers.get(this.primaryId);
+			final float[] panning = this.pointers.isEmpty() ? null : this.pointers.values().iterator().next();
 			if (panning != null) {
 				this.listener.panEnd(panning[0], panning[1]);
 			}
@@ -415,6 +564,7 @@ public final class GestureRecognizer {
 			this.listener.cancel();
 		}
 		this.pointers.clear();
+		this.restId = -1;
 		this.state = State.IDLE;
 	}
 

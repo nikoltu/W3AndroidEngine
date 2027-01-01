@@ -41,12 +41,8 @@ class HoveredButtonTipTest {
 		TestObjects.set(this.source.writer(), "panelWriter", TestObjects.allocate(PlayerPanelWriter.class));
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "uiFrameSource", this.source);
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", viewer);
-		TestObjects.set(this.ui, "timerDialogs", new ArrayList<>());
-		TestObjects.set(this.ui, "controlGroups", new ArrayList<>());
-		TestObjects.set(this.ui, "subMenuOrderIdStack", new ArrayList<>());
-		TestObjects.set(this.ui, "groups", new MeleeUIControlGroups(this.ui));
 		this.ui.selectedUnits = new ArrayList<>();
 		final Object thread = TestObjects
 				.allocate(Class.forName("com.etheller.warsmash.viewer5.handlers.w3x.MapViewerSimThread"));
@@ -62,9 +58,6 @@ class HoveredButtonTipTest {
 		TestObjects.set(this.ui, "simpleProgressIndicator", hidden());
 		TestObjects.set(this.ui, "goldIcon", new SimpleFrame("gold", null));
 		this.ui.goldIcon.setVisible(false);
-		TestObjects.set(this.ui, "commands", new MeleeUICommands(this.ui));
-		TestObjects.set(this.ui, "infoPanel", new MeleeUIInfoPanel(this.ui));
-		TestObjects.set(this.ui, "tooltips", new MeleeUITooltips(this.ui));
 		TestObjects.set(this.ui, "mouseOverUIFrame", Proxy.newProxyInstance(getClass().getClassLoader(),
 				new Class<?>[] { ClickableActionFrame.class }, (proxy, method, args) -> {
 					switch (method.getName()) {

@@ -8,7 +8,7 @@ import com.etheller.interpreter.ast.util.EventLists;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
-import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CommandedHandle;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 
@@ -16,7 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEve
  * A model a script puts on the map that the player can point at (track) and click (hit). It is never destroyed and
  * cannot be moved; it takes the next handle id.
  */
-public final class CTrackable extends AllocatedHandle {
+public final class CTrackable extends CommandedHandle {
 	private final String modelPath;
 	private final float x;
 	private final float y;

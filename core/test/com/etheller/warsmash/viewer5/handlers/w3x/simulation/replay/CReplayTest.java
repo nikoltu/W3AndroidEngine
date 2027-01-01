@@ -42,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCheck;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandHost;
@@ -314,7 +315,7 @@ public class CReplayTest {
 	@Test
 	void aFileWithZerosFromAnyByteToItsEndPlaysAsOneCutThere() throws IOException {
 		final byte[] now = record(gameWithPlayers(300), null, true);
-		final byte[] header = Arrays.copyOf(now, headerLength(now) - 1);
+		final byte[] header = Arrays.copyOf(now, headerLength(now) - 5 - 1);
 		for (final byte[] file : new byte[][] { now, oldFile(header, 11) }) {
 			final CReplay whole = CReplay.read(new ByteArrayInputStream(file));
 			// The checksum of the header follows it in a file of format 12.
@@ -338,13 +339,50 @@ public class CReplayTest {
 		}
 	}
 
+	/** One changed byte costs what came after it, not the hour before: each part has a checksum of its own. */
+	@Test
+	void aChangedByteLeavesWhatWasPlayedBeforeIt() throws IOException {
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final java.util.Random random = new java.util.Random(7);
+		try (CReplayWriter writer = new CReplayWriter(bytes, header())) {
+			for (int tick = 1; tick <= 6000; tick++) {
+				if (random.nextInt(3) == 0) {
+					final byte[] command = new byte[1 + random.nextInt(30)];
+					random.nextBytes(command);
+					writer.command(tick, random.nextInt(8), command);
+				}
+				if ((tick % INTERVAL) == 0) {
+					writer.checksum(tick, random.nextInt());
+				}
+			}
+			writer.end(6000);
+		}
+		final byte[] file = bytes.toByteArray();
+		final CReplay whole = CReplay.read(new ByteArrayInputStream(file));
+		final int body = headerLength(file) + 4;
+		for (int i = 0; i < 2000; i++) {
+			final int at = body + random.nextInt(file.length - body);
+			final byte[] changed = file.clone();
+			changed[at] ^= 1 + random.nextInt(255);
+			final CReplay read = readOrNull(changed);
+			final String what = "byte " + at + " of " + file.length;
+			assertStartOf(whole, read, what);
+			// The records are about evenly long, and two parts may fall with the one that holds the byte.
+			final int before = (int) ((6000L * (at - body)) / (file.length - body)) - (6 * INTERVAL) - 300;
+			if (before > 0) {
+				assertNotNull(read, what);
+				assertTrue(read.getLastTick() >= before, what + " plays to " + read.getLastTick());
+			}
+		}
+	}
+
 	@Test
 	void anOlderFileCutOrChangedAtAnyByteIsRefusedOrEndsAroundItsLastStep() throws IOException {
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		new CReplayWriter(bytes, header()).close();
 		final byte[] now = bytes.toByteArray();
-		// Format 12 put the mark of a network game last.
-		assertRefusedOrTold(oldFile(Arrays.copyOf(now, headerLength(now) - 1), 11), false);
+		// Format 12 put the mark of a network game last, format 13 the map flags and the placement after it.
+		assertRefusedOrTold(oldFile(Arrays.copyOf(now, headerLength(now) - 5 - 1), 11), false);
 	}
 
 	@Test
@@ -789,6 +827,42 @@ public class CReplayTest {
 	}
 
 	@Test
+	void theOptionsOfTheGameSetupComeBackAsRecorded() throws IOException {
+		final War3MapConfig config = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
+		final CMapFlag[] chosen = { CMapFlag.MAP_RANDOM_RACES, CMapFlag.MAP_SHARED_ADVANCED_CONTROL,
+				CMapFlag.MAP_FOG_ALWAYS_VISIBLE, CMapFlag.MAP_RANDOM_HERO, CMapFlag.MAP_OBSERVERS_ON_DEATH };
+		for (final CMapFlag flag : chosen) {
+			config.setMapFlag(flag, true);
+		}
+		config.setPlacement(CMapPlacement.TEAMS_TOGETHER);
+		final CReplayHeader header = CReplayHeader.of("0.3.1", "abc1234", true, "Maps/Test.w3x", -5, 1L, 1, 99L, -42, 0,
+				2.0f, config, INTERVAL, null).withKeyboardAndMouseSlots(1).withNetworkGame(true)
+				.withStartTime(new CGameStartTime(1796130309L, 7200));
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		new CReplayWriter(bytes, header).close();
+		final War3MapConfig again = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
+		// What the map's information sets, and the lobby took back.
+		again.setMapFlag(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, true);
+		CReplay.readHeader(new ByteArrayInputStream(bytes.toByteArray())).applyTo(again);
+		for (final CMapFlag flag : CMapFlag.VALUES) {
+			assertEquals(Arrays.asList(chosen).contains(flag), again.isMapFlagSet(flag), flag.name());
+		}
+		assertEquals(CMapPlacement.TEAMS_TOGETHER, again.getPlacement());
+
+		// A format 12 file ends before them, and the map's own stay.
+		final byte[] now = bytes.toByteArray();
+		final War3MapConfig older = new War3MapConfig(WarsmashConstants.MAX_PLAYERS);
+		older.setMapFlag(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, true);
+		final CReplayHeader old = CReplayHeader.read(
+				new DataInputStream(new ByteArrayInputStream(now, 8, headerLength(now) - 8 - 5)), 12);
+		assertTrue(old.isNetworkGame());
+		old.applyTo(older);
+		for (final CMapFlag flag : CMapFlag.VALUES) {
+			assertEquals(flag == CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, older.isMapFlagSet(flag), flag.name());
+		}
+	}
+
+	@Test
 	public void aFormat4HeaderStillReadsWithoutTheKeyboardAndMouseMask() throws IOException {
 		final int mask = 0x01020304;
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -829,8 +903,9 @@ public class CReplayTest {
 		}
 		assertTrue(at > 0);
 		// The campaign game mark of format 7 sits right before the line, the simulation version of format 9 and the
-		// start time of format 10 and the network game mark of format 12 after it.
-		final int cut = lineBytes.length + 4 + 12 + 1;
+		// start time of format 10, the network game mark of format 12 and the map flags and placement of format 13 after
+		// it.
+		final int cut = lineBytes.length + 4 + 12 + 1 + 5;
 		assertEquals(headerLength(now), at + cut);
 		final byte[] old = oldFile(Arrays.copyOf(now, at - 1), 5);
 		assertEquals("test", CReplay.read(new ByteArrayInputStream(old)).getHeader().getEngineVersion());

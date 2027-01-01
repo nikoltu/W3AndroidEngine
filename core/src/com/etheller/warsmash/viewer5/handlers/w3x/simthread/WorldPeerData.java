@@ -1,5 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simthread;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.TreeMap;
+
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -57,7 +61,11 @@ public final class WorldPeerData {
 
 	/** What a unit's peer needs to change to another type: where the unit is and the colour of its owner. */
 	public static final class TypeChange {
+		/** The type the unit is of, whose look may be that of another. */
+		public final War3ID unitType;
 		public final int playerColor;
+		/** The colour the game gave the unit itself, or -1. */
+		public final int teamColorOverride;
 		public final float x;
 		public final float y;
 		public final float flyHeight;
@@ -67,11 +75,18 @@ public final class WorldPeerData {
 		public final Float scalingOverride;
 		public final Float walkSpeedOverride;
 		public final Float runSpeedOverride;
+		public final Map<Integer, Object> scriptFields;
+		public final Map<String, Boolean> animationProperties;
+		public final Float blendTime;
 
-		public TypeChange(final int playerColor, final float x, final float y, final float flyHeight,
+		public TypeChange(final War3ID unitType, final int playerColor, final int teamColorOverride, final float x, final float y, final float flyHeight,
 				final float facing, final boolean building, final Float scalingOverride,
-				final Float walkSpeedOverride, final Float runSpeedOverride) {
+				final Float walkSpeedOverride, final Float runSpeedOverride,
+				final Map<Integer, Object> scriptFields, final Map<String, Boolean> animationProperties,
+				final Float blendTime) {
+			this.unitType = unitType;
 			this.playerColor = playerColor;
+			this.teamColorOverride = teamColorOverride;
 			this.x = x;
 			this.y = y;
 			this.flyHeight = flyHeight;
@@ -80,6 +95,9 @@ public final class WorldPeerData {
 			this.scalingOverride = scalingOverride;
 			this.walkSpeedOverride = walkSpeedOverride;
 			this.runSpeedOverride = runSpeedOverride;
+			this.scriptFields = scriptFields == null ? null : new TreeMap<>(scriptFields);
+			this.animationProperties = animationProperties == null ? null : new LinkedHashMap<>(animationProperties);
+			this.blendTime = blendTime;
 		}
 	}
 

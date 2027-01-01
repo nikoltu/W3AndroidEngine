@@ -52,6 +52,7 @@ public class CAbilityThunderBolt extends CAbilityTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit != null) {
 			simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
@@ -80,14 +81,15 @@ public class CAbilityThunderBolt extends CAbilityTargetSpellBase {
 		@Override
 		public void onHit(final CSimulation game, final CProjectile projectile, final AbilityTarget target) {
 			final CUnit unitTarget = target.visit(AbilityTargetUnitVisitor.INSTANCE);
-			if (unitTarget != null) {
+			if ((unitTarget != null) && (unitTarget.isDead()
+					|| this.ability.isHitByMissile(game, this.caster, unitTarget, projectile))) {
 				// A bolt of a map that gives it a Targetart and no missile is only that art on the target.
 				game.createTemporarySpellEffectOnUnit(unitTarget, this.ability.getAlias(), CEffectType.TARGET);
 				unitTarget.damage(game, this.caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.LIGHTNING,
 						CWeaponSoundTypeJass.WHOKNOWS.name(), this.ability.damage);
 				if (!unitTarget.isDead()) {
 					unitTarget.add(game, new CBuffStun(game.getHandleIdAllocator().createId(),
-							this.ability.getBuffId(), this.ability.getDurationForTarget(unitTarget)));
+							this.ability.getBuffId(), this.ability.getDurationForTarget(unitTarget), this.caster));
 				}
 			}
 		}

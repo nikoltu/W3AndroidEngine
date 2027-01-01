@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.units;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -13,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CWeaponSoundTypeJass;
 
 /**
@@ -59,6 +61,7 @@ public class CAbilityUnstableConcoction extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		caster.setPaused(true, simulation);
 		final float diveSpeed = caster.getSpeed() + this.moveSpeedBonus;
 		final CTimer dive = new CTimer() {
@@ -80,7 +83,7 @@ public class CAbilityUnstableConcoction extends CAbilityTargetSpellBase {
 					explode(game, caster, targetUnit, targetUnit.getX(), targetUnit.getY());
 					return;
 				}
-				caster.setFacing((float) StrictMath.toDegrees(StrictMath.atan2(dy, dx)));
+				caster.setFacing((float) Angles.toDegrees(StrictMath.atan2(dy, dx)));
 				caster.setPointAndCheckUnstuck(caster.getX() + ((dx / distance) * step),
 						caster.getY() + ((dy / distance) * step), game);
 			}

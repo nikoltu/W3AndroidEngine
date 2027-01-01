@@ -334,6 +334,15 @@
 				}
 		}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 				"type": "createTemporarySpellEffectAtLocation",
 				"location": {
 					"type": "getTargetedLocation"
@@ -357,14 +366,6 @@
 					}
 				},
 				"iterationActions": [{
-					"type": "raiseSpellHitEvents",
-					"source": {
-						"type": "getCastingUnit"
-					},
-					"target": {
-						"type": "getEnumUnit"
-					}
-				}, {
 					"type": "createTimedBuff",
 					"buffId": {
 						"type": "getFirstBuffId"

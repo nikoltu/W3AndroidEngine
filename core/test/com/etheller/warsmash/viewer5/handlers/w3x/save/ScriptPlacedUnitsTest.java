@@ -156,7 +156,7 @@ class ScriptPlacedUnitsTest {
 		}
 
 		CUnit of(final ContinuedGame game, final Kind kind) {
-			return (CUnit) game.game.getWidget(this.handles[kind.ordinal()]);
+			return (CUnit) game.told(this.handles[kind.ordinal()]);
 		}
 
 		@Override
@@ -171,7 +171,7 @@ class ScriptPlacedUnitsTest {
 					final float x = kind == Kind.MINE ? 2400 : kind == Kind.TREE ? 1600 : 300 + ((i % 4) * 700);
 					final float y = (kind == Kind.MINE) || (kind == Kind.TREE) ? 330 : 600 + ((i / 4) * 450);
 					final CUnit unit = game.place(kind.type, 0, x, y);
-					this.handles[i] = unit.getHandleId();
+					this.handles[i] = unit.getScriptHandleId();
 					// Unlike a script this story makes its units without telling the regions.
 					unit.setPoint(unit.getX(), unit.getY(), game.game.getWorldCollision(), game.game.getRegionManager());
 				}
@@ -182,7 +182,7 @@ class ScriptPlacedUnitsTest {
 				for (final Kind kind : Kind.values()) {
 					order(game, kind, of(game, kind));
 				}
-				game.order(game.unit("x0z1", 0, 0), "Aloa", OrderIds.load, this.handles[Kind.LOADED.ordinal()], false);
+				game.order(game.unit("x0z1", 0, 0), "Aloa", OrderIds.load, of(game, Kind.LOADED).getHandleId(), false);
 			}
 			else if (step == (AT - 3)) {
 				for (final Kind kind : Kind.values()) {
@@ -216,7 +216,7 @@ class ScriptPlacedUnitsTest {
 				game.order(unit, "CAbilityMove", OrderIds.patrol, x + 200, y + 60, false);
 				break;
 			case FOLLOW:
-				game.order(unit, "CAbilityMove", OrderIds.move, this.handles[Kind.MOVE.ordinal()], false);
+				game.order(unit, "CAbilityMove", OrderIds.move, of(game, Kind.MOVE).getHandleId(), false);
 				break;
 			case HOLD:
 				game.order(unit, "CAbilityMove", OrderIds.holdposition, false);

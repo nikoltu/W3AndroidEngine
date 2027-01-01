@@ -209,7 +209,27 @@ public final class LanText {
 	public static String defaultGameName(final String profile) {
 		final String name = (profile == null) || profile.trim().isEmpty() ? t("lan_default_player") : profile.trim();
 		final String game = t("lan_default_game_name", name);
-		return game.length() <= LanProtocol.MAX_GAME_NAME ? game : game.substring(0, LanProtocol.MAX_GAME_NAME);
+		return fitting(game, LanProtocol.MAX_GAME_NAME);
+	}
+
+	/** A name as the protocol takes it: on one line and cut to this length, never within a letter of two characters. */
+	static String fitting(final String name, final int maxChars) {
+		String line = name;
+		for (int i = 0; i < line.length(); i++) {
+			if (line.charAt(i) < 0x20 || line.charAt(i) == 0x7F) {
+				line = line.replace(line.charAt(i), ' ');
+			}
+		}
+		if (line.length() <= maxChars) {
+			return line;
+		}
+		return line.substring(0, Character.isHighSurrogate(line.charAt(maxChars - 1)) ? maxChars - 1 : maxChars);
+	}
+
+	/** The name of a map for the other players: without its colors when it is too long with them. */
+	public static String mapTitle(final String title) {
+		final int most = net.warsmash.lan.protocol.LanData.MapInfo.MAX_NAME;
+		return fitting(title.length() <= most ? title : com.etheller.warsmash.launcher.GlueText.plain(title), most);
 	}
 
 	public static String gameLine(final String map, final int players, final int maxPlayers) {
@@ -252,8 +272,9 @@ public final class LanText {
 		}
 	}
 
-	public static String connectFailed() {
-		return t("lan_connect_failed");
+	/** @param vpn whether a VPN is up, which can keep this device from the others beside it */
+	public static String connectFailed(final boolean vpn) {
+		return t(vpn ? "lan_connect_failed_vpn" : "lan_connect_failed");
 	}
 
 	public static String badAddress() {
@@ -278,6 +299,8 @@ public final class LanText {
 			return t("lan_map_failed_header");
 		case MapDownload.FAIL_TIMEOUT:
 			return t("lan_map_failed_timeout");
+		case MapDownload.FAIL_STORAGE:
+			return t("lan_map_failed_storage");
 		default:
 			return t("lan_map_failed_other");
 		}

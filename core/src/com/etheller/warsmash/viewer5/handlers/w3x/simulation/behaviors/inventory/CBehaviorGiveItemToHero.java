@@ -50,7 +50,7 @@ public class CBehaviorGiveItemToHero extends CAbstractRangedBehavior {
 		return distanceBetweenCenters() <= simulation.getGameplayConstants().getDropItemRange();
 	}
 
-	private static boolean receivesItems(final CSimulation simulation, final CUnit receiver) {
+	public static boolean receivesItems(final CSimulation simulation, final CUnit receiver) {
 		final CAbilityInventory targetInventory = receiver.getInventoryData();
 		return (targetInventory != null) && targetInventory.isCanGetItems() && !receiver.isIllusion()
 				&& targetInventory.isRequirementsMet(simulation, receiver);

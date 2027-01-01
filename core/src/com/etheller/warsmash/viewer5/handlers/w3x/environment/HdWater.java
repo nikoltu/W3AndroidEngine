@@ -2,7 +2,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
 /**
  * The settings of SetHDWaterParamsEx in the order of its arguments. The renderer uses the color, the opacity, the
- * reflection and the emission; the movement of the surface and the softness of its edge have no counterpart in it.
+ * reflection and the emission, and with the water detail on the strength of the waves and the softness of the edge;
+ * the movement of the surface itself has no counterpart in it.
  */
 public final class HdWater {
 	public static final int RED = 0;
@@ -46,6 +47,14 @@ public final class HdWater {
 
 	static float emission(final int[] water) {
 		return percent(water[EMISSIVITY]);
+	}
+
+	static float waveStrength(final int[] water) {
+		return percent(water[WAVE_STRENGTH]);
+	}
+
+	static float edgeSoftness(final int[] water) {
+		return percent(water[EDGE_SOFTNESS]);
 	}
 
 	private static float percent(final int value) {

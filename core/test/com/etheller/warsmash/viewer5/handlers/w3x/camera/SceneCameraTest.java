@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.camera;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
@@ -18,6 +19,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CCameraField;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
@@ -108,6 +110,16 @@ class SceneCameraTest {
 	}
 
 	@Test
+	void aSetupThatIsNotThereLeavesTheCameraAlone() {
+		this.camera.scriptPanToTimed(1000, 0, 2);
+		play(this.camera, STEPS_A_SECOND);
+		this.camera.applyCameraSetup(null, true, true);
+		this.camera.applyCameraSetupForceDuration(null, true, 1);
+		play(this.camera, STEPS_A_SECOND);
+		assertEquals(1000, this.camera.target.x, 1);
+	}
+
+	@Test
 	void aResetWithATimeBelowZeroBringsTheGameCameraBackAtOnce() {
 		this.camera.setField(CCameraField.TARGET_DISTANCE, 900, 0);
 		this.camera.setField(CCameraField.ROTATION, 45, 0);
@@ -130,6 +142,33 @@ class SceneCameraTest {
 		this.camera.setCameraBounds(new Rectangle(-4000, -4000, 8000, 8000));
 		seconds(2);
 		assertEquals(1200, this.camera.target.x, 0.01f, "no pan is left to go on");
+	}
+
+	@Test
+	void aPanOfLessThanNoTimeIsThereAtOnce() {
+		this.camera.scriptPanToTimed(1000, 500, -1);
+		play(this.camera, 1);
+		assertEquals(1000, this.camera.target.x, 0.01f);
+		assertTrue(this.camera.isSettled());
+	}
+
+	@Test
+	void thePlayerMovesTheCameraAgainOnceTheUnitItFollowedIsGone() {
+		final RenderUnit unit = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(unit, "frameMode", true);
+		TestObjects.set(unit, "location", new float[] { 700, -300, 0 });
+		this.camera.setTargetController(unit, 0, 0, true);
+		this.camera.setOrientController(unit, 0, 0);
+		play(this.camera, 2);
+		assertEquals(700, this.camera.target.x, 0.01f);
+		TestObjects.set(unit, "goneFromWorld", true);
+		play(this.camera, 1);
+		assertEquals(700, this.camera.target.x, 0.01f, "it stays where the unit was");
+		this.camera.target.x += 300;
+		play(this.camera, 1);
+		assertEquals(1000, this.camera.target.x, 0.01f);
+		assertNull(this.camera.getTargetControllerUnit());
+		assertNull(TestObjects.get(this.camera, "orientUnit"));
 	}
 
 	private interface Order {
@@ -256,6 +295,183 @@ class SceneCameraTest {
 				assertEquals(path, pathOf(scene, framesAStep), "seed " + seed);
 			}
 			assertFalse(path.contains(Float.NaN));
+		}
+	}
+
+	/** What a script's real may be at most: too much for a float. */
+	private static final float ENDLESS = (float) Math.pow(2, 128);
+	private static final float[] ODD = { ENDLESS, -ENDLESS, 3e38f, -3e38f, 1e20f, -1e9f, 1e-30f, 0, -1, 1, 360, 1e6f };
+
+	private static float odd(final Random random) {
+		return ODD[random.nextInt(ODD.length)];
+	}
+
+	private static void oddOrder(final Random random, final GameCameraManager to, final List<String> log) {
+		final CCameraField field = CCameraField.VALUES[random.nextInt(CCameraField.VALUES.length)];
+		final float a = odd(random);
+		final float b = odd(random);
+		final float time = odd(random);
+		final int kind = random.nextInt(11);
+		log.add(kind + " " + field + " " + a + " " + b + " " + time);
+		switch (kind) {
+		case 0:
+			to.scriptPanToTimed(a, b, time);
+			break;
+		case 1:
+			to.panTo(a, b);
+			break;
+		case 2:
+			to.setField(field, a, time);
+			break;
+		case 3:
+			to.adjustField(field, a, time);
+			break;
+		case 4:
+		case 5: {
+			final CustomCameraSetup setup = new CustomCameraSetup(a, b, a, b, a, b, a, b);
+			setup.setField(CCameraField.LOCAL_PITCH, a);
+			setup.setField(CCameraField.LOCAL_ROLL, b);
+			setup.setDestPositionX(a);
+			setup.setDestPositionY(b);
+			if (kind == 4) {
+				to.applyCameraSetupForceDuration(setup, true, time);
+			}
+			else {
+				setup.setDestDuration(time);
+				setup.setFieldDuration(field, time);
+				to.applyCameraSetup(setup, true, a > 0);
+			}
+			break;
+		}
+		case 6:
+			to.scriptJumpTo(a, b);
+			break;
+		case 7:
+			to.setRotateMode(a, b, a, time);
+			break;
+		case 8:
+			to.setSourceNoise(a, b, time > 0);
+			break;
+		case 9:
+			to.setTargetNoise(a, b, time > 0);
+			break;
+		default:
+			to.setTargetZOffset(a, time);
+			break;
+		}
+	}
+
+	@Test
+	void theGameCameraComesBackWhateverValuesAScriptGave() {
+		for (int seed = 0; seed < 3000; seed++) {
+			final Random random = new Random(seed);
+			this.camera = newCamera();
+			this.camera.setCameraBounds(new Rectangle(-4000, -4000, 8000, 8000));
+			final List<String> log = new ArrayList<>();
+			for (int i = random.nextInt(12); i >= 0; i--) {
+				oddOrder(random, this.camera, log);
+				play(this.camera, random.nextInt(8));
+			}
+			final float time = random.nextInt(3);
+			log.add("reset in " + time);
+			final String what = "seed " + seed + " " + log;
+			this.camera.setSourceNoise(0, 0, false);
+			this.camera.setTargetNoise(0, 0, false);
+			this.camera.resetToGameCamera(time);
+			this.camera.scriptPanToTimed(1000, 500, time);
+			seconds(time + 0.2f);
+			final List<Float> read = new ArrayList<>();
+			read(this.camera, read);
+			final GameCameraManager fresh = newCamera();
+			fresh.setCameraBounds(new Rectangle(-4000, -4000, 8000, 8000));
+			fresh.scriptJumpTo(1000, 500);
+			play(fresh, 2);
+			final List<Float> wanted = new ArrayList<>();
+			read(fresh, wanted);
+			for (int i = 0; i < wanted.size(); i++) {
+				final float off = read.get(i) - wanted.get(i);
+				// an angle of a full circle is one of none
+				assertTrue((Math.abs(off) < 0.05f) || ((i > 6) && (Math.abs(Math.abs(off) - (2 * Math.PI)) < 0.01f)),
+						() -> "value " + read + " for " + wanted + ", " + what);
+			}
+			// a way of hardly any length may take longer by rounding
+			seconds(2 * time);
+			assertTrue(this.camera.isSettled(), what);
+		}
+	}
+
+	private static void runOn(final GameCameraManager camera, final Order order) {
+		camera.runAtSimulationStep(() -> order.give(camera));
+	}
+
+	@Test
+	void aSceneSavedAtAnyMomentGoesOnTheSame() {
+		final CUnit simulationUnit = TestObjects.allocate(CUnit.class);
+		TestObjects.set(simulationUnit, "handleId", 77);
+		final RenderUnit unit = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(unit, "simulationUnit", simulationUnit);
+		TestObjects.set(unit, "frameMode", true);
+		TestObjects.set(unit, "location", new float[] { 700, -300, 0 });
+		for (int seed = 0; seed < 300; seed++) {
+			final Random random = new Random(seed);
+			final List<List<Order>> scene = randomScene(random, unit, 300);
+			this.camera = newCamera();
+			GameCameraManager loaded = newCamera();
+			for (int step = 0; step < scene.size(); step++) {
+				this.tick++;
+				if (random.nextInt(20) == 0) {
+					final Rectangle bounds = loaded.getCameraBounds();
+					final SavedCamera saved = loaded.capture();
+					final int at = this.tick;
+					loaded = newCamera();
+					this.tick = at;
+					// the interface keeps the bounds
+					loaded.setCameraBounds(bounds);
+					loaded.restore(saved, handle -> unit, file -> null);
+				}
+				for (final Order order : scene.get(step)) {
+					runOn(this.camera, order);
+					runOn(loaded, order);
+				}
+				final List<Float> one = new ArrayList<>();
+				final List<Float> other = new ArrayList<>();
+				read(this.camera, one);
+				read(loaded, other);
+				assertEquals(one, other, "seed " + seed + ", step " + step);
+			}
+		}
+	}
+
+	@Test
+	void aPanIsAsSmoothAtAnySpeedOfTheGame() {
+		for (final double speed : new double[] { 0.5, 1, 2, 3 }) {
+			this.camera = newCamera();
+			TestObjects.set(this.camera, "camera", new com.etheller.warsmash.viewer5.Camera());
+			TestObjects.set(this.camera, "worldUp", new Vector3(0, 0, 1));
+			this.camera.resize(new Rectangle(0, 0, 1600, 900));
+			this.camera.scriptPanToTimed(6000, 0, 10);
+			double due = 0;
+			float shown = 0;
+			// what a frame of a sixtieth of a second shows of 600 a second
+			final float way = (float) (600 * speed / 60);
+			for (int frame = 0; frame < 120; frame++) {
+				for (due += (speed / 60) * STEPS_A_SECOND; due >= 1; due--) {
+					this.tick++;
+				}
+				if (frame == 40) {
+					// the game waits for something, and the steps of that time are never made
+					this.camera.frameTime(0.2f, (float) (0.2 * speed), false);
+				}
+				else {
+					this.camera.frameTime(1f / 60, (float) (speed / 60), false);
+				}
+				this.camera.updateCamera();
+				final float now = this.camera.getShownTarget().x;
+				if (((frame > 10) && (frame < 40)) || (frame > 60)) {
+					assertEquals(way, now - shown, way * 0.05f, "speed " + speed + ", frame " + frame);
+				}
+				shown = now;
+			}
 		}
 	}
 }

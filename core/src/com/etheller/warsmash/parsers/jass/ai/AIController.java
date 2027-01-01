@@ -51,6 +51,14 @@ public class AIController {
 	/** When the next expansion was chosen. */
 	int expansionTick;
 	final List<AIBuildJob> buildJobs = new ArrayList<>();
+	/** Walks to a site a builder gave up, as x, y, the tick and the handle id of the worker; null before the first. */
+	@SavedDefault("null")
+	List<int[]> givenUpWalks;
+	/** The building that waits for somebody to go on with it, and since when. */
+	@SavedDefault("null")
+	CUnit unfinishedBuilding;
+	@SavedDefault("0")
+	int unfinishedTick;
 	final List<int[]> harvestRequests = new ArrayList<>();
 	final Map<CUnit, int[]> harvestJobs = new LinkedHashMap<>();
 	boolean harvestPassPending;
@@ -110,6 +118,9 @@ public class AIController {
 	CUnit threat;
 	/** The enemy whose hit on the town the captains were last sent against; null once that is over. */
 	CUnit hitThreat;
+	/** Where the attack group was last called to a town, and the tick of the last call from there; null before the first. */
+	@SavedDefault("null")
+	float[] helpPlace;
 	/** When the defenders set out against the threat that is only seen, 0 once they have; -1 without one. */
 	@SavedDefault("-1")
 	int threatAnswerTick = -1;
@@ -157,6 +168,8 @@ public class AIController {
 	boolean groupsFlee;
 	boolean ignoreInjured;
 	boolean heroesTakeItems;
+	@SavedDefault("false")
+	boolean heroesBuyItems;
 	boolean newHeroes = true;
 	boolean groupTimedLife = true;
 	private boolean watchMegaTargets;
@@ -349,6 +362,7 @@ public class AIController {
 			AITowns.refreshTowns(this);
 			AIHarvest.assignHarvesters(this);
 		}
+		AIHarvest.lookUpTreesAhead(this);
 		if (!this.callsForHelp.isEmpty()) {
 			for (final CallForHelp call : this.callsForHelp) {
 				AIDefense.answerCall(this, call);
@@ -427,6 +441,10 @@ public class AIController {
 
 	public void setHeroesTakeItems(final boolean heroesTakeItems) {
 		this.heroesTakeItems = heroesTakeItems;
+	}
+
+	public void setHeroesBuyItems(final boolean heroesBuyItems) {
+		this.heroesBuyItems = heroesBuyItems;
 	}
 
 	public void setSlowChopping(final boolean slowChopping) {
@@ -558,8 +576,9 @@ public class AIController {
 	}
 
 	boolean isBuildJobWorker(final CUnit unit) {
-		for (final AIBuildJob job : this.buildJobs) {
-			if (job.getWorker() == unit) {
+		// Asked for every worker of every harvest round: no iterator each time.
+		for (int i = 0; i < this.buildJobs.size(); i++) {
+			if (this.buildJobs.get(i).getWorker() == unit) {
 				return true;
 			}
 		}
@@ -875,6 +894,7 @@ public class AIController {
 	/** Called by the shop that has just picked our hero as the one to buy there. */
 	public void heroAtShop(final CUnit shop) {
 		AIZeppelins.heroAtShop(this, shop);
+		AIShops.heroAtShop(this, shop);
 	}
 
 	public void loadZepWave(final int x, final int y) {
@@ -962,7 +982,7 @@ public class AIController {
 		}
 		// Measured: the answers come newest building first, and one removed a moment ago is no longer given.
 		CUnit newest = null;
-		for (final CUnit unit : this.simulation.getUnits()) {
+		for (final CUnit unit : this.simulation.getUnitsOf(owner.getId())) {
 			if ((unit.getPlayerIndex() == owner.getId()) && !unit.isDead() && unit.isBuilding()
 					&& !this.simulation.isRemovalPending(unit)) {
 				newest = unit;

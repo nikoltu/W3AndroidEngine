@@ -29,7 +29,10 @@ import com.etheller.warsmash.testing.NoDrawing;
 import com.etheller.warsmash.testing.RecordedContext;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.OffHeapBlock;
+import com.etheller.warsmash.viewer5.handlers.blp.CompressedMips;
 import com.etheller.warsmash.viewer5.handlers.blp.DdsDecoder;
+import com.etheller.warsmash.viewer5.handlers.blp.EmptyParts;
+import com.etheller.warsmash.viewer5.handlers.blp.MipLevels;
 
 /** A large texture of a unit first seen in the middle of a game goes to the GPU over frames and ends up the same. */
 class TextureUploadStepsTest {
@@ -219,6 +222,56 @@ class TextureUploadStepsTest {
 			assertSame(whole, stepped);
 			this.viewer.addTextureBytes(-this.viewer.getTextureBytes());
 		}
+	}
+
+	/** They are of the levels that are shown: not of the picture that stands in for them, and not of a texture before. */
+	@Test
+	void theTextureTellsItsEmptyParts() {
+		for (final boolean blocks : new boolean[] { false, true }) {
+			for (final boolean steps : new boolean[] { false, true }) {
+				final TestTexture texture = new TestTexture(this.viewer);
+				assertNull(texture.getEmptyParts());
+				final CompressedMips compressed = blocks ? DdsDecoder.blocks(OffHeapBlock.copyOf(clearFile()), 0) : null;
+				MipLevels levels = null;
+				if (blocks) {
+					compressed.findEmptyParts();
+				}
+				else {
+					try {
+						levels = DdsDecoder.decode(ByteBuffer.wrap(clearFile()), 0, true).getLevels();
+					}
+					catch (final java.io.IOException e) {
+						throw new AssertionError(e);
+					}
+					levels.findEmptyParts();
+				}
+				final EmptyParts expected = blocks ? compressed.getEmptyParts() : levels.getEmptyParts();
+				assertEquals(0.5f, expected.getCorner(1, 1));
+				if (steps) {
+					texture.pend();
+					assertTrue(texture.startUpload(levels, compressed));
+					assertNull(texture.getEmptyParts());
+					while (!texture.uploadNext()) {
+						assertNull(texture.getEmptyParts());
+					}
+				}
+				else if (blocks) {
+					texture.update(compressed);
+				}
+				else {
+					texture.update(levels, false);
+				}
+				org.junit.jupiter.api.Assertions.assertSame(expected, texture.getEmptyParts());
+				texture.evict();
+				assertNull(texture.getEmptyParts());
+			}
+		}
+	}
+
+	private static byte[] clearFile() {
+		final byte[] file = file(1);
+		java.util.Arrays.fill(file, 128, file.length, (byte) 0);
+		return file;
 	}
 
 	@Test

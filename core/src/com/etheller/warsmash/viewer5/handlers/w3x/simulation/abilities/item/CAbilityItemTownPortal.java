@@ -181,6 +181,7 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 		simulation.spawnSpellEffectOnPoint(casterX, casterY, 0, getAlias(), CEffectType.SPECIAL, 0).remove();
 		final float destX = this.destinationX;
 		final float destY = this.destinationY;
+		final boolean clustering = this.useClustering && simulation.getGameplayConstants().isTownPortalCluster();
 		caster.setPointAndCheckUnstuck(destX, destY, simulation);
 		for (final CUnit unit : units) {
 			if (!CTeleportPlacement.canStillGo(unit)) {
@@ -188,7 +189,7 @@ public class CAbilityItemTownPortal extends CAbilityUnitOrPointTargetSpellBase i
 			}
 			// Measured on 1.29: the units brought along stand where they land instead of going back to what they did.
 			unit.order(simulation, OrderIds.stop, null);
-			if (this.useClustering) {
+			if (clustering) {
 				unit.setPointAndCheckUnstuck(caster.getX(), caster.getY(), simulation);
 			}
 			else {

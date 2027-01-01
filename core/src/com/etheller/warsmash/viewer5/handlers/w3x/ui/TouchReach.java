@@ -12,6 +12,8 @@ final class TouchReach {
 
 	/** How far a finger reaches, in density independent pixels. */
 	private static final float REACH_DP = 6;
+	/** In a window nothing but its buttons can be meant: the smallest one is pressed as if it were 7 mm large. */
+	private static final float WINDOW_REACH_DP = 14;
 	private static final int DIRECTIONS = 16;
 
 	private int offsetX;
@@ -19,6 +21,10 @@ final class TouchReach {
 
 	static int radius(final float density) {
 		return Math.round(REACH_DP * density);
+	}
+
+	static int windowRadius(final float density) {
+		return Math.round(WINDOW_REACH_DP * density);
 	}
 
 	/** A new press goes where it is. */

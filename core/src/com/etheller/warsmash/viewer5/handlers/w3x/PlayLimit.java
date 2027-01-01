@@ -7,7 +7,10 @@ import java.util.List;
  * Caps how many plays of one sound file sound at once, so that a crowd of units doing the same thing (a battle's
  * hits, a squad's footsteps) cannot take every voice of the sound device from other sounds.
  */
-final class PlayLimit {
+public final class PlayLimit {
+	/** A sound device has a few dozen voices, which this many plays of one file would not leave to the rest. */
+	public static final int MAX_PLAYS_OF_A_FILE = 6;
+
 	private final List<Long> ends = new ArrayList<>();
 
 	/**
@@ -16,7 +19,7 @@ final class PlayLimit {
 	 * @param max          how many plays of the file may sound at once
 	 * @return whether the play may start
 	 */
-	boolean tryStart(final long nowMillis, final long lengthMillis, final int max) {
+	public boolean tryStart(final long nowMillis, final long lengthMillis, final int max) {
 		if (lengthMillis <= 0) {
 			return true;
 		}

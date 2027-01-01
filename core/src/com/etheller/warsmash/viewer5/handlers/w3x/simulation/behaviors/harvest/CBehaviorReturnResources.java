@@ -228,13 +228,19 @@ public class CBehaviorReturnResources extends CAbstractRangedBehavior implements
 
 	public static CDestructable findNearestTree(final CUnit worker, final CAbilityHarvest abilityHarvest,
 			final CSimulation simulation, final CWidget toObject) {
+		return findNearestTree(worker, abilityHarvest, simulation, toObject, null);
+	}
+
+	static CDestructable findNearestTree(final CUnit worker, final CAbilityHarvest abilityHarvest,
+			final CSimulation simulation, final CWidget toObject, final CBehaviorHarvest otherThanItsTree) {
 		CDestructable nearestMine = null;
 		double nearestMineDistance = Float.MAX_VALUE;
 		for (final CDestructable unit : simulation.getDestructables()) {
 			// The distance is a few multiplications, the checks look in sets: most trees are farther than the best so far.
 			final double distance = unit.distanceSquaredNoCollision(toObject);
 			if ((distance < nearestMineDistance) && !unit.isDead()
-					&& unit.canBeTargetedBy(simulation, worker, abilityHarvest.getTreeAttack().getTargetsAllowed())) {
+					&& unit.canBeTargetedBy(simulation, worker, abilityHarvest.getTreeAttack().getTargetsAllowed())
+					&& ((otherThanItsTree == null) || otherThanItsTree.isOtherTreeWithGround(simulation, unit))) {
 				nearestMineDistance = distance;
 				nearestMine = unit;
 			}

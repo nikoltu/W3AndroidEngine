@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Locale;
 
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
@@ -240,10 +241,10 @@ public final class PresentationClockImpl implements PresentationClock {
 		final SimFrame before = frameBefore();
 		final SimFrame after = frameAfter();
 		final StringBuilder line = new StringBuilder();
-		line.append(this.nowNanos / 1_000_000L).append(' ').append(String.format("%.1f", this.presentation))
+		line.append(this.nowNanos / 1_000_000L).append(' ').append(String.format(Locale.ROOT, "%.1f", this.presentation))
 				.append(' ').append(this.state).append(" lead=").append(this.lead).append(" visible=").append(visible)
 				.append(" before=").append(before == null ? -1 : before.tick).append(" after=")
-				.append(after == null ? -1 : after.tick).append(" t=").append(String.format("%.2f", this.interpolation))
+				.append(after == null ? -1 : after.tick).append(" t=").append(String.format(Locale.ROOT, "%.2f", this.interpolation))
 				.append(" extra=").append(this.extrapolated);
 		if (this.traceAuto && (before != null) && (before.tick >= 40)
 				&& ((this.traceUnit == 0) || (Extrapolator.rowOf(before.units, this.traceUnit, -1) < 0))) {
@@ -260,7 +261,7 @@ public final class PresentationClockImpl implements PresentationClock {
 			}
 		}
 		if ((this.traceUnit != 0) && Extrapolator.sampleUnit(this, this.traceUnit, this.tracePose)) {
-			line.append(String.format(" x=%.2f y=%.2f", this.tracePose.x, this.tracePose.y));
+			line.append(String.format(Locale.ROOT, " x=%.2f y=%.2f", this.tracePose.x, this.tracePose.y));
 		}
 		try {
 			this.trace.write(line.append('\n').toString());

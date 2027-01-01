@@ -2,6 +2,8 @@ package com.etheller.warsmash.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -80,6 +82,151 @@ class ProfilesTest {
 		}
 		Collections.sort(found);
 		return found;
+	}
+
+	/** The folder has the profile's name, also on a PC a backup is taken to. */
+	@Test
+	void namesNoFolderOfWindowsCanHaveAreRefused() {
+		for (final String name : new String[] { "Anna.", "con", "NUL", "Aux.1", "LPT1" }) {
+			assertEquals(Profiles.NameProblem.CHARACTERS, this.profiles.check(name, null), name);
+		}
+		for (final String name : new String[] { "Dr. Anna", "Конан", "소녀", "暗夜精灵", "Zoë", "العربية", "Conan", "Com10" }) {
+			assertEquals(Profiles.NameProblem.NONE, this.profiles.check(name, null), name);
+		}
+		assertEquals(Profiles.NameProblem.NONE, this.profiles.check("Anna.", "Anna."));
+	}
+
+	/** A newer version's progress and a damaged file stay, so that only the player can lose them, who is told of them. */
+	@Test
+	void filesThatCannotBeReadAreToldOfByName() throws IOException {
+		this.profiles.create("Anna", 0, true);
+		assertEquals(null, this.profiles.unreadableText("Anna"));
+		CSaveStorage.setProfile("Anna");
+		CCampaignProgress.setMissionWon(0, 1, 1);
+		CSaveStorage.finishSmallWrites();
+		final MatchLog.Match match = new MatchLog.Match();
+		match.time = 1000;
+		match.result = "victory";
+		assertTrue(new MatchLog(this.profiles.folder("Anna")).append(match));
+		assertEquals(null, this.profiles.unreadableText("Anna"));
+		final File progress = new File(this.profiles.folder("Anna"), CCampaignProgress.STORE_FILE);
+		final byte[] good = Files.readAllBytes(progress.toPath());
+		Files.write(progress.toPath(), new byte[good.length]);
+		assertEquals(null, this.profiles.unreadableText("Anna"), "its copy is read");
+		final byte[] newer = good.clone();
+		newer[3] = 99;
+		for (final byte[] unread : new byte[][] { newer, new byte[good.length], new byte[0] }) {
+			for (final String name : new String[] { CCampaignProgress.STORE_FILE, CCampaignProgress.CUSTOM_STORE_FILE,
+					"GameCaches.w3v", MatchLog.FILE }) {
+				final File file = new File(this.profiles.folder("Anna"), name);
+				for (final File each : new File[] { file, new File(file.getPath() + ".bak") }) {
+					Files.write(each.toPath(), unread);
+				}
+				final String told = this.profiles.unreadableText("Anna");
+				assertTrue(told != null && told.contains(name) && told.contains("Anna"), name + ": " + told);
+				assertTrue(new File(file.getPath() + ".bak").delete());
+				assertTrue(file.delete());
+			}
+		}
+	}
+
+	/** A program that ends at its so manieth write of the settings. */
+	private static final class Ended extends RuntimeException {
+		private static final long serialVersionUID = 1L;
+	}
+
+	/** The store as the disk has it: a change is there with its commit, and none after the program ended. */
+	private static LauncherStore ending(final LauncherStore store, final int[] writesLeft) {
+		return (LauncherStore) Proxy.newProxyInstance(ProfilesTest.class.getClassLoader(), new Class[] { LauncherStore.class },
+				(proxy, method, arguments) -> {
+					if (!method.getName().equals("edit")) {
+						return method.invoke(store, arguments);
+					}
+					final List<Object[]> changes = new ArrayList<>();
+					return Proxy.newProxyInstance(ProfilesTest.class.getClassLoader(),
+							new Class[] { LauncherStore.Edit.class }, (edit, change, values) -> {
+								if (!change.getName().equals("commit") && !change.getName().equals("apply")) {
+									changes.add(new Object[] { change, values });
+									return edit;
+								}
+								if (writesLeft[0]-- <= 0) {
+									throw new Ended();
+								}
+								final LauncherStore.Edit made = store.edit();
+								for (final Object[] one : changes) {
+									((java.lang.reflect.Method) one[0]).invoke(made, (Object[]) one[1]);
+								}
+								made.commit();
+								return null;
+							});
+				});
+	}
+
+	@Test
+	void aProfileIsWholeWhereverTheProgramEndsInItsRename() throws IOException {
+		boolean ended = true;
+		for (int writes = 0; ended; writes++) {
+			this.engine.values.clear();
+			this.launcher.values.clear();
+			this.saves = new File(this.temp, "Save" + writes);
+			this.profiles = new Profiles(this.engine, this.launcher, this.saves);
+			this.profiles.create("Zoe", 1, true);
+			this.profiles.create("Anna", 7, true);
+			write("Zoe/save");
+			write("Anna/save");
+			final int[] left = { writes };
+			ended = false;
+			try {
+				assertTrue(new Profiles(ending(this.engine, left), ending(this.launcher, left), this.saves).rename("Anna", "Berta"));
+			}
+			catch (final Ended e) {
+				ended = true;
+			}
+			final Profiles next = new Profiles(this.engine, this.launcher, this.saves);
+			next.finishRename();
+			assertEquals(2, next.names().size());
+			final String name = next.names().get(1);
+			assertTrue(ended || name.equals("Berta"));
+			assertEquals(name, next.current(), "ended after " + writes);
+			assertTrue(new File(next.folder(name), "save").isFile(), name + " has its files, ended after " + writes);
+			assertEquals(7, next.portrait(name), "ended after " + writes);
+			assertEquals(1, next.portrait("Zoe"));
+			final java.util.Map<String, Object> kept = new java.util.HashMap<>(this.launcher.values);
+			next.finishRename();
+			assertEquals(kept, this.launcher.values);
+		}
+	}
+
+	/** The page opened again shows what it had while the profile's files are the same, and reads them when one is not. */
+	@Test
+	void aProfileOpenedAgainIsReadOnlyWhenItChanged() throws IOException {
+		this.profiles.create("Anna", 0, true);
+		final MatchLog log = new MatchLog(this.profiles.folder("Anna"));
+		final MatchLog.Match match = new MatchLog.Match();
+		match.time = 1_700_000_000_000L;
+		match.kind = "melee";
+		match.source = "custom";
+		match.result = "victory";
+		match.map = "Maps/One.w3x";
+		match.game = "a";
+		assertTrue(log.append(match));
+		// The first reading writes the progress.
+		ProfileData data = ProfileData.load(this.profiles, "Anna", null, null);
+		data = ProfileData.refreshed(data, this.profiles, "Anna", null, null);
+		assertSame(data, ProfileData.refreshed(data, this.profiles, "Anna", null, null));
+		match.time += 1000;
+		match.game = "b";
+		assertTrue(log.append(match));
+		final ProfileData more = ProfileData.refreshed(data, this.profiles, "Anna", null, null);
+		assertEquals(2, more.games.size());
+		data = ProfileData.refreshed(more, this.profiles, "Anna", null, null);
+		final File progress = new File(this.profiles.folder("Anna"), ProfileProgress.FILE);
+		assertTrue(progress.setLastModified(progress.lastModified() - 5000));
+		assertNotSame(data, ProfileData.refreshed(data, this.profiles, "Anna", null, null));
+		data = ProfileData.refreshed(null, this.profiles, "Anna", null, null);
+		this.profiles.setIcon("Anna", "other");
+		assertEquals("other", ProfileData.refreshed(data, this.profiles, "Anna", null, null).icon);
+		assertNotSame(data, ProfileData.refreshed(data, this.profiles, "Berta", null, null));
 	}
 
 	@Test
@@ -263,6 +410,61 @@ class ProfilesTest {
 		this.engine.edit().putString("CurrentProfile", "Gone").commit();
 		assertEquals("Bob", this.profiles.current());
 		assertEquals("Bob", GameCatalog.currentProfile(this.engine));
+	}
+
+	/** The log could not take the game, and the profile was renamed or deleted before the next start tried again. */
+	@Test
+	void aGameStillToBeLoggedFollowsItsProfile() {
+		this.profiles.create("Ann", 0, true);
+		this.profiles.create("Bob", 0, false);
+		final UnloggedGames waiting = new UnloggedGames(this.temp);
+		for (final String name : new String[] { "Ann", "Bob" }) {
+			final GameResult result = new GameResult();
+			result.result = "victory";
+			result.source = LaunchRequest.SOURCE_CUSTOM;
+			result.profile = name;
+			result.map = "Maps/One.w3x";
+			result.finished = name.charAt(0);
+			assertTrue(waiting.add(result));
+		}
+		assertTrue(this.profiles.rename("Ann", "Anna"));
+		assertTrue(this.profiles.rename("Anna", "Anne"));
+		this.profiles.delete("Bob");
+		this.profiles.recordGames(null, 0, null, waiting);
+		assertEquals(1, this.profiles.matches("Anne").size());
+		assertEquals(0, waiting.games().size());
+		assertFalse(this.profiles.folder("Ann").exists());
+		assertFalse(this.profiles.folder("Bob").exists());
+	}
+
+	/** Every step of the deletion looks at the disk as a program started after an end at that place would. */
+	@Test
+	void aProfileDoesNotComeBackWhereverItsDeletionEnds() throws Exception {
+		this.profiles.create("Ann", 0, true);
+		this.profiles.create("Bob", 0, false);
+		for (int i = 0; i < 40; i++) {
+			write("Bob/" + i + "/save.w3z");
+		}
+		final java.util.concurrent.atomic.AtomicBoolean over = new java.util.concurrent.atomic.AtomicBoolean();
+		final List<String> half = Collections.synchronizedList(new ArrayList<>());
+		final Thread looking = new Thread(() -> {
+			while (!over.get()) {
+				final String[] left = new File(this.saves, "Bob").list();
+				if ((left != null) && (left.length > 0) && (left.length < 40)) {
+					half.add(left.length + " of 40");
+				}
+			}
+		});
+		looking.start();
+		this.profiles.delete("Bob");
+		over.set(true);
+		looking.join();
+		assertEquals(new ArrayList<String>(), half);
+		write(".deleting.7/save.w3z");
+		assertEquals(0, ProfileMirror.restore(this.profiles, this.temp));
+		assertTrue(Profiles.retired(this.saves, "Bob"));
+		this.profiles.finishDeleting();
+		assertEquals(new ArrayList<String>(), files());
 	}
 
 	@Test

@@ -40,6 +40,8 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	/** Made when the instance loads, or when the game first asks for it, so what stays out of sight has none. */
 	private UnitAnimationListenerImpl unitAnimationListenerImpl;
 	private boolean dead;
+	private final int madeTick;
+	private final String deathSound;
 	private BuildingShadow destructableShadow;
 	private final boolean selectable;
 	private boolean blighted = false;
@@ -112,6 +114,9 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		this.maxLife = simulationDestructable.getMaxLife();
 		this.destructableShadow = destructableShadow;
 		this.simulationDestructable = simulationDestructable;
+		this.madeTick = map.getPresentedTick();
+		this.deathSound = row.readSLKTag("deathSnd");
+		map.getWorldSounds().addDoodad(this, row.readSLKTag("loopSound"), this.x, this.y, location3D[2]);
 		final String textureFile = row.getFieldAsString(TEX_FILE, 0);
 		this.replaceableTextureFile = (textureFile != null) && (textureFile.length() > 1) ? textureFile : null;
 		this.replaceableTextureId = row.getFieldAsInteger(TEX_ID, 0);
@@ -206,19 +211,34 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 				&& this.map.getDynamicShadowManager().castsSceneShadow(model, getScaleZ());
 		final String textureFile = shownTextureFile(this.blighted);
 		if ((textureFile != null) && (textureFile.length() > 1)) {
-			this.instance.setReplaceableTexture(this.replaceableTextureId, textureFile + ".blp");
-			if (model.hd) {
-				this.instance.setReplaceableTextureHD(this.replaceableTextureId, textureFile);
-			}
+			showTexture(textureFile);
 		}
-		final PresentationClock clock = this.map.getPresentation();
-		// with frames, a destructable no frame lists yet is as the game made it: dead when it had no life then
-		final boolean gameDead = clock == null ? this.simulationDestructable.isDead()
-				: (readFrame(clock) ? this.frameDead : this.life <= 0);
-		if ((this.shadowFile != null) && !mdxInstance.sceneryShadow && !this.dead && !gameDead
+		if (!this.dead && !isDeadInGame()
 				&& (!late || (this.map.getRenderPeer(this.simulationDestructable) == this))) {
+			layShadow();
+		}
+	}
+
+	private void showTexture(final String textureFile) {
+		this.instance.setReplaceableTexture(this.replaceableTextureId, textureFile + ".blp");
+		if (((MdxModel) this.instance.model).hd) {
+			getInstance().setReplaceableTextureHD(this.replaceableTextureId, textureFile);
+		}
+	}
+
+	/** The shadow image comes with the life, the first time and each time it comes back. */
+	private void layShadow() {
+		if ((this.shadowFile != null) && (this.destructableShadow == null) && !this.released
+				&& !getInstance().sceneryShadow) {
 			this.destructableShadow = this.map.terrain.addDestructableShadow(this.shadowFile, this.x, this.y, true);
 		}
+	}
+
+	private boolean isDeadInGame() {
+		final PresentationClock clock = this.map.getPresentation();
+		// with frames, a destructable no frame lists yet is as the game made it: dead when it had no life then
+		return clock == null ? this.simulationDestructable.isDead()
+				: (readFrame(clock) ? this.frameDead : this.life <= 0);
 	}
 
 	private void replayWaitingScript() {
@@ -309,6 +329,11 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	}
 
 	@Override
+	public boolean isSoundSource() {
+		return !this.scriptHidden && !this.dead && !isDeadInGame();
+	}
+
+	@Override
 	protected boolean usesAnimInFog() {
 		return false;
 	}
@@ -328,6 +353,12 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		this.active = false;
 	}
 
+	/** Stands as tilted as the script made the destructable. */
+	public void showScriptTilt() {
+		setScriptTilt((float) Math.toRadians(this.simulationDestructable.getScriptRoll()),
+				(float) Math.toRadians(this.simulationDestructable.getScriptPitch()));
+	}
+
 	/** Whether the game removed the destructable and the world let go of it (see {@link #release}). */
 	public boolean isReleased() {
 		return this.released;
@@ -338,6 +369,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 	 * so that nothing keeps its model instance alive once the lists of the viewer have dropped it.
 	 */
 	public void release(final War3MapViewer viewer) {
+		viewer.getWorldSounds().removeDoodad(this);
 		this.released = true;
 		this.active = false;
 		if (this.destructableShadow != null) {
@@ -479,6 +511,10 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			if (changedOutOfSight) {
 				getInstance().setFrame(getInstance().clampFrame(Integer.MAX_VALUE));
 			}
+			else if (this.life > 0) {
+				war3MapViewer.getWorldSounds().destructableFell(this.deathSound, this.madeTick, this.x, this.y,
+						getZ());
+			}
 			dropMarks();
 		}
 		else if (!dead) {
@@ -493,8 +529,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 					animationListener().queueAnimation(PrimaryTag.STAND, SequenceUtils.EMPTY, true);
 				}
 				this.life = simulationLife;
-				// TODO add back shadow here
-
+				layShadow();
 			}
 			else {
 				if (Math.abs(this.life - simulationLife) > 0.003f) {
@@ -511,7 +546,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			this.blighted = blighted;
 			final String shownFile = shownTextureFile(blighted);
 			if ((shownFile != null) && !shownFile.equals(shownTextureFile(!blighted))) {
-				this.instance.setReplaceableTexture(this.replaceableTextureId, shownFile + ".blp");
+				showTexture(shownFile);
 			}
 		}
 		animationListener().update();
@@ -618,7 +653,7 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		final EnumSet<PrimaryTag> primaryTags = EnumSet.noneOf(PrimaryTag.class);
 		PrimaryTag bestPrimaryTag = null;
 		final EnumSet<SecondaryTag> secondaryTags = EnumSet.noneOf(SecondaryTag.class);
-		TokenLoop: for (final String token : sequence.split("\\s+")) {
+		TokenLoop: for (final String token : sequence.trim().split("[\\s,]+")) {
 			final String upperCaseToken = token.toUpperCase(Locale.ROOT);
 			for (final PrimaryTag primaryTag : PrimaryTag.values()) {
 				if (upperCaseToken.equals(primaryTag.name())) {
@@ -638,6 +673,9 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 		if (!this.dead && (life <= 0)) {
 			// A script that kills a gate and opens it shows that in place of its fall.
 			dropMarks();
+		}
+		else if (this.dead && (life > 0)) {
+			layShadow();
 		}
 		this.dead = life <= 0;
 		this.life = life;
@@ -688,6 +726,9 @@ public class RenderDestructable extends RenderDoodad implements RenderWidget {
 			return;
 		}
 		animationListener().playAnimation(true, getAnimation(), SequenceUtils.EMPTY, 1.0f, true);
+		if (!this.dead && !this.instance.isWaiting()) {
+			layShadow();
+		}
 	}
 
 	@Override

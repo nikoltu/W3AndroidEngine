@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.upgrade;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -150,6 +151,7 @@ public final class CAbilityUpgrade extends AbstractCAbility {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 

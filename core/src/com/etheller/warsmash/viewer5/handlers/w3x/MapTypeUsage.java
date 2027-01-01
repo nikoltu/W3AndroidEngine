@@ -13,6 +13,7 @@ import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.blp.TextureTranscoder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 
 /**
  * The unit types a map's games made after their opening steps, and when, kept between games: a script that makes the
@@ -70,24 +71,29 @@ final class MapTypeUsage {
 		}
 	}
 
-	/** Writes what was noted, at most every few seconds, so that a game closed by the system keeps most of it. */
+	/** Has what was noted written, at most every few seconds, so that a game closed by the system keeps most of it. */
 	synchronized void flushIfDue() {
 		if (this.dirty && ((System.nanoTime() - this.lastWrite) >= WRITE_INTERVAL_NANOS)) {
 			flush();
 		}
 	}
 
+	/** Beside the game: its picture and its thread, which notes the types, would stand still for the disk. */
 	synchronized void flush() {
 		this.dirty = false;
 		this.lastWrite = System.nanoTime();
+		final File file = file();
+		if (file != null) {
+			final Map<War3ID, Integer> noted = new LinkedHashMap<>(this.types);
+			CSaveStorage.writeSmallInBackground(() -> write(file, noted));
+		}
+	}
+
+	private void write(final File file, final Map<War3ID, Integer> noted) {
 		try {
-			final File file = file();
-			if (file == null) {
-				return;
-			}
 			final StringBuilder text = new StringBuilder();
 			int lines = 0;
-			for (final Map.Entry<War3ID, Integer> entry : this.types.entrySet()) {
+			for (final Map.Entry<War3ID, Integer> entry : noted.entrySet()) {
 				text.append(this.key).append(' ').append(entry.getKey()).append(' ').append(entry.getValue())
 						.append('\n');
 				lines++;
@@ -95,7 +101,7 @@ final class MapTypeUsage {
 			if (file.isFile()) {
 				for (final String line : new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)
 						.split("\n")) {
-					if ((lines < MAX_LINES) && !line.isEmpty() && !line.startsWith(this.key + " ")) {
+					if ((lines < MAX_LINES) && !line.isEmpty() && !isNoted(line, noted)) {
 						text.append(line).append('\n');
 						lines++;
 					}
@@ -107,6 +113,13 @@ final class MapTypeUsage {
 		catch (final IOException | RuntimeException e) {
 			Log.warn("Types a map made not kept: " + e);
 		}
+	}
+
+	/** A game started while the one before it was still written knows fewer types of the script than the file. */
+	private boolean isNoted(final String line, final Map<War3ID, Integer> noted) {
+		final String[] parts = line.trim().split(" ");
+		return parts[0].equals(this.key) && ((parts.length != 3) || (parts[1].length() != 4)
+				|| noted.containsKey(War3ID.fromString(parts[1])));
 	}
 
 	private static File file() {

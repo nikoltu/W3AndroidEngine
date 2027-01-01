@@ -17,6 +17,7 @@ import android.os.Build;
 import android.util.Log;
 
 import com.etheller.warsmash.launcher.GameResult;
+import com.etheller.warsmash.launcher.ProgramEnd;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.UnloggedGames;
 import com.etheller.warsmash.util.AtomicFileWrite;
@@ -198,36 +199,31 @@ final class LaunchContract {
 	}
 
 	/**
-	 * Whether the program ended by a crash after the given time, when a game left no result. A force stop, a swipe from
-	 * the recent apps or the system reclaiming memory leave no result either, and are no crash; Android tells them
-	 * apart from 11 on. Before that only a crash the engine caught itself (a crash result) can tell.
+	 * How the program ended after the given time, when a game left no result. A force stop, a swipe from the recent apps
+	 * or the system reclaiming the memory of a game in the background leave no result either, and are no crash; Android
+	 * tells them apart from 11 on. Before that only a crash the engine caught itself (a crash result) can tell.
 	 */
-	static boolean crashedSince(final Context context, final long since) {
+	static ProgramEnd endedSince(final Context context, final long since) {
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-			return false;
+			return ProgramEnd.STOPPED;
 		}
 		final ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
 		if (manager == null) {
-			return false;
+			return ProgramEnd.STOPPED;
 		}
 		try {
 			final List<ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(null, 0, 1);
 			if (exits.isEmpty() || (exits.get(0).getTimestamp() < since)) {
-				return false;
+				return ProgramEnd.STOPPED;
 			}
-			switch (exits.get(0).getReason()) {
-			case ApplicationExitInfo.REASON_CRASH:
-			case ApplicationExitInfo.REASON_CRASH_NATIVE:
-			case ApplicationExitInfo.REASON_ANR:
-			case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE:
-				return true;
-			default:
-				return false;
-			}
+			final ApplicationExitInfo exit = exits.get(0);
+			return ProgramEnd.of(exit.getReason(), exit.getStatus(),
+					exit.getImportance() == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND,
+					ActivityManager.isLowMemoryKillReportSupported());
 		}
 		catch (final RuntimeException e) {
 			Log.w(TAG, "Unable to read how the game ended", e);
-			return false;
+			return ProgramEnd.STOPPED;
 		}
 	}
 

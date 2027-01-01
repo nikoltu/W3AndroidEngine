@@ -3,6 +3,7 @@ package com.etheller.warsmash.parsers.w3x;
 import java.io.IOException;
 import java.io.InputStream;
 
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.StreamBytes;
 import com.etheller.warsmash.util.War3ID;
@@ -42,6 +43,19 @@ public final class MapFileInput {
 	public int readVersion() throws DamagedException {
 		this.version = readInt();
 		return this.version;
+	}
+
+	/**
+	 * The same for a file whose readers know the versions up to this one: a later version is read like it, which may go
+	 * wrong, so the log tells of it.
+	 */
+	public int readVersion(final int newest) throws DamagedException {
+		final int version = readVersion();
+		if (version > newest) {
+			DataErrors.report(DataErrors.BAD_ENTRY, this.file + " version " + version, this.file + " is of version "
+					+ version + ", it is read like version " + newest + ", the newest one known");
+		}
+		return version;
 	}
 
 	/** What is read next, for the errors: the entry of that number, or a part of the file when the number is below 0. */

@@ -1,7 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay;
 
 import java.io.IOException;
-import java.util.List;
 import java.util.function.ToIntFunction;
 
 import com.etheller.warsmash.util.Log;
@@ -53,7 +52,7 @@ public final class CReplayRecorder {
 			final int tick = this.game.getGameTurnTick();
 			if (this.checksum.afterStep(this.game)) {
 				// Named by the step it was finished at, which is where a playback has it too.
-				this.writer.checksum(tick, this.checksum.value());
+				this.writer.checksum(tick, this.checksum.value(), this.checksum.marks());
 			}
 			this.lastRecordedStep = tick;
 			this.stepped = true;
@@ -225,12 +224,12 @@ public final class CReplayRecorder {
 
 	private void writeNewCommands() throws IOException {
 		final CPlayerCommandLog log = this.game.getPlayerCommandLog();
-		final List<CPlayerCommandLog.Entry> entries = log.getEntries();
-		for (int i = this.writtenCommands; i < entries.size(); i++) {
-			final CPlayerCommandLog.Entry entry = entries.get(i);
+		final int size = log.size();
+		for (int i = this.writtenCommands; i < size; i++) {
+			final CPlayerCommandLog.Entry entry = log.get(i);
 			this.writer.command(entry.getGameTurnTick(), entry.getPlayerIndex(), entry.getCommand());
 		}
-		this.writtenCommands = entries.size();
+		this.writtenCommands = size;
 	}
 
 	private void fail(final Exception e) {

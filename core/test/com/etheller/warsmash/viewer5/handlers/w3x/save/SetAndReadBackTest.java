@@ -182,7 +182,8 @@ class SetAndReadBackTest {
 			{ "", "MoveRectTo", "endless=0.000" },
 			{ "", "SaveStr integer 1,integer 2", "null=null" },
 			{ "", "StoreString string 'm',string 'String'", "null=null" },
-			{ "", "SetFloatGameState fgamestate ConvertFGameState(2)", "-1.5=22.500|endless=24.000" },
+			// The clock takes an hour of another day as the hour it is there, so it always reads from 0 up to 24.
+			{ "", "SetFloatGameState fgamestate ConvertFGameState(2)", "-1.5=22.500|huge=16.000|-huge=8.000|endless=0.000" },
 			{ "", "CameraSetupSetField camerafield ConvertCameraField(0)", "-1.5=0.000|-huge=0.000|endless=0.000" },
 			{ "", "BlzSetUnitRealField unitrealfield ConvertUnitRealField('uhpr')", "endless=0.000" },
 			{ "dead", "SetUnitState unitstate ConvertUnitState(0)",

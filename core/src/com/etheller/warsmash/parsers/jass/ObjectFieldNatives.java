@@ -1,5 +1,6 @@
 package com.etheller.warsmash.parsers.jass;
 
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -135,8 +136,9 @@ final class ObjectFieldNatives {
 		});
 	}
 
-	// The next ones are kept for the unit or item and read back; what the original does with them in the game was
-	// never measured, so nothing else reads them. One a script did not set has the value of the type's data.
+	// The next ones are kept for the unit or item and read back. The picture of a unit takes those it knows (see
+	// RenderUnit.showScriptField); nothing reads the others, because what the original does with them in the game was
+	// never measured. One a script did not set has the value of the type's data.
 
 	private static void keptUnitInt(final String code, final int least, final int most, final IntGet<CUnit> ofType) {
 		final int field = id(code);
@@ -149,6 +151,7 @@ final class ObjectFieldNatives {
 				return false;
 			}
 			u.setScriptField(field, v);
+			n.show(u, code, v);
 			return true;
 		});
 	}
@@ -174,6 +177,7 @@ final class ObjectFieldNatives {
 		});
 		UNIT_REAL_SET.put(field, (n, u, v) -> {
 			u.setScriptField(field, v);
+			n.show(u, code, v);
 			return true;
 		});
 	}
@@ -185,6 +189,22 @@ final class ObjectFieldNatives {
 		});
 	}
 
+	/** Where the unit's missiles start or those of others hit it, by the column of the unit data. */
+	private static void missilePoint(final String code, final String column) {
+		UNIT_REAL_GET.put(id(code), (n, u) -> {
+			final Float own = u.getMissilePoint(column);
+			if (own != null) {
+				return own;
+			}
+			final GameObject row = unitRow(n, u);
+			return row == null ? 0 : row.getFieldAsFloat(column, 0);
+		});
+		UNIT_REAL_SET.put(id(code), (n, u, v) -> {
+			u.setMissilePoint(column, v);
+			return true;
+		});
+	}
+
 	private static void keptUnitBool(final String code, final BoolGet<CUnit> ofType) {
 		final int field = id(code);
 		UNIT_BOOL_GET.put(field, (n, u) -> {
@@ -193,6 +213,7 @@ final class ObjectFieldNatives {
 		});
 		UNIT_BOOL_SET.put(field, (n, u, v) -> {
 			u.setScriptField(field, v);
+			n.show(u, code, v);
 			return true;
 		});
 	}
@@ -216,6 +237,7 @@ final class ObjectFieldNatives {
 		});
 		UNIT_STRING_SET.put(field, (n, u, v) -> {
 			u.setScriptField(field, v);
+			n.show(u, code, v);
 			return true;
 		});
 	}
@@ -248,7 +270,7 @@ final class ObjectFieldNatives {
 	}
 
 	/** TARGET_FLAG_GROUND (2), _AIR (4) and so on of common.j, which begins with TARGET_FLAG_NONE (1). */
-	private static final CTargetType[] TARGET_FLAGS = { CTargetType.NONE, CTargetType.GROUND, CTargetType.AIR,
+	static final CTargetType[] TARGET_FLAGS = { CTargetType.NONE, CTargetType.GROUND, CTargetType.AIR,
 			CTargetType.STRUCTURE, CTargetType.WARD, CTargetType.ITEM, CTargetType.TREE, CTargetType.WALL,
 			CTargetType.DEBRIS, CTargetType.DECORATION, CTargetType.BRIDGE };
 
@@ -259,7 +281,7 @@ final class ObjectFieldNatives {
 			CUnitClassification.ANCIENT, CUnitClassification.NEUTRAL, CUnitClassification.WARD,
 			CUnitClassification.STANDON, CUnitClassification.TAUREN };
 
-	private static <T> int flags(final T[] order, final Set<T> has) {
+	static <T> int flags(final T[] order, final Set<T> has) {
 		int flags = 0;
 		for (int i = 0; i < order.length; i++) {
 			if (has.contains(order[i])) {
@@ -267,6 +289,18 @@ final class ObjectFieldNatives {
 			}
 		}
 		return flags;
+	}
+
+	/** Of the kinds the flags name the set has those given; what they have no flag for stays. */
+	private static <T> void setFlags(final T[] order, final Set<T> has, final int flags) {
+		for (int i = 0; i < order.length; i++) {
+			if ((flags & (1 << i)) != 0) {
+				has.add(order[i]);
+			}
+			else {
+				has.remove(order[i]);
+			}
+		}
 	}
 
 	private static void tintItemField(final String code, final int channel) {
@@ -312,6 +346,26 @@ final class ObjectFieldNatives {
 		default:
 			return hero.getIntelligence();
 		}
+	}
+
+	/** What each level of a hero adds to an attribute; the levels it has count with the new value too. */
+	private static void attributePerLevel(final String code, final int attribute, final RealGet<CUnit> ofType) {
+		keptUnitReal(code, ofType);
+		final RealGet<CUnit> keptGet = UNIT_REAL_GET.get(id(code));
+		final RealSet<CUnit> keptSet = UNIT_REAL_SET.get(id(code));
+		UNIT_REAL_GET.put(id(code), (n, u) -> {
+			final CAbilityHero hero = u.getHeroData();
+			return hero == null ? keptGet.get(n, u) : stat(hero, attribute).getPerLevel();
+		});
+		UNIT_REAL_SET.put(id(code), (n, u, v) -> {
+			final CAbilityHero hero = u.getHeroData();
+			if (hero == null) {
+				return keptSet.set(n, u, v);
+			}
+			stat(hero, attribute).setPerLevel(v);
+			hero.calculateDerivatedFields(n.simulation, u);
+			return true;
+		});
 	}
 
 	/**
@@ -379,13 +433,40 @@ final class ObjectFieldNatives {
 			hero.setHeroLevel(n.simulation, u, v, false);
 			return true;
 		});
-		keptUnitInt("upra", 1, 3, (n, u) -> heroAttribute(u.getUnitType().getPrimaryAttribute()));
-		keptUnitInt("uori", "orientInterp");
-		keptUnitInt("utar", 0, Integer.MAX_VALUE, (n, u) -> flags(TARGET_FLAGS, u.getTargetedAs()));
-		keptUnitInt("utyp", 0, Integer.MAX_VALUE, (n, u) -> flags(UNIT_CATEGORIES, u.getClassifications()));
+		UNIT_INT_GET.put(id("upra"), (n, u) -> heroAttribute(u.getPrimaryAttribute()));
+		UNIT_INT_SET.put(id("upra"), (n, u, v) -> {
+			if ((v < 1) || (v > 3)) {
+				return false;
+			}
+			u.setPrimaryAttribute(n.simulation, v == 1 ? CPrimaryAttribute.STRENGTH
+					: v == 2 ? CPrimaryAttribute.INTELLIGENCE : CPrimaryAttribute.AGILITY);
+			return true;
+		});
+		typeField("uori", CUnit::getOrientationInterpolation, CUnit::setOrientationInterpolation);
+		UNIT_INT_GET.put(id("utar"), (n, u) -> flags(TARGET_FLAGS, u.getTargetedAs()));
+		UNIT_INT_SET.put(id("utar"), (n, u, v) -> {
+			if (v < 0) {
+				return false;
+			}
+			final EnumSet<CTargetType> kinds = EnumSet.copyOf(u.getTargetedAs());
+			setFlags(TARGET_FLAGS, kinds, v);
+			u.setTargetedAs(kinds);
+			return true;
+		});
+		UNIT_INT_GET.put(id("utyp"), (n, u) -> flags(UNIT_CATEGORIES, u.getClassifications()));
+		UNIT_INT_SET.put(id("utyp"), (n, u, v) -> {
+			if (v < 0) {
+				return false;
+			}
+			final EnumSet<CUnitClassification> kinds = EnumSet.copyOf(u.getClassifications());
+			setFlags(UNIT_CATEGORIES, kinds, v);
+			u.setClassifications(kinds);
+			return true;
+		});
+		typeField("umvt", CUnit::getScriptMovementType, CUnit::setScriptMovementType);
 		keptUnitInt("ufor", "formation");
 		keptUnitInt("uept", "elevPts");
-		keptUnitInt("ucar", "cargoSize");
+		typeField("ucar", CUnit::getCargoSize, CUnit::setCargoSize);
 		keptUnitInt("upar", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, u) -> 0);
 		keptUnitInt("upap", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, u) -> 0);
 		keptUnitInt("ulfi", "LoopingSoundFadeIn");
@@ -478,7 +559,7 @@ final class ObjectFieldNatives {
 			n.render.post(RenderSide.WORLD, () -> {
 				final RenderUnit peer = n.viewer.getRenderPeer(u);
 				if (peer != null) {
-					peer.instance.setUniformScale(v);
+					peer.setScriptScale(v);
 				}
 			});
 			return true;
@@ -519,7 +600,11 @@ final class ObjectFieldNatives {
 			});
 			return true;
 		});
-		keptUnitReal("usir", (n, u) -> u.getCurrentSightRadius(n.simulation));
+		UNIT_REAL_GET.put(id("usir"), (n, u) -> u.getScriptSightRadius(n.simulation));
+		UNIT_REAL_SET.put(id("usir"), (n, u, v) -> {
+			u.setScriptSightRadius(n.simulation, v);
+			return true;
+		});
 		keptUnitReal("upri", (n, u) -> u.getUnitType().getPriority());
 		// The graphics packages change these in the data: a value of the type would differ between the players.
 		keptUnitReal("ussc", (n, u) -> 0);
@@ -532,14 +617,34 @@ final class ObjectFieldNatives {
 		keptUnitReal("umxr", "maxRoll");
 		keptUnitReal("uerd", "elevRad");
 		keptUnitReal("ufrd", "fogRad");
-		keptUnitReal("uble", (n, u) -> 0);
-		keptUnitReal("uocc", "occH");
-		keptUnitReal("uimz", "impactZ");
-		keptUnitReal("uisz", "impactSwimZ");
-		keptUnitReal("ulpx", "launchX");
-		keptUnitReal("ulpy", "launchY");
-		keptUnitReal("ulpz", "launchZ");
-		keptUnitReal("ulsz", "launchSwimZ");
+		UNIT_REAL_GET.put(id("uble"), (n, u) -> {
+			if (u.getScriptBlendTime() != null) {
+				return u.getScriptBlendTime();
+			}
+			final GameObject row = unitRow(n, u);
+			return row == null ? 0 : row.getFieldAsFloat("blend", 0);
+		});
+		UNIT_REAL_SET.put(id("uble"), (n, u, v) -> {
+			u.setScriptBlendTime(v);
+			n.render.post(RenderSide.WORLD, () -> {
+				final RenderUnit peer = n.viewer.getRenderPeer(u);
+				if (peer != null) {
+					peer.setScriptBlendTime(v);
+				}
+			});
+			return true;
+		});
+		UNIT_REAL_GET.put(id("uocc"), (n, u) -> u.getOccluderHeight());
+		UNIT_REAL_SET.put(id("uocc"), (n, u, v) -> {
+			u.setOccluderHeight(v);
+			return true;
+		});
+		missilePoint("uimz", "impactZ");
+		missilePoint("uisz", "impactSwimZ");
+		missilePoint("ulpx", "launchX");
+		missilePoint("ulpy", "launchY");
+		missilePoint("ulpz", "launchZ");
+		missilePoint("ulsz", "launchSwimZ");
 		UNIT_REAL_GET.put(id("udtm"), (n, u) -> u.getDeathTime());
 		UNIT_REAL_SET.put(id("udtm"), (n, u, v) -> {
 			u.setDeathTime(v);
@@ -560,9 +665,9 @@ final class ObjectFieldNatives {
 			u.setMinimumAttackRange(v);
 			return true;
 		});
-		keptUnitReal("ustp", (n, u) -> u.getUnitType().getStrengthPerLevel());
-		keptUnitReal("uagp", (n, u) -> u.getUnitType().getAgilityPerLevel());
-		keptUnitReal("uinp", (n, u) -> u.getUnitType().getIntelligencePerLevel());
+		attributePerLevel("ustp", 0, (n, u) -> u.getUnitType().getStrengthPerLevel());
+		attributePerLevel("uagp", 1, (n, u) -> u.getUnitType().getAgilityPerLevel());
+		attributePerLevel("uinp", 2, (n, u) -> u.getUnitType().getIntelligencePerLevel());
 
 		UNIT_BOOL_GET.put(id("urai"), (n, u) -> u.isRaisable());
 		UNIT_BOOL_SET.put(id("urai"), (n, u, v) -> {
@@ -574,12 +679,20 @@ final class ObjectFieldNatives {
 			u.setDecays(v);
 			return true;
 		});
-		keptUnitBool("usew", "selCircOnWater");
+		UNIT_BOOL_GET.put(id("usew"), (n, u) -> u.isSelectionCircleOnWater());
+		UNIT_BOOL_SET.put(id("usew"), (n, u, v) -> {
+			u.setSelectionCircleOnWater(v);
+			return true;
+		});
 		keptUnitBool("uscb", "scaleBull");
 		keptUnitBool("ushr", "shadowOnWater");
 		keptUnitBool("ubdg", (n, u) -> u.getUnitType().isBuilding());
 		keptUnitBool("ulos", (n, u) -> u.getUnitType().isExtendedLineOfSight());
-		keptUnitBool("unbm", (n, u) -> u.getUnitType().isNeutralBuildingShowMinimapIcon());
+		UNIT_BOOL_GET.put(id("unbm"), (n, u) -> u.isNeutralBuildingShowMinimapIcon());
+		UNIT_BOOL_SET.put(id("unbm"), (n, u, v) -> {
+			u.setNeutralBuildingShowMinimapIcon(v);
+			return true;
+		});
 		UNIT_BOOL_GET.put(id("uhom"), (n, u) -> u.isHideOnMinimap());
 		UNIT_BOOL_SET.put(id("uhom"), (n, u, v) -> {
 			u.setHideOnMinimap(v);
@@ -626,8 +739,16 @@ final class ObjectFieldNatives {
 			i.setChargesByScript(v);
 			return true;
 		});
-		keptItemInt("ilev", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, i) -> i.getItemType().getLevel());
-		keptItemInt("ihtp", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, i) -> i.getItemType().getMaxLife());
+		ITEM_INT_GET.put(id("ilev"), (n, i) -> i.getLevel());
+		ITEM_INT_SET.put(id("ilev"), (n, i, v) -> {
+			i.setLevel(v);
+			return true;
+		});
+		ITEM_INT_GET.put(id("ihtp"), (n, i) -> (int) i.getMaxLife());
+		ITEM_INT_SET.put(id("ihtp"), (n, i, v) -> {
+			i.setMaxLife(v);
+			return true;
+		});
 		ITEM_INT_GET.put(id("ihpc"), (n, i) -> Math.round(i.getLife()));
 		ITEM_INT_SET.put(id("ihpc"), (n, i, v) -> {
 			i.setLife(n.simulation, v);
@@ -651,10 +772,20 @@ final class ObjectFieldNatives {
 			i.setDescriptionOverride(v);
 			return true;
 		});
-		keptItemInt("icid", Integer.MIN_VALUE, Integer.MAX_VALUE,
-				(n, i) -> i.getItemType().getCooldownGroup() == null ? 0 : i.getItemType().getCooldownGroup().getValue());
+		ITEM_INT_GET.put(id("icid"), (n, i) -> i.getCooldownGroup() == null ? 0 : i.getCooldownGroup().getValue());
+		ITEM_INT_SET.put(id("icid"), (n, i, v) -> {
+			i.setCooldownGroup(new War3ID(v));
+			return true;
+		});
 		keptItemInt("ipri", Integer.MIN_VALUE, Integer.MAX_VALUE, (n, i) -> i.getItemType().getPriority());
-		keptItemInt("iarm", 0, ARMOR_TYPES.length - 1, (n, i) -> armorTypeIndex(i.getItemType().getArmorType()));
+		ITEM_INT_GET.put(id("iarm"), (n, i) -> armorTypeIndex(i.getArmorType()));
+		ITEM_INT_SET.put(id("iarm"), (n, i, v) -> {
+			if ((v < 0) || (v >= ARMOR_TYPES.length)) {
+				return false;
+			}
+			i.setArmorType(ARMOR_TYPES[v]);
+			return true;
+		});
 		tintItemField("iclr", 0);
 		tintItemField("iclg", 1);
 		tintItemField("iclb", 2);
@@ -709,6 +840,30 @@ final class ObjectFieldNatives {
 			final GameObject row = n.simulation.getItemData().getTypeData(i.getTypeId());
 			return row == null ? "" : row.getClassic().getFieldAsString("file", 0);
 		});
+		final StringSet<CItem> keepModel = ITEM_STRING_SET.get(id("ifil"));
+		ITEM_STRING_SET.put(id("ifil"), (n, i, v) -> {
+			keepModel.set(n, i, v);
+			final War3ID skin = i.getSkinId();
+			final String model = i.getModelOverride();
+			final int[] tint = i.getScriptTint() == null ? null : i.getScriptTint().clone();
+			final Float scale = i.getScriptModelScale();
+			n.render.post(RenderSide.WORLD, () -> {
+				if (model == null) {
+					n.viewer.setItemSkin(i, skin);
+				}
+				else {
+					n.viewer.setItemModel(i, skin, model);
+				}
+				final RenderItem peer = n.viewer.getRenderPeer(i);
+				if ((peer != null) && (tint != null)) {
+					peer.getInstance().setVertexColor(tint[0] / 255f, tint[1] / 255f, tint[2] / 255f, tint[3] / 255f);
+				}
+				if ((peer != null) && (scale != null)) {
+					peer.getInstance().setUniformScale(scale);
+				}
+			});
+			return true;
+		});
 		keptItemString("iico", (n, i) -> {
 			final ItemUI ui = n.itemUI(i);
 			return ui == null ? "" : ui.getIconUI().getSharedIconPath();
@@ -731,6 +886,15 @@ final class ObjectFieldNatives {
 		final ObjectFieldNatives natives = new ObjectFieldNatives(program, viewer);
 		natives.registerUnitFields();
 		natives.registerItemFields();
+	}
+
+	private void show(final CUnit unit, final String field, final Object value) {
+		this.render.post(RenderSide.WORLD, () -> {
+			final RenderUnit peer = this.viewer.getRenderPeer(unit);
+			if (peer != null) {
+				peer.showScriptField(this.viewer, field, value);
+			}
+		});
 	}
 
 	private void add(final String name, final JassFunction function) {

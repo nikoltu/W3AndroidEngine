@@ -11,6 +11,7 @@ import com.google.common.io.LittleEndianDataOutputStream;
 
 public class War3MapWpm {
 	private static final War3ID MAGIC_NUMBER = War3ID.fromString("MP3W");
+	private static final int NEWEST_VERSION = 0;
 	private int version;
 	private final int[] size = new int[2];
 	private short[] pathing;
@@ -33,7 +34,7 @@ public class War3MapWpm {
 			throw new IOException("war3map.wpm is not a pathing file (it starts with " + firstId + ")");
 		}
 
-		this.version = stream.readVersion();
+		this.version = stream.readVersion(NEWEST_VERSION);
 		stream.readInts(this.size);
 		final int columns = this.size[0];
 		final int rows = this.size[1];

@@ -57,7 +57,7 @@ public class RibbonEmitterObject extends GenericObject implements EmitterObject 
 	}
 
 	public int getTextureSlot(final long[] out, final int sequence, final int frame, final int counter) {
-		return this.getScalarValue(out, AnimationMap.KRTX.getWar3id(), sequence, frame, counter, 0);
+		return this.getScalarValue(out, AnimationMap.KRTX.getWar3id(), sequence, frame, counter, this.textureSlot);
 	}
 
 	public int getColor(final float[] out, final int sequence, final int frame, final int counter) {

@@ -24,6 +24,7 @@ import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.WrappedStringJassValueVisitor;
+import com.etheller.warsmash.datasources.ListedPaths;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.parsers.jass.triggers.EnumSetHandle;
@@ -73,7 +74,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ExternStringMsgTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -219,18 +219,15 @@ final class AbilityDataNatives extends CommonNatives {
 					final String directoryPath = nullable(arguments, 0, StringJassValueVisitor.getInstance());
 					final CodeJassValue callback = nullable(arguments, 1, CodeJassValueVisitor.getInstance());
 
-					if (directoryPath == null) {
+					if ((directoryPath == null) || (callback == null)) {
 						return null;
 					}
 					final String lowerCaseDirectoryPath = directoryPath.toLowerCase(Locale.US);
 					final String lowerCaseDirectoryPathLinux = directoryPath.toLowerCase(Locale.US).replace("\\",
 							"/");
 
-					final Collection<String> listfile = dataSource.getListfile();
-					final Map<String, String> fixedListfile = new HashMap<>();
-					for (final String path : listfile) {
-						fixedListfile.put(path.toLowerCase(Locale.US), path);
-					}
+					final Map<String, String> fixedListfile = ListedPaths
+							.byLowerCase(dataSource.getListfile());
 					for (final Map.Entry<String, String> pathAndPath : fixedListfile.entrySet()) {
 						final String lowerCasePath = pathAndPath.getKey();
 						final String realPath = pathAndPath.getValue();
@@ -1522,7 +1519,7 @@ final class AbilityDataNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final PrimaryTag whichType = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
-					return BooleanJassValue.of(whichSet.getEnumSet().add(whichType));
+					return BooleanJassValue.of((whichType != null) && whichSet.getEnumSet().add(whichType));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PrimaryTagsRemove",
 				(arguments, globalScope, triggerScope) -> {
@@ -1587,7 +1584,7 @@ final class AbilityDataNatives extends CommonNatives {
 						return BooleanJassValue.FALSE;
 					}
 					final SecondaryTag whichType = arguments.get(1).visit(ObjectJassValueVisitor.getInstance());
-					return BooleanJassValue.of(whichSet.getEnumSet().add(whichType));
+					return BooleanJassValue.of((whichType != null) && whichSet.getEnumSet().add(whichType));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("SecondaryTagsRemove",
 				(arguments, globalScope, triggerScope) -> {
@@ -1648,7 +1645,7 @@ final class AbilityDataNatives extends CommonNatives {
 					final String animationSelector = nullable(arguments, 2, StringJassValueVisitor.getInstance());
 
 					Sequence.populateTags(whichPrimarySet.getEnumSet(), whichSecondarySet.getEnumSet(),
-							animationSelector);
+							animationSelector == null ? "" : animationSelector);
 
 					return null;
 				});
@@ -1685,7 +1682,9 @@ final class AbilityDataNatives extends CommonNatives {
 					}
 					final AbilityTargetVisitorJass visitor = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
-					target.visit(visitor);
+					if (visitor != null) {
+						target.visit(visitor);
+					}
 					return null;
 				});
 		abilitytargetvisitorType.setConstructorNative(new HandleJassTypeConstructor("CreateAbilityTargetVisitor"));

@@ -2,6 +2,7 @@ package com.etheller.warsmash.lua;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -70,6 +71,33 @@ class LuaStateTest {
 			assertEquals(List.of("x:5:true"), seen);
 			assertEquals("ok", eval(lua, "a"));
 			assertEquals("2.5", eval(lua, "b"));
+		}
+	}
+
+	@Test
+	void functionsThatOnlyCalculateAreCalledForUnusualArgumentsOnly() {
+		try (LuaState lua = new LuaState()) {
+			final List<String> called = new ArrayList<>();
+			final String[] names = { "text", "real", "whole", "length", "part" };
+			final int[] calculations = { LuaState.PLAIN_INTEGER_TO_TEXT, LuaState.PLAIN_INTEGER_TO_REAL,
+					LuaState.PLAIN_REAL_TO_INTEGER, LuaState.PLAIN_TEXT_LENGTH, LuaState.PLAIN_TEXT_PART };
+			for (int i = 0; i < names.length; i++) {
+				final String name = names[i];
+				final LuaFunction function = state -> {
+					called.add(name);
+					state.setTop(0);
+					return 0;
+				};
+				lua.register(name, function);
+				lua.setPlain(function, calculations[i]);
+			}
+			assertEquals("-12 3.0 2 3 bc", eval(lua,
+					"text(-12) .. ' ' .. real(3) .. ' ' .. whole(2.5) .. ' ' .. length('abc') .. ' ' .. part('abcd', 1, 3)"));
+			assertEquals(List.of(), called);
+			lua.run("text(1.5) real(16777217) whole(1e9) length('TRIGSTR_1') length('\\196\\133') part('abc', -1, 2) "
+					+ "part('abc', 1, 4) part('abc', 2, 1) part('\\196\\133', 0, 1) text() length(nil)", "=chunk");
+			assertEquals(List.of("text", "real", "whole", "length", "length", "part", "part", "part", "part", "text",
+					"length"), called);
 		}
 	}
 
@@ -527,6 +555,125 @@ class LuaStateTest {
 			lua.getGlobal("all");
 			assertEquals("1 nilnil,1 booleantrue,1 booleanfalse,1 integer-5,1 float2.5,1 float3.0,1 userdatatrue,0",
 					lua.toStringValue(-1));
+		}
+	}
+
+	@Test
+	void aCoroutineThatEndedRunsTheNextFunctionUnlessTheScriptHasItOrItFailed() {
+		try (LuaState lua = new LuaState()) {
+			lua.run("log = '' "
+					+ "t = {function() return 1 end, function() own = coroutine.running() return 2 end,"
+					+ " function() log = log .. coroutine.status(own) .. tostring(own == coroutine.running()) return 3 end,"
+					+ " function() error('x') end,"
+					+ " function() local a = coroutine.yield() return a end}", "=chunk");
+			lua.getGlobal("t");
+			final int table = lua.reference();
+			final LuaCoroutine first = lua.newCoroutineOf(table, 1);
+			lua.resumeForFirstResult(first);
+			lua.release(first);
+			final LuaCoroutine second = lua.newCoroutineOf(table, 2);
+			assertEquals(first.thread, second.thread);
+			assertFalse(second.isFinished());
+			lua.resumeForFirstResult(second);
+			lua.release(second);
+			final LuaCoroutine third = lua.newCoroutineOf(table, 3);
+			assertNotEquals(second.thread, third.thread);
+			lua.resumeForFirstResult(third);
+			assertEquals("deadfalse", eval(lua, "log"));
+			final LuaCoroutine fails = lua.newCoroutineOf(table, 4);
+			assertThrows(LuaException.class, () -> lua.resumeForFirstResult(fails));
+			lua.release(fails);
+			final LuaCoroutine waits = lua.newCoroutineOf(table, 5);
+			assertNotEquals(fails.thread, waits.thread);
+			lua.resumeForFirstResult(waits);
+			lua.release(waits);
+			final LuaCoroutine last = lua.newCoroutineOf(table, 1);
+			assertNotEquals(waits.thread, last.thread);
+			assertEquals(0, lua.getTop());
+		}
+	}
+
+	@Test
+	void aFunctionRunInAKeptCoroutineGetsItsAnswersWithoutACallOfJava() {
+		try (LuaState lua = new LuaState()) {
+			final int[] calls = { 0 };
+			final int[] table = { 0 };
+			final LuaFunction thing = state -> {
+				calls[0]++;
+				return state.returnLightUserdata(50 + calls[0]);
+			};
+			lua.register("thing", thing);
+			lua.register("forget", state -> {
+				state.forgetAnswers();
+				return state.returnNil();
+			});
+			lua.register("nested", state -> {
+				final LuaCoroutine inner = state.newCoroutineOf(table[0], 1);
+				state.resumeForFirstResult(inner);
+				state.release(inner);
+				return state.returnNil();
+			});
+			lua.run("t = {function() return thing(1, 'x') end, function() forget() return thing() end,"
+					+ " function() nested() return thing() end,"
+					+ " function() return coroutine.wrap(function() return thing() end)() end,"
+					+ " function() coroutine.yield() return thing() end, function() error('x') end, function() end}", "=chunk");
+			lua.getGlobal("t");
+			table[0] = lua.reference();
+			assertNull(lua.keptCoroutine());
+			final int id = lua.functionId(thing);
+			assertEquals(-1, lua.functionId(state -> 0));
+			final long[] answers = { 7, 51, 7, 53 };
+			final int[] called = { 0, 1, 2, 3 };
+			for (int i = 0; i < answers.length; i++) {
+				final LuaCoroutine coroutine = ofKept(lua, table[0]);
+				lua.answerNext(-1, 0, id, 7);
+				assertEquals(0, lua.runForFirstResult(coroutine, table[0], i + 1));
+				assertEquals(LuaState.TYPE_LIGHTUSERDATA, lua.firstType());
+				assertEquals(answers[i], lua.firstInteger(), "function " + (i + 1));
+				assertEquals(called[i], calls[0]);
+				lua.release(coroutine);
+			}
+			final LuaCoroutine plain = ofKept(lua, table[0]);
+			lua.runForFirstResult(plain, table[0], 1);
+			assertEquals(54, lua.firstInteger());
+			lua.release(plain);
+
+			final LuaCoroutine waits = ofKept(lua, table[0]);
+			lua.answerNext(id, 7, -1, 0);
+			lua.runForFirstResult(waits, table[0], 5);
+			assertFalse(waits.isFinished());
+			lua.resumeForFirstResult(waits);
+			assertEquals(55, lua.firstInteger());
+			lua.release(waits);
+
+			final LuaCoroutine fails = ofKept(lua, table[0]);
+			assertThrows(LuaException.class, () -> lua.runForFirstResult(fails, table[0], 6));
+			lua.release(fails);
+			assertNotEquals(fails.thread, ofKept(lua, table[0]).thread);
+			assertEquals(0, lua.getTop());
+		}
+	}
+
+	private static LuaCoroutine ofKept(final LuaState lua, final int table) {
+		final LuaCoroutine first = lua.newCoroutineOf(table, 7);
+		lua.resumeForFirstResult(first);
+		lua.release(first);
+		return lua.keptCoroutine();
+	}
+
+	@Test
+	void aCoroutineUsedAgainHasTheWholeLimitOfOperations() {
+		try (LuaState lua = new LuaState()) {
+			lua.setOperationLimit(100000);
+			lua.run("done = 0 t = {function() for i = 1, 45000 do end done = done + 1 end}", "=chunk");
+			lua.getGlobal("t");
+			final int table = lua.reference();
+			for (int i = 0; i < 50; i++) {
+				final LuaCoroutine coroutine = lua.newCoroutineOf(table, 1);
+				lua.resumeForFirstResult(coroutine);
+				lua.release(coroutine);
+			}
+			assertEquals("50", eval(lua, "done"));
 		}
 	}
 

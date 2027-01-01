@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
@@ -23,6 +24,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.BitmapFont.Glyph;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator.FreeTypeFontParameter;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.GdxNativesLoader;
@@ -164,10 +166,59 @@ class GlyphSpacingTest {
 		}
 	}
 
+	private static Object pairsOf(final UnroundedAdvanceFontGenerator generator) {
+		try {
+			final Field field = UnroundedAdvanceFontGenerator.class.getDeclaredField("kernedPairs");
+			field.setAccessible(true);
+			return field.get(generator);
+		}
+		catch (final ReflectiveOperationException e) {
+			throw new AssertionError(e);
+		}
+	}
+
 	private static FreeTypeFontParameter parameter() {
 		final FreeTypeFontParameter parameter = new FreeTypeFontParameter();
 		parameter.size = SIZE;
 		return parameter;
+	}
+
+	/** The pairs are looked for once, and at each size they stand as libGDX puts them, later letters too. */
+	@Test
+	void pairsOfLettersKeepTheKerningOfTheFont() throws IOException {
+		final Path file = this.folder.resolve("kerned.ttf");
+		Files.write(file, new BoxFont(new char[] { 'A', 'V', 'l', '\u0414' },
+				new int[][] { { 50, 600, 700 }, { 50, 600, 700 }, { 80, 100, 262 }, { 50, 600, 700 } })
+						.kerned('A', 'V', -90, 'V', 'A', -130, 'V', 'l', 4, 'A', '\u0414', -200).bytes());
+		final UnroundedAdvanceFontGenerator ours = new UnroundedAdvanceFontGenerator(unmapped(file));
+		final FreeTypeFontGenerator plain = new FreeTypeFontGenerator(unmapped(file));
+		final FontGeneratorHolder kerned = new FontGeneratorHolder("kerned", ours);
+		final FontGeneratorHolder expected = new FontGeneratorHolder("plain", plain);
+		Object pairs = null;
+		for (final int size : new int[] { 12, 20, 64, 27 }) {
+			final FreeTypeFontParameter parameter = new FreeTypeFontParameter();
+			parameter.size = size;
+			final BitmapFont font = kerned.generateFont(parameter);
+			final BitmapFont other = expected.generateFont(parameter);
+			final String letters = "AVl\u0414";
+			for (final char letter : letters.toCharArray()) {
+				font.getData().getGlyph(letter);
+				other.getData().getGlyph(letter);
+			}
+			for (final char first : letters.toCharArray()) {
+				for (final char second : letters.toCharArray()) {
+					assertEquals(other.getData().getGlyph(first).getKerning(second),
+							font.getData().getGlyph(first).getKerning(second), first + " " + second + " at " + size);
+				}
+			}
+			assertEquals(Math.round(-0.13f * size), font.getData().getGlyph('V').getKerning('A'), 1);
+			final Object found = pairsOf(ours);
+			assertEquals("AVVAVl", String.valueOf((char[]) found));
+			assertTrue((pairs == null) || (pairs == found), "looked for again at " + size);
+			pairs = found;
+		}
+		kerned.dispose();
+		expected.dispose();
 	}
 
 	@Test

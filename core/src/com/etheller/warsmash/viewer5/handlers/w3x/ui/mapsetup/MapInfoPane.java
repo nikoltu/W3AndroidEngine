@@ -18,7 +18,6 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3iFlags;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.StandardObjectData;
-import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
@@ -162,18 +161,8 @@ public class MapInfoPane {
 			minimapTexture = rootFrame.loadTexture("ui\\widgets\\glues\\minimap-unknown.blp");
 		}
 		else {
-			try {
-				minimapTexture = ImageUtils.getAnyExtensionTexture(map, "war3mapPreview.blp");
-				if (minimapTexture != null) {
-					this.lastUnmanagedTexture = minimapTexture;
-				}
-			}
-			catch (final Exception exc) {
-				minimapTexture = ImageUtils.getAnyExtensionTexture(map, "war3mapMap.blp");
-				if (minimapTexture != null) {
-					this.lastUnmanagedTexture = minimapTexture;
-				}
-			}
+			minimapTexture = MapPreview.of(map);
+			this.lastUnmanagedTexture = minimapTexture;
 		}
 		this.minimapImageTextureFrame.setTexture(minimapTexture);
 

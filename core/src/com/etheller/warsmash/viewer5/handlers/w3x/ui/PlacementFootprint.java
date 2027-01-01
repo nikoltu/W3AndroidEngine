@@ -89,6 +89,7 @@ final class PlacementFootprint {
 		else if (CBuildingPlaceSearch.isTooNearToMine(this.game, type, x, y)) {
 			blockAll = true;
 		}
+		blockAll = blockAll || CBuildingPlaceSearch.isTooFarFromWater(this.game, type, x, y);
 		if (blockAll) {
 			Arrays.fill(blocked, true);
 			return blocked;

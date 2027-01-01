@@ -30,7 +30,7 @@ final class FolderCheckCache {
 	 * problems looked for). Raise it when either changes: results of an older one are read again. The version of the
 	 * app does not take part, so an update that leaves the checks alone keeps what was found.
 	 */
-	static final int LOGIC_VERSION = 3;
+	static final int LOGIC_VERSION = 4;
 	private static final String HEADER = "warsmash-folder-check " + LOGIC_VERSION;
 	private static final int MAX_FOLDERS = 4;
 

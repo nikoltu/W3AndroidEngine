@@ -29,7 +29,7 @@ import com.etheller.warsmash.util.ProgramLock;
  */
 public final class MatchLog {
 	public static final String FILE = "matches.tsv";
-	private static final String STATS_FILE = "stats";
+	static final String STATS_FILE = "stats";
 	public static final int VERSION = 5;
 	private static final String VERSION_LINE = "#v" + VERSION;
 	private static final String COLUMNS_MARK = "#columns";
@@ -219,7 +219,7 @@ public final class MatchLog {
 			final byte[] bytes = bytesOf(this.file);
 			if ((bytes != null) && Arrays.equals(bytes, bytesOf(this.copy))) {
 				// Both are as the last game left them.
-				if (!hasLine(bytes, line.getBytes(StandardCharsets.UTF_8))) {
+				if (!hasLine(bytes, line.getBytes(StandardCharsets.UTF_8)) && !hasGame(bytes, match)) {
 					final byte[] added = added(bytes, line);
 					write(this.copy, added);
 					write(this.file, added);
@@ -232,7 +232,7 @@ public final class MatchLog {
 				return false;
 			}
 			for (final Row row : rows.rows) {
-				if ((row.match.time == match.time) && line.equals(row.text() + "\n")) {
+				if ((row.match.time == match.time) && (line.equals(row.text() + "\n") || isSameGame(row.match, match))) {
 					return true;
 				}
 			}
@@ -256,6 +256,12 @@ public final class MatchLog {
 	public synchronized List<Match> read() {
 		migrate();
 		return load().matches();
+	}
+
+	/** Whether there is a log of which no game can be read, nor of its copy. */
+	synchronized boolean isUnreadable() {
+		final Rows rows = load();
+		return this.file.isFile() && rows.rows.isEmpty() && (rows.damaged || rows.newer || (this.file.length() == 0));
 	}
 
 	/** The log with what its copy has beside it; the copy goes in for a log that is lost altogether, too. */
@@ -396,6 +402,26 @@ public final class MatchLog {
 			}
 		}
 		return false;
+	}
+
+	private static boolean hasGame(final byte[] bytes, final Match match) {
+		// Few games end in the same millisecond, so that the log is hardly ever read for it.
+		if (hasLine(bytes, (match.time + "\t").getBytes(StandardCharsets.UTF_8))) {
+			for (final Match logged : Rows.of(bytes).matches()) {
+				if (isSameGame(logged, match)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a game was logged before the program ended. What is worked out as it is logged can differ then: the
+	 * clock's zone, the lobby's race and the mission's key.
+	 */
+	private static boolean isSameGame(final Match logged, final Match match) {
+		return !match.game.isEmpty() && match.game.equals(logged.game) && (match.time == logged.time);
 	}
 
 	private static boolean startsAt(final byte[] bytes, final int start, final byte[] text) {

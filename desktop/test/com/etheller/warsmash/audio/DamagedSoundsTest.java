@@ -33,14 +33,22 @@ class DamagedSoundsTest {
 
 	/** One frame of sixteen samples of one value, one channel, 16 bits, 44100 a second. */
 	private static byte[] flac() {
-		final ByteBuffer file = ByteBuffer.allocate(42 + 11);
+		return flac(16, 0x1234, SAMPLES);
+	}
+
+	/** @param told how many samples the header says it has */
+	private static byte[] flac(final int bits, final int value, final int told) {
+		final ByteBuffer file = ByteBuffer.allocate(42 + 13);
 		file.put(new byte[] { 'f', 'L', 'a', 'C', (byte) 0x80, 0, 0, 34 });
 		file.putShort((short) SAMPLES).putShort((short) SAMPLES).put(new byte[6]);
-		file.putLong((44100L << 44) | (15L << 36) | SAMPLES).put(new byte[16]);
+		file.putLong((44100L << 44) | ((bits - 1L) << 36) | told).put(new byte[16]);
 		final int frame = file.position();
-		file.put(new byte[] { (byte) 0xFF, (byte) 0xF8, 0x69, 0x08, 0, SAMPLES - 1 });
+		file.put(new byte[] { (byte) 0xFF, (byte) 0xF8, 0x69, (byte) ((bits < 16 ? bits / 5 : bits / 4) << 1), 0, SAMPLES - 1 });
 		file.put((byte) crc(file.array(), frame, file.position(), 8, 0x07));
-		file.put(new byte[] { 0, 0x12, 0x34 });
+		file.put((byte) 0);
+		for (int left = bits; left > 0; left -= 8) {
+			file.put((byte) (left >= 8 ? value >> (left - 8) : value << (8 - left)));
+		}
 		final int crc = crc(file.array(), frame, file.position(), 16, 0x8005);
 		return Arrays.copyOf(ByteBuffer.allocate(file.position() + 2).put(file.array(), 0, file.position())
 				.putShort((short) crc).array(), file.position() + 2);
@@ -143,6 +151,20 @@ class DamagedSoundsTest {
 		}
 		final byte[] wav = pcm.toWav();
 		assertArrayEquals(samples, Arrays.copyOfRange(wav, 44, wav.length));
+	}
+
+	@Test
+	void aFlacOfAnyDepthOrWithoutItsLengthPlays() throws IOException {
+		for (final int told : new int[] { SAMPLES, 0 }) {
+			for (final int bits : new int[] { 8, 12, 16, 20, 24 }) {
+				final byte[] wav = Flac.decode(flac(bits, 0xA0000000 >> (32 - bits), told)).toWav();
+				final String what = bits + " bits, length " + told;
+				assertEquals(44 + (SAMPLES * 2), wav.length, what);
+				for (int at = 44; at < wav.length; at += 2) {
+					assertEquals((short) 0xA000, ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN).getShort(at), what);
+				}
+			}
+		}
 	}
 
 	@Test

@@ -60,7 +60,8 @@ public final class ScriptFieldValues {
 			final GameObject data = simulation.getAbilityData()
 					.getEditorData(ability.getAlias().asStringValue());
 			if (data != null) {
-				((CAbilitySpell) ability).populate(data, Math.max(1, ((CAbilitySpell) ability).getLevel()));
+				((CAbilitySpell) ability).populate(ScriptFieldOverlay.of(ability, data),
+						Math.max(1, ((CAbilitySpell) ability).getLevel()));
 			}
 		}
 		else if (ability instanceof CLevelingAbility) {
@@ -77,8 +78,9 @@ public final class ScriptFieldValues {
 
 	/**
 	 * An ability built from a behavior configuration reads its numbers (cost, cooldown, range, area, durations, data)
-	 * from a list of level data it holds, so a set gives it a copy built from the script's values and fills its
-	 * numbers again. It is not set to its level again: that would run what the configuration does on a level change.
+	 * from a list of level data it holds, so a set gives it a copy built from the script's values. It is then set to
+	 * its level again: what the configuration does on a level change makes the bonuses anew that it keeps for its
+	 * casts and gives its unit, and leaves those of a cast that is running alone.
 	 */
 	private static void refillBuilder(final CSimulation simulation, final AbstractCAbility ability) {
 		final CAbilityType<?> type = simulation.getAbilityData().getAbilityType(ability.getAlias());
@@ -88,8 +90,8 @@ public final class ScriptFieldValues {
 		final AbilityBuilderAbility builder = (AbilityBuilderAbility) ability;
 		builder.setLevelData(((CAbilityTypeAbilityBuilder) type).levelDataFor(ability));
 		final CUnit owner = owner(simulation, ability);
-		if (owner != null) {
-			builder.refreshSpellFields(simulation, owner);
+		if ((owner != null) && (builder.getLevel() >= 1)) {
+			type.setLevel(simulation, owner, builder, builder.getLevel());
 		}
 	}
 

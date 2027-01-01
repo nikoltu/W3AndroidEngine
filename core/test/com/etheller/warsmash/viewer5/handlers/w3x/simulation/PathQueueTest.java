@@ -9,17 +9,24 @@ import java.util.HashMap;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackMove;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathPoint;
 
 /** Which path searches wait in the queues, and whose turn it is. */
+@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+		disabledReason = "looks inside the search on cells")
 class PathQueueTest {
 	private static final int CELLS = 200;
 
@@ -164,6 +171,73 @@ class PathQueueTest {
 			next = queue.get(i).getIgnoreIntersectionsWithThisUnit() == units.get(3) ? i : next;
 		}
 		assertTrue((place >= 0) && (place < next), place + " before " + next);
+	}
+
+	private static int place(final WalkingWorld world, final CUnit unit) {
+		final List<CPathfindingProcessor.PathfindingJob> queue = world.simulation.getPathfindingProcessors()[0]
+				.getMoveQueue();
+		for (int i = 0; i < queue.size(); i++) {
+			if (queue.get(i).getIgnoreIntersectionsWithThisUnit() == unit) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** The unit asks for the way to an enemy near by. */
+	private static void asksForAnEnemyNearBy(final WalkingWorld world, final CUnit unit) {
+		final CBehaviorMove chase = new CBehaviorMove(unit) {
+			@Override
+			public void pathFound(final CPathPoint searchedGoal, final List<CPathPoint> waypoints,
+					final boolean reachesGoal, final CSimulation simulation) {
+			}
+		};
+		TestObjects.set(chase, "followUnit", unit);
+		TestObjects.set(chase, "rangedBehavior", TestObjects.allocate(CBehaviorAttack.class));
+		world.simulation.getPathfindingProcessors()[0].findNaiveSlowPath(unit, null, unit.getX(), unit.getY(),
+				new CPathPoint(unit.getX(), unit.getY() + 300), MovementType.FOOT, 16f, true, chase);
+	}
+
+	@Test
+	void theSearchForTheWayToAnEnemyNearByGoesBeforeTheFirstOnesOfAFarMarch() throws IOException {
+		final WalkingWorld world = windingWorld();
+		for (int i = 0; i < 8; i++) {
+			orderFar(world, unit(world, 0, i));
+		}
+		world.step();
+		final CUnit first = unit(world, 0, 8);
+		final CUnit second = unit(world, 0, 10);
+		asksForAnEnemyNearBy(world, first);
+		asksForAnEnemyNearBy(world, second);
+		assertEquals(1, place(world, first), "only the search under way goes before it");
+		assertEquals(2, place(world, second));
+	}
+
+	@Test
+	void aSearchThatHasWaitedLongIsNotPassedOverAnyMore() throws IOException {
+		final WalkingWorld world = windingWorld();
+		final List<CUnit> marching = new ArrayList<>();
+		for (int i = 0; i < 16; i++) {
+			marching.add(unit(world, 0, i));
+			orderFar(world, marching.get(i));
+		}
+		for (int i = 0; i < 20; i++) {
+			world.step();
+		}
+		final CUnit late = unit(world, 0, 16);
+		orderFar(world, late);
+		for (int i = 0; i < 20; i++) {
+			world.step();
+		}
+		// a click anew does not make the wait begin anew
+		world.halt(marching.get(15));
+		orderFar(world, marching.get(15));
+		world.step();
+		final CUnit near = unit(world, 0, 18);
+		asksForAnEnemyNearBy(world, near);
+		assertTrue(place(world, marching.get(15)) > 0, "the march still waits");
+		assertEquals(place(world, marching.get(15)) + 1, place(world, near));
+		assertTrue(place(world, near) < place(world, late));
 	}
 
 	/** One side's crowd does not hold up the others: each waits for a search of every other side at most. */

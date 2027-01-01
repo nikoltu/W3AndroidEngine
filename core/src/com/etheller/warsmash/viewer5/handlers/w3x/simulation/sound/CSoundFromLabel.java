@@ -39,6 +39,8 @@ public class CSoundFromLabel extends AbstractCSound {
 	private int resumeTick;
 	@SavedTransient
 	private IntSupplier presentedTick;
+	@SavedTransient
+	private float loudness = 1;
 
 	/**
 	 * @param sound the label's sound, null when the label is unknown
@@ -60,6 +62,11 @@ public class CSoundFromLabel extends AbstractCSound {
 		this.presentedTick = presentedTick;
 	}
 
+	/** The volume of the label, 1 being the full one. */
+	public void setLoudness(final float loudness) {
+		this.loudness = loudness;
+	}
+
 	CSoundParameters getParameters() {
 		return this.parameters;
 	}
@@ -76,6 +83,50 @@ public class CSoundFromLabel extends AbstractCSound {
 		this.parameters.x = x;
 		this.parameters.y = y;
 		this.parameters.z = z;
+	}
+
+	@Override
+	public void setVolume(final int volume) {
+		this.parameters.volume = volume;
+	}
+
+	@Override
+	public void setPitch(final float pitch) {
+		this.parameters.givePitch(pitch);
+	}
+
+	@Override
+	public void setPitchVariance(final float variance) {
+		this.parameters.givePitchVariance(variance);
+	}
+
+	@Override
+	public void setChannel(final int channel) {
+		this.parameters.giveChannel(channel);
+	}
+
+	@Override
+	public void setDistances(final float minDistance, final float maxDistance) {
+		this.parameters.giveDistances(minDistance, maxDistance);
+	}
+
+	@Override
+	public void setDistanceCutoff(final float cutoff) {
+		this.parameters.giveDistanceCutoff(cutoff);
+	}
+
+	@Override
+	public void setConeAngles(final float inside, final float outside, final int outsideVolume) {
+		this.parameters.coneInside = inside;
+		this.parameters.coneOutside = outside;
+		this.parameters.coneOutsideVolume = outsideVolume;
+	}
+
+	@Override
+	public void setConeOrientation(final float x, final float y, final float z) {
+		this.parameters.coneX = x;
+		this.parameters.coneY = y;
+		this.parameters.coneZ = z;
 	}
 
 	@Override
@@ -138,9 +189,10 @@ public class CSoundFromLabel extends AbstractCSound {
 		}
 		this.playWhenMade = false;
 		this.resumeWhenMade = false;
-		// a loop gives back an id to be stopped by, so it is started once its sound is made, not made by the start
-		if ((this.looping || this.sound.isLooping()) && !this.sound.isMade(this.variant)
-				&& this.sound.makeLater(this.variant, this::playIfWanted)) {
+		// a loop gives back an id to be stopped by, so it is started once its sound is made, not made by the start; the
+		// same goes for the id to fade in by
+		if ((this.looping || this.sound.isLooping() || (fadesIn() && (this.fadeInRate > 0)))
+				&& !this.sound.isMade(this.variant) && this.sound.makeLater(this.variant, this::playIfWanted)) {
 			this.playWhenMade = true;
 			return;
 		}
@@ -212,13 +264,84 @@ public class CSoundFromLabel extends AbstractCSound {
 		}
 	}
 
-	private void playNow(final AudioContext audio) {
+	/** Tells what the label had its sound started with. */
+	private static final class HeardContext extends AudioContext {
+		private final AudioContext placing;
+		@SavedTransient
+		private final boolean fadeIn;
+		@SavedTransient
+		private HeardSource source;
+
+		private HeardContext(final AudioContext placing, final boolean fadeIn) {
+			super(placing.listener, placing.destination);
+			this.placing = placing;
+			this.fadeIn = fadeIn;
+		}
+
+		@Override
+		public AudioPanner createPanner(final boolean stopWhenOutOfRange) {
+			return this.placing.createPanner(stopWhenOutOfRange);
+		}
+
+		@Override
+		public AudioBufferSource createBufferSource() {
+			this.source = new HeardSource(this.placing.createBufferSource(), this.fadeIn);
+			return this.source;
+		}
+	}
+
+	private static final class HeardSource extends AudioBufferSource {
+		private final AudioBufferSource playing;
+		private final boolean fadeIn;
+		private AudioPanner panner;
+		private float volume;
+		private int channel;
+
+		private HeardSource(final AudioBufferSource playing, final boolean fadeIn) {
+			this.playing = playing;
+			this.fadeIn = fadeIn;
+		}
+
+		@Override
+		public void connect(final AudioPanner panner) {
+			this.panner = panner;
+			this.playing.connect(panner);
+		}
+
+		@Override
+		public long start(final int value, final float volume, final float pitch, final boolean looping) {
+			this.volume = VoiceFade.startVolume(this.panner, this.buffer, volume);
+			this.channel = VoiceFade.NO_CHANNEL;
+			this.playing.buffer = this.buffer;
+			return this.playing.start(value, volume, pitch, looping);
+		}
+
+		@Override
+		public long startLoop(final float volume, final int channel, final float pitch,
+				final boolean heardOnlyWhereSeen, final float gain) {
+			this.volume = volume;
+			this.channel = channel;
+			this.playing.buffer = this.buffer;
+			return this.playing.startLoop(volume, channel, pitch, heardOnlyWhereSeen, this.fadeIn ? 0 : gain);
+		}
+	}
+
+	private void playNow(final AudioContext context) {
 		this.parameters.updatePositionFromUnit();
+		final boolean fadeIn = fadesIn() && (this.fadeInRate > 0);
+		final HeardContext heard = ((this.fadeOutRate > 0) || fadeIn) && (context != null)
+				? new HeardContext(context, fadeIn) : null;
+		final AudioContext audio = heard == null ? context : heard;
 		final long id = this.sound.play(audio, this.parameters.x, this.parameters.y, this.parameters.z,
-				this.variant, this.looping ? Boolean.TRUE : null);
+				this.variant, this.looping ? Boolean.TRUE : null, null,
+				this.parameters.changed(this.sound, context));
 		this.playedSound = id == -1 ? null : this.sound.getLastPlayedSound();
 		this.playedId = id;
 		this.playedHeard = this.playedSound != null;
+		if ((heard != null) && this.playedHeard) {
+			heard(this.fadeInRate, this.fadeOutRate, this.playedSound, id, heard.source.volume, heard.source.channel,
+					this.parameters.volume >= 0 ? this.parameters.loudness() : this.loudness);
+		}
 	}
 
 	@Override
@@ -230,5 +353,11 @@ public class CSoundFromLabel extends AbstractCSound {
 			SoundLoops.stop(this.playedSound, this.playedId);
 			this.playedSound = null;
 		}
+	}
+
+	@Override
+	protected void letVoiceGo() {
+		this.playedHeard = false;
+		this.playedSound = null;
 	}
 }

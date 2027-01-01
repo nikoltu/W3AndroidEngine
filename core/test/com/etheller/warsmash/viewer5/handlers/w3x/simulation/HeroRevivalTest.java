@@ -26,6 +26,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 
 /** Two dead heroes on their way back, and what a script or the player does to them and to their altar meanwhile. */
 class HeroRevivalTest extends HeroTestWorld {
@@ -36,6 +38,7 @@ class HeroRevivalTest extends HeroTestWorld {
 	private enum Act {
 		NOTHING, REVIVED, RESURRECTED, REMOVED, GIVEN, TYPE_CHANGED, MADE_A_UNIT, LEVEL_GAINED, LEVELS_STRIPPED, AWAKENED, REVIVED_AND_SLAIN,
 		ALTAR_KILLED, ALTAR_REMOVED, ALTAR_GIVEN, ALTAR_UPGRADED, ALTAR_CHANGED, FIRST_CANCELLED, ALL_CANCELLED, ALTAR_PAUSED,
+		ALTAR_STUNNED, ALTAR_HIDDEN,
 		PLAYER_GONE_HEROES_FIRST, PLAYER_GONE_ALTARS_FIRST
 	}
 
@@ -44,6 +47,18 @@ class HeroRevivalTest extends HeroTestWorld {
 	private int altar;
 	private int spare;
 	private String before;
+
+	@Test
+	void aScriptRevivalOnATakenSpotPutsTheHeroBesideIt() throws IOException {
+		newGame();
+		final CUnit standing = unit(PALADIN, OWNER, X, Y);
+		final CUnit fallen = unit(PALADIN, OWNER, X + 200, Y);
+		fallen.kill(this.game);
+		run(1);
+		fallen.reviveHeroAtPoint(this.game, standing.getX(), standing.getY(), false);
+		assertFalse(fallen.isDead());
+		assertTrue(fallen.distance(standing.getX(), standing.getY()) > 0, "the hero stands in what took the spot");
+	}
 
 	private boolean revive(final int altarId, final int heroId) {
 		return at(altarId).order(this.game, OrderIds.revive, at(heroId), false);
@@ -178,6 +193,13 @@ class HeroRevivalTest extends HeroTestWorld {
 		case ALTAR_PAUSED:
 			building.setPaused(true, this.game);
 			break;
+		case ALTAR_STUNNED:
+			building.addStateModBuff(new StateModBuff(StateModBuffType.STUN, 1));
+			building.computeUnitState(this.game, StateModBuffType.STUN);
+			break;
+		case ALTAR_HIDDEN:
+			building.setHiddenByScript(true);
+			break;
 		default:
 			break;
 		}
@@ -219,6 +241,13 @@ class HeroRevivalTest extends HeroTestWorld {
 		player(OWNER).setFoodCap(100);
 		if ((act == Act.ALTAR_PAUSED) && (at(this.altar) != null)) {
 			at(this.altar).setPaused(false, this.game);
+		}
+		if ((act == Act.ALTAR_STUNNED) && (at(this.altar) != null)) {
+			((List<?>) TestObjects.get(at(this.altar), "stateModBuffs")).clear();
+			at(this.altar).computeUnitState(this.game, StateModBuffType.STUN);
+		}
+		if ((act == Act.ALTAR_HIDDEN) && (at(this.altar) != null)) {
+			at(this.altar).setHiddenByScript(false);
 		}
 		for (int step = 0; step < 8 * REVIVAL * SECOND; step++) {
 			run(1);

@@ -4,6 +4,7 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
@@ -114,7 +115,7 @@ public class MdlxModel {
 		}
 		else {
 			throw new IllegalStateException("Not a model: the file is neither MDX nor MDL text (it starts with "
-					+ String.format("%02x %02x %02x %02x", buffer.get(0), buffer.get(1), buffer.get(2), buffer.get(3))
+					+ String.format(Locale.ROOT, "%02x %02x %02x %02x", buffer.get(0), buffer.get(1), buffer.get(2), buffer.get(3))
 					+ ")");
 		}
 	}

@@ -1,12 +1,18 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
+import java.util.List;
+
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.viewer5.FogSettings;
+import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.Shaders;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
 import com.etheller.warsmash.viewer5.gl.DrawState;
+import com.etheller.warsmash.viewer5.gl.VertexArrays;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 
 /**
@@ -29,7 +35,10 @@ public final class MdxShadowCaster {
 
 	private static final String VERTEX_COMMON = "    uniform mat4 u_vp;\r\n" + //
 			"    uniform vec3 u_light;\r\n" + //
-			"    uniform float u_groundZ;\r\n" + //
+			// where the bones of an instance start, and the height of the ground under it
+			"    attribute vec2 a_instance;\r\n" + //
+			"#define u_boneBase a_instance.x\r\n" + //
+			"#define u_groundZ a_instance.y\r\n" + //
 			"    uniform sampler2D u_heights;\r\n" + //
 			"    uniform vec2 u_heightPixel;\r\n" + //
 			"    uniform vec2 u_heightOrigin;\r\n" + //
@@ -37,11 +46,12 @@ public final class MdxShadowCaster {
 			"    attribute vec2 a_uv;\r\n" + //
 			"    varying vec2 v_uv;\r\n" + //
 			"    varying float v_height;\r\n" + //
+			"    varying vec3 v_fogPos;\r\n" + //
 			"    float groundAt(vec2 xy) {\r\n" + //
 			"      return texture2D(u_heights, (xy - u_heightOrigin) * (u_heightPixel / 128.0) + u_heightPixel * 0.5).r * 128.0;\r\n"
 			+ //
 			"    }\r\n" + //
-			Shaders.boneTexture + "\r\n";
+			Shaders.bonesFrom("") + "\r\n";
 
 	private static String flatten(final int steps) {
 		if (steps == DEPTH) {
@@ -55,6 +65,7 @@ public final class MdxShadowCaster {
 					"      position.xy -= u_light.xy * (max(position.z - u_groundZ, 0.0) / u_light.z);\r\n" + //
 					"      position.z = u_groundZ;\r\n" + //
 					"      v_uv = a_uv;\r\n" + //
+					"      v_fogPos = position;\r\n" + //
 					"      gl_Position = u_vp * vec4(position, 1.0);\r\n" + //
 					"    }";
 		}
@@ -77,6 +88,7 @@ public final class MdxShadowCaster {
 				"      position.xy -= u_light.xy * hit;\r\n" + //
 				"      position.z = groundAt(position.xy);\r\n" + //
 				"      v_uv = a_uv;\r\n" + //
+				"      v_fogPos = position;\r\n" + //
 				"      gl_Position = u_vp * vec4(position, 1.0);\r\n" + //
 				"    }").replace("STEPS", Integer.toString(steps));
 	}
@@ -148,22 +160,23 @@ public final class MdxShadowCaster {
 			"      gl_FragColor = vec4(1.0);\r\n" + //
 			"    }";
 
-	/**
-	 * What is known to be set in one of the programs, so that the many casters of a frame, which mostly differ in
-	 * their place and bones, do not set it all again: every GL call is costly on a phone's driver.
-	 */
+	/** The shadow on the ground is laid over a picture with the fog in it, which lies before the shadow. */
+	private static final String GROUND_FRAGMENT = Shaders.FOG_UNIFORMS + //
+			"    varying vec3 v_fogPos;\r\n" + //
+			FRAGMENT.replace("      gl_FragColor = vec4(1.0);\r\n", "      vec4 color = vec4(0.0);\r\n" + //
+					Shaders.fogSystem(null, null) + //
+					"      gl_FragColor = vec4(1.0 - color.r);\r\n");
+
+	/** What is known to be set in one of the programs, and what its attributes are read from. */
 	static final class ProgramState {
 		private ShaderProgram program;
+		private VertexArrays arrays;
 		private int frame = -1;
-		private float lightX = Float.NaN;
-		private float lightY;
-		private float lightZ;
-		private float groundZ = Float.NaN;
+		private Vector3 light;
 		private int cutout = -1;
 		private DataTexture boneTexture;
-		private int boneWidth;
-		private int boneHeight;
-		private float boneBase = Float.NaN;
+		/** The mesh its attributes and indices are read from. */
+		private ShadowMesh mesh;
 
 		void setCutout(final ShaderProgram shader, final boolean value) {
 			final int next = value ? 1 : 0;
@@ -171,14 +184,6 @@ public final class MdxShadowCaster {
 				this.cutout = next;
 				shader.setUniformi("u_cutout", next);
 			}
-		}
-
-		private void forget() {
-			this.lightX = Float.NaN;
-			this.groundZ = Float.NaN;
-			this.cutout = -1;
-			this.boneTexture = null;
-			this.boneBase = Float.NaN;
 		}
 	}
 
@@ -194,11 +199,24 @@ public final class MdxShadowCaster {
 	private final ProgramState depthExtended = new ProgramState();
 	private final ProgramState depthSkin = new ProgramState();
 	private final ProgramState depthSkinMesh = new ProgramState();
+	private final ProgramState[] states = { this.groups, this.extended, this.skin, this.skinMesh, this.flatGroups,
+			this.flatExtended, this.flatSkin, this.flatSkinMesh, this.depthGroups, this.depthExtended, this.depthSkin,
+			this.depthSkinMesh };
+	private static final int ON_FLAT = 1;
+	private static final int IN_THE_AIR = 2;
+	private static final int SCENERY = 4;
+	private static final int TO_DEPTH = 8;
+	private final Vector3 straightDown = new Vector3(0f, 0f, 1f);
+	private final InstanceRuns runs = new InstanceRuns(false);
+	private FogSettings fog = new FogSettings();
+	private final InstanceRuns.Look look = MdxShadowCaster::sameShadow;
 	private int frame;
+	/** What the casters of the pass are compared with, or null. */
+	private ShadowPicture picture;
+	/** The program whose vertex array object is bound. */
+	private ProgramState bound;
+	private int boundRun;
 	private DataTexture boundBoneTexture;
-	/** The mesh whose buffers and attributes are bound, for the program they were bound for: GL has one binding of each. */
-	private ShadowMesh boundMesh;
-	private ShaderProgram boundMeshProgram;
 	private final float[] heightRow = new float[4];
 
 	/**
@@ -217,11 +235,39 @@ public final class MdxShadowCaster {
 		this.heightRow[3] = originY;
 	}
 
-	/** Forgets what the programs were left with: the frame's matrix and light are set again. */
+	/** Forgets what the programs were left with and takes the casters of the next pass. */
 	public void beginFrame() {
 		this.frame++;
-		this.boundBoneTexture = null;
-		this.boundMesh = null;
+		this.runs.begin();
+		this.picture = null;
+	}
+
+	/**
+	 * The same for a picture that is kept while nothing in it changes, see {@link #isAsDrawn}; the matrix and the light
+	 * are those of {@link #drawAdded}.
+	 *
+	 * @param ground another number for each shape of the ground the shadows are laid on
+	 */
+	public void beginFrame(final ShadowPicture picture, final Matrix4 viewProjection, final Vector3 light,
+			final int ground) {
+		beginFrame();
+		this.picture = picture;
+		picture.begin(viewProjection, light, ground);
+	}
+
+	/** The fog that the shadows on the ground lie in, for the picture begun. */
+	public void setFog(final FogSettings fog) {
+		this.fog = fog;
+		this.picture.setFog(fog);
+	}
+
+	/** Whether the picture holds what was added just as it is, so that it need not be cleared and drawn. */
+	public boolean isAsDrawn() {
+		if (!this.picture.isAsDrawn()) {
+			return false;
+		}
+		this.runs.clear();
+		return true;
 	}
 
 	public static int heightUnit() {
@@ -229,47 +275,110 @@ public final class MdxShadowCaster {
 	}
 
 	/**
-	 * @param light   the direction from the ground towards the light, with a positive z: the shadow slides by its x
-	 *                and y for every unit of height it falls by its z
-	 * @param groundZ the height of the ground under the unit
-	 * @param flat    whether the ground the shadow lands on is level, so that it is put on the plane of the ground
-	 *                under the unit without following the light over the height map
-	 * @param scenery whether this is a tree or other scenery, the small cut-out parts of which keep their alpha test
+	 * Adds a model whose shape is laid on the ground.
+	 *
+	 * @param inTheAir whether its shadow lies straight below it, wherever the light is
+	 * @param groundZ  the height of the ground under the unit
+	 * @param flat     whether the ground the shadow lands on is level, so that it is put on the plane of the ground
+	 *                 under the unit without following the light over the height map
+	 * @param scenery  whether this is a tree or other scenery, the small cut-out parts of which keep their alpha test
 	 */
-	public void draw(final WebGL webGL, final MdxComplexInstance instance, final Matrix4 viewProjection,
-			final Vector3 light, final float groundZ, final boolean flat, final boolean scenery) {
-		prepare(webGL);
-		final MdxModel model = (MdxModel) instance.model;
-		drawGroups(webGL, instance, model.opaqueGroups, viewProjection, light, groundZ, flat, false, scenery);
-		drawGroups(webGL, instance, model.translucentGroups, viewProjection, light, groundZ, flat, false, scenery);
+	public void add(final MdxComplexInstance instance, final boolean inTheAir, final float groundZ, final boolean flat,
+			final boolean scenery) {
+		add(instance, groundZ, (flat ? ON_FLAT : 0) | (inTheAir ? IN_THE_AIR : 0) | (scenery ? SCENERY : 0));
+	}
+
+	/** Adds a model that is drawn as it stands, from the light, into the depth map that the models read to be shadowed. */
+	public void addDepth(final MdxComplexInstance instance, final boolean scenery) {
+		add(instance, 0f, TO_DEPTH | (scenery ? SCENERY : 0));
+	}
+
+	/** Whether a model was added since {@link #beginFrame}. */
+	public boolean hasAdded() {
+		return this.runs.hasAdded();
+	}
+
+	private void add(final MdxComplexInstance instance, final float number, final int variant) {
+		if (instance.hasBones()) {
+			this.runs.add(instance, number, variant, this.look, 0);
+			if (this.picture != null) {
+				this.picture.add(instance, number, variant);
+			}
+		}
+	}
+
+	private static boolean sameShadow(final MdxComplexInstance first, final MdxComplexInstance second) {
+		if ((first.packedBoneTexture() == null) || (first.packedBoneTexture() != second.packedBoneTexture())) {
+			return false;
+		}
+		final MdxModel model = (MdxModel) first.model;
+		return sameShadow(model.opaqueGroups, first, second) && sameShadow(model.translucentGroups, first, second);
+	}
+
+	private static boolean sameShadow(final List<GenericGroup> groups, final MdxComplexInstance first,
+			final MdxComplexInstance second) {
+		for (int i = 0, n = groups.size(); i < n; i++) {
+			if ((groups.get(i) instanceof BatchGroup) && !((BatchGroup) groups.get(i)).sameShadow(first, second)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
-	 * Draws the model as it stands, from the light, into the depth map that the models read to be shadowed.
+	 * Draws the models that were added, all that cast alike in one draw: what is covered twice is covered, and of the
+	 * depths the nearest stays, so the order does not matter.
 	 *
-	 * @param lightProjection the matrix of the map, from the world to its clip space
+	 * @param viewProjection the matrix of the view, or for the depth map that from the world to its clip space
+	 * @param light          the direction from the ground towards the light, with a positive z: the shadow slides by
+	 *                       its x and y for every unit of height it falls by its z
 	 */
-	public void drawDepth(final WebGL webGL, final MdxComplexInstance instance, final Matrix4 lightProjection,
-			final boolean scenery) {
+	public void drawAdded(final WebGL webGL, final Matrix4 viewProjection, final Vector3 light) {
+		final InstanceRuns runs = this.runs;
+		runs.end();
+		if (runs.size() == 0) {
+			return;
+		}
 		prepare(webGL);
-		final MdxModel model = (MdxModel) instance.model;
-		drawGroups(webGL, instance, model.opaqueGroups, lightProjection, null, 0f, false, true, scenery);
-		drawGroups(webGL, instance, model.translucentGroups, lightProjection, null, 0f, false, true, scenery);
+		final ModelViewer viewer = runs.head(0).model.viewer;
+		final int screenArrays = viewer.screenVertexArray();
+		runs.upload(viewer);
+		this.bound = null;
+		this.boundBoneTexture = null;
+		try {
+			for (int i = 0, n = runs.size(); i < n; i++) {
+				final MdxModel model = (MdxModel) runs.head(i).model;
+				drawGroups(webGL, i, model.opaqueGroups, viewProjection, light);
+				drawGroups(webGL, i, model.translucentGroups, viewProjection, light);
+			}
+		}
+		finally {
+			this.bound = null;
+			Gdx.gl30.glBindVertexArray(screenArrays);
+			DrawState.forgetGeometry();
+			runs.clear();
+		}
 	}
 
 	/** Compiles the programs, which on a phone's driver takes long enough to be seen in the first frame that draws. */
 	public void prepare(final WebGL webGL) {
 		if (this.groups.program == null) {
-			this.groups.program = webGL.createShaderProgram(vertexGroups(MARCH_STEPS), FRAGMENT);
+			this.groups.program = webGL.createShaderProgram(vertexGroups(MARCH_STEPS), GROUND_FRAGMENT);
 			this.extended.program = webGL.createShaderProgram("#define EXTENDED_BONES\r\n" + vertexGroups(MARCH_STEPS),
-					FRAGMENT);
-			this.skin.program = webGL.createShaderProgram(vertexSkin(MARCH_STEPS), FRAGMENT);
-			this.skinMesh.program = webGL.createShaderProgram(vertexRigid(MARCH_STEPS), FRAGMENT);
-			this.flatGroups.program = webGL.createShaderProgram(vertexGroups(FLAT), FRAGMENT);
+					GROUND_FRAGMENT);
+			this.skin.program = webGL.createShaderProgram(vertexSkin(MARCH_STEPS), GROUND_FRAGMENT);
+			this.skinMesh.program = webGL.createShaderProgram(vertexRigid(MARCH_STEPS), GROUND_FRAGMENT);
+			this.flatGroups.program = webGL.createShaderProgram(vertexGroups(FLAT), GROUND_FRAGMENT);
 			this.flatExtended.program = webGL.createShaderProgram("#define EXTENDED_BONES\r\n" + vertexGroups(FLAT),
-					FRAGMENT);
-			this.flatSkin.program = webGL.createShaderProgram(vertexSkin(FLAT), FRAGMENT);
-			this.flatSkinMesh.program = webGL.createShaderProgram(vertexRigid(FLAT), FRAGMENT);
+					GROUND_FRAGMENT);
+			this.flatSkin.program = webGL.createShaderProgram(vertexSkin(FLAT), GROUND_FRAGMENT);
+			this.flatSkinMesh.program = webGL.createShaderProgram(vertexRigid(FLAT), GROUND_FRAGMENT);
+		}
+	}
+
+	/** The same for {@link #addDepth}, which a caller compiles before it adds the first. */
+	public void prepareDepth(final WebGL webGL) {
+		if (this.depthSkinMesh.program == null) {
 			this.depthGroups.program = webGL.createShaderProgram(vertexGroups(DEPTH), FRAGMENT);
 			this.depthExtended.program = webGL.createShaderProgram("#define EXTENDED_BONES\r\n" + vertexGroups(DEPTH),
 					FRAGMENT);
@@ -278,20 +387,28 @@ public final class MdxShadowCaster {
 		}
 	}
 
-	private void drawGroups(final WebGL webGL, final MdxComplexInstance instance,
-			final java.util.List<GenericGroup> groups, final Matrix4 viewProjection, final Vector3 light,
-			final float groundZ, final boolean flat, final boolean depth, final boolean scenery) {
+	public boolean isDepthPrepared() {
+		return this.depthSkinMesh.program != null;
+	}
+
+	private void drawGroups(final WebGL webGL, final int run, final List<GenericGroup> groups,
+			final Matrix4 viewProjection, final Vector3 light) {
+		final MdxComplexInstance instance = this.runs.head(run);
+		final int instances = this.runs.instances(run);
+		final int variant = this.runs.variant(run);
+		final boolean flat = (variant & ON_FLAT) != 0;
+		final boolean depth = (variant & TO_DEPTH) != 0;
+		final MdxModel model = (MdxModel) instance.model;
 		for (int i = 0, n = groups.size(); i < n; i++) {
 			final GenericGroup group = groups.get(i);
 			if (!(group instanceof BatchGroup)) {
 				continue;
 			}
 			final BatchGroup batchGroup = (BatchGroup) group;
-			final MdxModel model = (MdxModel) instance.model;
 			final ProgramState state;
 			ShadowMesh mesh = null;
 			if (batchGroup.hd) {
-				mesh = model.shadowMesh(scenery);
+				mesh = model.shadowMesh((variant & SCENERY) != 0);
 				state = depth ? (mesh != null ? this.depthSkinMesh : this.depthSkin)
 						: mesh != null ? (flat ? this.flatSkinMesh : this.skinMesh) : (flat ? this.flatSkin : this.skin);
 			}
@@ -302,76 +419,98 @@ public final class MdxShadowCaster {
 				state = depth ? this.depthGroups : flat ? this.flatGroups : this.groups;
 			}
 			final ShaderProgram shader = state.program;
-			webGL.useShaderProgram(shader);
+			webGL.useProgramWithOwnArrays(shader);
 			if (state.frame != this.frame) {
 				state.frame = this.frame;
-				state.forget();
+				state.light = null;
+				state.cutout = -1;
+				state.boneTexture = null;
+				state.mesh = null;
 				shader.setUniformMatrix("u_vp", viewProjection);
 				shader.setUniformi("u_heights", HEIGHT_UNIT);
 				shader.setUniformf("u_heightPixel", this.heightRow[0], this.heightRow[1]);
 				shader.setUniformf("u_heightOrigin", this.heightRow[2], this.heightRow[3]);
 				shader.setUniformi("u_texture", 0);
 			}
-			if (!depth && ((light.x != state.lightX) || (light.y != state.lightY) || (light.z != state.lightZ))) {
-				state.lightX = light.x;
-				state.lightY = light.y;
-				state.lightZ = light.z;
-				shader.setUniformf("u_light", light.x, light.y, light.z);
+			if (!depth) {
+				if (state.light == null) {
+					this.fog.uploadShare(shader);
+				}
+				final Vector3 from = (variant & IN_THE_AIR) != 0 ? this.straightDown : light;
+				if (from != state.light) {
+					state.light = from;
+					shader.setUniformf("u_light", from.x, from.y, from.z);
+				}
 			}
-			if (!depth && (groundZ != state.groundZ)) {
-				state.groundZ = groundZ;
-				shader.setUniformf("u_groundZ", groundZ);
-			}
+			bindArrays(webGL, state, run);
+			bindBones(shader, state, instance);
 			if (mesh == null) {
-				batchGroup.renderShadow(instance, shader);
-				state.forget();
-				// The draw bound the model's own buffers, so a mesh is bound again before it is drawn: an HD model
-				// with a classic geoset (the gore of a corpse) has both in one instance.
-				this.boundMesh = null;
-				this.boundBoneTexture = null;
+				state.mesh = null;
+				batchGroup.renderShadow(instance, shader, instances);
+				state.cutout = -1;
 				continue;
 			}
-			final DataTexture atlas = instance.packedBoneTexture();
-			if (atlas != null) {
-				if (atlas != this.boundBoneTexture) {
-					atlas.bind(BONE_UNIT);
-					this.boundBoneTexture = atlas;
-				}
-				if ((atlas != state.boneTexture) || (atlas.getWidth() != state.boneWidth)
-						|| (atlas.getHeight() != state.boneHeight)) {
-					state.boneTexture = atlas;
-					state.boneWidth = atlas.getWidth();
-					state.boneHeight = atlas.getHeight();
-					shader.setUniformi("u_boneMap", BONE_UNIT);
-					shader.setUniformf("u_vectorSize", 1f / state.boneWidth);
-					shader.setUniformf("u_rowSize", 1f / state.boneHeight);
-				}
-				final float base = instance.packedBoneBase();
-				if (base != state.boneBase) {
-					state.boneBase = base;
-					shader.setUniformf("u_boneBase", base);
-				}
-			}
-			else {
-				if (!instance.bindBones(shader)) {
-					// a mesh made just now has its own buffers bound, and is not drawn
-					this.boundMesh = null;
-					continue;
-				}
-				state.boneTexture = null;
-				state.boneBase = Float.NaN;
-				this.boundBoneTexture = null;
-			}
-			if ((mesh != this.boundMesh) || (shader != this.boundMeshProgram)) {
-				this.boundMesh = mesh;
-				this.boundMeshProgram = shader;
+			if (mesh != state.mesh) {
+				state.mesh = mesh;
 				final GL20 gl = model.viewer.gl;
 				DrawState.bindArrayBuffer(gl, mesh.vertexBuffer);
 				DrawState.bindElementBuffer(gl, mesh.indexBuffer);
 				DrawState.forgetAttributes();
 				mesh.bind(shader);
 			}
-			batchGroup.renderShadowMesh(instance, shader, mesh, state);
+			batchGroup.renderShadowMesh(instance, shader, mesh, state, instances);
+		}
+	}
+
+	/** Binds the vertex array object of the program, whose attribute of the instances reads those of the run. */
+	private void bindArrays(final WebGL webGL, final ProgramState state, final int run) {
+		final GL20 gl = webGL.gl;
+		final MdxLocations at = MdxLocations.of(state.program);
+		if (this.bound != state) {
+			if (state.arrays == null) {
+				state.arrays = new VertexArrays(Gdx.gl30);
+			}
+			final boolean isNew = state.arrays.bind(at);
+			DrawState.forgetGeometry();
+			if (isNew) {
+				at.enableArrays(gl);
+				webGL.instancedArrays.glVertexAttribDivisorANGLE(at.instance, 1);
+			}
+			this.bound = state;
+			this.boundRun = -1;
+		}
+		if (this.boundRun != run) {
+			this.boundRun = run;
+			this.runs.point(gl, run, at.instance, 2);
+		}
+	}
+
+	private void bindBones(final ShaderProgram shader, final ProgramState state, final MdxComplexInstance instance) {
+		final DataTexture atlas = instance.packedBoneTexture();
+		if (atlas == null) {
+			instance.bindBones(shader);
+			state.boneTexture = null;
+			this.boundBoneTexture = null;
+			return;
+		}
+		if (atlas != this.boundBoneTexture) {
+			atlas.bind(BONE_UNIT);
+			this.boundBoneTexture = atlas;
+		}
+		if (atlas != state.boneTexture) {
+			state.boneTexture = atlas;
+			shader.setUniformi("u_boneMap", BONE_UNIT);
+			shader.setUniformf("u_vectorSize", 1f / atlas.getWidth());
+			shader.setUniformf("u_rowSize", 1f / atlas.getHeight());
+		}
+	}
+
+	public void dispose() {
+		for (final ProgramState state : this.states) {
+			if (state.arrays != null) {
+				state.arrays.dispose();
+				state.arrays = null;
+			}
 		}
 	}
 

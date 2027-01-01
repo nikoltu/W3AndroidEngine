@@ -40,6 +40,9 @@ public class RenderProjectile implements RenderEffect {
 	private float totalTravelDistance;
 
 	private float targetHeight;
+	private boolean targetFlyer;
+	/** The height the missile hits at, over the ground the target is on. */
+	private float targetOverGround;
 
 	private float yaw;
 
@@ -90,7 +93,9 @@ public class RenderProjectile implements RenderEffect {
 		final float dyToTarget = targetY - this.y;
 		final float d2DToTarget = (float) StrictMath.sqrt((dxToTarget * dxToTarget) + (dyToTarget * dyToTarget));
 		final float startingDistance = d2DToTarget + this.totalTravelDistance;
-		this.targetHeight = (war3MapViewer.getFlyHeightBase(targetFlyer, targetX, targetY) + targetFlyHeight + targetImpactZ);
+		this.targetFlyer = targetFlyer;
+		this.targetOverGround = targetFlyHeight + targetImpactZ;
+		aimAt(war3MapViewer, targetX, targetY);
 		this.arcPeakHeight = arc * startingDistance;
 		this.yaw = (float) StrictMath.atan2(dyToTarget, dxToTarget);
 		this.deathTime = war3MapViewer.simulation.getGameplayConstants().getBulletDeathTime();
@@ -117,7 +122,14 @@ public class RenderProjectile implements RenderEffect {
 	}
 
 	public void setImpactZ(final War3MapViewer war3MapViewer, float impactZ) {
-		this.targetHeight = (war3MapViewer.terrain.getGroundHeight(this.targetX, this.targetY) + impactZ);
+		this.targetFlyer = false;
+		this.targetOverGround = impactZ;
+		aimAt(war3MapViewer, this.targetX, this.targetY);
+	}
+
+	/** The target may have gone up or down a slope since the launch. */
+	private void aimAt(final War3MapViewer war3MapViewer, final float targetX, final float targetY) {
+		this.targetHeight = war3MapViewer.getFlyHeightBase(this.targetFlyer, targetX, targetY) + this.targetOverGround;
 	}
 
 	@Override
@@ -181,6 +193,10 @@ public class RenderProjectile implements RenderEffect {
 			}
 			final float targetX = fromFrame ? this.pose.targetX : this.simulationProjectile.getTargetX();
 			final float targetY = fromFrame ? this.pose.targetY : this.simulationProjectile.getTargetY();
+			if (this.done || ((war3MapViewer.frame - this.modelInstance.cullFrame) <= 1)) {
+				// out of view nobody sees where it is headed
+				aimAt(war3MapViewer, targetX, targetY);
+			}
 			final float dxToTarget = targetX - this.x;
 			final float dyToTarget = targetY - this.y;
 			final float d2DToTarget = (float) StrictMath.sqrt((dxToTarget * dxToTarget) + (dyToTarget * dyToTarget));
@@ -217,10 +233,10 @@ public class RenderProjectile implements RenderEffect {
 			this.deathTimeElapsed += deltaTime;
 		}
 
-		this.modelInstance.setLocation(this.x, this.y, this.z);
+		// turned first: the scene is told of the place, and looks at how far the model reaches as it is turned
 		this.modelInstance.localRotation.setFromAxisRad(0, 0, 1, this.yaw);
 		this.modelInstance.rotate(pitchHeap.setFromAxisRad(0, -1, 0, this.pitch));
-		war3MapViewer.worldScene.instanceMoved(this.modelInstance, this.x, this.y);
+		this.modelInstance.setLocation(this.x, this.y, this.z);
 
 		final boolean everythingDone = this.done
 				&& (this.modelInstance.sequenceEnded

@@ -4,6 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -20,7 +23,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.ResourceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 
 public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
-	private static final int MAX_RETARGETS = 4;
+	/** Enough to pass by the trees of a whole edge of a forest that others are faster at. */
+	private static final int MAX_RETARGETS = 32;
+	/** From the middle of a tree to the middle of the cells beside it. */
+	private static final float BESIDE_TREE = 80;
 	private int lastIncomeTick;
 	private int retargets;
 	/** The trees it found closed in since its order or its last harvest, or null; it does not walk to them again. */
@@ -28,6 +34,11 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 	private final CAbilityWispHarvest abilityWispHarvest;
 	private boolean harvesting = false;
 	private SimulationRenderComponent spellEffectOverDestructable;
+	/** The order the rally point of its building gave the Wisp and the tree of that rally point, or null. */
+	@SavedDefault("null")
+	private COrder rallyOrder;
+	@SavedDefault("null")
+	private CWidget rallyTree;
 
 	public CBehaviorWispHarvest(final CUnit unit, final CAbilityWispHarvest abilityWispHarvest) {
 		super(unit);
@@ -37,12 +48,30 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 	public CBehavior reset(final CSimulation game, final CWidget target) {
 		this.retargets = 0;
 		this.closedInTrees = null;
+		this.rallyOrder = null;
+		this.rallyTree = null;
 		if (this.harvesting && (target != this.target)) {
 			// The tree left behind is only known until the new target takes its place.
 			onStopHarvesting(game);
 			this.harvesting = false;
 		}
 		return innerReset(game, target, false);
+	}
+
+	public void setRally(final COrder order, final CWidget tree) {
+		this.rallyOrder = order;
+		this.rallyTree = tree;
+	}
+
+	/**
+	 * Measured on 1.29: scripts read the order 851970 on a Wisp a rally point sent to its tree, and harvest once it goes
+	 * on to another tree.
+	 */
+	public int getReportedOrderId(final COrder order) {
+		if ((this.rallyOrder == null) || (this.rallyOrder != order)) {
+			return order.getOrderId();
+		}
+		return this.target == this.rallyTree ? OrderIds.smartvariant : OrderIds.harvest;
 	}
 
 	private CBehavior retarget(final CSimulation game, final CDestructable tree) {
@@ -87,12 +116,28 @@ public class CBehaviorWispHarvest extends CAbstractRangedBehavior {
 					|| ((distance == nearestDistance) && (nearest != null) && (tree.getY() < nearest.getY())))
 					&& (tree != this.target) && !tree.isDead() && !simulation.isTreeOwned(tree)
 					&& tree.canBeTargetedBy(simulation, this.unit, CAbilityWispHarvest.TREE_ALIVE_TYPE_ONLY)
-					&& (withinReachOnly ? this.unit.canReach(tree, 0) : !this.closedInTrees.contains(tree))) {
+					&& (withinReachOnly ? this.unit.canReach(tree, 0)
+							: (!this.closedInTrees.contains(tree) && !isClosedIn(simulation.getPathingGrid(),
+									tree.getX(), tree.getY(), this.unit.getMovementType())))) {
 				nearestDistance = distance;
 				nearest = tree;
 			}
 		}
 		return nearest;
+	}
+
+	/** Whether other trees or cliffs leave no place beside any side of the tree. */
+	static boolean isClosedIn(final PathingGrid pathingGrid, final float x, final float y,
+			final MovementType movementType) {
+		for (float along = -BESIDE_TREE + 32; along < BESIDE_TREE; along += 32) {
+			if (pathingGrid.isPathable(x + along, y - BESIDE_TREE, movementType)
+					|| pathingGrid.isPathable(x + along, y + BESIDE_TREE, movementType)
+					|| pathingGrid.isPathable(x - BESIDE_TREE, y + along, movementType)
+					|| pathingGrid.isPathable(x + BESIDE_TREE, y + along, movementType)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	@Override

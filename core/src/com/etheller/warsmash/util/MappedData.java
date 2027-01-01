@@ -7,6 +7,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 
+import com.etheller.interpreter.ast.util.RealText;
+
 /**
  * A structure that holds mapped data from INI and SLK files.
  *
@@ -103,7 +105,7 @@ public class MappedData implements Iterable<Map.Entry<String, MappedDataRow>> {
 	}
 
 	private static String numericKey(final float value) {
-		return (value == (long) value) ? Long.toString((long) value) : Float.toString(value);
+		return (value == (long) value) ? Long.toString((long) value) : RealText.of(value);
 	}
 
 	public MappedDataRow getRow(final String key) {

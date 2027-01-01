@@ -58,9 +58,10 @@ class DisplaySizeTest {
 				}
 			}
 		}
-		// The touch settings are distances of a finger, the setup window scrolls and the radius is of a line.
+		// The touch settings and the room around a small button are distances of a finger, the setup window and the plain start page scroll and the radius is of a line.
 		found.removeIf(line -> line.startsWith("AndroidLauncher.java") || line.startsWith("SetupPanel.java")
-				|| line.startsWith("ProfileViews.java") || line.contains("LauncherBoard.markTouch("));
+				|| line.startsWith("ProfileViews.java") || line.startsWith("PlainStartActivity.java") || line.contains("LauncherBoard.markTouch(")
+				|| line.startsWith("LauncherViews.java: final int finger = Math.round(48 * "));
 		assertEquals(new TreeSet<>(), found);
 	}
 }

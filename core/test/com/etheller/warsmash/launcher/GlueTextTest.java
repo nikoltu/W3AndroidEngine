@@ -2,6 +2,7 @@ package com.etheller.warsmash.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -61,7 +62,22 @@ class GlueTextTest {
 	}
 
 	@Test
+	void aColourCodeWithZeroAlphaIsSeen() {
+		assertEquals(0xFF20C000, GlueText.runs("|c0020C000Name").get(0).colour);
+		assertEquals(0xFF000000, GlueText.runs("|c00000000Name").get(0).colour);
+		assertEquals(0, GlueText.runs("Name").get(0).colour);
+	}
+
+	@Test
 	void dataWithoutTheFirstListHasNoWords() throws IOException {
 		assertNull(GlueText.read(new FolderDataSource(this.temp)));
+	}
+
+	@Test
+	void aTextWithoutColoursIsNotMadeAnew() {
+		final String text = "Turtle Rock";
+		assertSame(text, GlueText.plain(text));
+		assertEquals("", GlueText.plain(""));
+		assertEquals("a|b", GlueText.plain("|cffffcc00a|r|b"));
 	}
 }

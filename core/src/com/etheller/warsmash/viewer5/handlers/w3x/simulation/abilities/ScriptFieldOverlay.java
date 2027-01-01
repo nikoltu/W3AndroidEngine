@@ -11,6 +11,7 @@ import java.util.Set;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
 import com.etheller.warsmash.util.SafeParse;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 
 /**
  * The object data of an ability with what a script set on that one ability (the ability field natives) in front of
@@ -40,6 +41,17 @@ public final class ScriptFieldOverlay implements GameObject {
 			lowerCase.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue());
 		}
 		return new ScriptFieldOverlay(base, lowerCase);
+	}
+
+	public static GameObject of(final CAbility ability, final GameObject base) {
+		return ability instanceof AbstractCAbility ? of((AbstractCAbility) ability, base) : base;
+	}
+
+	/** The data of the ability that runs the actions of a behavior configuration, by what the configuration keeps. */
+	public static GameObject ofBehaviorStore(final Map<String, Object> localStore) {
+		final GameObject base = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		final Object ability = localStore.get(ABLocalStoreKeys.ABILITY);
+		return ability instanceof AbstractCAbility ? of((AbstractCAbility) ability, base) : base;
 	}
 
 	private String ownValue(final String field, final int index) {

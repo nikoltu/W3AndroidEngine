@@ -27,8 +27,10 @@ import android.util.Log;
 import com.etheller.interpreter.ast.util.JassLog;
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.launcher.CrashHandler;
 import com.etheller.warsmash.launcher.CrashReport;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.launcher.LauncherStarts;
 import com.etheller.warsmash.launcher.ProblemReport;
 
 /**
@@ -55,9 +57,19 @@ final class CrashLogs {
 	private CrashLogs() {
 	}
 
-	/** Called once the crash handler is installed. */
-	static void prepare() {
+	/**
+	 * Once per process, when the app starts: every exception no thread caught leaves a log, whichever screen or service
+	 * it happens in.
+	 */
+	static void watch(final Context app, final LauncherStarts starts) {
 		reserve = new byte[RESERVE_BYTES];
+		final CrashHandler logs = new CrashHandler((thread, error) -> {
+			// The game, while there is one, also knows the map.
+			final AndroidLauncher game = AndroidLauncher.crashSource();
+			write(game != null ? game : app, thread, error);
+		}, Thread.getDefaultUncaughtExceptionHandler());
+		// Counted first and with the logs off too: the log may take seconds, which a player does not always wait.
+		Thread.setDefaultUncaughtExceptionHandler(new CrashHandler((thread, error) -> starts.crashed(), logs));
 	}
 
 	/** Called as a game starts from the launcher. */
@@ -111,28 +123,14 @@ final class CrashLogs {
 
 	/** The crash logs, newest first. */
 	static List<File> all(final Context context) {
-		final List<String> names = new ArrayList<>();
-		final String[] listed = privateFolder(context).list();
-		if (listed != null) {
-			for (final String name : listed) {
-				if (CrashReport.isCrashLog(name)) {
-					names.add(name);
-				}
-			}
-		}
-		names.sort((a, b) -> b.compareTo(a));
-		final List<File> files = new ArrayList<>();
-		for (final String name : names) {
-			files.add(new File(privateFolder(context), name));
-		}
-		return files;
+		return CrashReport.logs(privateFolder(context));
 	}
 
 	/** Writes the report of a crash; never throws, as the program is already going down. */
-	static void write(final AndroidLauncher game, final Thread thread, final Throwable error) {
+	static void write(final Context context, final Thread thread, final Throwable error) {
 		reserve = null;
 		try {
-			if (!enabled(game)) {
+			if (!enabled(context)) {
 				return;
 			}
 			final CrashReport.Details details = new CrashReport.Details();
@@ -151,15 +149,16 @@ final class CrashLogs {
 			details.commit = build.getCommit();
 			details.device = Build.MANUFACTURER + " " + Build.MODEL;
 			details.androidVersion = Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")";
+			details.deeds = com.etheller.warsmash.util.LastDeeds.text();
 			final String name = CrashReport.fileName(details.time, ZoneId.systemDefault());
 			// The short log first: if the rest runs out of room again, this one is already on disk.
-			store(game, name, CrashReport.text(details, ZoneId.systemDefault()).getBytes(StandardCharsets.UTF_8));
+			store(context, name, CrashReport.text(details, ZoneId.systemDefault()));
 			details.log = ownLog();
 			details.renderer = CrashReport.rendererFrom(details.log);
-			details.graphics = graphics(game);
-			details.map = map(game);
-			details.memory = memoryAtCrash(game);
-			store(game, name, CrashReport.text(details, ZoneId.systemDefault()).getBytes(StandardCharsets.UTF_8));
+			details.graphics = graphics(context);
+			details.map = map(context);
+			details.memory = memoryAtCrash(context);
+			store(context, name, CrashReport.text(details, ZoneId.systemDefault()));
 		}
 		catch (final Throwable e) {
 			Log.e(TAG, "Unable to write the crash log", e);
@@ -167,18 +166,8 @@ final class CrashLogs {
 	}
 
 	/** Keeps a log in the private folder and drops the oldest ones. */
-	static void store(final Context context, final String name, final byte[] text) throws IOException {
-		final File own = new File(privateFolder(context), name);
-		own.getParentFile().mkdirs();
-		try (OutputStream out = new java.io.FileOutputStream(own)) {
-			out.write(text);
-		}
-		final String[] kept = privateFolder(context).list();
-		if (kept != null) {
-			for (final String old : CrashReport.expired(Arrays.asList(kept), CrashReport.KEEP)) {
-				new File(privateFolder(context), old).delete();
-			}
-		}
+	static void store(final Context context, final String name, final String text) throws IOException {
+		CrashReport.store(privateFolder(context), name, text);
 	}
 
 	/** The app's own log: an app may read it without a permission, and only its own process's lines. */
@@ -253,9 +242,9 @@ final class CrashLogs {
 		return MemoryState.recent(context);
 	}
 
-	private static String map(final AndroidLauncher game) {
+	private static String map(final Context context) {
 		try {
-			return game.currentMapFile();
+			return context instanceof AndroidLauncher ? ((AndroidLauncher) context).currentMapFile() : null;
 		}
 		catch (final RuntimeException e) {
 			return null;
@@ -275,6 +264,7 @@ final class CrashLogs {
 		request.facts.put("Device", Build.MANUFACTURER + " " + Build.MODEL);
 		request.facts.put("Android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
 		request.sessionLogs.addAll(AndroidSessionLog.sessions(context));
+		request.slowness = com.etheller.warsmash.launcher.SessionLog.slowness(AndroidSessionLog.folder(context));
 		String renderer = null;
 		for (final File session : request.sessionLogs) {
 			try {
@@ -296,6 +286,8 @@ final class CrashLogs {
 		}
 		request.crashLogs.addAll(all(context));
 		request.scriptLogs.addAll(JassLog.logs(scriptLogFolder(context)));
+		request.gameStates.addAll(com.etheller.warsmash.lan.LanStateDumps.kept(
+				new File(context.getFilesDir(), com.etheller.warsmash.lan.LanStateDumps.FOLDER)));
 		final String exit = ExitLogs.lastSummary(context);
 		if (exit != null) {
 			request.facts.put("Last abnormal process exit", exit);
@@ -346,9 +338,8 @@ final class CrashLogs {
 				}
 			}
 		}
-		reports.sort(null);
-		for (int i = 0; i < (reports.size() - ProblemReport.KEEP); i++) {
-			new File(folder, reports.get(i)).delete();
+		for (final String old : ProblemReport.expired(reports, name)) {
+			new File(folder, old).delete();
 		}
 		return reportLocation(context) + "/" + name;
 	}

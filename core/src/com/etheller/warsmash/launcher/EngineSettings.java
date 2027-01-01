@@ -89,6 +89,13 @@ public class EngineSettings {
 		save();
 	}
 
+	/** Leaves a value to the engine's own default again. */
+	public void forget(final String key) {
+		if (this.values.remove(key) != null) {
+			save();
+		}
+	}
+
 	public void setFlag(final String key, final boolean value) {
 		setNumber(key, value ? 1 : 0);
 	}
@@ -148,6 +155,12 @@ public class EngineSettings {
 
 	public void setTouchLayout(final TouchLayout layout) {
 		setTouch("TouchLayout", layout.iniValue);
+	}
+
+	/** Whether a game started now is played by touch in the Hero Arena scheme. */
+	public boolean playsHeroArena() {
+		return (touchLayout() == TouchLayout.HERO_ARENA)
+				&& (controlScheme(mobile() ? ControlScheme.TOUCH : ControlScheme.MOUSE_KEYBOARD) == ControlScheme.TOUCH);
 	}
 
 	/** Whether the Hero Arena scheme shows the multiboards ([Touch] ArenaMultiboard); off when the file leaves it out. */

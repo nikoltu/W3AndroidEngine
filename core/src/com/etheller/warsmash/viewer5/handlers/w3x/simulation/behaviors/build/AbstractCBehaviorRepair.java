@@ -1,9 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build;
 
+import java.util.Set;
+
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -15,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CAbstractRangedBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry;
 
@@ -22,7 +26,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CExactExpiry
  * Repairing a unit or destructable: the cost is paid step by step while the life goes up, and the work stops when the
  * player cannot pay.
  */
-public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
+public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior implements SavedAddedFields {
 	/** Keeps the rounding of many small steps from reaching the next whole unit before the work is over. */
 	private static final float COST_ROUNDING = 1e-3f;
 
@@ -46,6 +50,9 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 	/** The worker has yet to play its cast point. False in games saved before there was one: those work already. */
 	private boolean waitsForWork;
 	private boolean castPointStarted;
+	/** The worker had to walk to the target: it then starts the work as it arrives. */
+	@SavedDefault("false")
+	private boolean walkedToWork;
 	/** Null until the first cast point, also in games saved before there was one. */
 	private CExactExpiry castPoint;
 
@@ -53,6 +60,15 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 		super(unit);
 		this.ability = ability;
 		this.stillAliveVisitor = new AbilityTargetStillAliveAndTargetableVisitor();
+	}
+
+	@Override
+	public void initAddedFields(final Set<String> fieldNames) {
+		if (fieldNames.contains("walkedToWork")) {
+			final CBehavior current = this.unit.getCurrentBehavior();
+			this.walkedToWork = (current instanceof CBehaviorMove)
+					&& (((CBehaviorMove) current).getRangedBehavior() == this);
+		}
 	}
 
 	public CBehavior reset(final CSimulation game, final CWidget target) {
@@ -66,6 +82,7 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 		}
 		cancelCastPoint(game);
 		this.waitsForWork = true;
+		this.walkedToWork = false;
 		this.autoOrder = autoOrder;
 		this.nextNotifyTick = 0;
 		this.totalGoldCharged = 0;
@@ -246,11 +263,17 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 		return player.charge(gold, lumber);
 	}
 
-	/** Measured on 1.29: the work starts one cast point of the worker after it reached and faced the target. */
+	/**
+	 * Measured on 1.29: a worker already in range starts the work one cast point after it faces the target; one that
+	 * had to walk there starts it as it arrives.
+	 */
 	private CBehavior updateCastPoint(final CSimulation simulation, final boolean withinFacingWindow) {
 		if (!this.castPointStarted) {
 			if (isTurningToCast(withinFacingWindow)) {
 				return this;
+			}
+			if (this.walkedToWork) {
+				return startWork(simulation);
 			}
 			this.castPointStarted = true;
 			if (this.castPoint == null) {
@@ -391,6 +414,7 @@ public abstract class AbstractCBehaviorRepair extends CAbstractRangedBehavior {
 
 	@Override
 	protected void resetBeforeMoving(final CSimulation simulation) {
+		this.walkedToWork = true;
 		cancelCastPoint(simulation);
 	}
 

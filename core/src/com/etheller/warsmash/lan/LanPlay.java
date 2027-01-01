@@ -4,8 +4,10 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongSupplier;
 
 import com.etheller.warsmash.launcher.lan.LanText;
@@ -28,6 +30,14 @@ public final class LanPlay {
 	public static final int PAUSES_PER_PLAYER = 3;
 	/** A loading player repeats its percentage every 10 seconds; one silent for this long is taken as gone. */
 	static final long LOAD_REPORT_FRESH_MS = 30000;
+	/** The host says each second that the game goes at a slow device's pace. */
+	static final long SLOW_REPORT_FRESH_MS = 3000;
+	/** The waiting window stays for so long at least: one that is gone in a tenth of a second only flickers. */
+	static final long LEAST_SHOWN_MS = 800;
+	/** A device that draws no picture for so long stood still itself, and nobody else is waited for on its account. */
+	static final long STOOD_STILL_MS = 1000;
+	/** What a game that went on without its host makes up for is mostly played in less time than this. */
+	static final long SHORT_CATCH_UP_MS = 1000;
 
 	/** Sends the player's votes to the host. */
 	public interface Actions {
@@ -64,6 +74,10 @@ public final class LanPlay {
 	public static final class Window {
 		public final List<Row> rows;
 		public final boolean hostLost;
+		/** With {@link #hostLost}: this player is the one who is gone. */
+		public boolean ownLinkLost;
+		/** The game goes on, only slower: one line, which leaves the field free. */
+		public boolean line;
 		/** Opponents are all gone but nobody is waited for: only the claim is offered. */
 		public final boolean absentOnly;
 		/** The rows are players that are still loading the game: the game goes on without them, nothing is voted. */
@@ -112,6 +126,9 @@ public final class LanPlay {
 		}
 	}
 
+	/** As many as a message area shows. */
+	private static final int MAX_CHATS_HELD = 8;
+
 	/** A line a referee or an observer said, which travels outside the game's turns. */
 	public static final class WatcherChat {
 		public final String name;
@@ -141,7 +158,19 @@ public final class LanPlay {
 	private long lagReceivedAt;
 	private long lastFedAt;
 	private boolean starving;
+	private boolean reconnecting;
+	private Window shown;
+	private long shownSince;
+	private long drawnAt = -1;
+	private long catchingUpSince;
 	private volatile boolean hostLost;
+	private boolean ownLinkLost;
+	/** Since when there is no link to a host, or -1. */
+	private long linkLostAt = -1;
+	private boolean countedAsLeft;
+	/** Whose device the game goes slower for, null for nobody. */
+	private LagEntry slow;
+	private long slowHeardAt;
 	private volatile boolean migrating;
 	private boolean hostLossHandled;
 	/** The participant whose network thread makes the turns; the first of the start's order until a host change. */
@@ -151,7 +180,10 @@ public final class LanPlay {
 	private String hostLostReason = "";
 	private boolean restart;
 	private volatile boolean gaveUp;
+	private boolean noResult;
+	private final Set<Integer> othersGivenUp = new HashSet<Integer>();
 	private boolean catchingUp;
+	private boolean playingAgain;
 	private int catchTick;
 	private long catchSteps;
 	private final Map<Integer, Integer> loadPercents = new HashMap<Integer, Integer>();
@@ -247,12 +279,19 @@ public final class LanPlay {
 
 	/** The host says someone is waited for (again every second while it lasts). */
 	public synchronized void onLag(final List<LagEntry> entries) {
+		this.slow = null;
+		if (!entries.isEmpty() && (entries.get(0).reason == LanProtocol.LAG_PACE)) {
+			this.slow = entries.get(0);
+			this.slowHeardAt = this.clock.getAsLong();
+			return;
+		}
 		this.lag = new ArrayList<LagEntry>(entries);
 		this.lagging = true;
 		this.lagReceivedAt = this.clock.getAsLong();
 	}
 
 	public synchronized void onLagEnd() {
+		this.slow = null;
 		this.lag = Collections.emptyList();
 		this.lagging = false;
 		this.starving = false;
@@ -261,11 +300,32 @@ public final class LanPlay {
 
 	/** The connection to the host is gone. */
 	public synchronized void onDisconnected(final String reason) {
+		onDisconnected(reason, false);
+	}
+
+	/** {@code ownLink}: it is this machine's network that is gone, and the others play on without this player. */
+	public synchronized void onDisconnected(final String reason, final boolean ownLink) {
 		if (net.warsmash.lan.client.LanClient.LEFT_REASON.equals(reason) || this.gaveUp) {
 			return;
 		}
+		this.reconnecting = false;
 		this.hostLost = true;
 		this.hostLostReason = reason == null ? "" : reason;
+		this.countedAsLeft = net.warsmash.lan.client.LanClient.COUNTED_AS_LEFT_REASON.equals(reason);
+		this.ownLinkLost = ownLink || this.countedAsLeft;
+		linkLost();
+	}
+
+	private void linkLost() {
+		if (this.linkLostAt < 0) {
+			this.linkLostAt = this.clock.getAsLong();
+		}
+	}
+
+	/** Whether the others' game counts this player as having left: it says so, or must by now. */
+	private boolean countsAsLeft() {
+		return this.countedAsLeft || (this.hostLost && this.ownLinkLost
+				&& ((this.clock.getAsLong() - this.linkLostAt) >= this.timings.leftAfterMs));
 	}
 
 	/**
@@ -294,6 +354,35 @@ public final class LanPlay {
 		return this.gaveUp;
 	}
 
+	/** See {@link net.warsmash.lan.client.LanClient.Listener#onOtherGivenUp}. */
+	public synchronized void onOtherGivenUp(final int participant) {
+		this.othersGivenUp.add(participant);
+	}
+
+	/** See {@link net.warsmash.lan.client.LanClient.Listener#onNoResult}. */
+	public synchronized void onNoResult() {
+		this.noResult = true;
+	}
+
+	/** Whether a game that has no result here was broken off, and not left by its player. */
+	public synchronized boolean isBrokenOff() {
+		return this.gaveUp || (this.hostLost && !countsAsLeft()) || this.noResult;
+	}
+
+	/** Whether a game won here was won only since nobody of the others' games could be kept in step with it. */
+	public synchronized boolean isWonByGivingUp() {
+		boolean any = false;
+		for (final ParticipantInfo p : this.setup.participants) {
+			if (isOpponent(p.id)) {
+				if (!this.othersGivenUp.contains(p.id)) {
+					return false;
+				}
+				any = true;
+			}
+		}
+		return any && !isAgainstComputers();
+	}
+
 	/** A line for the message area, from outside the events above. */
 	public synchronized void notice(final String line) {
 		this.messages.add(line);
@@ -301,6 +390,7 @@ public final class LanPlay {
 
 	/** The host cannot be reached any more and the game looks for the next one to take it over. */
 	public synchronized void onMigrating() {
+		this.reconnecting = false;
 		this.migrating = true;
 		this.starving = false;
 		this.lastFedAt = this.clock.getAsLong();
@@ -311,7 +401,9 @@ public final class LanPlay {
 	 * gone, comes in the new host's first turn, the same for every player.
 	 */
 	public synchronized void onHostChanged(final int newHost) {
+		this.linkLostAt = -1;
 		final boolean changed = newHost != this.currentHost;
+		this.reconnecting = false;
 		this.migrating = false;
 		this.hostLost = false;
 		this.hostLossHandled = false;
@@ -328,9 +420,14 @@ public final class LanPlay {
 		}
 	}
 
-	/** The link to the host broke in a running game; the client is trying to get back. */
-	public synchronized void onReconnecting() {
+	/**
+	 * The link to the host broke in a running game; the client is trying to get back. {@code leftItsNetwork}: it broke
+	 * at this end, so that it is this player who is waited for.
+	 */
+	public synchronized void onReconnecting(final boolean leftItsNetwork) {
+		this.reconnecting = leftItsNetwork;
 		this.starving = true;
+		linkLost();
 	}
 
 	/**
@@ -338,6 +435,8 @@ public final class LanPlay {
 	 * game has made the host's player leave, only playing the game again from the start undoes that.
 	 */
 	public synchronized void onReconnected() {
+		this.linkLostAt = -1;
+		this.reconnecting = false;
 		this.migrating = false;
 		if (!this.hostLossHandled) {
 			this.hostLost = false;
@@ -348,10 +447,20 @@ public final class LanPlay {
 
 	/**
 	 * The game is being played through to the present: {@code steps} is the length of the part received so far. While
-	 * it lasts the old events (absences, comings back) are not told as news.
+	 * it is played again from its start the old events (absences, comings back) are not told as news.
 	 */
 	public synchronized void setCatchUp(final boolean catchingUp, final int tick, final long steps) {
+		setCatchUp(catchingUp, catchingUp, tick, steps);
+	}
+
+	/** {@code playingAgain} is false for a game that only makes up for a moment without its host: all of it is news. */
+	public synchronized void setCatchUp(final boolean catchingUp, final boolean playingAgain, final int tick,
+			final long steps) {
+		if (catchingUp && !this.catchingUp) {
+			this.catchingUpSince = this.clock.getAsLong();
+		}
 		this.catchingUp = catchingUp;
+		this.playingAgain = playingAgain;
 		this.catchTick = tick;
 		this.catchSteps = steps;
 		if (catchingUp) {
@@ -372,10 +481,13 @@ public final class LanPlay {
 	/** {@code toldByGame}: the game's own script says a leaving, so no line of ours repeats it. */
 	public synchronized void onPresence(final int participant, final int state, final boolean toldByGame) {
 		final Integer before = this.presence.put(participant, state);
+		if (state == LanProtocol.PRESENCE_PLAYING) {
+			this.othersGivenUp.remove(participant);
+		}
 		if (before != null && before == state) {
 			return;
 		}
-		if (participant == this.me || this.catchingUp) {
+		if (participant == this.me || this.playingAgain) {
 			return;
 		}
 		final String name = nameOf(participant);
@@ -440,7 +552,7 @@ public final class LanPlay {
 
 	/** The participant that was the host, once, when its connection has just been lost; else -1. */
 	public synchronized int takeHostLoss() {
-		if (!this.hostLost || this.hostLossHandled) {
+		if (!this.hostLost || this.hostLossHandled || this.ownLinkLost) {
 			return -1;
 		}
 		this.hostLossHandled = true;
@@ -458,15 +570,19 @@ public final class LanPlay {
 	 */
 	public synchronized void onWatcherChat(final int from, final int channel, final String text) {
 		final ParticipantInfo p = this.setup.participant(from);
-		if (p == null || from == this.me || this.catchingUp
+		if (p == null || from == this.me
 				|| (p.role != LanProtocol.ROLE_REFEREE && p.role != LanProtocol.ROLE_OBSERVER)) {
 			return;
 		}
 		this.chats.add(new WatcherChat(p.name, channel, text));
+		if (this.catchingUp && (this.chats.size() > MAX_CHATS_HELD)) {
+			this.chats.poll();
+		}
 	}
 
+	/** What is said while this player catches up waits: the steps of minutes would sweep it off the screen at once. */
 	public synchronized WatcherChat pollChat() {
-		return this.chats.poll();
+		return this.catchingUp ? null : this.chats.poll();
 	}
 
 	/** Whether this machine only watches: a referee or an observer. */
@@ -492,7 +608,28 @@ public final class LanPlay {
 
 	// ----------------------------------------------------------------- window
 
-	/** The window to show now, or null when none is due. */
+	/** The window for this picture, or null: {@link #window()} without what would only flicker. */
+	public synchronized Window shownWindow() {
+		final long now = this.clock.getAsLong();
+		if ((this.drawnAt >= 0) && this.starving && ((now - this.drawnAt) > STOOD_STILL_MS)) {
+			this.lastFedAt = Math.min(now, this.lastFedAt + (now - this.drawnAt));
+		}
+		this.drawnAt = now;
+		final Window window = window();
+		if (window != null) {
+			if (this.shown == null) {
+				this.shownSince = now;
+			}
+			this.shown = window;
+		}
+		else if ((this.shown != null)
+				&& (this.shown.rows.isEmpty() || ((now - this.shownSince) >= LEAST_SHOWN_MS))) {
+			this.shown = null;
+		}
+		return this.shown;
+	}
+
+	/** The window due now, or null when there is none. */
 	public synchronized Window window() {
 		final long now = this.clock.getAsLong();
 		if (this.gaveUp) {
@@ -501,18 +638,30 @@ public final class LanPlay {
 			return w;
 		}
 		if (this.catchingUp) {
+			if (!this.playingAgain && ((now - this.catchingUpSince) < SHORT_CATCH_UP_MS)) {
+				return null;
+			}
 			return new Window(Collections.<Row>emptyList(), false, false, -1, -1,
 					LanRejoin.percent(this.catchTick, this.catchSteps),
 					LanRejoin.clock(this.catchTick) + " / " + LanRejoin.clock(this.catchSteps));
 		}
 		if (this.hostLost) {
-			return new Window(Collections.<Row>emptyList(), true, false, -1, -1);
+			final Window w = new Window(Collections.<Row>emptyList(), true, false, -1, -1);
+			w.ownLinkLost = this.ownLinkLost;
+			return w;
 		}
 		if (this.migrating) {
 			return new Window(Collections.<Row>emptyList(), false, false, -1, -1, -1, "", true);
 		}
 		final List<Row> rows = new ArrayList<Row>();
-		if (this.lagging) {
+		final boolean starvesLong = this.starving
+				&& (now - this.lastFedAt) >= (this.timings.lagAfterMs + (this.timings.lagAfterMs / 5));
+		final ParticipantInfo mine = this.setup.participant(this.me);
+		if (this.reconnecting && starvesLong && (mine != null)) {
+			// what the host said before is of no use without a link to it
+			rows.add(new Row(this.me, mine.name, colorOf(mine), LanProtocol.LAG_RECONNECTING, now - this.lastFedAt));
+		}
+		else if (this.lagging) {
 			final long since = now - this.lagReceivedAt;
 			for (final LagEntry e : this.lag) {
 				final ParticipantInfo p = this.setup.participant(e.participant);
@@ -522,8 +671,9 @@ public final class LanPlay {
 				rows.add(new Row(e.participant, p.name, colorOf(p), e.reason, e.waitedMs + since));
 			}
 		}
-		else if (this.starving && (now - this.lastFedAt) >= this.timings.lagAfterMs) {
-			// Turns stopped coming and the host has not said why: its own network thread stands still.
+		else if (starvesLong) {
+			// Turns stopped coming and the host has not said why: its own network thread stands still. The host names
+			// the one it waits for after the same time, and that word needs a moment to come.
 			final ParticipantInfo host = this.setup.participant(this.currentHost);
 			if (host != null) {
 				rows.add(new Row(host.id, host.name, colorOf(host), LanProtocol.LAG_LAGGING, now - this.lastFedAt));
@@ -536,7 +686,18 @@ public final class LanPlay {
 				w.loading = true;
 				return w;
 			}
-			return claimableAbsent() ? new Window(rows, false, true, -1, 0) : null;
+			if (claimableAbsent()) {
+				return new Window(rows, false, true, -1, 0);
+			}
+			final ParticipantInfo slowest = (this.slow == null) || ((now - this.slowHeardAt) > SLOW_REPORT_FRESH_MS) ? null
+					: this.setup.participant(this.slow.participant);
+			if (slowest == null) {
+				return null;
+			}
+			rows.add(new Row(slowest.id, slowest.name, colorOf(slowest), LanProtocol.LAG_SLOW, this.slow.waitedMs));
+			final Window w = new Window(rows, false, false, -1, -1);
+			w.line = true;
+			return w;
 		}
 		long longest = 0;
 		for (final Row r : rows) {
@@ -621,17 +782,20 @@ public final class LanPlay {
 				&& teamOf(mine) != teamOf(other);
 	}
 
-	/** Every human opponent is waited for or absent, there is one at least, and no computer plays against us. */
-	private boolean opponentsGone(final List<Row> rows) {
-		final ParticipantInfo mine = this.setup.participant(this.me);
-		if (mine == null || !isPlayer(this.me)) {
-			return false;
-		}
-		final int team = teamOf(mine);
+	private boolean isAgainstComputers() {
+		final int team = teamOf(this.setup.participant(this.me));
 		for (final SlotInfo s : this.setup.slots) {
 			if (s.kind == LanProtocol.SLOT_COMPUTER && s.team != team) {
-				return false;
+				return true;
 			}
+		}
+		return false;
+	}
+
+	/** Every human opponent is waited for or absent, there is one at least, and no computer plays against us. */
+	private boolean opponentsGone(final List<Row> rows) {
+		if (this.setup.participant(this.me) == null || !isPlayer(this.me) || isAgainstComputers()) {
+			return false;
 		}
 		boolean any = false;
 		for (final ParticipantInfo p : this.setup.participants) {

@@ -32,6 +32,7 @@ import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.input.touch.TouchSettings;
+import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.CheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
@@ -215,6 +216,67 @@ class FirstOpeningTest {
 		}
 	}
 
+	@Test
+	void theBarsOfDamagedUnitsAndOfAllUnitsAreOneChoice() throws IOException {
+		try (OwnOptions options = new OwnOptions(); InterfaceStage stage = new InterfaceStage(1600, 1200, 1f)) {
+			final GameOptionsDialog dialog = options(stage, true);
+			dialog.prepare();
+			final CheckBoxFrame always = (CheckBoxFrame) stage.root.getFrameByName("HealthBarsCheckBox", 0);
+			final CheckBoxFrame damaged = (CheckBoxFrame) stage.root.getFrameByName("SmashDamagedHealthBars", 0);
+			final CheckBoxFrame enemies = (CheckBoxFrame) stage.root.getFrameByName("SmashEnemyHealthBars", 0);
+			TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+			assertFalse(always.isChecked() || damaged.isChecked());
+			assertTrue(enemies.isChecked());
+			assertTrue(((CheckBoxFrame) stage.root.getFrameByName("SmashAllyHealthBars", 0)).isChecked());
+			always.onClick(0);
+			damaged.onClick(0);
+			assertFalse(always.isChecked());
+			enemies.onClick(0);
+			TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+			assertEquals(GameOptions.HEALTH_BARS_DAMAGED, GameOptions.get().getHealthBarMode());
+			assertFalse(GameOptions.get().isEnemyHealthBars());
+			assertTrue(GameOptions.get().isAllyHealthBars());
+			always.onClick(0);
+			assertFalse(damaged.isChecked());
+			TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+			assertTrue(GameOptions.get().isAlwaysShowStatusBars());
+			always.onClick(0);
+			TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+			assertEquals(GameOptions.HEALTH_BARS_ON_KEY, GameOptions.get().getHealthBarMode());
+		}
+	}
+
+	@Test
+	void theBarsInTeamColourAndThoseBySideAreOneChoice() throws IOException {
+		try (OwnOptions options = new OwnOptions(); InterfaceStage stage = new InterfaceStage(1600, 1200, 1f)) {
+			final GameOptionsDialog dialog = options(stage, true);
+			dialog.prepare();
+			final CheckBoxFrame team = (CheckBoxFrame) stage.root.getFrameByName("TeamHealthBarsCheckBox", 0);
+			final CheckBoxFrame sides = (CheckBoxFrame) stage.root.getFrameByName("SmashSideHealthBars", 0);
+			TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+			assertFalse(team.isChecked() || sides.isChecked());
+			assertEquals(LauncherOptions.HEALTH_BAR_COLORS_BY_LIFE, GameOptions.get().getHealthBarColors());
+			team.onClick(0);
+			sides.onClick(0);
+			assertFalse(team.isChecked());
+			TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+			assertEquals(LauncherOptions.HEALTH_BAR_COLORS_BY_SIDE, GameOptions.get().getHealthBarColors());
+			assertFalse(GameOptions.get().isTeamColoredHealthBars());
+			sides.setChecked(false);
+			TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+			assertTrue(sides.isChecked());
+			// a launcher's switch
+			GameOptions.get().setTeamColoredHealthBars(true);
+			assertEquals(LauncherOptions.HEALTH_BAR_COLORS_OF_TEAM, GameOptions.get().getHealthBarColors());
+			TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+			assertTrue(team.isChecked());
+			assertFalse(sides.isChecked());
+			team.onClick(0);
+			TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+			assertEquals(LauncherOptions.HEALTH_BAR_COLORS_BY_LIFE, GameOptions.get().getHealthBarColors());
+		}
+	}
+
 	/** The box shows what the graphics decide and leaves that so until the player presses it. */
 	@Test
 	void theGoldmineCounterFollowsTheGraphicsUntilItIsChosen() throws IOException {
@@ -234,6 +296,36 @@ class FirstOpeningTest {
 				TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
 				assertEquals(!reforged, GameOptions.get().isGoldmineCounter());
 			}
+		}
+	}
+
+	/** The box shows what the control scheme decides and leaves that so until the player presses it. */
+	@Test
+	void theDamageNumbersFollowTheSchemeUntilTheyAreChosen() throws IOException {
+		final TouchInputRouter router = new TouchInputRouter(TouchSettings.defaults(1, ControlScheme.TOUCH), () -> 0L,
+				false);
+		TouchInputRouter.install(router);
+		try {
+			for (final boolean arena : new boolean[] { true, false }) {
+				try (OwnOptions options = new OwnOptions(); InterfaceStage stage = new InterfaceStage(1600, 1200, 1f)) {
+					final GameOptionsDialog dialog = options(stage, true);
+					dialog.prepare();
+					final CheckBoxFrame box = (CheckBoxFrame) stage.root.getFrameByName("DamageNumbersCheckBox", 0);
+					router.setTouchLayout(arena ? TouchLayout.HERO_ARENA : TouchLayout.SMART);
+					TestObjects.call(dialog, "readGameplay", new Class<?>[0]);
+					assertEquals(arena, box.isChecked());
+					TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+					router.setTouchLayout(arena ? TouchLayout.SMART : TouchLayout.HERO_ARENA);
+					assertEquals(!arena, GameOptions.get().isDamageNumbers());
+					router.setTouchLayout(arena ? TouchLayout.HERO_ARENA : TouchLayout.SMART);
+					box.setChecked(!arena);
+					TestObjects.call(dialog, "writeGameplay", new Class<?>[0]);
+					assertEquals(!arena, GameOptions.get().isDamageNumbers());
+				}
+			}
+		}
+		finally {
+			TouchInputRouter.install(null);
 		}
 	}
 
@@ -363,7 +455,7 @@ class FirstOpeningTest {
 
 	@Test
 	void aPortraitIsMadeAndLetGoOfAgain() {
-		final MeleeUIInfoPanel.Portrait portrait = TestObjects.allocate(MeleeUIInfoPanel.Portrait.class);
+		final MeleeUIInfoPanel.Portrait portrait = MadeInterface.portrait();
 		final PortraitCameraManager camera = new PortraitCameraManager();
 		TestObjects.set(camera, "camera", new Camera());
 		TestObjects.set(camera, "position", new Vector3());

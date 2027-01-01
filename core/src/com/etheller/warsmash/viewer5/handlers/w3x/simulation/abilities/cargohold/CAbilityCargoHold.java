@@ -248,9 +248,10 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 			final float y) {
 		game.unitSoundEffectEvent(caster, getAlias());
 		final CUnit firstUnit = removeUnitAtIndex(caster, targetIndex);
-		firstUnit.setPointAndCheckUnstuck(x, y, game);
+		// Out before it is put down: what a script of a region there does to it (a pause, a hiding) stays.
 		firstUnit.setHidden(false);
 		firstUnit.setPaused(false, game);
+		firstUnit.setPointAndCheckUnstuck(x, y, game);
 		return firstUnit;
 	}
 
@@ -476,7 +477,7 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 	public int getCargoSlotsUsed() {
 		int used = 0;
 		for (final CUnit unit : this.cargoUnits) {
-			used += Math.max(1, unit.getUnitType().getCargoSize());
+			used += Math.max(1, unit.getCargoSize());
 		}
 		return used;
 	}
@@ -484,12 +485,12 @@ public class CAbilityCargoHold extends AbstractGenericNoIconAbility {
 	public void unloadAllInstant(final CSimulation game, final CUnit caster) {
 		if (!isEmpty()) {
 			game.unitSoundEffectEvent(caster, getAlias());
-			final int cargoCount = getCargoCount();
-			for (int i = 0; i < cargoCount; i++) {
-				final CUnit droppedUnit = removeUnitAtIndex(caster, cargoCount - i - 1);
-				droppedUnit.setPointAndCheckUnstuck(caster.getX(), caster.getY(), game);
+			// A script of a region they are put down in can kill or remove others who are still inside.
+			while (!isEmpty()) {
+				final CUnit droppedUnit = removeUnitAtIndex(caster, getCargoCount() - 1);
 				droppedUnit.setHidden(false);
 				droppedUnit.setPaused(false, game);
+				droppedUnit.setPointAndCheckUnstuck(caster.getX(), caster.getY(), game);
 			}
 		}
 	}

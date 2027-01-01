@@ -5,7 +5,10 @@ import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Consumer;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Graphics;
@@ -27,9 +30,11 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.units.custom.WTS;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraPreset;
@@ -78,17 +83,43 @@ final class DrawnGame {
 
 	/** @param saved the save the game goes on from, or null for a new game */
 	DrawnGame(final String script, final FileHandle saved) throws Exception {
+		this(script, saved, Collections.emptyMap());
+	}
+
+	/** @param mapFiles files the map has in place of its own ones or besides them; null for one it lacks */
+	DrawnGame(final String script, final FileHandle saved, final Map<String, byte[]> mapFiles) throws Exception {
+		this(data(script, mapFiles), saved, false, mapFiles.containsKey("war3mapUnits.doo"), game -> {
+		});
+	}
+
+	/** @param made told of the game before its map is read: if that fails, the game is still to be disposed */
+	DrawnGame(final MadeUpData data, final FileHandle saved, final boolean onlyComputers,
+			final Consumer<DrawnGame> made) throws Exception {
+		this(data, saved, onlyComputers, false, made);
+	}
+
+	private static MadeUpData data(final String script, final Map<String, byte[]> mapFiles) throws IOException {
+		final MadeUpData data = new MadeUpData(OldSaveWorld.MISC, script);
+		mapFiles.forEach(data::putInMap);
+		return data;
+	}
+
+	private DrawnGame(final MadeUpData data, final FileHandle saved, final boolean onlyComputers,
+			final boolean placedUnits, final Consumer<DrawnGame> made) throws Exception {
+		// a launcher's test in the same Java machine may have read other ones from its ini
+		WarsmashConstants.MAX_PLAYERS = 28;
+		WarsmashConstants.GAME_VERSION = 1;
 		installBackend();
 		this.resources = SessionResources.begin();
 		final War3MapConfig config = new War3MapConfig(16);
 		for (int i = 0; i < 2; i++) {
 			final CBasePlayer player = config.getPlayer(i);
-			player.setController(i == 0 ? CMapControl.USER : CMapControl.COMPUTER);
-			player.setAIDifficulty(i == 0 ? null : AIDifficulty.NORMAL);
+			final boolean user = (i == 0) && !onlyComputers;
+			player.setController(user ? CMapControl.USER : CMapControl.COMPUTER);
+			player.setAIDifficulty(user ? null : AIDifficulty.NORMAL);
 			player.setSlotState(CPlayerSlotState.PLAYING);
 			player.setTeam(i);
 		}
-		final MadeUpData data = new MadeUpData(OldSaveWorld.MISC, script);
 		this.viewer = new War3MapViewer(data, new CanvasProvider() {
 			@Override
 			public float getWidth() {
@@ -100,9 +131,13 @@ final class DrawnGame {
 				return Gdx.graphics.getHeight();
 			}
 		}, config, GameTurnManager.LOCAL);
+		made.accept(this);
 		// the same game each time, so that what is counted does not hang on a roll
 		this.viewer.setGameSeed(1229);
-		TestObjects.set(this.viewer, "gameData", OldSaveWorld.gameData());
+		final GameDataConstants constants = OldSaveWorld.gameData();
+		// the script makes the units of an ordinary game
+		TestObjects.set(constants, "loadUnitsFromWorldEditData", placedUnits);
+		TestObjects.set(this.viewer, "gameData", constants);
 		this.viewer.startLocations = new Vector2[16];
 		this.viewer.worldScene.enableAudio();
 		this.viewer.enableAudio();
@@ -114,7 +149,8 @@ final class DrawnGame {
 		final War3MapViewer.MapLoader loader = this.viewer.createMapLoader(map, information, 0);
 		Warcraft3MapRuntimeObjectData own = null;
 		while (!loader.process()) {
-			if ((this.viewer.allObjectData != null) && (this.viewer.allObjectData != own)) {
+			data.watcher.accept(loader);
+			if ((this.viewer.allObjectData != null) && (this.viewer.allObjectData != own) && !data.ownObjects) {
 				own = objects(this.viewer.allObjectData);
 				this.viewer.allObjectData = own;
 			}
@@ -157,8 +193,13 @@ final class DrawnGame {
 			load.getEnvironment().main();
 		}
 		else {
-			final SavedGame.Loading loading = load.getEnvironment().beginSavedGameLoad(this.viewer, saved);
-			while (!loading.next()) {
+			final SavedGame.Loading loading = load.getEnvironment().beginSavedGameLoad(this.viewer,
+					SavedGame.readAhead(saved));
+			boolean loaded = false;
+			while (!loaded) {
+				final long start = System.nanoTime();
+				loaded = loading.next();
+				data.savedGameWatcher.accept(loading, System.nanoTime() - start);
 			}
 		}
 		this.scope = this.viewer.simulation.getGlobalScope();
@@ -208,6 +249,12 @@ final class DrawnGame {
 			this.camera.updateCamera();
 			this.viewer.updateAndRender();
 		}
+	}
+
+	void lookAt(final float x, final float y, final float distance) {
+		this.camera.target.x = x;
+		this.camera.target.y = y;
+		this.camera.distance = distance;
 	}
 
 	/** Leaves the map as its screen does. */

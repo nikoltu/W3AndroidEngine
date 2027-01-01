@@ -2,6 +2,7 @@ package com.etheller.warsmash.parsers.jass;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -31,6 +32,7 @@ import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.launcher.StorageRoot;
+import com.etheller.warsmash.lan.LockstepTurnManager;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayRecording;
@@ -38,6 +40,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.SimulationChecksum;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameExit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayHeader;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayPlayer;
@@ -205,6 +208,62 @@ class WatchedReplayNativesTest {
 		assertEquals(kept, filesOf("watcher"));
 	}
 
+	/** Two players of one LAN game, of whom only one has saved the map before, by themselves. */
+	@Test
+	void aScriptOfALanGameNeitherSeesNorMakesNorLoadsSaves() throws Exception {
+		write("one", "CustomMapData/codes.txt", codes("mine"));
+		write("one", "Save/Player/Zone/One.w3z", "a save");
+		write("two", "CustomMapData/codes.txt", codes("mine"));
+		final List<List<String>> seen = new ArrayList<>();
+		for (final String player : new String[] { "one", "two" }) {
+			StorageRoot.set(this.temp.resolve(player).toFile());
+			readProgressAnew();
+			final NativeTestWorld world = world(null);
+			world.viewer.setGameTurnManager(TestObjects.allocate(LockstepTurnManager.class));
+			seen.add(script(world));
+			call(world, "SaveGame", "Zone\\One");
+			call(world, "SaveGameCheckpoint", "Zone\\Two", false);
+			call(world, "LoadGame", "Zone\\One", false);
+			world.renderEvents = 0;
+			call(world, "DisplayLoadDialog");
+			world.viewer.scriptUiState.flushFrames();
+			assertEquals(0, world.renderEvents);
+			assertEquals("[]", TestObjects.get(world.viewer, "pendingSaves").toString());
+			assertEquals(null, TestObjects.get(world.viewer, "pendingLoad"));
+			CSaveStorage.finishSmallWrites();
+			CSaveStorage.finishBackgroundWrites();
+		}
+		assertEquals(seen.get(0), seen.get(1));
+		assertTrue(Files.exists(this.temp.resolve("one/Save/Player/Zone/One.w3z")));
+	}
+
+	/** The difficulty a player chose last is that player's own; what the map's script sets is the same for all. */
+	@Test
+	void theDefaultDifficultyOfALanGameIsTheGamesAndNotThePlayers() throws Exception {
+		for (final CMapDifficulty own : new CMapDifficulty[] { CMapDifficulty.EASY, CMapDifficulty.HARD }) {
+			StorageRoot.set(this.temp.resolve(own.name()).toFile());
+			readProgressAnew();
+			CCampaignProgress.setDefaultDifficulty(own.ordinal());
+			final NativeTestWorld world = world(null);
+			world.viewer.setGameTurnManager(TestObjects.allocate(LockstepTurnManager.class));
+			final War3MapConfig config = new War3MapConfig(16);
+			config.setGameDifficulty(CMapDifficulty.NORMAL);
+			ConfigNatives.registerDefaultDifficulty(world.program, config,
+					world.program.getGlobalScope().getHandleType("gamedifficulty"), world.viewer);
+			assertEquals("GetDefaultDifficulty gamedifficulty:NORMAL", call(world, "GetDefaultDifficulty"));
+			call(world, "SetDefaultDifficulty", CMapDifficulty.INSANE);
+			assertEquals("GetDefaultDifficulty gamedifficulty:INSANE", call(world, "GetDefaultDifficulty"));
+			// the lobby's run of the map's script, which gives the game its difficulty
+			config.setOfNetworkGame(true);
+			ConfigNatives.registerDefaultDifficulty(world.program, config,
+					world.program.getGlobalScope().getHandleType("gamedifficulty"), null);
+			assertEquals("GetDefaultDifficulty gamedifficulty:NORMAL", call(world, "GetDefaultDifficulty"));
+			assertEquals(own.ordinal(), CCampaignProgress.getDefaultDifficulty());
+			CSaveStorage.finishSmallWrites();
+			CSaveStorage.finishBackgroundWrites();
+		}
+	}
+
 	@Test
 	void aWatchedGameLeadsToNoOther() throws Exception {
 		for (final boolean watched : new boolean[] { false, true }) {
@@ -226,6 +285,52 @@ class WatchedReplayNativesTest {
 				final CGameExit exit = world.viewer.getGameExit();
 				assertEquals(!watched, exit.hasNextLevel(), leave);
 				assertEquals(!watched, exit.isCampaignSelectScreenForced(), leave);
+			}
+		}
+	}
+
+	/** A save waits for the end of the step, which the game does not reach when it is left at once. */
+	@Test
+	void whatLeavesTheMapWaitsForTheSaveAskedForBefore() throws Exception {
+		for (final String leave : new String[] { "ChangeLevel", "RestartGame", "ReloadGame", "EndGame" }) {
+			final NativeTestWorld world = world(null);
+			TestObjects.set(world.viewer, "mapFileName", "Maps/This.w3x");
+			call(world, "SaveGame", "Zone\\One");
+			if (leave.equals("ChangeLevel")) {
+				call(world, leave, "Maps/Next.w3x", false);
+			}
+			else {
+				call(world, leave, false);
+			}
+			assertEquals("[]", world.gamesEnded.toString(), leave);
+			((java.util.Collection<?>) TestObjects.get(world.viewer, "pendingSaves")).clear();
+			((Runnable) TestObjects.get(world.viewer, "afterPendingSave")).run();
+			assertEquals("[false]", world.gamesEnded.toString(), leave);
+		}
+	}
+
+	private static void leave(final NativeTestWorld world, final String how) {
+		if (how.startsWith("Maps")) {
+			call(world, "ChangeLevel", how, true);
+		}
+		else {
+			call(world, how, true);
+		}
+	}
+
+	/** The score screen of the first end is open, and the script that opened it runs on to the end of its step. */
+	@Test
+	void aMissionEndedTwiceInAStepGoesWhereItsFirstEndLeads() throws Exception {
+		final String[] ways = { "Maps/Next.w3x", "Maps/Other.w3x", "EndGame", "RestartGame", "ReloadGame" };
+		final String[] leadTo = { "Maps/Next.w3x", "Maps/Other.w3x", null, "Maps/This.w3x", "Maps/This.w3x" };
+		for (int i = 0; i < ways.length; i++) {
+			for (final String second : ways) {
+				final NativeTestWorld world = world(null);
+				TestObjects.set(world.viewer, "mapFileName", "Maps/This.w3x");
+				leave(world, ways[i]);
+				TestObjects.set(world.viewer, "gameEnded", true);
+				leave(world, second);
+				assertEquals(leadTo[i], world.viewer.getGameExit().getNextLevel(), ways[i] + ", then " + second);
 			}
 		}
 	}

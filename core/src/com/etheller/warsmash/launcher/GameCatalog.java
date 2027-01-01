@@ -38,6 +38,7 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.movie.IntroFilms;
 import com.etheller.warsmash.movie.Movie;
 import com.etheller.warsmash.movie.Movies;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -105,7 +106,7 @@ public class GameCatalog {
 		public final List<CampaignCatalog.Entry> custom;
 		/** The folders of the custom campaigns that do not lie at the top of the content folder. */
 		private final Map<File, String> folders;
-		/** The custom campaigns by folder, as their page lists them. */
+		/** The custom campaigns by folder, as their page lists them, with those that cannot be played. */
 		public final FileFolders<CampaignCatalog.Entry> customFolders;
 		/** Why each mission of a custom campaign cannot be played, by entry and button. */
 		private final Map<CampaignCatalog.Entry, MapIssue[]> customIssues;
@@ -130,7 +131,8 @@ public class GameCatalog {
 			this.movies = movies;
 			this.oldMovies = oldMovies;
 			this.mapIssues = mapIssues;
-			this.custom = custom;
+			this.custom = new ArrayList<>(custom);
+			this.custom.removeIf(CampaignCatalog.Entry::isLeftOut);
 			this.customIssues = customIssues;
 			this.folders = folders;
 			this.customFolders = new FileFolders<>(custom, this::customFolder);
@@ -226,8 +228,12 @@ public class GameCatalog {
 		public final MapIssue issue;
 		/** The name in the list; maps of the same name and players also say where they lie. */
 		public String label;
+		/** Whether the player imported or downloaded it with the launcher, which can delete it then. */
+		public boolean imported;
 		/** What a search finds the map by, made by the first one. */
 		String searched;
+		/** What the map is sorted by, made by the first comparison. */
+		private String sorted;
 
 		MapEntry(final String path, final int players, final String name, final boolean melee) {
 			this(path, players, name, melee, MapIssue.NONE);
@@ -241,6 +247,14 @@ public class GameCatalog {
 			this.melee = melee;
 			this.issue = issue;
 			this.label = name;
+		}
+
+		/** What the map is sorted by among those of its number of players: its name as it reads. */
+		String sorted() {
+			if (this.sorted == null) {
+				this.sorted = GlueText.searched(this.name);
+			}
+			return this.sorted;
 		}
 	}
 
@@ -317,6 +331,10 @@ public class GameCatalog {
 		public MapIssue issue = MapIssue.NONE;
 		/** The name of the player's own map or campaign file that is gone; null for none or a map of the game data. */
 		public String missingFile;
+		/** Written by a later version of this engine. */
+		private boolean newer;
+		/** What a search finds the save by, made by the first one. */
+		private String searched;
 
 		SaveEntry(final ManyFiles.Facts facts) {
 			final String fileName = facts.file.getName();
@@ -342,9 +360,17 @@ public class GameCatalog {
 		/** Why the save cannot be loaded, in the words of the launcher; null for one that can. */
 		public String reasonText(final LauncherText.Source words) {
 			final String reason = reason();
-			return reason == null ? null
-					: (this.loadability == SavedGame.Loadability.LOADABLE) && (this.missingFile != null)
-							? words.get("game_save_map_missing", this.missingFile) : words.get(reason);
+			if (reason == null) {
+				return null;
+			}
+			if (this.newer) {
+				return words.get("game_save_newer_version");
+			}
+			if ((this.loadability == SavedGame.Loadability.LOADABLE) && (this.issue == MapIssue.MISSING)) {
+				return this.missingFile != null ? words.get("game_save_map_missing", this.missingFile)
+						: words.get("game_save_data_missing");
+			}
+			return words.get(reason);
 		}
 
 		public static String reason(final SavedGame.Loadability loadability) {
@@ -447,6 +473,8 @@ public class GameCatalog {
 		public GameReplays.Problem problem;
 		/** Recorded by another version of the engine. */
 		public boolean otherVersion;
+		/** In a format that a later version of this engine writes. */
+		private boolean newer;
 		/**
 		 * Recorded by a version whose simulation plays the game differently: never played, not even tried anyway (see
 		 * {@link GameReplays#isSupported}).
@@ -489,6 +517,17 @@ public class GameCatalog {
 					&& ((length == path.length()) || (path.charAt(path.length() - length - 1) == File.separatorChar));
 		}
 
+		/** Whether its row of the list says that such replays are not supported at all. */
+		public boolean isKindUnsupported() {
+			return !this.damaged && (this.warcraft || this.unsupported);
+		}
+
+		/** What that row says, in the launcher's words. */
+		public String kindProblem() {
+			return this.warcraft ? LauncherText.get("replay_warcraft")
+					: LauncherText.get("replay_not_supported", this.version);
+		}
+
 		public boolean playable() {
 			return !this.damaged && (this.unplayable == null);
 		}
@@ -514,7 +553,8 @@ public class GameCatalog {
 			if (this.damaged) {
 				// One of a version whose files this engine cannot read, or no whole replay. Neither can be tried
 				// anyway, so the game data's text, which ends in that question, is not the one to show.
-				return LauncherText.get(this.otherVersion ? "replay_other_version" : "replay_damaged");
+				return LauncherText.get(this.newer ? "replay_newer_version"
+						: this.otherVersion ? "replay_other_version" : "replay_damaged");
 			}
 			if (this.warcraft) {
 				return LauncherText.get("replay_warcraft");
@@ -528,9 +568,10 @@ public class GameCatalog {
 		}
 	}
 
-	/** The formats of what is kept of the replays and saves between runs. */
+	/** The formats of what is kept of the replays, saves and custom campaigns between runs. */
 	private static final int REPLAY_FACTS = 1;
 	private static final int SAVE_FACTS = 1;
+	private static final int CAMPAIGN_FACTS = 1;
 	/** Save, a profile, and the folders zone maps keep their saves in. */
 	private static final int SAVE_FOLDER_DEPTH = 4;
 
@@ -556,6 +597,9 @@ public class GameCatalog {
 	/** The campaigns as they were answered last, and the files they were read from. */
 	private Campaigns lastCampaigns;
 	private String lastCampaignsStamp;
+	/** The achievements as they were answered last; used by the worker only. */
+	private AchievementDefs lastDefs;
+	private String lastDefsEdition;
 	/**
 	 * The file the last start was refused for because it had changed. Its list is read again then, once: the game is
 	 * started after that even when the file goes on changing.
@@ -568,6 +612,8 @@ public class GameCatalog {
 	/** The facts of the replays and their maps, and of the saves; both used by the worker only. */
 	private final FactsCache replayFacts;
 	private final FactsCache saveFacts;
+	/** What the custom campaigns told; used by the worker only. */
+	private final FactsCache campaignFacts;
 	/** The build that found out which saves it can load; one that does not know itself asks again at every start. */
 	private final String build;
 	private Element tilesets;
@@ -592,6 +638,7 @@ public class GameCatalog {
 		this.mapList = mapList;
 		this.replayFacts = new FactsCache(factsFile(mapList, "replays"), (REPLAY_FACTS << 16) | CReplay.FORMAT_VERSION);
 		this.saveFacts = new FactsCache(factsFile(mapList, "saves"), SAVE_FACTS);
+		this.campaignFacts = new FactsCache(factsFile(mapList, "campaigns"), CAMPAIGN_FACTS);
 		final BuildInfo known = BuildInfo.current();
 		this.build = BuildInfo.UNKNOWN_COMMIT.equals(known.getBuildId()) ? UUID.randomUUID().toString()
 				: known.getVersionName() + "|" + known.getBuildId();
@@ -607,6 +654,7 @@ public class GameCatalog {
 	private void sweepLeftovers() {
 		sweepSaves(this.saves, SAVE_FOLDER_DEPTH);
 		AtomicFileWrite.sweepFolder(replayFolder());
+		AtomicFileWrite.sweepFolder(new File(replayFolder(), GameReplays.KEPT_FOLDER));
 		final File custom = CustomContent.folder(this.ini);
 		if (custom != null) {
 			AtomicFileWrite.sweepFolder(new File(custom, CustomContent.IMPORT_FOLDER));
@@ -834,7 +882,7 @@ public class GameCatalog {
 
 	/**
 	 * The custom campaigns of the content folder, with the missions that cannot be played; a file that cannot be read
-	 * as a campaign is left out. A file that is as it was the last time is not opened again.
+	 * as a campaign is an entry that tells why. A file that is as it was the last time is not opened again.
 	 *
 	 * @param madeFor what else the entries tell of: the progress of the custom campaigns and the language
 	 */
@@ -842,12 +890,14 @@ public class GameCatalog {
 			final String madeFor, final List<CampaignCatalog.Entry> custom,
 			final Map<CampaignCatalog.Entry, MapIssue[]> issues) {
 		final Map<String, CustomCampaign> kept = new LinkedHashMap<>();
-		final List<File> files = new ArrayList<>();
+		final List<ManyFiles.Facts> files = new ArrayList<>();
 		for (final ManyFiles.Facts file : facts) {
+			final CampaignAnswers answers = keptAnswers(file);
 			CustomCampaign known = this.customCampaigns.get(stampOf(file));
 			if ((known == null) || (known.catalog != catalog) || !known.madeFor.equals(madeFor)) {
 				known = new CustomCampaign(file.file, catalog, madeFor);
-				files.add(file.file);
+				known.answers = answers;
+				files.add(file);
 			}
 			kept.put(stampOf(file), known);
 		}
@@ -855,6 +905,7 @@ public class GameCatalog {
 		if (!files.isEmpty()) {
 			openCustomCampaigns(catalog, files);
 		}
+		this.campaignFacts.keep("");
 		for (final CustomCampaign campaign : kept.values()) {
 			if (campaign.entry != null) {
 				custom.add(campaign.entry);
@@ -863,13 +914,15 @@ public class GameCatalog {
 		}
 	}
 
-	/** What a campaign file of the content folder was read to; no entry for a file that is no campaign. */
+	/** What a campaign file of the content folder was read to. */
 	private static final class CustomCampaign {
 		private final File file;
 		private final CampaignCatalog catalog;
 		private final String madeFor;
 		private CampaignCatalog.Entry entry;
 		private MapIssue[] issues;
+		/** What its file told in an earlier run, or null. */
+		private CampaignAnswers answers;
 
 		CustomCampaign(final File file, final CampaignCatalog catalog, final String madeFor) {
 			this.file = file;
@@ -878,7 +931,39 @@ public class GameCatalog {
 		}
 	}
 
-	private void openCustomCampaigns(final CampaignCatalog catalog, final List<File> files) {
+	/** A campaign file gives other texts in another language. */
+	private String campaignStamp(final ManyFiles.Facts file) {
+		return file.length + ":" + file.modified + "|" + GameLanguage.effective(this.ini);
+	}
+
+	private CampaignAnswers keptAnswers(final ManyFiles.Facts file) {
+		try {
+			final DataInputStream kept = this.campaignFacts.get(file.file.getPath(), campaignStamp(file));
+			return kept == null ? null : new CampaignAnswers(kept);
+		}
+		catch (final IOException e) {
+			LauncherLog.w("The kept facts of a campaign do not read: " + file.file.getName(), e);
+			return null;
+		}
+	}
+
+	/** Lists a campaign by what its file told in an earlier run; false when the file is to be asked. */
+	private boolean addKeptCampaign(final CampaignCatalog catalog, final CustomCampaign read,
+			final Map<String, CCampaignProgress.Snapshot> progress) {
+		if (read.answers == null) {
+			return false;
+		}
+		try {
+			final War3Campaign campaign = War3Campaign.listed(read.file, read.answers);
+			addCustomCampaign(catalog, campaign, progress.get(campaign.getKey()), read);
+		}
+		catch (final IOException | CampaignAnswers.NotKept e) {
+			return false;
+		}
+		return read.answers.isComplete();
+	}
+
+	private void openCustomCampaigns(final CampaignCatalog catalog, final List<ManyFiles.Facts> changed) {
 		final Map<File, CustomCampaign> asked = new HashMap<>();
 		for (final CustomCampaign campaign : this.customCampaigns.values()) {
 			asked.put(campaign.file, campaign);
@@ -886,6 +971,17 @@ public class GameCatalog {
 		GameLanguage.useInGame(this.ini);
 		final Map<String, CCampaignProgress.Snapshot> progress = CCampaignProgress
 				.readCustomSnapshots(profileFolder());
+		final Map<File, String> stamps = new HashMap<>();
+		final List<File> files = new ArrayList<>();
+		for (final ManyFiles.Facts file : changed) {
+			final CustomCampaign read = asked.get(file.file);
+			if (!addKeptCampaign(catalog, read, progress)) {
+				leaveOut(read, file.file.getName(), "campaign_problem_unreadable");
+				files.add(file.file);
+				stamps.put(file.file, campaignStamp(file));
+			}
+			read.answers = null;
+		}
 		for (int from = 0; from < files.size(); from += OPEN_CAMPAIGNS) {
 			final List<War3Campaign> opened = ManyFiles.read(
 					files.subList(from, Math.min(files.size(), from + OPEN_CAMPAIGNS)), GameCatalog::openCampaign);
@@ -894,6 +990,7 @@ public class GameCatalog {
 					if (campaign != null) {
 						addCustomCampaign(catalog, campaign, progress.get(campaign.getKey()),
 								asked.get(campaign.getFile()));
+						keepAnswers(campaign, stamps.get(campaign.getFile()));
 					}
 				}
 			}
@@ -907,9 +1004,21 @@ public class GameCatalog {
 		}
 	}
 
+	private void keepAnswers(final War3Campaign campaign, final String stamp) {
+		try {
+			final byte[] answers = ((CampaignAnswers) campaign.getContents()).toBytes();
+			if (answers != null) {
+				this.campaignFacts.put(campaign.getFile().getPath(), stamp, answers);
+			}
+		}
+		catch (final IOException e) {
+			LauncherLog.w("Unable to keep the facts of " + campaign.getFile().getName(), e);
+		}
+	}
+
 	private static War3Campaign openCampaign(final File file) {
 		try {
-			return War3Campaign.open(file);
+			return War3Campaign.open(file, CampaignAnswers::new);
 		}
 		catch (final IOException | RuntimeException e) {
 			LauncherLog.w("Not a campaign: " + file.getName(), e);
@@ -926,18 +1035,25 @@ public class GameCatalog {
 		}
 	}
 
+	private static void leaveOut(final CustomCampaign read, final String name, final String problem) {
+		read.entry = CampaignCatalog.leftOut(read.file, name, problem);
+		read.issues = new MapIssue[0];
+	}
+
 	private void addCustomCampaign(final CampaignCatalog catalog, final War3Campaign campaign,
 			final CCampaignProgress.Snapshot saved, final CustomCampaign read) {
 		final String name = campaign.getFile().getName();
 		if (campaign.getInfo().getButtons().isEmpty()) {
 			// Importing it is refused for the same reason.
 			LauncherLog.w("A campaign without missions: " + name, null);
+			leaveOut(read, MapNames.readable(campaign.getName(), name), "campaign_problem_no_missions");
 			return;
 		}
 		try {
 			final CampaignCatalog.Entry entry = catalog.customEntry(campaign,
 					saved != null ? saved : CCampaignProgress.emptySnapshot());
 			if (entry.isForsakenKingdom() && !catalog.hasForsakenKingdom()) {
+				leaveOut(read, entry.getData().getName(), "campaign_problem_game_data");
 				return;
 			}
 			final List<CampaignMission> missions = entry.getMissions(false);
@@ -961,6 +1077,10 @@ public class GameCatalog {
 	public AchievementDefs achievementDefs() {
 		try {
 			return this.worker.submit(() -> {
+				final String asked = this.edition;
+				if ((this.lastDefs != null) && Objects.equals(asked, this.lastDefsEdition)) {
+					return this.lastDefs;
+				}
 				final DataSource data = data();
 				AchievementDefs defs = AchievementDefs.load(data);
 				if (defs == null) {
@@ -969,7 +1089,9 @@ public class GameCatalog {
 				if (defs == null) {
 					defs = AchievementDefs.classic();
 				}
-				return defs != null && LauncherKeys.EDITION_ROC.equals(this.edition) ? defs.withoutExpansion() : defs;
+				this.lastDefs = defs != null && LauncherKeys.EDITION_ROC.equals(asked) ? defs.withoutExpansion() : defs;
+				this.lastDefsEdition = asked;
+				return this.lastDefs;
 			}).get();
 		}
 		catch (final InterruptedException e) {
@@ -1074,6 +1196,11 @@ public class GameCatalog {
 		run(() -> Movies.find(data(), names, screenWidth), done);
 	}
 
+	/** The films the launcher opens with, see {@link IntroFilms}; null when unreadable. */
+	public void introFilms(final int screenWidth, final Consumer<List<Movie>> done) {
+		run(() -> IntroFilms.find(data(), screenWidth), done);
+	}
+
 	/** The campaigns and the progress of each profile folder given, in their order; null when unreadable. */
 	public void progress(final List<File> folders, final Consumer<List<CCampaignProgress.Snapshot>> done) {
 		final String asked = this.edition;
@@ -1113,8 +1240,8 @@ public class GameCatalog {
 			final Set<String> unlocked = CampaignUnlock.read(profileFolder());
 			final List<UnlockEntry> found = new ArrayList<>();
 			for (final CampaignCatalog.Entry entry : campaignCatalog(asked).getEntries()) {
-				found.add(new UnlockEntry(entry.getSection(), entry.getData().getHeader(), entry.getData().getName(),
-						unlocked.contains(entry.getSection())));
+				found.add(new UnlockEntry(entry.getProgressSection(), entry.getData().getHeader(), entry.getData().getName(),
+						unlocked.contains(entry.getProgressSection())));
 			}
 			return found;
 		}, done);
@@ -1156,11 +1283,24 @@ public class GameCatalog {
 				this.maps = listing.maps;
 				this.skipped = listing.skipped;
 				labelNamesakes(this.maps);
+				markImported(this.maps, CustomContent.folder(this.ini));
+				for (final MapEntry map : this.maps) {
+					// Else the first letter of a search does it for all of them on the launcher's own thread.
+					MapFilter.searched(map);
+				}
 				// Made here, off the launcher's thread, so a list of thousands of maps does not hold a page up.
 				this.mapTree = MapFolders.build(this.maps, this.skipped);
 			}
 			return this.maps;
 		}, done);
+	}
+
+	/** Asked here for all maps, since a page asks with every row it scrolls into view. */
+	private static void markImported(final List<MapEntry> maps, final File folder) {
+		final List<Boolean> imported = ManyFiles.look(maps, map -> CustomContent.importedMap(folder, map.path) != null);
+		for (int i = 0; i < imported.size(); i++) {
+			maps.get(i).imported = imported.get(i);
+		}
 	}
 
 	/** The open data has looked at its folders before the maps in them changed, and remembers misses too. */
@@ -1222,6 +1362,24 @@ public class GameCatalog {
 		run(() -> Objects.equals(details.stamp, details.file == null ? null : stampOf(details.file)), done);
 	}
 
+	/** The saves whose name has the text, without minding capitals and accents. */
+	public static List<SaveEntry> savesWith(final List<SaveEntry> saves, final String text) {
+		final String wanted = GlueText.searched(text).trim();
+		if (wanted.isEmpty()) {
+			return saves;
+		}
+		final List<SaveEntry> found = new ArrayList<>();
+		for (final SaveEntry entry : saves) {
+			if (entry.searched == null) {
+				entry.searched = GlueText.searched(entry.name);
+			}
+			if (entry.searched.contains(wanted)) {
+				found.add(entry);
+			}
+		}
+		return found;
+	}
+
 	/** The save of a list by its name, or null. */
 	public static SaveEntry saveNamed(final List<SaveEntry> saves, final String name) {
 		if (saves != null) {
@@ -1254,6 +1412,8 @@ public class GameCatalog {
 		public final boolean changed;
 		/** Why the engine cannot play its map; {@link MapIssue#NONE} when it can. */
 		public final MapIssue issue;
+		/** What its map takes; null when that is not known or nobody could be asked about it. */
+		public MapMemory memory;
 
 		LaunchCheck(final boolean gone, final boolean changed, final MapIssue issue) {
 			this.gone = gone;
@@ -1270,8 +1430,14 @@ public class GameCatalog {
 	 * Looks at a game about to be started as it is on the disk now; null when the catalog was closed before the answer.
 	 */
 	public void launchCheck(final LaunchRequest request, final Consumer<LaunchCheck> done) {
-		run(() -> check(request),
-				check -> done.accept(check == null ? new LaunchCheck(false, false, MapIssue.NONE) : check),
+		run(() -> {
+			final LaunchCheck check = check(request);
+			// The others of a LAN game would wait for the answer.
+			if (check.ready() && !request.lan) {
+				check.memory = MapMemory.of(data(), request);
+			}
+			return check;
+		}, check -> done.accept(check == null ? new LaunchCheck(false, false, MapIssue.NONE) : check),
 				() -> done.accept(null));
 	}
 
@@ -1325,7 +1491,7 @@ public class GameCatalog {
 	/** What the map says of the seats of its lobby; null when it cannot be read. */
 	public void mapSeats(final String path, final Consumer<net.warsmash.lan.maps.MapSeats> done) {
 		run(() -> {
-			final War3Map map = War3MapViewer.beginLoadingMap(data(), path);
+			final War3Map map = War3MapViewer.openMapToLook(data(), path);
 			try {
 				return com.etheller.warsmash.lan.LanGameStart.seats(map.readMapInformation());
 			}
@@ -1427,12 +1593,13 @@ public class GameCatalog {
 				LauncherLog.w("The map cannot be shared in a LAN game: " + problem);
 				return null;
 			}
-			final War3Map map = War3MapViewer.beginLoadingMap(data(), path);
+			final War3Map map = War3MapViewer.openMapToLook(data(), path);
 			try {
 				final War3MapW3i w3i = map.readMapInformation();
 				final int[] layout = com.etheller.warsmash.lan.LanGameStart.playerLayout(w3i);
 				final int players = layout[0] > 0 ? layout[0] : w3i.getPlayers().size();
-				info.title = MapNames.nameOf(w3i, Warcraft3MapObjectData.loadWTS(map), path);
+				info.title = com.etheller.warsmash.launcher.lan.LanText
+						.mapTitle(MapNames.nameOf(w3i, Warcraft3MapObjectData.loadWTS(map), path));
 				final int[] playable = w3i.getPlayableSize();
 				info.playableWidth = Math.max(0, Math.min(65535, playable[0]));
 				info.playableHeight = Math.max(0, Math.min(65535, playable[1]));
@@ -1570,9 +1737,9 @@ public class GameCatalog {
 
 	/**
 	 * Ladder seasons and the Reign of Chaos copies keep the names of the maps they change, so maps of the same name
-	 * and players are told apart by their folder, or by their file when the folders are the same, too.
+	 * and players are told apart by their folder, or by their file when folders are the same, too, or else by both.
 	 */
-	private static void labelNamesakes(final List<MapEntry> entries) {
+	static void labelNamesakes(final List<MapEntry> entries) {
 		final Map<String, List<MapEntry>> byName = new HashMap<>();
 		for (final MapEntry entry : entries) {
 			entry.label = entry.name;
@@ -1583,14 +1750,23 @@ public class GameCatalog {
 				continue;
 			}
 			final Set<String> folders = new HashSet<>();
+			final Set<String> files = new HashSet<>();
 			for (final MapEntry entry : namesakes) {
 				folders.add(folderLabel(entry.path));
+				files.add(fileName(entry.path).toLowerCase(Locale.ROOT));
 			}
 			final boolean byFolder = folders.size() == namesakes.size();
+			final boolean byFile = files.size() == namesakes.size();
 			for (final MapEntry entry : namesakes) {
-				entry.label = entry.name + " (" + (byFolder ? folderLabel(entry.path) : fileName(entry.path)) + ")";
+				entry.label = entry.name + " (" + (byFolder ? folderLabel(entry.path)
+						: byFile ? fileName(entry.path) : pathLabel(entry.path)) + ")";
 			}
 		}
+	}
+
+	private static String pathLabel(final String path) {
+		final String folder = CampaignChoice.mapFolder(path);
+		return folder.isEmpty() ? fileName(path) : folder + "/" + fileName(path);
 	}
 
 	private static String fileName(final String path) {
@@ -1640,7 +1816,7 @@ public class GameCatalog {
 			final File file = fileOf(path);
 			final String stamp = file == null ? null : stampOf(file);
 			// A replay's map can be one outside the game data, named by its file.
-			final War3Map map = War3MapViewer.beginLoadingMap(data, path);
+			final War3Map map = War3MapViewer.openMapToLook(data, path);
 			try {
 				final War3MapW3i info = map.readMapInformation();
 				final WTS wts = Warcraft3MapObjectData.loadWTS(map);
@@ -1710,6 +1886,7 @@ public class GameCatalog {
 	public void saves(final Consumer<List<SaveEntry>> done) {
 		run(() -> {
 			final File[] files = profileFolder().listFiles((folder, name) -> !HiddenFiles.isHidden(name)
+					&& !CSaveStorage.isLeftGame(name)
 					&& name.toLowerCase(Locale.ROOT).endsWith(CSaveStorage.SAVE_EXTENSION));
 			final List<SaveEntry> saves = new ArrayList<>();
 			final List<SaveEntry> unread = new ArrayList<>();
@@ -1737,10 +1914,72 @@ public class GameCatalog {
 			}
 			saves.removeIf(entry -> (entry.mapFile != null) && MapListContainer.isTestMap(entry.mapFile));
 			this.saveFacts.keep(profileFolder().getPath() + File.separator);
-			Collections.sort(saves, (a, b) -> Long.compare(b.saved, a.saved));
+			final long now = System.currentTimeMillis();
+			Collections.sort(saves, (a, b) -> DatedNames.newerFirst(a.saved, b.saved, now));
 			findSaveIssues(saves);
 			return saves;
 		}, done);
+	}
+
+	/** The game the profile's player left by leaving the program, with the name of its map. */
+	public static final class LeftGameEntry {
+		public final SaveEntry save;
+		public final String mapName;
+
+		LeftGameEntry(final SaveEntry save, final String mapName) {
+			this.save = save;
+			this.mapName = mapName;
+		}
+
+		/** The map and how long it was played, or why this engine cannot go on with it. */
+		public String line(final LauncherText.Source words) {
+			return this.save.loadable() ? MapNames.withoutColours(this.mapName) + " \u2013 " + CampaignChoice.elapsed(this.save.gameTime)
+					: this.save.reasonText(words);
+		}
+	}
+
+	/** The game left by leaving the program; null for none. */
+	public void leftGame(final Consumer<LeftGameEntry> done) {
+		run(() -> {
+			CSaveStorage.finishBackgroundWrites();
+			final File file = new File(profileFolder(), CSaveStorage.LEFT_GAME + CSaveStorage.SAVE_EXTENSION);
+			if (!file.isFile()) {
+				return null;
+			}
+			final SaveEntry entry = new SaveEntry(ManyFiles.look(Arrays.asList(file)).get(0));
+			if (!readSave(entry)) {
+				return null;
+			}
+			final SavedGame.Loadability failed = SavedGame.failedLoad(new FileHandle(file));
+			entry.loadability = failed != null ? failed : entry.loadability;
+			findSaveIssues(Arrays.asList(entry));
+			return new LeftGameEntry(entry, entry.loadable() ? nameOfMap(entry) : "");
+		}, done);
+	}
+
+	private String nameOfMap(final SaveEntry entry) {
+		try {
+			if (entry.customCampaign == null) {
+				return nameOfMap(data(), entry.mapFile);
+			}
+			try (War3Campaign campaign = War3Campaign.open(CustomCampaigns.find(this.ini, entry.customCampaign))) {
+				return nameOfMap(campaign.over(data()), entry.mapFile);
+			}
+		}
+		catch (final IOException | RuntimeException e) {
+			LauncherLog.w("The name of a left game's map is not read", e);
+			return MapSections.fileName(entry.mapFile);
+		}
+	}
+
+	private static String nameOfMap(final DataSource data, final String mapFile) throws IOException {
+		final War3Map map = War3MapViewer.openMapToLook(data, mapFile);
+		try {
+			return MapNames.nameOf(map.readMapInformation(), Warcraft3MapObjectData.loadWTS(map), mapFile);
+		}
+		finally {
+			map.close();
+		}
 	}
 
 	private String stampOf(final SaveEntry entry) {
@@ -1771,6 +2010,7 @@ public class GameCatalog {
 			return false;
 		}
 		entry.loadability = read.loadability;
+		entry.newer = read.newer;
 		final SavedGame.Header header = read.header;
 		if (header == null) {
 			return true;
@@ -1825,11 +2065,14 @@ public class GameCatalog {
 	}
 
 	/**
-	 * The replays, LastReplay first and then the newest first, each with its map, players, length and whether this
+	 * The replays, LastReplay first and then the latest game first (a copied file has a time of its
+	 * own, and the list shows when the game was played), each with its map, players, length and whether this
 	 * engine plays it; those in the folders below too, each with its folder. Warcraft III replays put in the folder are listed too, as replays of another game.
 	 */
 	public void replays(final Consumer<List<ReplayEntry>> done) {
 		run(() -> {
+			// the last game's replay may still be on its way to its place
+			CSaveStorage.finishBackgroundWrites();
 			final List<ReplayEntry> replays = new ArrayList<>();
 			final Map<ReplayEntry, DataInputStream> facts = new HashMap<>();
 			final List<ReplayEntry> unread = new ArrayList<>();
@@ -1893,8 +2136,14 @@ public class GameCatalog {
 				}
 			}
 			this.replayFacts.keep("");
-			Collections.sort(replays, (a, b) -> a.lastReplay != b.lastReplay ? (a.lastReplay ? -1 : 1)
-					: Long.compare(b.modified, a.modified));
+			final long now = System.currentTimeMillis();
+			Collections.sort(replays, (a, b) -> {
+				if (a.lastReplay != b.lastReplay) {
+					return a.lastReplay ? -1 : 1;
+				}
+				final int order = DatedNames.newerFirst(a.recorded, b.recorded, now);
+				return order != 0 ? order : a.name.compareToIgnoreCase(b.name);
+			});
 			return replays;
 		}, done);
 	}
@@ -1909,52 +2158,69 @@ public class GameCatalog {
 	public void problemReport(final ProblemReport.Request request, final File folder,
 			final java.time.ZoneId zone, final Consumer<ProblemReport.Result> done) {
 		run(() -> {
-			final boolean latest = request.replay == null;
-			File[] marks = null;
-			if (latest) {
-				request.replay = latestReplay();
-				marks = latestMarks(request.replay);
-				if (marks[1] != null) {
-					// The newest game was not recorded: the replay is of an earlier one.
-					request.replay = null;
-				}
+			try {
+				describeGame(request);
 			}
-			request.facts.put("Language", GameLanguage.effective(this.ini));
-			final Element touch = this.ini == null ? null : this.ini.get("Touch");
-			if (touch != null) {
-				request.facts.put("Control scheme", touch.getField("ControlScheme").isEmpty() ? "default"
-						: touch.getField("ControlScheme"));
-				request.facts.put("Touch layout", TouchLayout
-						.parse(touch.getField("TouchLayout"), TouchLayout.DEFAULT,
-								"On".equalsIgnoreCase(touch.getField("ExperimentalControls")))
-						.iniValue);
+			catch (final RuntimeException e) {
+				// Damaged or missing game data is what the player may be reporting: the logs tell of it.
+				LauncherLog.w("The game's part of the report is not whole", e);
+				request.facts.put("Game", "cannot be read: " + e);
 			}
-			String mapPath = null;
-			if (request.replay != null) {
-				mapPath = describeReplay(request);
-			}
-			else if ((marks != null) && (marks[1] != null)) {
-				mapPath = describeUnrecordedGame(request, marks[1]);
-			}
-			if (marks == null) {
-				marks = latestMarks(request.replay);
-			}
-			request.marks = marks[0];
-			request.unrecordedMarks = marks[1];
-			final boolean marked = (GameMarks.count(marks[0]) + GameMarks.count(marks[1])) > 0;
-			final File shot = new File(replayFolder(), BugShot.FILE);
-			if (shot.isFile() && marked) {
-				request.screenshot = shot;
-				final File trace = new File(replayFolder(), AITrace.FILE_NAME);
-				if (trace.isFile()) {
-					request.aiTrace = trace;
-				}
-			}
-			// A game chosen by its replay or by a moment marked in it is the one the report is about, so a save of another
-			// map would mislead. The latest game with nothing marked may not be: a campaign's mission leaves no replay.
-			request.save = newestSave(profileFolder(), 4, !latest || marked ? mapPath : null);
 			return ProblemReport.write(request, folder, zone);
 		}, done);
+	}
+
+	/** Adds the latest game, or the one of the request's replay. */
+	private void describeGame(final ProblemReport.Request request) {
+		final File[] profiles = this.saves.listFiles(File::isDirectory);
+		for (final File profile : profiles == null ? new File[0] : profiles) {
+			request.names.add(profile.getName());
+		}
+		request.names.add(this.profile.get());
+		final boolean latest = request.replay == null;
+		File[] marks = null;
+		if (latest) {
+			request.replay = latestReplay();
+			marks = latestMarks(request.replay);
+			if (marks[1] != null) {
+				// The newest game was not recorded: the replay is of an earlier one.
+				request.replay = null;
+			}
+		}
+		request.facts.put("Language", GameLanguage.effective(this.ini));
+		final Element touch = this.ini == null ? null : this.ini.get("Touch");
+		if (touch != null) {
+			request.facts.put("Control scheme", touch.getField("ControlScheme").isEmpty() ? "default"
+					: touch.getField("ControlScheme"));
+			request.facts.put("Touch layout", TouchLayout
+					.parse(touch.getField("TouchLayout"), TouchLayout.DEFAULT,
+							"On".equalsIgnoreCase(touch.getField("ExperimentalControls")))
+					.iniValue);
+		}
+		String mapPath = null;
+		if (request.replay != null) {
+			mapPath = describeReplay(request);
+		}
+		else if ((marks != null) && (marks[1] != null)) {
+			mapPath = describeUnrecordedGame(request, marks[1]);
+		}
+		if (marks == null) {
+			marks = latestMarks(request.replay);
+		}
+		request.marks = marks[0];
+		request.unrecordedMarks = marks[1];
+		final boolean marked = (GameMarks.count(marks[0]) + GameMarks.count(marks[1])) > 0;
+		final File shot = new File(replayFolder(), BugShot.FILE);
+		if (shot.isFile() && marked) {
+			request.screenshot = shot;
+			final File trace = new File(replayFolder(), AITrace.FILE_NAME);
+			if (trace.isFile()) {
+				request.aiTrace = trace;
+			}
+		}
+		// A game chosen by its replay or by a moment marked in it is the one the report is about, so a save of another
+		// map would mislead. The latest game with nothing marked may not be: a campaign's mission leaves no replay.
+		request.save = newestSave(profileFolder(), 4, !latest || marked ? mapPath : null);
 	}
 
 	/** How many moments the player marked in the latest game (and a later one without a replay). */
@@ -1973,19 +2239,24 @@ public class GameCatalog {
 			marks[0] = new File(replay.getParentFile(), stem + GameMarks.EXTENSION);
 		}
 		final File unrecorded = new File(replayFolder(), GameMarks.UNRECORDED + GameMarks.EXTENSION);
-		if (unrecorded.isFile() && ((replay == null) || (unrecorded.lastModified() > replay.lastModified()))) {
+		if (unrecorded.isFile() && ((replay == null) || isNewer(unrecorded, replay))) {
 			marks[1] = unrecorded;
 		}
 		return marks;
 	}
 
+	private static boolean isNewer(final File file, final File other) {
+		return DatedNames.newerFirst(file.lastModified(), other.lastModified(), System.currentTimeMillis()) < 0;
+	}
+
 	/** The replay of the latest game: LastReplay, or the replay of a game cut off since (a crash). */
 	private File latestReplay() {
+		CSaveStorage.finishBackgroundWrites();
 		final File last = new File(replayFolder(), GameReplays.LAST_REPLAY + GameReplays.EXTENSION);
 		File latest = last.isFile() ? last : null;
 		final File[] cutOff = replayFolder().listFiles((folder, name) -> GameReplays.isTemporary(name));
 		for (final File file : cutOff == null ? new File[0] : cutOff) {
-			if (file.isFile() && ((latest == null) || (file.lastModified() > latest.lastModified()))) {
+			if (file.isFile() && ((latest == null) || isNewer(file, latest))) {
 				latest = file;
 			}
 		}
@@ -2128,7 +2399,7 @@ public class GameCatalog {
 				found = file;
 			}
 			// The map is asked last: it is read from the file, which only a newer save is worth.
-			if ((found != null) && ((newest == null) || (found.lastModified() > newest.lastModified()))
+			if ((found != null) && ((newest == null) || isNewer(found, newest))
 					&& ((mapPath == null) || file.isDirectory() || isSaveOf(found, mapPath))) {
 				newest = found;
 			}
@@ -2169,6 +2440,7 @@ public class GameCatalog {
 		catch (final IOException | RuntimeException e) {
 			entry.damaged = entry.file.exists();
 			entry.otherVersion = e instanceof CReplayFormatException;
+			entry.newer = entry.otherVersion && ((CReplayFormatException) e).isNewer();
 			return null;
 		}
 	}
@@ -2178,6 +2450,8 @@ public class GameCatalog {
 		private final String archives = GameCatalog.this.dataKey + "|" + MapListCache.archiveStamp(GameCatalog.this.ini);
 		private final Map<String, MapFacts> maps = new HashMap<>();
 		private final Map<String, long[]> mapChecksums = new HashMap<>();
+		/** The files of the maps whose checksum is not known. */
+		private final Map<String, ManyFiles.Facts> unreadMaps = new HashMap<>();
 		private final Map<String, String> mapPaths = new HashMap<>();
 		private final Map<GraphicsSet, DataSource> gameData = new HashMap<>();
 		private final Map<GraphicsSet, Integer> dataChecksums = new HashMap<>();
@@ -2202,7 +2476,7 @@ public class GameCatalog {
 
 				@Override
 				public long[] map(final String mapFile) throws IOException {
-					return mapChecksum(replayData, graphics, mapFile);
+					return mapChecksum(replayData, graphics, mapFile, header);
 				}
 
 				@Override
@@ -2237,7 +2511,7 @@ public class GameCatalog {
 					final String graphics = kept.readUTF();
 					return new MapFacts(graphics.isEmpty() ? null : GraphicsSet.valueOf(graphics), kept.readBoolean());
 				}
-				final War3Map map = War3MapViewer.beginLoadingMap(data(), path);
+				final War3Map map = War3MapViewer.openMapToLook(data(), path);
 				try {
 					final War3MapW3i info = map.readMapInformation();
 					final MapFacts facts = new MapFacts(War3MapViewer.mapGraphics(info),
@@ -2261,25 +2535,61 @@ public class GameCatalog {
 			}
 		}
 
-		private long[] mapChecksum(final DataSource replayData, final GraphicsSet graphics, final String path)
-				throws IOException {
+		private long[] mapChecksum(final DataSource replayData, final GraphicsSet graphics, final String path,
+				final CReplayHeader header) throws IOException {
 			final String key = "sum|" + graphics + "|" + path;
 			long[] sum = this.mapChecksums.get(key);
-			if (sum == null) {
-				final String stamp = MapListCache.fileStamp(replayData, path, this.archives);
+			if (sum != null) {
+				return sum;
+			}
+			ManyFiles.Facts file = this.unreadMaps.get(key);
+			String stamp = null;
+			if (file == null) {
+				stamp = MapListCache.fileStamp(replayData, path, this.archives);
 				final DataInputStream kept = stamp == null ? null : GameCatalog.this.replayFacts.get(key, stamp);
 				if (kept != null) {
 					sum = new long[] { kept.readLong(), kept.readLong() };
+					this.mapChecksums.put(key, sum);
+					return sum;
 				}
-				else {
-					sum = GameReplays.mapChecksum(replayData, path);
-					if (stamp != null) {
-						GameCatalog.this.replayFacts.put(key, stamp, longs(sum));
-					}
+				file = mapFile(replayData, path);
+				if (file != null) {
+					this.unreadMaps.put(key, file);
 				}
-				this.mapChecksums.put(key, sum);
 			}
+			if ((file != null) && (file.length != header.getMapSize())) {
+				// Another map, whatever is in it.
+				return new long[] { 0, file.length };
+			}
+			if ((file != null) && isMapOf(file, header)) {
+				// Of this game alone: another replay may name another map of this place.
+				return new long[] { header.getMapChecksum(), header.getMapSize() };
+			}
+			if (stamp == null) {
+				stamp = MapListCache.fileStamp(replayData, path, this.archives);
+			}
+			sum = GameReplays.mapChecksum(replayData, path);
+			if (stamp != null) {
+				GameCatalog.this.replayFacts.put(key, stamp, longs(sum));
+			}
+			this.mapChecksums.put(key, sum);
 			return sum;
+		}
+
+		/** The file of a map that is one, else null. */
+		private ManyFiles.Facts mapFile(final DataSource replayData, final String path) {
+			final boolean inData = !MapFiles.isAbsolute(path) && replayData.has(path);
+			final File file = inData ? replayData.fileOnDisk(path) : MapFiles.find(path);
+			final ManyFiles.Facts found = file == null ? null : ManyFiles.Facts.of(file);
+			return (found != null) && found.isFile ? found : null;
+		}
+
+		/**
+		 * Whether a file as large as the map of the game was there before it: a list of replays of many maps need not
+		 * read them all, megabytes each. The start of a replay reads its map whatever the list says.
+		 */
+		private boolean isMapOf(final ManyFiles.Facts file, final CReplayHeader header) {
+			return (file.modified < header.getRecordedAt()) && (header.getRecordedAt() <= System.currentTimeMillis());
 		}
 
 		private int dataChecksum(final DataSource replayData, final GraphicsSet graphics) throws IOException {
@@ -2358,6 +2668,16 @@ public class GameCatalog {
 				CSaveStorage.safeName(name) + fileName.substring(fileName.lastIndexOf('.')));
 	}
 
+	/** Whether the replay can have this name: the next game records into some, and the replay would be gone. */
+	public static boolean canRename(final ReplayEntry entry, final String name) {
+		if (CSaveStorage.safeName(name).isEmpty()) {
+			return false;
+		}
+		final File target = replayFile(entry, name);
+		return target.getPath().equals(entry.file.getPath()) || !entry.folder.isEmpty()
+				|| !GameReplays.isWrittenByGames(target.getName());
+	}
+
 	/** Whether another replay has this name; on a disk that ignores case the replay's own file has it too. */
 	public static boolean replacesReplay(final ReplayEntry entry, final String name) {
 		final File target = replayFile(entry, name);
@@ -2369,14 +2689,23 @@ public class GameCatalog {
 		}
 	}
 
+	/** Deletes the replay and the moments marked in its game; false when it would not go. */
+	public static boolean deleteReplay(final ReplayEntry entry) {
+		if (!entry.file.delete()) {
+			return false;
+		}
+		GameMarks.forget(entry.file);
+		return true;
+	}
+
 	/**
 	 * Gives the replay a new name in the same folder. LastReplay is copied instead, so that the next game writes it
 	 * again (the original's Save Replay).
 	 *
-	 * @return the replay's new file, or null when the name is empty or the file cannot be written
+	 * @return the replay's new file, or null when it cannot have the name or the file cannot be written
 	 */
 	public static File renameReplay(final ReplayEntry entry, final String name) {
-		if (CSaveStorage.safeName(name).isEmpty()) {
+		if (!canRename(entry, name)) {
 			return null;
 		}
 		final File target = replayFile(entry, name);
@@ -2392,6 +2721,7 @@ public class GameCatalog {
 				// Files.move leaves a name as it was when only its case changes on a disk that ignores case.
 				AtomicFileWrite.replace(entry.file, target);
 			}
+			GameMarks.follow(entry.file, target, !entry.lastReplay);
 			return target;
 		}
 		catch (final IOException e) {

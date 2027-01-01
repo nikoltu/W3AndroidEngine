@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -68,5 +70,26 @@ class MeleeUISelectionVoiceTest {
 	@Test
 	void unitsOfAPlayerSharingControlAnswerTheirSelection() {
 		assertTrue(voiced(15, 0, true, unit(CUnitRace.HUMAN, false)));
+	}
+
+	/** What a unit with these annoyed lines says, each answer after the last one. */
+	private static String said(final UnitSound.Answer answer, final int clicks, final int pissedLines) {
+		final StringBuilder said = new StringBuilder();
+		int count = 0;
+		for (int i = 0; i < clicks; i++) {
+			said.append(count < 3 ? "w" : String.valueOf(count - 3));
+			count = MeleeUIInput.answersAfter(answer, count, pissedLines);
+		}
+		return said.toString();
+	}
+
+	@Test
+	void theAnnoyedLinesComeInTheirOrderAndThenTheFirstOnesAgain() {
+		for (final UnitSound.Answer heard : new UnitSound.Answer[] { UnitSound.Answer.SPOKEN,
+				UnitSound.Answer.COMING }) {
+			assertEquals("www0123www01", said(heard, 12, 4), "an answer whose file is still read is one too");
+			assertEquals("wwwwww", said(heard, 6, 0));
+		}
+		assertEquals("wwwwww", said(UnitSound.Answer.SILENT, 6, 4));
 	}
 }

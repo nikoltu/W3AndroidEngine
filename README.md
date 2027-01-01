@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Platform: Windows, macOS and Android" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android%208.0%2B-3DDC84?logo=android&logoColor=white">
-  <img alt="Version 0.7.405" src="https://img.shields.io/badge/version-0.7.405-blue">
+  <img alt="Version 0.7.1095" src="https://img.shields.io/badge/version-0.7.1095-blue">
   <img alt="Licence: AGPL-3.0" src="https://img.shields.io/badge/licence-AGPL--3.0-orange">
   <img alt="Engine: Warsmash" src="https://img.shields.io/badge/engine-Warsmash-8a2be2">
   <img alt="Languages: Java 17, JASS2, GLSL" src="https://img.shields.io/badge/code-Java%2017%20%7C%20JASS2%20%7C%20GLSL-lightgrey">
@@ -127,7 +127,7 @@ The aim is to play W3 on phones and tablets with classic graphics at a steady 30
 
 Hero Arena is a touch layout for hero-vs-hero maps. The left thumb stick moves the hero, a tap on an enemy attacks it and locks the target, and the top row shows the allied and enemy heroes of the match.
 
-**How to turn it on:** open Options › Debugging and tick **Experimental controls**, then open Options › Touch and pick **Hero Arena** as the touch layout. The next game shows the Hero Arena HUD: hero portrait, health, mana and experience bars, inventory and minion buttons. Pick another touch layout the same way to switch back.
+**How to turn it on:** open Options › Dev and tick **Experimental controls**, then open Options › Controls and pick **Hero Arena** under Touch layout. The next game shows the Hero Arena HUD: hero portrait, health, mana and experience bars, inventory and minion buttons. Pick another touch layout the same way to switch back.
 
 <table>
   <tr>
@@ -157,14 +157,14 @@ Legend: **Working** — used in the regular test runs or played on real devices 
 | Launcher | Bug reports | Working | Session logs of the last 5 runs are kept on the device; Capture a Bug marks the moment in the game with a screenshot; Report a Bug packs logs, crashes, replay and settings into one ZIP of at most 24 MB, saved in Download/Warsmash for a GitHub issue |
 | Game | Campaigns: cinematics, missions, victory and defeat, carry-over to the next mission | Working | Every Reign of Chaos and The Frozen Throne mission can be completed; tweaking required |
 | Game | Forsaken Kingdom campaigns | Sooner or later™ | Listed as coming soon; needs Reforged 3.0 data |
-| Game | Custom games against computer players | Working | Score screen at the end; full melee AI (expanding, buying items, attack waves) is planned |
+| Game | Custom games against computer players | Working | Score screen at the end; computer players of all four races expand, buy items, defend and attack in waves |
 | Game | Popular custom maps (DotA, Pudge Wars, Bleach, Naruto arenas) | Working | Fixed-settings lobbies let the host close slots or add computer players; platform (DzAPI) natives are provided, and a map that needs memory reading is refused before it starts, with the reason; some heavy maps are still slow on phones |
 | Game | Custom maps with Lua scripts (Reforged-era maps) | In progress | Some heavy Lua maps still have script errors or run slowly |
-| Game | Save and load, also from the main menu | Working | |
+| Game | Save and load, also from the main menu | Working | A single-player game left open is saved by itself and offered at the next start |
 | Game | Cinematics: campaign intro, opening and ending movies | Working | Windows x64 and Android |
-| Graphics | Classic (SD), HD and Reforged (DE) graphics sets | Working | Custom games use the chosen set; campaigns follow the campaign version; model-shaped shadows in HD |
+| Graphics | Classic (SD), HD and Reforged (DE) graphics sets | Working | Custom games use the chosen set; campaigns follow the campaign version; model-shaped shadows in HD; Reforged particle effects |
 | Controls | Full touch control; S Pen | Working | Classic, Double tap and Smart schemes, switchable in the game; layout editor for the touch buttons; larger control group buttons |
-| Controls | Hero Arena touch scheme | In progress | Hero stick, target lock and team hero bar for hero arena maps; off by default, shown under Options › Debugging › Experimental controls |
+| Controls | Hero Arena touch scheme | In progress | Hero stick, target lock and team hero bar for hero arena maps; off by default, shown under Options › Dev › Experimental controls |
 | Rules | Unit behaviour, combat, spells, abilities and timings | In progress | Checked against measurements of W3 and calibrated step by step |
 | Simulation | Determinism and replays | In progress | |
 | Performance | Frame rate on phones and tablets | In progress | |
@@ -300,7 +300,7 @@ Engine unit tests ([JUnit](https://junit.org/)) run on the host:
 ./gradlew core:test
 ```
 
-About 2,000 tests at the time of writing: determinism (simulation checksums, `StrictMath`, handle allocation, static state),
+More than 10,000 tests at the time of writing: determinism (simulation checksums, `StrictMath`, handle allocation, static state),
 replays, saved games, path finding, player commands and selection, timers, sound timing, data sources, LAN, the Lua
 bridge, file parsers and the launcher's campaign and result logic.
 
@@ -329,7 +329,7 @@ docs/images/            images used in this file
 
 ## Status and roadmap
 
-Current version: **v0.7.405**
+Current version: **v0.7.1095**
 
 - **Custom games:** work end-to-end.
 - **Campaigns:** Reign of Chaos and The Frozen Throne can be completed to the end. Tweaking required.
@@ -343,8 +343,7 @@ Current version: **v0.7.405**
 - **LAN games:** hosting and joining over the local network between phones, tablets and PCs; players that drop out
   rejoin the running game, and the game moves to another host if the host leaves.
 
-Next: performance on phones, controls and graphics, importing your own maps, then full melee AI for all four races
-and calibration of the remaining rules.
+Next: comfort and network play, then accuracy and stability.
 
 Known issues: Forsaken Kingdom campaigns cannot be played yet; movies on Windows need the x64 build of Java.
 
@@ -354,10 +353,11 @@ Known issues: Forsaken Kingdom campaigns cannot be played yet; movies on Windows
   repository continues, and everyone who contributed to it.
 - **[Micnovic](https://github.com/Micnovic)** for the macOS desktop build.
 - **[libGDX](https://libgdx.com/)** with `gdx-freetype`, **LWJGL 2**, **ANTLR 4**, **Gson**, **Guava**,
-  **Apache Commons Compress and IO**, and **FFmpeg** (JavaCPP) for movies on Windows, each under its own licence. The macOS build uses the LWJGL 2 rebuild
+  **Apache Commons Compress and IO**, **XZ for Java**, and **FFmpeg** (JavaCPP) for movies on Windows, each under its own licence. The macOS build uses the LWJGL 2 rebuild
   from Legacy Fabric (BSD licence) for Apple Silicon support.
 - **[Lua](https://www.lua.org/) 5.3.6** (MIT, PUC-Rio), **[Eris](https://github.com/fnuecke/eris)** (MIT, Florian Nücke) and
   the math routines of **[musl](https://musl.libc.org/)** (MIT) run the Lua scripts of custom maps.
+- The rules of Reforged particle effect files: **[WhiteoutFlakes](https://github.com/FernandoS27/WhiteoutFlakes)** (BSD, Fernando Sahmkow).
 - The VP9 decoder of **[libvpx](https://chromium.googlesource.com/webm/libvpx)** (BSD, The WebM Project; licence and patent
   grant in `android/jni/vpx/libvpx`) plays the menu recordings a phone's own decoders cannot.
 

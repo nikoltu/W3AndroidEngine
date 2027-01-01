@@ -68,7 +68,7 @@ class ZeppelinPurchaseTest {
 
 	private final CSimulation game = TestObjects.allocate(CSimulation.class);
 	private AIController ai;
-	private final List<CUnit> units = new ArrayList<>();
+	private final List<CUnit> units = new UnitsPutInByHand(this.game);
 	private final Map<CUnit, CAbilityNeutralBuilding> reaches = new HashMap<>();
 	private final CUnitType zeppelinType = type();
 	private CWorldCollision collision;

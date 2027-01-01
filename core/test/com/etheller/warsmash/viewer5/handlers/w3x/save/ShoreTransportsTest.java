@@ -245,7 +245,7 @@ class ShoreTransportsTest {
 			case SAILOR:
 				carrier = make(game, mover == Mover.SWIMMER ? "xn01" : mover == Mover.HOVERER ? "xh01" : "xb01",
 						mover != Mover.HOVERER ? coast - 900 : this.where == Where.ISLET ? coast : coast - 80, y);
-				handles.add(carrier.getHandleId());
+				handles.add(carrier.getScriptHandleId());
 				break;
 			default:
 				final boolean flies = mover.ordinal() >= Mover.AIR_ALL.ordinal();
@@ -259,10 +259,10 @@ class ShoreTransportsTest {
 					if (!loads) {
 						CAbilityLoad.loadUnit(game.game, carrier, unit, false);
 					}
-					handles.add(unit.getHandleId());
+					handles.add(unit.getScriptHandleId());
 				}
 			}
-			this.carriers[mover.ordinal()] = carrier.getHandleId();
+			this.carriers[mover.ordinal()] = carrier.getScriptHandleId();
 			this.carried.add(handles);
 		}
 
@@ -331,13 +331,13 @@ class ShoreTransportsTest {
 			case SHIP_ONE:
 			case AIR_ONE:
 				for (final int unit : units.subList(0, 3)) {
-					game.order(carrier, "Acar", OrderIds.unload, unit, false);
+					game.order(carrier, "Acar", OrderIds.unload, unit(game, unit).getHandleId(), false);
 				}
 				break;
 			case SHIP_LOADS:
 			case AIR_LOADS:
 				for (int i = 0; i < units.size(); i++) {
-					game.order(carrier, "Aloa", OrderIds.load, units.get(i), i > 0);
+					game.order(carrier, "Aloa", OrderIds.load, unit(game, units.get(i)).getHandleId(), i > 0);
 				}
 				break;
 			case SWIMMER:
@@ -352,7 +352,7 @@ class ShoreTransportsTest {
 	}
 
 	private static CUnit unit(final ContinuedGame game, final int handle) {
-		final CWidget widget = game.game.getWidget(handle);
+		final CWidget widget = game.told(handle);
 		return widget instanceof CUnit ? (CUnit) widget : null;
 	}
 
@@ -411,9 +411,9 @@ class ShoreTransportsTest {
 					continue;
 				}
 				// A script's move is told to the triggers when the unit has its next turn.
-				if ((step != when.step) && !unit.isHidden() && !told.getOrDefault(unit.getHandleId(), Set.of())
+				if ((step != when.step) && !unit.isHidden() && !told.getOrDefault(unit.getScriptHandleId(), Set.of())
 						.equals(ScriptPlacedUnitsTest.regionsAt(unit))) {
-					wrong.add(what + " told to be in " + told.get(unit.getHandleId()) + ", is in "
+					wrong.add(what + " told to be in " + told.get(unit.getScriptHandleId()) + ", is in "
 							+ ScriptPlacedUnitsTest.regionsAt(unit));
 				}
 				final CUnit carrier = story.carrier(game, movers.get(i));

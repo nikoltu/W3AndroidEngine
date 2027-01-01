@@ -3,6 +3,8 @@ package com.etheller.warsmash.viewer5.handlers.w3x;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -139,6 +141,31 @@ class UnseenLookTest extends WorldFrameRig {
 			assertArrayEquals(left, fogged.uvAnims[0]);
 			assertEquals(shown.particleEmitters2.get(0).alive, fogged.particleEmitters2.get(0).alive);
 		}
+	}
+
+	/** Most trees and buildings of a map are out of view for long: they hold no look and no particles of their own. */
+	@Test
+	void instancesNeverInViewShareOneLook() throws Exception {
+		final MdxModel spell = spell();
+		final MdxComplexInstance shown = cast(spell, false);
+		final MdxComplexInstance far = cast(spell, false);
+		final MdxComplexInstance farToo = cast(spell, false);
+		far.setLocation(100000, 100000, 0);
+		farToo.setLocation(100000, 100000, 0);
+		play(3);
+		assertSame(far.geosetColors, farToo.geosetColors);
+		assertSame(far.layerAlphas, farToo.layerAlphas);
+		assertSame(far.uvAnims, farToo.uvAnims);
+		assertEquals(0, far.layerAlphas[0]);
+		assertArrayEquals(new float[4], far.geosetColors[0]);
+		assertArrayEquals(new float[6], far.uvAnims[0]);
+		assertEquals(1, shown.layerAlphas[0]);
+		assertNotSame(far.uvAnims[0], shown.uvAnims[0]);
+		far.setLocation(0, 0, 0);
+		play(1);
+		assertEquals(1, far.layerAlphas[0]);
+		assertNotSame(shown.geosetColors[0], far.geosetColors[0]);
+		assertArrayEquals(new float[4], farToo.geosetColors[0]);
 	}
 
 	/** One that hangs on another is updated at once and not with the others. */

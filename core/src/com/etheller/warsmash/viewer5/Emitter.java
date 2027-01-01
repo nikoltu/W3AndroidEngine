@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import com.etheller.warsmash.util.Log;
@@ -15,19 +16,23 @@ public abstract class Emitter<MODEL_INSTANCE extends ModelInstance, EMITTED_OBJE
 	static final int MAX_OBJECTS = 1 << 16;
 
 	public MODEL_INSTANCE instance;
-	public final List<EMITTED_OBJECT> objects;
+	/** Empty and not to be added to until something is emitted, which most emitters of a map never do. */
+	public List<EMITTED_OBJECT> objects;
 	public int alive;
 	protected float currentEmission;
 
 	public Emitter(final MODEL_INSTANCE instance) {
 		this.instance = instance;
-		this.objects = new ArrayList<>();
+		this.objects = Collections.emptyList();
 		this.alive = 0;
 		this.currentEmission = 0;
 	}
 
 	public final EMITTED_OBJECT emitObject(final int flags) {
 		if (this.alive == this.objects.size()) {
+			if (this.alive == 0) {
+				this.objects = new ArrayList<>();
+			}
 			this.objects.add(this.createObject());
 		}
 

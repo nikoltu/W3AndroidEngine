@@ -103,19 +103,19 @@ final class TranslucentDepthOrder {
 
 	/** Puts the items that draw something now into the order, in their fixed places, and says how many they are. */
 	private int shown(final MdxComplexInstance instance) {
+		final boolean meshes = instance.drawsMeshes();
 		int count = 0;
 		for (int i = 0; i < this.groups.length; i++) {
-			final GenericGroup group = this.groups[i];
-			if (!instance.draws(group)) {
-				continue;
-			}
 			final int node = this.nodeIndices[i];
 			if (node >= 0) {
 				if (((MdxEmitter<?, ?, ?>) instance.nodes[node].object).drawn <= 0) {
 					continue;
 				}
 			}
-			else if (!((BatchGroup) group).isShown(instance, this.objects[i])) {
+			else if (!meshes) {
+				continue;
+			}
+			else if (!((BatchGroup) this.groups[i]).isShown(instance, this.objects[i])) {
 				PerfStats.count(PerfStats.Count.MODEL_GROUPS_SKIPPED, 1);
 				continue;
 			}
@@ -124,7 +124,8 @@ final class TranslucentDepthOrder {
 		return count;
 	}
 
-	void render(final MdxComplexInstance instance, final Matrix4 mvp) {
+	/** @param into takes what is drawn in place of drawing it, or null */
+	void render(final MdxComplexInstance instance, final Matrix4 mvp, final SeeThroughRuns into) {
 		final int count = shown(instance);
 		if (count > 1) {
 			measure(instance, count);
@@ -139,18 +140,25 @@ final class TranslucentDepthOrder {
 			}
 			// They are drawn first, together with the emitters that follow them directly.
 			if ((events > 0) && ((count == 0) || (this.kinds[this.order[0]] != 0))) {
-				draw(instance, mvp, this.eventGroup, events);
+				draw(instance, mvp, into, this.eventGroup, events);
 				events = 0;
 			}
 		}
 		for (int from = 0; from < count;) {
+			final int first = this.order[from];
+			if ((into != null) && (this.nodeIndices[first] < 0)) {
+				// each part is put down for itself, and was just seen to be shown
+				into.addPart(instance, (BatchGroup) this.groups[first], this.objects[first]);
+				from++;
+				continue;
+			}
 			final int end = runEnd(this.order, from, count, this.kinds);
 			int length = events;
 			events = 0;
 			for (int i = from; i < end; i++) {
 				this.run[length++] = this.objects[this.order[i]];
 			}
-			draw(instance, mvp, this.groups[this.order[from]], length);
+			draw(instance, mvp, into, this.groups[this.order[from]], length);
 			from = end;
 		}
 	}
@@ -182,13 +190,17 @@ final class TranslucentDepthOrder {
 		}
 	}
 
-	private void draw(final MdxComplexInstance instance, final Matrix4 mvp, final GenericGroup group,
-			final int length) {
+	private void draw(final MdxComplexInstance instance, final Matrix4 mvp, final SeeThroughRuns into,
+			final GenericGroup group, final int length) {
 		int[] items = this.runs[length];
 		if (items == null) {
 			items = this.runs[length] = new int[length];
 		}
 		System.arraycopy(this.run, 0, items, 0, length);
+		if (into != null) {
+			into.add(instance, group, items);
+			return;
+		}
 		if (PerfStats.ENABLED && (group instanceof EmitterGroup)) {
 			final long emitterStart = PerfStats.microStart();
 			group.renderRun(instance, mvp, items);

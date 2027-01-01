@@ -119,16 +119,34 @@ public class SetupGroups {
 		}
 	}
 
+	/** @param base the first layer of the same mesh */
+	static boolean isCoat(final Batch base, final Batch batch) {
+		return !batch.hd && (base.layer.filterMode < 2) && (batch.layer.filterMode >= 2);
+	}
+
 	public static void setupGroups(final MdxModel model) {
 		final List<Batch> opaqueBatches = new ArrayList<>();
 		final List<Batch> translucentBatches = new ArrayList<>();
 
+		Batch base = null;
 		for (final Batch batch : model.batches) {// TODO reforged
+			if ((base == null) || (base.geoset != batch.geoset)) {
+				base = batch;
+			}
+			batch.coat = isCoat(base, batch);
+			batch.solid = (batch != base) && !batch.hd && (base.layer.filterMode == 0) ? base : null;
 			if (/* batch instanceof ReforgedBatch || */batch.layer.filterMode < 2) {
 				opaqueBatches.add(batch);
 			}
 			else {
 				translucentBatches.add(batch);
+				if (batch.coat) {
+					final int last = model.coats.size() - 1;
+					if ((last < 0) || !matchingGroup(model.coats.get(last), batch)) {
+						model.coats.add((BatchGroup) createMatchingGroup(model, batch));
+					}
+					model.coats.get(model.coats.size() - 1).objects.add(batch.index);
+				}
 			}
 		}
 
@@ -136,6 +154,8 @@ public class SetupGroups {
 		final List<GenericGroup> translucentGroups = model.translucentGroups;
 		GenericGroup currentGroup = null;
 
+		// The layers of one material share its plane, so they stay in their order.
+		Collections.sort(opaqueBatches, (first, second) -> Integer.compare(getPrio(first), getPrio(second)));
 		for (final Batch object : opaqueBatches) {
 			if ((currentGroup == null) || !matchingGroup(currentGroup, object)) {
 				currentGroup = createMatchingGroup(model, object);

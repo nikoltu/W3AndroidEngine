@@ -5,6 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 class OrderIdUtilsTest {
@@ -49,5 +56,24 @@ class OrderIdUtilsTest {
 		assertFalse(OrderIdUtils.isNewerThan129("smart"));
 		assertFalse(OrderIdUtils.isNewerThan129("notAnOrder"));
 		assertFalse(OrderIdUtils.hasScriptName(OrderIdUtils.getOrderId("consecration")));
+	}
+
+	/** Java on a PC lists the fields as the source has them, on Android by name. */
+	@Test
+	void anIdWithTwoNamesHasTheSameOneInWhateverOrderTheFieldsAreListed() {
+		final Field[] fields = OrderIds.class.getDeclaredFields();
+		final Map<Integer, String> expected = namesOf(fields);
+		assertEquals("build", expected.get(OrderIds.build));
+		assertEquals("build", OrderIdUtils.getStringFromOrderId(OrderIds.buildmenu));
+		Arrays.sort(fields, Comparator.comparing(Field::getName));
+		assertEquals(expected, namesOf(fields));
+		Collections.reverse(Arrays.asList(fields));
+		assertEquals(expected, namesOf(fields));
+	}
+
+	private static Map<Integer, String> namesOf(final Field[] fields) {
+		final Map<Integer, String> names = new HashMap<>();
+		OrderIdUtils.nameOrders(fields, names, new HashMap<>());
+		return names;
 	}
 }

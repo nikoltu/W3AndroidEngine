@@ -89,6 +89,10 @@ public class MeleeScoreScreen {
 	private static final float HERO_LEVEL_LEFT = 0.0193f;
 	private static final float HERO_ENTRY_WIDTH = 0.0233f;
 	private static final float HERO_GAP = 0.004f;
+	// As many heroes as a melee game allows are as large as measured; more share the column, smaller down to this part,
+	// and only with their levels while those have room.
+	private static final int FULL_SIZE_HEROES = 3;
+	private static final float SMALLEST_HERO = 0.5f;
 
 	/**
 	 * What the screen is laid out from, by the kinds the data's frame files give them. The scroll bar and the replay
@@ -447,12 +451,13 @@ public class MeleeScoreScreen {
 		return shown;
 	}
 
-	// The frame has no art of its own: the local player's victory scene for its race, or the defeat scene.
-	private static String raceArt(final CPlayer player, final CPlayerGameResult result, final int gameVersion) {
-		if (result == CPlayerGameResult.DEFEAT) {
+	// The frame has no art of its own: the local player's victory scene for its race, or the defeat scene, which also
+	// stands for a game that ended without a result (measured on 1.29).
+	static String raceArt(final CPlayer player, final CPlayerGameResult result, final int gameVersion) {
+		if (result != CPlayerGameResult.VICTORY) {
 			return "UI\\Glues\\ScoreScreen\\ScoreScreen-Defeat\\ScoreScreen-Defeat.mdl";
 		}
-		if ((result != CPlayerGameResult.VICTORY) || (player.getRace() == null)) {
+		if (player.getRace() == null) {
 			return null;
 		}
 		final String race;
@@ -482,6 +487,35 @@ public class MeleeScoreScreen {
 
 	private float tabWidth(final int tab) {
 		return this.rootFrame.getFrameByName("ScoreScreenTabButton" + tab, 0).getAssignedWidth();
+	}
+
+	/** How many players are shown when there are more of them, or 0. */
+	int getScrolledRows() {
+		return (this.rows.size() == VISIBLE_ROWS) && (this.players.size() > VISIBLE_ROWS) ? VISIBLE_ROWS : 0;
+	}
+
+	/** The height of those rows together. */
+	float getRowsHeight() {
+		return GameUI.convertY(this.uiViewport, VISIBLE_ROWS * BAR_FRAME_HEIGHT[1]);
+	}
+
+	/** Moves the list by rows, positive for later ones. */
+	boolean scroll(final int rowCount) {
+		final int hidden = this.players.size() - VISIBLE_ROWS;
+		if (getScrolledRows() == 0) {
+			return false;
+		}
+		final int first = Math.max(0, Math.min(hidden, this.firstShownPlayer + rowCount));
+		if (first != this.firstShownPlayer) {
+			this.firstShownPlayer = first;
+			final ScrollBarFrame scrollBar = (ScrollBarFrame) this.rootFrame.getFrameByName("ScoreScreenScrollBar", 0);
+			if (scrollBar != null) {
+				scrollBar.setRange(100, 100 - Math.round((first * 100f) / hidden));
+				scrollBar.positionBounds(this.rootFrame, this.uiViewport);
+			}
+			selectTab(this.tab);
+		}
+		return true;
 	}
 
 	private void selectTab(final int tab) {
@@ -520,11 +554,11 @@ public class MeleeScoreScreen {
 		}
 		// Equal values keep the team order the list started in.
 		final int sortBy = this.sortColumn[tab];
-		this.players.sort(Comparator.comparingInt((final ScoreEntry player) -> -number(player.values[tab][sortBy]))
+		this.players.sort(Comparator.comparingLong((final ScoreEntry player) -> -number(player.values[tab][sortBy]))
 				.thenComparingInt((final ScoreEntry player) -> player.team)
 				.thenComparingInt((final ScoreEntry player) -> player.id));
 		// The original draws each column's best value (above zero) in gold and the others in white.
-		final int[] best = new int[keys.length];
+		final long[] best = new long[keys.length];
 		for (final ScoreEntry player : this.players) {
 			for (int i = 0; i < keys.length; i++) {
 				best[i] = Math.max(best[i], number(player.values[tab][i]));
@@ -632,8 +666,8 @@ public class MeleeScoreScreen {
 				return score(player, CPlayerScore.LUMBER_TOTAL);
 			case 2:
 				// The original shows the resources given and received as "given/received".
-				return (player.getScore(CPlayerScore.GOLD_GIVEN) + player.getScore(CPlayerScore.LUMBER_GIVEN)) + "/"
-						+ (player.getScore(CPlayerScore.GOLD_RECEIVED)
+				return ((long) player.getScore(CPlayerScore.GOLD_GIVEN) + player.getScore(CPlayerScore.LUMBER_GIVEN)) + "/"
+						+ ((long) player.getScore(CPlayerScore.GOLD_RECEIVED)
 								+ player.getScore(CPlayerScore.LUMBER_RECEIVED));
 			case 3:
 				return score(player, CPlayerScore.TECH_PERCENT);
@@ -643,12 +677,12 @@ public class MeleeScoreScreen {
 		}
 	}
 
-	private static int number(final String value) {
+	private static long number(final String value) {
 		final int slash = value.indexOf('/');
 		if (slash >= 0) {
-			return Integer.parseInt(value.substring(0, slash)) + Integer.parseInt(value.substring(slash + 1));
+			return Long.parseLong(value.substring(0, slash)) + Long.parseLong(value.substring(slash + 1));
 		}
-		return Integer.parseInt(value);
+		return Long.parseLong(value);
 	}
 
 	// The game is over when the screen opens; a hero's level is the one it ended with, dead or alive. A player the
@@ -879,7 +913,7 @@ public class MeleeScoreScreen {
 			this.name.setColor(winner ? GOLD : Color.WHITE);
 		}
 
-		private void update(final String columnFrame, final int columns, final int[] best) {
+		private void update(final String columnFrame, final int columns, final long[] best) {
 			final GameUI root = MeleeScoreScreen.this.rootFrame;
 			final Viewport viewport = MeleeScoreScreen.this.uiViewport;
 			final float below = this.barCenter - HEADER_CENTER;
@@ -901,7 +935,7 @@ public class MeleeScoreScreen {
 				value.clearFramePointAssignments();
 				value.addSetPoint(new SetPoint(FramePoint.CENTER, column, FramePoint.CENTER, 0,
 						GameUI.convertY(viewport, -below)));
-				root.setText(value, text);
+				FrameTextFit.line(root, value, text, column.getAssignedWidth());
 				value.setColor(color);
 			}
 			if (MeleeScoreScreen.this.tab != HEROES_TAB) {
@@ -917,14 +951,18 @@ public class MeleeScoreScreen {
 			final Viewport viewport = MeleeScoreScreen.this.uiViewport;
 			final List<HeroEntry> entries = this.player.heroes;
 			final int count = entries == null ? 0 : entries.size();
-			float left = -((count * HERO_ENTRY_WIDTH) + (Math.max(0, count - 1) * HERO_GAP)) / 2;
-			final float y = -below + HERO_ICON_RISE;
+			final float room = Math.max((FULL_SIZE_HEROES * (HERO_ENTRY_WIDTH + HERO_GAP)) - HERO_GAP,
+					column.getAssignedWidth() / GameUI.convertX(viewport, 1));
+			final float fit = Math.min(1, room / ((count * (HERO_ENTRY_WIDTH + HERO_GAP)) - HERO_GAP));
+			final float size = count == 0 ? 1 : Math.max(SMALLEST_HERO, fit);
+			final float step = fit >= SMALLEST_HERO ? size * (HERO_ENTRY_WIDTH + HERO_GAP)
+					: (room - (size * HERO_ENTRY_WIDTH)) / (count - 1);
+			float left = -((size * HERO_ENTRY_WIDTH) + (Math.max(0, count - 1) * step)) / 2;
+			final float y = -below + (size * HERO_ICON_RISE);
 			while (this.heroIcons.size() < count) {
 				final int n = this.heroIcons.size();
 				final TextureFrame icon = root.createTextureFrame(
 						"SmashScoreScreenHero" + this.index + "_" + n, MeleeScoreScreen.this.frame, false, null);
-				icon.setWidth(GameUI.convertX(viewport, HERO_TEXTURE_SIZE));
-				icon.setHeight(GameUI.convertY(viewport, HERO_TEXTURE_SIZE));
 				own(icon);
 				this.heroIcons.add(icon);
 				final StringFrame level = root.createStringFrame("SmashScoreScreenHeroLevel" + this.index + "_" + n,
@@ -940,7 +978,7 @@ public class MeleeScoreScreen {
 				final StringFrame level = this.heroLevels.get(i);
 				final boolean shown = i < count;
 				icon.setVisible(shown && (entries.get(i).icon != null));
-				level.setVisible(shown);
+				level.setVisible(shown && (fit >= SMALLEST_HERO));
 				if (!shown) {
 					continue;
 				}
@@ -948,15 +986,18 @@ public class MeleeScoreScreen {
 				if (entry.icon != null) {
 					icon.setTexture(entry.icon, root);
 				}
+				icon.setWidth(GameUI.convertX(viewport, size * HERO_TEXTURE_SIZE));
+				icon.setHeight(GameUI.convertY(viewport, size * HERO_TEXTURE_SIZE));
 				icon.clearFramePointAssignments();
 				icon.addSetPoint(new SetPoint(FramePoint.LEFT, column, FramePoint.CENTER,
-						GameUI.convertX(viewport, left + HERO_TEXTURE_LEFT), GameUI.convertY(viewport, y)));
+						GameUI.convertX(viewport, left + (size * HERO_TEXTURE_LEFT)), GameUI.convertY(viewport, y)));
 				level.clearFramePointAssignments();
 				level.addSetPoint(new SetPoint(FramePoint.LEFT, column, FramePoint.CENTER,
-						GameUI.convertX(viewport, left + HERO_LEVEL_LEFT), GameUI.convertY(viewport, y)));
-				root.setText(level, Integer.toString(entry.level));
+						GameUI.convertX(viewport, left + (size * HERO_LEVEL_LEFT)), GameUI.convertY(viewport, y)));
+				FrameTextFit.line(root, level, Integer.toString(entry.level),
+						size == 1 ? 0 : GameUI.convertX(viewport, step - (size * HERO_LEVEL_LEFT)));
 				level.setColor(color);
-				left += HERO_ENTRY_WIDTH + HERO_GAP;
+				left += step;
 			}
 		}
 	}

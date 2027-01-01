@@ -40,14 +40,15 @@ public final class DesktopSessionLog {
 	public static List<File> sessions() {
 		final SessionLog current = log;
 		if (current != null) {
-			try {
-				current.flush();
-			}
-			catch (final IOException e) {
-				// The file keeps what reached it.
-			}
+			current.flush();
 		}
 		return SessionLog.sessions(folder());
+	}
+
+	/** This run's session log, or null while the logs are off. */
+	static File current() {
+		final SessionLog current = log;
+		return current == null ? null : current.file();
 	}
 
 	/** Turned off, the log stops and what was kept is deleted; turned on, a session's log starts now. */

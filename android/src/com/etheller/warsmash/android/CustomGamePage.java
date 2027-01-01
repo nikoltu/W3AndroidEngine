@@ -14,6 +14,7 @@ import static com.etheller.warsmash.launcher.LauncherKeys.KEY_OPTIONS;
 
 import java.io.File;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 import android.util.Log;
 import android.view.Gravity;
@@ -37,6 +38,10 @@ import com.etheller.warsmash.launcher.SkinArt;
 /** Custom Game: the maps of the game data, the chosen map's slots and its advanced options. */
 final class CustomGamePage extends LauncherViews {
 	private List<GameCatalog.MapEntry> maps;
+	/** The folders of {@link #maps}: the catalog's own change when it reads its files again. */
+	private MapFolders.Folder folders;
+	/** The map files changed since {@link #maps} was read. */
+	private boolean outdated;
 	private GameCatalog.MapDetails mapDetails;
 	/** The custom game's choices for the shown map. */
 	private final CustomGame lobby = new CustomGame();
@@ -66,7 +71,7 @@ final class CustomGamePage extends LauncherViews {
 	}
 
 	void showCustom() {
-		if (this.maps == null) {
+		if ((this.maps == null) || this.outdated) {
 			final int generation = loadingPage(LauncherActivity.RAIL_CUSTOM, LauncherActivity.PAGE_CUSTOM);
 			this.activity.catalog.maps(found -> {
 				if (generation != this.activity.generation) {
@@ -76,7 +81,7 @@ final class CustomGamePage extends LauncherViews {
 					unreadable();
 					return;
 				}
-				this.maps = found;
+				read(found);
 				showCustom();
 			});
 			return;
@@ -138,16 +143,26 @@ final class CustomGamePage extends LauncherViews {
 	 * are not maps. The folder is kept for the next visit.
 	 */
 	private void fillMapList() {
-		this.folderList.reveal(fillFolderList(this.folderList, this.activity.catalog.mapFolders(), KEY_MAP_FOLDER,
+		this.folderList.reveal(fillFolderList(this.folderList, this.folders, KEY_MAP_FOLDER,
 				this::chosenMap, this.listRowH, entry -> mapRow(entry, this.listRowW, this.listRowH), entry -> {
 					this.activity.preferences.edit().putString(KEY_MAP, entry.path).apply();
 					loadMapDetails(entry.path);
 				}, left -> skippedRow(left, this.listRowW, this.listRowH)));
 	}
 
-	/** The list is read again the next time the page is shown, as after a map was added. */
+	/**
+	 * The list is read again the next time the page is shown, as after a map was added. A page that stands meanwhile (a
+	 * download can end behind it) goes on with the list it was drawn from.
+	 */
 	void forget() {
-		this.maps = null;
+		this.outdated = true;
+		this.activity.lanPage.forget();
+	}
+
+	private void read(final List<GameCatalog.MapEntry> found) {
+		this.maps = found;
+		this.folders = this.activity.catalog.mapFolders();
+		this.outdated = false;
 	}
 
 	/** Draws the shown page again when the map files changed since it was drawn, with its folder and map kept. */
@@ -162,7 +177,7 @@ final class CustomGamePage extends LauncherViews {
 					|| (found == this.maps)) {
 				return;
 			}
-			this.maps = found;
+			read(found);
 			showCustom();
 		});
 	}
@@ -268,7 +283,7 @@ final class CustomGamePage extends LauncherViews {
 			// A map the engine cannot play stays in the list, greyed, with the reason under its name.
 			addWithReason(row, name, issueText(entry.issue, true), issueText(entry.issue, false), line);
 		}
-		if (CustomContent.importedMap(this.customFolder, entry.path) != null) {
+		if (entry.imported) {
 			final float deleteSize = rowH * (t ? 0.5f : 0.56f);
 			final LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(px(deleteSize), px(deleteSize));
 			deleteParams.leftMargin = px(t ? 20 : 10);
@@ -528,7 +543,7 @@ final class CustomGamePage extends LauncherViews {
 				items[types.length] = GameCatalog.currentProfile(this.activity);
 			}
 			place(row, dropdown(items, this.lobby.slotTypes[index], CustomGame.typeEditable(details, index), menuH,
-					textSize, choice -> {
+					textSize, whileShown(details, choice -> {
 						if (choice >= types.length) {
 							this.lobby.take(details, index);
 							this.customRight.removeAllViews();
@@ -539,21 +554,31 @@ final class CustomGamePage extends LauncherViews {
 							this.customRight.removeAllViews();
 							fillMapDetails(details);
 						}
-					}), columns[0], menuY, columns[1], menuH);
+					})), columns[0], menuY, columns[1], menuH);
 		}
-		place(row, dropdown(glueList(RACES, 0), this.lobby.slotRaces[index],
+		place(row, captioned(glue("RACE"), dropdown(glueList(RACES, 0), this.lobby.slotRaces[index],
 				CustomGame.raceEditable(details, index), menuH, textSize,
-				choice -> this.lobby.slotRaces[index] = choice), columns[2], menuY, columns[3], menuH);
+				whileShown(details, choice -> this.lobby.slotRaces[index] = choice))), columns[2], menuY, columns[3], menuH);
 		final String[] teams = teamNames(details);
 		final int team = this.lobby.slotTeams[index] >= 0 ? this.lobby.slotTeams[index]
 				: CustomGame.defaultTeam(details, index);
-		place(row, dropdown(teams, Math.min(team, teams.length - 1), editable, menuH,
-				textSize, choice -> this.lobby.slotTeams[index] = choice), columns[4], menuY, columns[5], menuH);
+		place(row, captioned(glue("TEAM"), dropdown(teams, Math.min(team, teams.length - 1), editable, menuH,
+				textSize, whileShown(details, choice -> this.lobby.slotTeams[index] = choice))), columns[4], menuY, columns[5], menuH);
 		final String[] colors = glueList(COLOR_NAMES, 0);
 		final int color = this.lobby.colorOf(details, index);
-		place(row, dropdown(colors, color, editable, menuH, textSize, choice -> this.lobby.slotColors[index] = choice,
-				PLAYER_COLORS, () -> this.lobby.takenColors(details, index)), columns[6], menuY, columns[7], menuH);
+		place(row, captioned(glue("COLOR"), dropdown(colors, color, editable, menuH, textSize,
+				whileShown(details, choice -> this.lobby.slotColors[index] = choice),
+				PLAYER_COLORS, () -> this.lobby.takenColors(details, index))), columns[6], menuY, columns[7], menuH);
 		return row;
+	}
+
+	/** A slot's menu can stay open while the page goes on to another map, which has not the same slots. */
+	private IntConsumer whileShown(final GameCatalog.MapDetails details, final IntConsumer chosen) {
+		return choice -> {
+			if (details == this.mapDetails) {
+				chosen.accept(choice);
+			}
+		};
 	}
 
 	/** The teams a slot can join: the map's forces when it sets them, else one team per slot of the lobby. */

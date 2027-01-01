@@ -131,7 +131,7 @@ final class ThumbRingView implements Disposable {
 		HudScreen.bounds(this.uiViewport, this.packageInterface.getAsBoolean(), this.screen);
 		usualRect(hudScale, this.screen, this.usual);
 		TouchHudLayout.effective().place(Element.STICK, this.usual, this.screen[7], this.screen[8], this.screen[3],
-				this.screen[4], this.placed);
+				this.screen[9], this.placed);
 		final float screenHeight = this.uiViewport.getScreenHeight();
 		final float perDesign = screenHeight / (this.screen[6] - this.screen[5]);
 		this.radius = (this.placed[3] * perDesign) / 2;
@@ -249,6 +249,25 @@ final class ThumbRingView implements Disposable {
 					0.5f + (float) (Math.cos(a1) * uvRadius), 0.5f - (float) (Math.sin(a1) * uvRadius));
 			vertex(out, at, cx + (float) (Math.cos(a1) * radius), cy + (float) (Math.sin(a1) * radius), colorBits,
 					0.5f + (float) (Math.cos(a1) * uvRadius), 0.5f - (float) (Math.sin(a1) * uvRadius));
+		}
+	}
+
+	/** The fan round (0, 0) with the radius 1, whose angles {@link #placeFan} then need not work out again. */
+	static float[] unitFan(final int segments, final float uvRadius) {
+		final float[] fan = new float[segments * 20];
+		fillFan(fan, 0, 0, 1, 0, uvRadius);
+		return fan;
+	}
+
+	/** A unit fan put round (cx, cy), with its own radius each way, as the interface may be stretched. */
+	static void placeFan(final float[] out, final float[] unitFan, final float cx, final float cy, final float rx,
+			final float ry, final float colorBits) {
+		for (int i = 0; i < out.length; i += 5) {
+			out[i] = cx + (unitFan[i] * rx);
+			out[i + 1] = cy + (unitFan[i + 1] * ry);
+			out[i + 2] = colorBits;
+			out[i + 3] = unitFan[i + 3];
+			out[i + 4] = unitFan[i + 4];
 		}
 	}
 

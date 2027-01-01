@@ -32,7 +32,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.dialog.CTimerDialog;
  * all of it is on the screen, above the console, and nothing covers another.
  */
 class BoardLayoutTest {
-	private static final int[][] SCREENS = { { 1024, 768 }, { 1920, 1080 }, { 2400, 1080 } };
+	private static final int[][] SCREENS = { { 1024, 768 }, { 1920, 1080 }, { 2400, 1080 }, { 2208, 1840 }, { 5120, 1440 }, { 800, 600 },
+			{ 1080, 2400 } };
 	private static final float[] SIZES = { 1, TouchSettings.MAX_HUD_SCALE };
 
 	private interface Layout {
@@ -160,6 +161,31 @@ class BoardLayoutTest {
 			final StringFrame labels = (StringFrame) stage.root.getFrameByName("SmashLeaderboardLabels", 0);
 			assertTrue(labels.getPredictedViewportHeight() <= box.height, where + ": the rows are in the box");
 		});
+	}
+
+	@Test
+	void aTitleWiderThanTheScreenLeavesTheBoardOnIt() {
+		final String title = "The long way through the northern forests to the gates of the ";
+		for (final int timers : new int[] { 0, 2 }) {
+			onEveryScreen((stage, where) -> {
+				final CMultiboard board = board(stage, 6);
+				timers(stage, timers);
+				board.setTitle(title.repeat(8));
+				stage.frame();
+				stage.frame();
+				final List<Rectangle> frames = new ArrayList<>();
+				frames.add(bounds(stage, "MultiboardTitleBackdrop"));
+				frames.add(bounds(stage, "MultiboardBackdrop"));
+				assertSeen(stage, frames, where);
+				assertTrue(bounds(stage, "SmashMultiboardIcon0").x >= (stage.screen().x - 0.5f), where);
+				final String shown = ((StringFrame) stage.root.getFrameByName("MultiboardTitle", 0)).getText();
+				assertTrue(shown.endsWith("...") && title.startsWith(shown.substring(0, 20)), where + ": " + shown);
+				// a title there is room for is written out again
+				board.setTitle("Score");
+				stage.frame();
+				assertEquals("Score", ((StringFrame) stage.root.getFrameByName("MultiboardTitle", 0)).getText(), where);
+			});
+		}
 	}
 
 	@Test

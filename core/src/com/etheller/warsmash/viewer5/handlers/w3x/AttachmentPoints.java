@@ -1,6 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 import com.etheller.warsmash.viewer5.handlers.mdx.Attachment;
 
@@ -8,8 +11,24 @@ import com.etheller.warsmash.viewer5.handlers.mdx.Attachment;
  * Which attachment point of a model an effect sits on. Art names the point it wants first and what would suit it better
  * after that: "chest,mount" is the chest of the mount, or the only chest of a unit that rides nothing.
  */
-final class AttachmentPoints {
+public final class AttachmentPoints {
 	private AttachmentPoints() {
+	}
+
+	/**
+	 * The names one by one as the points of a model spell them, however they were written: "Hand, Left" are two. No name
+	 * at all asks for the origin.
+	 */
+	static List<String> names(final List<String> asked) {
+		final List<String> names = new ArrayList<>();
+		for (final String written : asked) {
+			for (final String name : written.split("[\\s,]+")) {
+				if (!name.isEmpty()) {
+					names.add(name.toLowerCase(Locale.US));
+				}
+			}
+		}
+		return names.isEmpty() ? Collections.singletonList("origin") : names;
 	}
 
 	/**
@@ -19,7 +38,7 @@ final class AttachmentPoints {
 	 * @return the index of the point that has the first name and fits the others best (the shortest name of those that
 	 *         fit as well), -1 when none does
 	 */
-	static int best(final List<Attachment> points, final List<String> names, final boolean everyName) {
+	public static int best(final List<Attachment> points, final List<String> names, final boolean everyName) {
 		int best = -1;
 		long bestFit = 0;
 		final long wholeFit = (1L << names.size()) - 1;

@@ -151,7 +151,18 @@ public abstract class AbstractUIFrame extends AbstractRenderableFrame implements
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
 		// By index: an iterator for every frame of the interface in every frame drawn is garbage on Android.
 		for (int i = 0; i < this.childFrames.size(); i++) {
-			this.childFrames.get(i).render(batch, baseFont, glyphLayout);
+			renderChild(this.childFrames.get(i), batch, baseFont, glyphLayout);
+		}
+	}
+
+	/** Draws a child while this frame is drawn. */
+	final void renderChild(final UIFrame child, final SpriteBatch batch, final BitmapFont baseFont,
+			final GlyphLayout glyphLayout) {
+		if (child instanceof AbstractRenderableFrame) {
+			((AbstractRenderableFrame) child).renderInside(this, batch, baseFont, glyphLayout);
+		}
+		else {
+			child.render(batch, baseFont, glyphLayout);
 		}
 	}
 

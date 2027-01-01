@@ -66,13 +66,18 @@ class ProblemReportGameTest {
 	}
 
 	private Map<String, String> report(final ProblemReport.Result[] result) throws Exception {
+		return report(result, () -> "Player");
+	}
+
+	private Map<String, String> report(final ProblemReport.Result[] result,
+			final java.util.function.Supplier<String> profile) throws Exception {
 		final File data = new File(this.temp, "data");
 		data.mkdirs();
 		final DataTable ini = new DataTable(StringBundle.EMPTY);
 		ini.readTXT(new ByteArrayInputStream(("[DataSources]\nType00=Folder\nPath00=" + data.getPath() + "\n")
 				.getBytes(StandardCharsets.UTF_8)), true);
 		final GameCatalog catalog = new GameCatalog(ini, GameCatalog.dataKey(ini), new File(this.temp, "Save"),
-				() -> "Player", new File(this.temp, "maps.txt"), Runnable::run, new FolderDataSource(data.toPath()));
+				profile, new File(this.temp, "maps.txt"), Runnable::run, new FolderDataSource(data.toPath()));
 		try {
 			final AtomicReference<ProblemReport.Result> answer = new AtomicReference<>();
 			final ProblemReport.Request request = new ProblemReport.Request();
@@ -119,6 +124,17 @@ class ProblemReportGameTest {
 		assertTrue(result[0].issueText.contains("**Map:** Played.w3x"), result[0].issueText);
 	}
 
+	/** The replay is from before the clock was set back. */
+	@Test
+	void theMarksOfAGameSinceTheClockWasSetBackAreThoseOfTheLatest() throws Exception {
+		final long now = System.currentTimeMillis();
+		lastReplay("Maps\\Custom\\Recorded.w3x", now + 86_400_000L);
+		marks(new File(replayFolder(), GameMarks.UNRECORDED + GameMarks.EXTENSION), "Maps\\Custom\\Played.w3x", false,
+				now - 60_000);
+		final String info = report(new ProblemReport.Result[1]).get(ProblemReport.INFO);
+		assertTrue(info.contains("Played.w3x"), info);
+	}
+
 	@Test
 	void aRecordedGameKeepsItsReplayAndItsMarks() throws Exception {
 		final long now = System.currentTimeMillis();
@@ -137,5 +153,22 @@ class ProblemReportGameTest {
 		assertNotNull(zip.get(ProblemReport.MARKS));
 		assertNull(zip.get(ProblemReport.UNRECORDED_MARKS));
 		assertEquals(null, zip.get("map/Played.w3x"));
+	}
+
+	@Test
+	void aGameThatCannotBeDescribedDoesNotCostTheReport() throws Exception {
+		final String info = report(new ProblemReport.Result[1], () -> {
+			throw new IllegalStateException("gone");
+		}).get(ProblemReport.INFO);
+		assertTrue(info.contains("Game: cannot be read: java.lang.IllegalStateException: gone\n"), info);
+	}
+
+	@Test
+	void theNamesOfAllProfilesAreCutOut() throws Exception {
+		new File(this.temp, "Save/Gwendolyn").mkdirs();
+		final String info = report(new ProblemReport.Result[1], () -> {
+			throw new IllegalStateException("no folder Gwendolyn");
+		}).get(ProblemReport.INFO);
+		assertTrue(info.contains("no folder <NAME>"), info);
 	}
 }

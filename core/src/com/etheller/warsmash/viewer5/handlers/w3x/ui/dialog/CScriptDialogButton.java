@@ -6,7 +6,7 @@ import java.util.List;
 import com.etheller.interpreter.ast.util.EventLists;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
-import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CommandedHandle;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
@@ -15,7 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedFormerly;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 
-public class CScriptDialogButton extends AllocatedHandle {
+public class CScriptDialogButton extends CommandedHandle {
 	private GlueTextButtonFrame buttonFrame;
 	private StringFrame buttonText;
 	private String text;

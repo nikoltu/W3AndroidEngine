@@ -586,6 +586,27 @@ public final class BufferingRenderController implements SimulationRenderControll
 	}
 
 	@Override
+	public void unitHurt(final CUnit target, final int hurtPlayer, final int strikingPlayer, final float damage,
+			final boolean critical) {
+		final RenderEvent event = begin(RenderCallCodes.UNIT_HURT);
+		event.a = handle(target);
+		event.b = hurtPlayer;
+		event.c = strikingPlayer;
+		event.d = critical ? 1 : 0;
+		event.f0 = damage;
+		emit();
+	}
+
+	@Override
+	public void unitHealed(final CUnit unit, final int playerIndex, final float life) {
+		final RenderEvent event = begin(RenderCallCodes.UNIT_HEALED);
+		event.a = handle(unit);
+		event.b = playerIndex;
+		event.f0 = life;
+		emit();
+	}
+
+	@Override
 	public void spawnEffectOnUnit(final CUnit unit, final String effectPath) {
 		final RenderEvent event = begin(RenderCallCodes.EFFECT_ON_UNIT);
 		event.a = handle(unit);

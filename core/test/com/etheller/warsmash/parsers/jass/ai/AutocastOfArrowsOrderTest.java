@@ -96,4 +96,46 @@ class AutocastOfArrowsOrderTest {
 	void anOrderToAGroup() throws Exception {
 		endsTheWalk("GroupImmediateOrder(g", "AHfa", "flamingarrows", "unflamingarrows");
 	}
+
+	/** A trigger that hears of the switch sends the unit elsewhere: the unit goes there. */
+	private static void theAnswerStays(final String give) throws Exception {
+		final CSimulation game = ComputerPlayersEnduranceTest.newGame(0,
+				ComputerPlayersEnduranceTest.unit("arch", 4200, 270, 31, 1, 600, 1.35f, false).replace("abilList=_\n", "")
+						+ "abilList=AHfa\nmanaN=200\nmana0=200\n",
+				"", "", arrow("AHfa"), new CPathingTextures(null));
+		final ScriptedMap map = new ScriptedMap(game,
+				"native GroupImmediateOrder takes group g, string order returns boolean\n"
+						+ "globals\nunit u\ngroup g\ninteger heard = 0\ninteger order = -1\nendglobals\n"
+						+ "function Answer takes nothing returns nothing\nset heard = heard + 1\n"
+						+ "call IssuePointOrder(u, \"move\", 3000, 2100)\nendfunction\n"
+						+ "function On takes nothing returns nothing\ncall " + give + ", \"flamingarrows\")\n"
+						+ "set order = GetUnitCurrentOrder(u)\nendfunction\n"
+						+ "function Walk takes nothing returns nothing\ncall IssuePointOrder(u, \"move\", 4000, 3100)\n"
+						+ "endfunction\nfunction main takes nothing returns nothing\n"
+						+ "local trigger t = CreateTrigger()\n"
+						+ "set u = CreateUnit(Player(0), 'arch', 3000, 3100, 0)\nset g = CreateGroup()\n"
+						+ "call GroupAddUnit(g, u)\n"
+						+ "call TriggerRegisterUnitEvent(t, u, ConvertUnitEvent(75))\n"
+						+ "call TriggerAddAction(t, function Answer)\nendfunction\n");
+		ComputerPlayerNativesTest.run(map.game, 2);
+		final CUnit unit = map.object("u");
+		call(map, "Walk");
+		ComputerPlayerNativesTest.run(map.game, 10);
+		call(map, "On");
+		assertEquals(1, map.integer("heard"));
+		assertEquals(OrderIds.move, map.integer("order"));
+		ComputerPlayerNativesTest.run(map.game, 200);
+		assertEquals(3000, unit.getX(), 32);
+		assertEquals(2100, unit.getY(), 32);
+	}
+
+	@Test
+	void aMoveGivenWhileTheSwitchIsHeardStays() throws Exception {
+		theAnswerStays("IssueImmediateOrder(u");
+	}
+
+	@Test
+	void aMoveGivenWhileTheSwitchOfAGroupIsHeardStays() throws Exception {
+		theAnswerStays("GroupImmediateOrder(g");
+	}
 }

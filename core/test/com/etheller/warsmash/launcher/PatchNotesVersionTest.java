@@ -9,8 +9,10 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.nikoltu.w3prep.FolderAccess;
 
@@ -72,12 +74,12 @@ class PatchNotesVersionTest {
 	}
 
 	@Test
-	void installFolderReadThroughTheAccessLayerNamesItsVersion() throws IOException {
+	void installFolderReadThroughTheAccessLayerNamesItsVersion(@TempDir final Path empty) throws IOException {
 		final File dir = Files.createTempDirectory("install").toFile();
 		try {
 			Files.write(new File(dir, "Patch.txt").toPath(), "Patch 1.21b\n".getBytes(StandardCharsets.ISO_8859_1));
 			assertEquals("1.21b", PatchNotesVersion.ofInstall(FolderAccess.of(dir.toPath())));
-			assertEquals("", PatchNotesVersion.ofInstall(FolderAccess.of(Files.createTempDirectory("empty"))));
+			assertEquals("", PatchNotesVersion.ofInstall(FolderAccess.of(empty)));
 		}
 		finally {
 			for (final File file : dir.listFiles()) {

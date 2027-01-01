@@ -1869,6 +1869,22 @@
 						},
 						"thenActions": [],
 						"elseActions": [{
+							"type": "updateTimerTimeout",
+							"timer": {
+								"type": "getStoredTimerByKey",
+								"key": {
+									"type": "rawString",
+									"value": "orbTimer"
+								},
+								"instanceValue": {
+									"type": "rawBoolean",
+									"value": "false"
+								}
+							},
+							"timeout": {
+								"type": "getAbilityCooldown"
+							}
+						},{
 							"type": "startTimer",
 							"timer": {
 								"type": "getStoredTimerByKey",
@@ -2021,6 +2037,22 @@
 								}
 							},
 							"thenActions": [{
+									"type": "updateTimerTimeout",
+									"timer": {
+										"type": "getStoredTimerByKey",
+										"key": {
+											"type": "rawString",
+											"value": "orbTimer"
+										},
+										"instanceValue": {
+											"type": "rawBoolean",
+											"value": "false"
+										}
+									},
+									"timeout": {
+										"type": "getAbilityCooldown"
+									}
+								},{
 									"type": "startTimer",
 									"timer": {
 										"type": "getStoredTimerByKey",

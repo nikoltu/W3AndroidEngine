@@ -6,7 +6,11 @@ import java.util.Locale;
 
 /** Which interfaces and addresses may carry LAN play on a phone: Wi-Fi, Ethernet and VPN overlays, not mobile data. */
 public final class LanAddressFilter {
-	private static final String[] MOBILE_DATA = { "rmnet", "ccmni", "pdp", "dummy", "v4-", "ipsec" };
+	/** By the maker of the modem: MediaTek also has cc2mni and cc3mni, Unisoc has seth. */
+	private static final String[] MOBILE_DATA = { "ccmni", "cc2mni", "cc3mni", "seth_", "wwan", "clat", "epdg", "pdp",
+			"dummy", "v4-", "ipsec" };
+	/** Qualcomm's, which also come as r_rmnet and rev_rmnet. */
+	private static final String RMNET = "rmnet";
 	/** Virtual private network interfaces; the overlays of Tailscale-like services run on them. */
 	private static final String[] OVERLAY = { "tun", "wg", "tailscale" };
 
@@ -14,7 +18,7 @@ public final class LanAddressFilter {
 	}
 
 	public static boolean isMobileData(final String interfaceName) {
-		return startsWithAny(interfaceName, MOBILE_DATA);
+		return startsWithAny(interfaceName, MOBILE_DATA) || interfaceName.toLowerCase(Locale.ROOT).contains(RMNET);
 	}
 
 	public static boolean isOverlay(final String interfaceName) {

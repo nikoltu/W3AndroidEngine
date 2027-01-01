@@ -48,6 +48,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptExit;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
@@ -384,9 +385,16 @@ final class CampaignNatives {
 	 * A native that asks for the player's saved games or changes them, and tells the script how it went: a replay
 	 * leaves the saves alone and answers as the recorded game did.
 	 */
+	/** A network game has no saves: the players' own files differ, and with them the answers. */
 	private void addSaveFiles(final String name, final Predicate<List<JassValue>> function) {
-		add(name, (arguments, globalScope, triggerScope) -> BooleanJassValue.of(this.viewer
-				.replayedLocalFlag(!this.viewer.isReplayPlayback() && function.test(arguments))));
+		add(name, (arguments, globalScope, triggerScope) -> BooleanJassValue.of(this.viewer.replayedLocalFlag(
+				!this.viewer.isReplayPlayback() && !this.viewer.isNetworkGame() && function.test(arguments))));
+	}
+
+	/** To save and to load: what every machine of a network game would do with a file of its own is not done. */
+	private void addSavedGame(final String name, final JassFunction function) {
+		addRender(name, (arguments, globalScope, triggerScope) -> this.viewer.isNetworkGame() ? null
+				: function.call(arguments, globalScope, triggerScope));
 	}
 
 	private void registerCampaign() {
@@ -447,17 +455,12 @@ final class CampaignNatives {
 			if (InterfaceNatives.leavesForOtherPlayer(this.viewer, triggerScope)) {
 				return null;
 			}
-			this.viewer.runAfterPendingSave(() -> {
-				if (!this.viewer.isReplayPlayback()) {
-					this.viewer.setRestartAsNextLevel();
-				}
-				this.ui.endGame(false);
-			});
+			this.viewer.runAfterPendingSave(() -> InterfaceNatives.restart(this.viewer, this.ui, false));
 			return null;
 		});
 		add("DisplayLoadDialog", (arguments, globalScope, triggerScope) -> {
 			// It was the recorded player's to load a game; who watches keeps the menu closed.
-			if (this.viewer.isReplayPlayback()) {
+			if (this.viewer.isReplayPlayback() || this.viewer.isNetworkGame()) {
 				return null;
 			}
 			this.link.send(RenderEvent.DIALOG, () -> {
@@ -496,14 +499,8 @@ final class CampaignNatives {
 			}
 			final String level = campaignEditionLevel(string(arguments, 0));
 			final boolean showScoreScreen = bool(arguments, 1);
-			this.viewer.runAfterPendingSave(() -> this.viewer.runAfterFullScreenCinematic(() -> {
-				// A replay ends where its game went on to another map.
-				if (!this.viewer.isReplayPlayback()) {
-					this.viewer.getGameExit().setNextLevel(level, null);
-					this.viewer.getGameExit().setNextLevelScoreScreen(showScoreScreen);
-				}
-				this.ui.endGame(showScoreScreen);
-			}));
+			this.viewer.runAfterPendingSave(() -> this.viewer
+					.runAfterFullScreenCinematic(new ScriptExit(this.viewer, this.ui, level, showScoreScreen)));
 			return null;
 		});
 		addSaveFiles("SaveGameExists",
@@ -535,11 +532,11 @@ final class CampaignNatives {
 			}
 			return target.isDirectory();
 		});
-		addRender("SaveGame", (arguments, globalScope, triggerScope) -> {
-			this.viewer.requestSaveGame(CSaveStorage.savedGame(noneIfNull(string(arguments, 0))));
+		addSavedGame("SaveGame", (arguments, globalScope, triggerScope) -> {
+			this.viewer.requestSaveGame(CSaveStorage.savedGameToWrite(noneIfNull(string(arguments, 0))));
 			return null;
 		});
-		addRender("LoadGame", (arguments, globalScope, triggerScope) -> {
+		addSavedGame("LoadGame", (arguments, globalScope, triggerScope) -> {
 			// The recorded game ended with it, and so does its replay.
 			if (!this.viewer.isReplayPlayback()) {
 				this.viewer.requestLoadGame(CSaveStorage.savedGame(noneIfNull(string(arguments, 0))), true,
@@ -547,8 +544,8 @@ final class CampaignNatives {
 			}
 			return null;
 		});
-		addRender("SaveGameCheckpoint", (arguments, globalScope, triggerScope) -> {
-			final FileHandle checkpoint = CSaveStorage.savedGame(noneIfNull(string(arguments, 0)));
+		addSavedGame("SaveGameCheckpoint", (arguments, globalScope, triggerScope) -> {
+			final FileHandle checkpoint = CSaveStorage.savedGameToWrite(noneIfNull(string(arguments, 0)));
 			if (!this.viewer.isReplayPlayback()) {
 				this.viewer.scriptUiState.getCheckpointSaves().record(checkpoint);
 			}
@@ -686,7 +683,7 @@ final class CampaignNatives {
 			final int channel = integer(arguments, 1);
 			// Only the sixteen channels the game has are taken; any other number leaves the sound as it was.
 			return sound -> {
-				if (channel < 16) {
+				if ((channel >= 0) && (channel < 16)) {
 					sound.setChannel(channel);
 				}
 			};
@@ -760,7 +757,7 @@ final class CampaignNatives {
 		});
 		add("SetThematicMusicVolume", (arguments, globalScope, triggerScope) -> {
 			final int volume = integer(arguments, 0);
-			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.setMusicVolume(volume));
+			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.setThematicMusicVolume(volume));
 			return null;
 		});
 		add("GetSoundIsLoading", (arguments, globalScope, triggerScope) -> {
@@ -783,29 +780,37 @@ final class CampaignNatives {
 			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.setMapMusic(null, false, 0));
 			return null;
 		});
-		// Reforged lip sync data for models this engine does not have; stacking only thins out overlapping sounds of
-		// many units at once in the original.
-		for (final String facial : new String[] { "SetSoundFacialAnimationLabel", "SetSoundFacialAnimationGroupLabel",
-				"SetSoundFacialAnimationSetFilepath" }) {
-			add(facial, (arguments, globalScope, triggerScope) -> BooleanJassValue.of(object(arguments, 0) != null));
-		}
+		add("SetSoundFacialAnimationLabel", (arguments, globalScope, triggerScope) -> {
+			final CSound sound = object(arguments, 0);
+			if (sound != null) {
+				final String label = noneIfNull(string(arguments, 1));
+				sound.setFacialAnimationLabel(label);
+			}
+			return BooleanJassValue.of(sound != null);
+		});
+		add("SetSoundFacialAnimationSetFilepath", (arguments, globalScope, triggerScope) -> {
+			final CSound sound = object(arguments, 0);
+			if (sound != null) {
+				final String path = noneIfNull(string(arguments, 1));
+				sound.setFacialAnimationSetPath(path);
+			}
+			return BooleanJassValue.of(sound != null);
+		});
+		// The group inside a set: the sets of the game data hold one group each, so the label alone finds the line.
+		add("SetSoundFacialAnimationGroupLabel",
+				(arguments, globalScope, triggerScope) -> BooleanJassValue.of(object(arguments, 0) != null));
+		// Stacking only thins out overlapping sounds of many units at once in the original.
 		add("RegisterStackedSound", (arguments, globalScope, triggerScope) -> {
 			final CSound sound = object(arguments, 0);
 			if (sound != null) {
-				final boolean byPosition = bool(arguments, 1);
-				final float width = real(arguments, 2), height = real(arguments, 3);
-				this.voices.render(sound,
-						voice -> this.viewer.getStackedSounds().register(voice, byPosition, width, height));
+				this.voices.stack(sound, true, bool(arguments, 1), real(arguments, 2), real(arguments, 3));
 			}
 			return null;
 		});
 		add("UnregisterStackedSound", (arguments, globalScope, triggerScope) -> {
 			final CSound sound = object(arguments, 0);
 			if (sound != null) {
-				final boolean byPosition = bool(arguments, 1);
-				final float width = real(arguments, 2), height = real(arguments, 3);
-				this.voices.render(sound,
-						voice -> this.viewer.getStackedSounds().unregister(voice, byPosition, width, height));
+				this.voices.stack(sound, false, bool(arguments, 1), real(arguments, 2), real(arguments, 3));
 			}
 			return null;
 		});
@@ -894,8 +899,18 @@ final class CampaignNatives {
 			this.link.sendCamera(() -> camera().setSmoothingFactor(factor));
 			return null;
 		});
-		// The picture has no depth of field pass.
-		ignored("CameraSetDepthOfFieldScale", "CameraSetFocalDistance");
+		add("CameraSetFocalDistance", (arguments, globalScope, triggerScope) -> {
+			final float distance = real(arguments, 0);
+			this.viewer.scriptUiState.getSwitches().cameraFocalDistance = distance;
+			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.viewer.scriptUiState.setCameraFocalDistance(distance));
+			return null;
+		});
+		add("CameraSetDepthOfFieldScale", (arguments, globalScope, triggerScope) -> {
+			final float scale = real(arguments, 0);
+			this.viewer.scriptUiState.getSwitches().depthOfFieldScale = scale;
+			this.link.send(RenderEvent.FRAME_COMMAND, () -> this.viewer.scriptUiState.setDepthOfFieldScale(scale));
+			return null;
+		});
 		// Measured: an empty name leaves a running model camera as it is.
 		add("SetCinematicCamera", (arguments, globalScope, triggerScope) -> {
 			final String file = string(arguments, 0);
@@ -1451,7 +1466,7 @@ final class CampaignNatives {
 			final CUnit unit = object(arguments, 0);
 			final CPlayer player = object(arguments, 1);
 			if ((unit != null) && (player != null)) {
-				unit.setRescuable(player.getId(), bool(arguments, 2));
+				unit.setRescuable(this.simulation, player.getId(), bool(arguments, 2));
 			}
 			return null;
 		});
@@ -1673,11 +1688,7 @@ final class CampaignNatives {
 			final CUnit unit = object(arguments, 0);
 			if (unit != null) {
 				// Measured on 1.29: the life stays as it was, only cut to a lower maximum.
-				final float life = unit.getLife();
-				unit.setMaximumLife(integer(arguments, 1));
-				if (life > 0) {
-					unit.setLife(this.simulation, Math.min(life, unit.getMaximumLife()));
-				}
+				unit.setMaximumLifeByScript(this.simulation, integer(arguments, 1));
 			}
 			return null;
 		});
@@ -1921,9 +1932,8 @@ final class CampaignNatives {
 				final float y = real(arguments, index++);
 				final float z = hasZ ? real(arguments, index++) : 0;
 				final float face = real(arguments, index++);
-				if (hasPitchRoll) {
-					index += 2;
-				}
+				final float roll = hasPitchRoll ? real(arguments, index++) : 0;
+				final float pitch = hasPitchRoll ? real(arguments, index++) : 0;
 				final float scale = real(arguments, index++);
 				final int variation = integer(arguments, index++);
 				final int skinId = hasSkin ? integer(arguments, index++) : rawcode;
@@ -1931,6 +1941,7 @@ final class CampaignNatives {
 						? this.simulation.createDestructableZ(new War3ID(rawcode), x, y, z, face, scale, variation)
 						: this.simulation.createDestructable(new War3ID(rawcode), x, y, face, scale, variation);
 				DestructableNatives.applySkin(this.simulation, this.viewer, destructable, new War3ID(skinId));
+				DestructableNatives.applyTilt(this.viewer, destructable, roll, pitch);
 				final JassValue made = dead(destructableType, destructable);
 				if (hasColor) {
 					DestructableNatives.applyColor(this.viewer, destructable, object(arguments, index));
@@ -2042,6 +2053,11 @@ final class CampaignNatives {
 		add("LeaderboardDisplay", boardSetter((board, arguments) -> {
 			board.setDisplayed(bool(arguments, 1));
 			if (board.isDisplayed()) {
+				if (this.simulation.getGameTurnTick() == 0) {
+					// Measured on 1.29: displayed while the map still loads (config, main), a board stays hidden until the
+					// script displays it again.
+					return;
+				}
 				this.link.send(RenderEvent.FRAME_COMMAND, () -> this.ui.setLeaderboard(board));
 			}
 			else {

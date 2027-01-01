@@ -10,6 +10,7 @@ import java.util.Set;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitEnumFunction;
@@ -31,13 +32,16 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	private static final int ENTER_GROUP_TICKS = CTimer.wholeSteps(0.5);
 	private static final int POLYMORPH_HOLD_TICKS = CTimer.wholeSteps(0.5);
 	private static final int RESET_GROUP_TICKS = LEAVE_GROUP_TICKS * 2;
-	private static final int FIRST_ENTER_TICK = CTimer.wholeSteps(0.6f) - 1;
+	private static final int FIRST_ENTER_TICK = CTimer.wholeSteps(0.5f) - 1;
+	private static final float CELL = 32;
 	private static final Rectangle recycleRect = new Rectangle();
 
 	protected List<CAbilityTypeAbilityBuilderLevelData> levelData;
 	protected Map<String, Object> localStore;
 
 	protected Set<CUnit> auraGroup;
+	@SavedTransient
+	private AuraMembersMet membersMet;
 	private int lastSeenLevel = 0;
 	private int loopTick = 0;
 	private int enterFromTick = 0;
@@ -78,7 +82,8 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
-		if (!this.checkClock.isJustStarted()) {
+		// Of a dead unit it goes on counting to the check that empties it; once raised, the unit takes its aura up again.
+		if (!this.checkClock.isJustStarted() && !this.expiringAfterDeath) {
 			this.checkClock.enabled();
 		}
 		if (this.auraGroup != null) {
@@ -89,7 +94,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		this.auraGroup = new LinkedHashSet<>();
 		this.localStore.put(ABLocalStoreKeys.AURAGROUP, this.auraGroup);
 		this.lastSeenLevel = getLevel();
-		// Measured on 1.29: an aura given to a unit takes its first units 0.6 s later, its leave checks
+		// Measured on 1.29: an aura given to a unit takes its first units 0.5 s later, its leave checks
 		// still count from the add.
 		this.enterFromTick = FIRST_ENTER_TICK;
 		this.entering = false;
@@ -101,12 +106,17 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 		}
 	}
 
-	private void takeIn(final CSimulation game, final CUnit source, final CUnit enumUnit) {
-		if (!this.auraGroup.contains(enumUnit)
-				&& enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, this.targetsAllowed)
+	/** Whether the unit is in the aura now. */
+	private boolean takeIn(final CSimulation game, final CUnit source, final CUnit enumUnit) {
+		if (this.auraGroup.contains(enumUnit)) {
+			return true;
+		}
+		if (enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, this.targetsAllowed)
 				&& canJoin(enumUnit) && !keepsOut(source, enumUnit)) {
 			addUnitToAura(game, enumUnit);
+			return true;
 		}
+		return false;
 	}
 
 	/** Added again to the unit it was on, its units still in the aura. */
@@ -191,16 +201,25 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			letGoOfThoseLeaving(game, unit);
 		}
 		if (this.entering && (Math.floorMod(this.loopTick - this.enterFromTick, ENTER_GROUP_TICKS) == 0)) {
-			recycleRect.set(unit.getX() - this.range, unit.getY() - this.range, this.range * 2, this.range * 2);
+			if (this.membersMet == null) {
+				this.membersMet = new AuraMembersMet();
+			}
+			this.membersMet.beginLook(this.auraGroup.size());
+			// As far as canReach, which counts from edge to edge and from a building's nearest cell: who may stay may join.
+			final float reach = this.range + unit.getUnitType().getCollisionSize() + CELL;
+			recycleRect.set(unit.getX() - reach, unit.getY() - reach, reach * 2, reach * 2);
 			game.getWorldCollision().enumUnitsInRect(recycleRect, new CUnitEnumFunction() {
 				@Override
 				public boolean call(final CUnit enumUnit) {
-					if (unit.canReach(enumUnit, AbstractCAbilityAbilityBuilderAuraTemplate.this.range)) {
-						takeIn(game, unit, enumUnit);
+					final AuraMembersMet met = AbstractCAbilityAbilityBuilderAuraTemplate.this.membersMet;
+					if (unit.canReach(enumUnit, AbstractCAbilityAbilityBuilderAuraTemplate.this.range)
+							&& (met.isNext(enumUnit) || takeIn(game, unit, enumUnit))) {
+						met.met(enumUnit);
 					}
 					return false;
 				}
 			});
+			this.membersMet.endLook(this.auraGroup.size());
 		}
 		this.loopTick++;
 		this.loopTick = this.loopTick % RESET_GROUP_TICKS;
@@ -219,22 +238,34 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	}
 
 	private void letGoOfThoseLeaving(final CSimulation game, final CUnit unit) {
-		for (final CUnit iter : this.auraGroup) {
-			if (isLeaving(game, unit, iter)) {
-				// Mostly none leaves, and nothing has to be copied.
-				for (final CUnit member : new ArrayList<>(this.auraGroup)) {
-					if (isLeaving(game, unit, member)) {
-						removeUnitFromAura(game, member);
-					}
-				}
+		if (this.membersMet == null) {
+			this.membersMet = new AuraMembersMet();
+		}
+		final AuraMembersMet met = this.membersMet;
+		final int count = this.auraGroup.size();
+		if (met.isWhole(count)) {
+			// Mostly none leaves, and then it does not matter in which order they are asked.
+			int staying = 0;
+			while ((staying < count) && !isLeaving(game, unit, met.get(staying))) {
+				staying++;
+			}
+			if (staying == count) {
 				return;
 			}
 		}
+		final CUnit[] members = met.lend(this.auraGroup);
+		for (int i = 0; i < count; i++) {
+			if (isLeaving(game, unit, members[i])) {
+				takeOut(game, members[i]);
+			}
+		}
+		met.giveBack(count);
 	}
 
 	private boolean isLeaving(final CSimulation game, final CUnit unit, final CUnit member) {
-		return !(member.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY, this.targetsAllowed)
-				&& unit.canReach(member, this.range)) || keepsOut(unit, member);
+		// One that was removed from the game may still pass for alive at its last place.
+		return member.isRemovedFromGame()
+				|| !(member.canBeAreaTargetedBy(game, unit, CAreaTargetVisibility.ANY, this.targetsAllowed) && unit.canReach(member, this.range)) || keepsOut(unit, member);
 	}
 
 	/** Whether the units of the aura follow its level when it changes. */
@@ -260,7 +291,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			return;
 		}
 		for (final CUnit iter : new ArrayList<>(this.auraGroup)) {
-			removeUnitFromAura(game, iter);
+			takeOut(game, iter);
 		}
 	}
 
@@ -269,12 +300,20 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 	public void updateLevelOfAura(final CSimulation game, final CUnit unit, final int prevLevel, final int curLevel) {
 	}
 
+	/** To be called through {@link #takeOut}. */
 	public abstract void removeUnitFromAura(CSimulation game, CUnit unit);
+
+	protected final void takeOut(final CSimulation game, final CUnit unit) {
+		removeUnitFromAura(game, unit);
+		if (this.membersMet != null) {
+			this.membersMet.forget();
+		}
+	}
 
 	/** Lets go of a unit; one still in range joins again at the next look for units. */
 	public final void letGo(final CSimulation game, final CUnit unit) {
 		if ((this.auraGroup != null) && this.auraGroup.contains(unit)) {
-			removeUnitFromAura(game, unit);
+			takeOut(game, unit);
 		}
 	}
 
@@ -289,7 +328,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			return;
 		}
 		if (this.auraGroup.contains(unit)) {
-			removeUnitFromAura(game, unit);
+			takeOut(game, unit);
 		}
 		this.checkClock.disabled();
 		this.expiringAfterDeath = true;
@@ -306,7 +345,7 @@ public abstract class AbstractCAbilityAbilityBuilderAuraTemplate extends Ability
 			return;
 		}
 		if (this.auraGroup.contains(unit)) {
-			removeUnitFromAura(game, unit);
+			takeOut(game, unit);
 		}
 		if (this.auraGroup.isEmpty()) {
 			return;

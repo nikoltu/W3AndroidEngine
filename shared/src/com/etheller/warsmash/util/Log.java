@@ -20,6 +20,7 @@ public final class Log {
 	private static final AtomicInteger loggedThrowables = new AtomicInteger();
 	private static volatile Throwable lastError;
 	private static volatile String lastErrorMessage;
+	private static final KeptStacks STACKS = new KeptStacks();
 
 	private Log() {
 	}
@@ -49,6 +50,14 @@ public final class Log {
 	/** The message that went with {@link #getLastError()}, or null. */
 	public static String getLastErrorMessage() {
 		return lastErrorMessage;
+	}
+
+	/**
+	 * An earlier exception of the same kind that was logged with its stack, for one that has none: the machine leaves the
+	 * stack out of an exception it has thrown at the same place many times. Null when there was none.
+	 */
+	public static Throwable getEarlierWithStack(final Throwable bare) {
+		return STACKS.like(bare);
 	}
 
 	public static Level getLevel() {
@@ -101,13 +110,13 @@ public final class Log {
 
 	public static void errorf(final String format, final Object... args) {
 		if (isEnabled(Level.ERROR)) {
-			System.err.printf(format, args);
+			System.err.printf(Locale.ROOT, format, args);
 		}
 	}
 
 	public static void infof(final String format, final Object... args) {
 		if (isEnabled(Level.INFO)) {
-			System.out.printf(format, args);
+			System.out.printf(Locale.ROOT, format, args);
 		}
 	}
 
@@ -121,6 +130,7 @@ public final class Log {
 	private static void write(final Level level, final Object message, final Throwable throwable) {
 		if (throwable != null) {
 			loggedThrowables.incrementAndGet();
+			STACKS.keep(throwable);
 			if (level == Level.ERROR) {
 				lastError = throwable;
 				lastErrorMessage = message == null ? null : message.toString();
@@ -140,6 +150,10 @@ public final class Log {
 				stream.println(message);
 			}
 			throwable.printStackTrace(stream);
+			if (STACKS.isNews(throwable)) {
+				stream.println("The machine left out its stack; the last one logged with a stack was:");
+				STACKS.like(throwable).printStackTrace(stream);
+			}
 		}
 	}
 }

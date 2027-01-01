@@ -49,6 +49,9 @@ class ChaseOfNewAllyTest {
 					processor.update(this.game);
 				}
 			}
+			if (this.game.getTwoStagePathing() != null) {
+				this.game.getTwoStagePathing().update(this.game);
+			}
 		}
 	}
 

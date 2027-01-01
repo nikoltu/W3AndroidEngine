@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -16,7 +17,7 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 	 */
 	private static final double UNIT_TICK = 0.03;
 	/** Measured on 1.29: a cast starts once the caster's heading is within 0.2 rad of its target. */
-	private static final float CAST_HALF_ANGLE = (float) StrictMath.toDegrees(0.2);
+	private static final float CAST_HALF_ANGLE = (float) Angles.toDegrees(0.2);
 	private static final double TIME_EPSILON = 1e-6;
 	/**
 	 * Measured on 1.29: a caster that walks after a unit judges its cast range against the place it last read of the unit,
@@ -92,14 +93,15 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 	/**
 	 * The behavior that walks this one to its target, or null when the unit cannot walk any more (its move ability was
 	 * taken away): the order then ends where the unit stands. A move ability put back in the meantime came with a new
-	 * behavior that knows nothing of this order, so it is given the order's target first.
+	 * behavior that knows nothing of this order, so it is given the order's target first; so is one that a fight the
+	 * unit took up by itself has led elsewhere since.
 	 */
 	private CBehaviorMove walkBehavior() {
 		final CBehaviorMove current = this.unit.getMoveBehavior();
 		if (current == null) {
 			return null;
 		}
-		if (current != this.moveBehavior) {
+		if ((current != this.moveBehavior) || (current.getRangedBehavior() != this)) {
 			this.moveBehavior = current.reset(this.target, this, this.disableCollision);
 		}
 		return this.moveBehavior;
@@ -166,7 +168,7 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 			final float deltaX = this.target.getX() - prevX;
 			final float deltaY = this.target.getY() - prevY;
 			final double goalAngleRad = StrictMath.atan2(deltaY, deltaX);
-			float goalAngle = (float) StrictMath.toDegrees(goalAngleRad);
+			float goalAngle = (float) Angles.toDegrees(goalAngleRad);
 			if (goalAngle < 0) {
 				goalAngle += 360;
 			}
@@ -347,13 +349,13 @@ public abstract class CAbstractRangedBehavior implements CRangedBehavior {
 	}
 
 	private float getTurnRateDegrees() {
-		return (float) StrictMath.toDegrees(this.unit.getTurnRate());
+		return (float) Angles.toDegrees(this.unit.getTurnRate());
 	}
 
 	private float goalAngle() {
 		final double goalAngleRad = StrictMath.atan2(this.target.getY() - this.unit.getY(),
 				this.target.getX() - this.unit.getX());
-		float goalAngle = (float) StrictMath.toDegrees(goalAngleRad);
+		float goalAngle = (float) Angles.toDegrees(goalAngleRad);
 		if (goalAngle < 0) {
 			goalAngle += 360;
 		}

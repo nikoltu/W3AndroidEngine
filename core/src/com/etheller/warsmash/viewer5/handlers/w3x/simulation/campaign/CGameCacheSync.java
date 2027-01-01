@@ -162,6 +162,11 @@ public final class CGameCacheSync {
 			return null;
 		}
 
+		/** Whether chunks came whose last one has not. */
+		public boolean isIncomplete() {
+			return this.next > 0;
+		}
+
 		private void reset() {
 			this.text.setLength(0);
 			this.next = 0;

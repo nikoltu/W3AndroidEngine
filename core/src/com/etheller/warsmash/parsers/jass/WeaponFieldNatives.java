@@ -1,5 +1,6 @@
 package com.etheller.warsmash.parsers.jass;
 
+import java.util.EnumSet;
 import java.util.List;
 
 import com.etheller.interpreter.ast.function.ConvertedConstant;
@@ -17,7 +18,9 @@ import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackInstant;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttackMissile;
@@ -34,14 +37,19 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
  * speed on a melee attack), reads 0, false or an empty string and a set of it returns false.
  */
 final class WeaponFieldNatives {
-	private final JassProgram program;
+	/** The field of a weapon that is switched on, the same for each weapon. */
+	private static final String ENABLED = "uaen";
 
-	private WeaponFieldNatives(final JassProgram program) {
+	private final JassProgram program;
+	private final War3MapViewer viewer;
+
+	private WeaponFieldNatives(final JassProgram program, final War3MapViewer viewer) {
 		this.program = program;
+		this.viewer = viewer;
 	}
 
 	static void register(final JassProgram program, final War3MapViewer viewer) {
-		final WeaponFieldNatives natives = new WeaponFieldNatives(program);
+		final WeaponFieldNatives natives = new WeaponFieldNatives(program, viewer);
 		natives.registerAll();
 	}
 
@@ -91,6 +99,20 @@ final class WeaponFieldNatives {
 		return 0;
 	}
 
+	/** A set of its own: the weapons of all units of the type share the one they were made with. */
+	private static EnumSet<CTargetType> withFlags(final EnumSet<CTargetType> before, final int flags) {
+		final EnumSet<CTargetType> targets = EnumSet.copyOf(before);
+		for (int i = 0; i < ObjectFieldNatives.TARGET_FLAGS.length; i++) {
+			if ((flags & (1 << i)) != 0) {
+				targets.add(ObjectFieldNatives.TARGET_FLAGS[i]);
+			}
+			else {
+				targets.remove(ObjectFieldNatives.TARGET_FLAGS[i]);
+			}
+		}
+		return targets;
+	}
+
 	private Integer readInteger(final CUnitAttack attack, final String id) {
 		switch (id) {
 		case "ua1d":
@@ -98,7 +120,8 @@ final class WeaponFieldNatives {
 			return attack.getDamageDice();
 		case "ua1b":
 		case "ua2b":
-			return attack.getDamageBase();
+			// A hero's base damage includes its primary attribute bonus, as BlzGetUnitBaseDamage says it.
+			return attack.getDamageBase() + attack.getPrimaryAttributePermanentDamageBonus();
 		case "ua1s":
 		case "ua2s":
 			return attack.getDamageSidesPerDie();
@@ -114,8 +137,10 @@ final class WeaponFieldNatives {
 			return weaponSoundIndex(attack.getWeaponSound());
 		case "ua1p":
 		case "ua2p":
-			return attack instanceof CUnitAttackMissileSplash
-					? ((CUnitAttackMissileSplash) attack).getAreaOfEffectTargets().size() : null;
+			return attack.getAreaOfEffectTargets() == null ? null
+					: ObjectFieldNatives.flags(ObjectFieldNatives.TARGET_FLAGS, attack.getAreaOfEffectTargets());
+		case "ua1g":
+			return ObjectFieldNatives.flags(ObjectFieldNatives.TARGET_FLAGS, attack.getTargetsAllowed());
 		default:
 			return null;
 		}
@@ -157,6 +182,16 @@ final class WeaponFieldNatives {
 				return true;
 			}
 			return false;
+		case "ua1p":
+		case "ua2p":
+			if (attack.getAreaOfEffectTargets() != null) {
+				attack.setAreaOfEffectTargets(withFlags(attack.getAreaOfEffectTargets(), value));
+				return true;
+			}
+			return false;
+		case "ua1g":
+			attack.setTargetsAllowed(withFlags(attack.getTargetsAllowed(), value));
+			return true;
 		default:
 			return false;
 		}
@@ -175,7 +210,7 @@ final class WeaponFieldNatives {
 			return attack.getCooldownTimeBase();
 		case "ua1r":
 		case "ua2r":
-			return (float) attack.getRange();
+			return attack.asSetByScript("range", attack.getRange());
 		case "udl1":
 		case "udl2":
 			if (attack instanceof CUnitAttackMissileBounce) {
@@ -200,23 +235,31 @@ final class WeaponFieldNatives {
 					: null;
 		case "ua1z":
 		case "ua2z":
-			return attack instanceof CUnitAttackMissile ? (float) ((CUnitAttackMissile) attack).getProjectileSpeed()
+			return attack instanceof CUnitAttackMissile
+					? attack.asSetByScript("speed", ((CUnitAttackMissile) attack).getProjectileSpeed())
 					: null;
 		case "uma1":
 		case "uma2":
 			return attack instanceof CUnitAttackMissile ? ((CUnitAttackMissile) attack).getProjectileArc() : null;
 		case "ua1f":
 		case "ua2f":
+			if (attack instanceof CUnitAttackMissileBounce) {
+				return attack.asSetByScript("areaFull",
+						((CUnitAttackMissileBounce) attack).getAreaOfEffectFullDamage());
+			}
 			return attack instanceof CUnitAttackMissileSplash
-					? (float) ((CUnitAttackMissileSplash) attack).getAreaOfEffectFullDamage() : null;
+					? attack.asSetByScript("areaFull", ((CUnitAttackMissileSplash) attack).getAreaOfEffectFullDamage())
+					: null;
 		case "ua1h":
 		case "ua2h":
 			return attack instanceof CUnitAttackMissileSplash
-					? (float) ((CUnitAttackMissileSplash) attack).getAreaOfEffectMediumDamage() : null;
+					? attack.asSetByScript("areaMedium", ((CUnitAttackMissileSplash) attack).getAreaOfEffectMediumDamage())
+					: null;
 		case "ua1q":
 		case "ua2q":
 			return attack instanceof CUnitAttackMissileSplash
-					? (float) ((CUnitAttackMissileSplash) attack).getAreaOfEffectSmallDamage() : null;
+					? attack.asSetByScript("areaSmall", ((CUnitAttackMissileSplash) attack).getAreaOfEffectSmallDamage())
+					: null;
 		default:
 			return null;
 		}
@@ -239,6 +282,7 @@ final class WeaponFieldNatives {
 		case "ua1r":
 		case "ua2r":
 			attack.setRange((int) value);
+			attack.keepScriptValue("range", value);
 			return true;
 		case "udl1":
 		case "udl2":
@@ -279,6 +323,7 @@ final class WeaponFieldNatives {
 		case "ua2z":
 			if (attack instanceof CUnitAttackMissile) {
 				((CUnitAttackMissile) attack).setProjectileSpeed((int) value);
+				attack.keepScriptValue("speed", value);
 				return true;
 			}
 			return false;
@@ -291,8 +336,14 @@ final class WeaponFieldNatives {
 			return false;
 		case "ua1f":
 		case "ua2f":
+			if (attack instanceof CUnitAttackMissileBounce) {
+				((CUnitAttackMissileBounce) attack).setAreaOfEffectFullDamage((int) value);
+				attack.keepScriptValue("areaFull", value);
+				return true;
+			}
 			if (attack instanceof CUnitAttackMissileSplash) {
 				((CUnitAttackMissileSplash) attack).setAreaOfEffectFullDamage((int) value);
+				attack.keepScriptValue("areaFull", value);
 				return true;
 			}
 			return false;
@@ -300,6 +351,7 @@ final class WeaponFieldNatives {
 		case "ua2h":
 			if (attack instanceof CUnitAttackMissileSplash) {
 				((CUnitAttackMissileSplash) attack).setAreaOfEffectMediumDamage((int) value);
+				attack.keepScriptValue("areaMedium", value);
 				return true;
 			}
 			return false;
@@ -307,6 +359,7 @@ final class WeaponFieldNatives {
 		case "ua2q":
 			if (attack instanceof CUnitAttackMissileSplash) {
 				((CUnitAttackMissileSplash) attack).setAreaOfEffectSmallDamage((int) value);
+				attack.keepScriptValue("areaSmall", value);
 				return true;
 			}
 			return false;
@@ -409,12 +462,21 @@ final class WeaponFieldNatives {
 		add("BlzGetUnitWeaponBooleanField", (arguments, globalScope, triggerScope) -> {
 			final CUnitAttack attack = weapon(object(arguments, 0),
 					arguments.get(2).visit(IntegerJassValueVisitor.getInstance()));
+			if ((attack != null) && ENABLED.equals(fieldId(arguments, 1))) {
+				final CUnit unit = object(arguments, 0);
+				return BooleanJassValue.of(unit.isAttackEnabled(unit.getUnitSpecificAttacks().indexOf(attack)));
+			}
 			final Boolean value = attack == null ? null : readBoolean(attack, fieldId(arguments, 1));
 			return BooleanJassValue.of(value != null && value);
 		});
 		add("BlzSetUnitWeaponBooleanField", (arguments, globalScope, triggerScope) -> {
 			final CUnit unit = object(arguments, 0);
 			final CUnitAttack attack = weapon(unit, arguments.get(2).visit(IntegerJassValueVisitor.getInstance()));
+			if ((attack != null) && ENABLED.equals(fieldId(arguments, 1))) {
+				attack.setScriptEnabled(arguments.get(3).visit(BooleanJassValueVisitor.getInstance()));
+				unit.computeUnitState(this.viewer.simulation, StateModBuffType.ENABLE_ATTACK);
+				return BooleanJassValue.TRUE;
+			}
 			final boolean changed = (attack != null) && writeBoolean(attack, fieldId(arguments, 1),
 					arguments.get(3).visit(BooleanJassValueVisitor.getInstance()));
 			if (changed) {

@@ -285,7 +285,7 @@ public class Camera {
 
 			// Inverse world matrix
 			// Camera space -> world space
-			this.inverseViewMatrix.set(viewMatrix).inv();
+			invert(this.inverseViewMatrix.set(viewMatrix));
 
 			this.directionX.set(RenderMathUtils.VEC3_UNIT_X);
 			inverseRotation.transform(this.directionX);
@@ -297,13 +297,23 @@ public class Camera {
 			// Inverse world projection matrix
 			// NDC space -> World space
 			this.inverseViewProjectionMatrix.set(viewProjectionMatrix);
-			this.inverseViewProjectionMatrix.inv();
+			invert(this.inverseViewProjectionMatrix);
 
 			for (int i = 0; i < 7; i++) {
 				billboardedVectors[i].set(billboardedVectorsBase[i]);
 				inverseRotation.transform(billboardedVectors[i]);
 			}
 			this.dirty = false;
+		}
+	}
+
+	/** A camera of a model may have no angle of view or stand anywhere: it shows nothing and has no way back. */
+	private static void invert(final Matrix4 matrix) {
+		if (matrix.det() == 0f) {
+			matrix.idt();
+		}
+		else {
+			matrix.inv();
 		}
 	}
 
@@ -319,6 +329,11 @@ public class Camera {
 			}
 		}
 		return true;
+	}
+
+	/** Camera space -> NDC space, as of the last {@link #update}. */
+	Matrix4 projection() {
+		return this.projectionMatrix;
 	}
 
 	public Vector3 worldToCamera(final Vector3 out, final Vector3 v) {

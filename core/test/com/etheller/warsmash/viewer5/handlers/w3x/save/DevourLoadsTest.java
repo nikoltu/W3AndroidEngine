@@ -64,7 +64,7 @@ class DevourLoadsTest {
 		game.said.clear();
 		assertTrue(devourer.order(game.game, order, victim, false));
 		game.playTo(80);
-		final String who = victim.getHandleId() + " " + victim.getHandleId() + " " + devourer.getHandleId();
+		final String who = victim.getScriptHandleId() + " " + victim.getScriptHandleId() + " " + devourer.getScriptHandleId();
 		assertEquals(List.of(JassGameEventsWar3.EVENT_PLAYER_UNIT_LOADED.getEventId() + " " + who,
 				JassGameEventsWar3.EVENT_UNIT_LOADED.getEventId() + " " + who),
 				game.said.stream().map(said -> said.substring(said.indexOf(' ') + 1)).sorted().toList());

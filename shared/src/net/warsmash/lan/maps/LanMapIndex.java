@@ -7,6 +7,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
+import java.io.RandomAccessFile;
 import java.io.Writer;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
@@ -87,7 +88,10 @@ public final class LanMapIndex {
 	}
 
 	public synchronized LanMapIndex addRoot(final File dir) {
-		this.roots.add(dir);
+		// The folder of every map hosted comes here; one searched over and over leaves nothing of MAX_VISITED for the rest.
+		if (!this.roots.contains(dir)) {
+			this.roots.add(dir);
+		}
 		return this;
 	}
 
@@ -290,7 +294,12 @@ public final class LanMapIndex {
 		}
 		try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(this.cacheFile), UTF8))) {
 			String line;
+			// Of a file cut off, the last number can be a shorter one that is none of the map's.
+			final boolean whole = endsWithLine(this.cacheFile);
 			while ((line = r.readLine()) != null && this.cache.size() < MAX_ENTRIES) {
+				if (!whole && !r.ready()) {
+					break;
+				}
 				final String[] p = line.split("\t");
 				if (p.length != 5) {
 					continue;
@@ -312,6 +321,16 @@ public final class LanMapIndex {
 		}
 		catch (final IOException e) {
 			this.cache.clear();
+		}
+	}
+
+	private static boolean endsWithLine(final File file) throws IOException {
+		try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+			if (in.length() == 0) {
+				return true;
+			}
+			in.seek(in.length() - 1);
+			return in.read() == '\n';
 		}
 	}
 

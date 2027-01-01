@@ -57,6 +57,9 @@ final class TimerNatives extends CommonNatives {
 					if ((timer != null) && timer.isRunning()) {
 						timer.pause(this.simulation);
 					}
+					else if (timer != null) {
+						this.simulation.checkRoomForScriptTimer();
+					}
 					if ((timer != null)) {
 						timer.setTimeoutTime(timeout.floatValue());
 						timer.setRepeats(periodic);

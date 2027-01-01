@@ -28,6 +28,7 @@ import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.gl.DrawState;
+import com.etheller.warsmash.viewer5.handlers.mdx.pkb.PkbCache;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxAttachment;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
@@ -51,6 +52,10 @@ import com.hiveworkshop.rms.parsers.mdlx.MdlxTexture.WrapMode;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxTextureAnimation;
 
 public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
+	/** Where the instances of this model were put together last, and its first run there, see {@link InstanceRuns}. */
+	InstanceRuns runsOf;
+	int runsStamp;
+	int firstRun;
 	public boolean reforged = false;
 	public boolean hd = false;
 	public SolverParams solverParams = new SolverParams();
@@ -61,6 +66,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 	ArrayPool arrayPool;
 	private KeyStore keyStore;
 	private byte[] noVariants = new byte[0];
+	private MdxComplexInstance.UnseenLook unseenLook;
 
 	private synchronized void sealKeys() {
 		if (this.keyStore != null) {
@@ -81,6 +87,14 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 			this.noVariants = new byte[length];
 		}
 		return this.noVariants;
+	}
+
+	/** Shared by the instances that were never updated; made as they load, on the thread that draws. */
+	MdxComplexInstance.UnseenLook unseenLook() {
+		if ((this.unseenLook == null) || !this.unseenLook.fits(this)) {
+			this.unseenLook = new MdxComplexInstance.UnseenLook(this);
+		}
+		return this.unseenLook;
 	}
 
 	private int meshAlphaStatic;
@@ -168,10 +182,14 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 	public List<GenericGroup> translucentGroups = new ArrayList<>();
 	/** Set for a model whose translucent order depends on the view, see {@link TranslucentDepthOrder}. */
 	TranslucentDepthOrder depthOrder;
+	/** The see-through batches that are coats, once more, for {@link MdxComplexInstance#renderCoats()}. */
+	final List<BatchGroup> coats = new ArrayList<>();
 	public List<GenericGroup> simpleGroups = new ArrayList<>();
 	private int[] nodeIndexByObjectId = new int[0];
 	public int arrayBuffer;
 	public int elementBuffer;
+	/** The size of the two buffers. */
+	public long meshBytes;
 	private final ShadowMesh[] shadowMeshes = new ShadowMesh[2];
 	private final boolean[] shadowMeshBuilt = new boolean[2];
 	/** The same meshes from the model's helper, kept until the first is asked for; null when it was to make none. */
@@ -325,6 +343,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		this.viewer.gl.glDeleteBuffer(this.elementBuffer);
 		for (final Geoset geoset : this.geosets) {
 			geoset.disposePickData();
+			geoset.disposeArrays();
 		}
 	}
 
@@ -567,6 +586,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		}
 		final byte[] bytes = read;
 		final boolean shadowMeshes = this.viewer.isPreparingShadowMeshes();
+		final PkbCache effectFiles = this.viewer.getEffectFiles();
 		this.preparation = new FutureTask<>(() -> {
 			ModelLoadFault.check(this.fetchUrl);
 			final MdlxModel parser;
@@ -580,12 +600,17 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 					return new MdlxModel(buffer);
 				});
 			}
+			SetupGeosets.hangOnBones(parser);
+			SetupGeosets.mend(parser);
 			final SetupGeosets.Prepared geometry = SetupGeosets.prepare(parser.getGeosets(), parser.getMaterials(),
 					parser.getBones().size() >= 256, parser.getBones().isEmpty());
 			if (this.discarded) {
 				geometry.dispose();
 			}
 			final TextureSources textureSources = TextureSources.lookUp(parser, dataSource, lookUpFiles);
+			if (effectFiles != null) {
+				ClassicEffects.prepare(effectFiles, dataSource, parser);
+			}
 			final ShadowMesh.Prepared mesh = shadowMeshes && !this.discarded ? ShadowMesh.prepare(parser, geometry) : null;
 			FutureTask<ShadowMesh.Prepared> meshTask = null;
 			if (mesh != null) {
@@ -735,6 +760,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		if (this.arrayBuffer != 0) {
 			this.viewer.gl.glDeleteBuffer(this.arrayBuffer);
 			this.arrayBuffer = 0;
+			this.meshBytes = 0;
 		}
 		if (this.elementBuffer != 0) {
 			this.viewer.gl.glDeleteBuffer(this.elementBuffer);
@@ -775,6 +801,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		this.opaqueGroups = new ArrayList<>();
 		this.translucentGroups = new ArrayList<>();
 		this.depthOrder = null;
+		this.coats.clear();
 		this.simpleGroups = new ArrayList<>();
 		this.nodeIndexByObjectId = new int[0];
 		this.standingPoints = null;
@@ -857,6 +884,10 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 		Build(final MdlxModel parser, final SetupGeosets.Prepared geometry, final TextureSources textureSources,
 				final boolean stepped) {
 			nameCliffTextures(parser);
+			if (geometry == null) {
+				SetupGeosets.hangOnBones(parser);
+				SetupGeosets.mend(parser);
+			}
 			this.parser = parser;
 			this.original = parser;
 			this.geometry = geometry;
@@ -946,6 +977,7 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 				discard();
 				dropShadowPreparation();
 				this.textureSources = null;
+				SetupGeosets.mend(this.parser);
 			}
 			else if ((this.textureSources != null)
 					&& (this.textureSources.paths.length != this.parser.getTextures().size())) {
@@ -1342,10 +1374,24 @@ public class MdxModel extends com.etheller.warsmash.viewer5.Model<MdxHandler> {
 				: -1;
 	}
 
+	/** Each node before its children and those before its next sibling, however deep the nodes hang on each other. */
 	private void setupHierarchy(final int parent, final boolean[] placed) {
-		for (int i = 0, l = this.genericObjects.size(); i < l; i++) {
-			if (!placed[i] && (this.genericObjects.get(i).parentId == parent)) {
-				placeWithChildren(i, placed);
+		final int count = this.genericObjects.size();
+		final int[] parents = new int[count + 1];
+		final int[] next = new int[count + 1];
+		int depth = 0;
+		parents[0] = parent;
+		while (depth >= 0) {
+			final int index = next[depth]++;
+			if (index >= count) {
+				depth--;
+			}
+			else if (!placed[index] && (this.genericObjects.get(index).parentId == parents[depth])) {
+				placed[index] = true;
+				this.hierarchy.add(index);
+				depth++;
+				parents[depth] = this.genericObjects.get(index).objectId;
+				next[depth] = 0;
 			}
 		}
 	}

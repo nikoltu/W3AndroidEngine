@@ -1,5 +1,13 @@
 package com.etheller.interpreter.ast.util;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.StringReader;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+
 /**
  * JASS strings are byte strings holding UTF-8: lengths and substring offsets count bytes, and a substring may cut a
  * multi-byte character in two. A Java String cannot hold a stray byte, so each byte that is not part of a complete
@@ -21,12 +29,50 @@ public final class JassStrings {
 		return s.substring(0, Character.isHighSurrogate(s.charAt(LONGEST - 1)) ? LONGEST - 1 : LONGEST);
 	}
 
+	/** The text of a script file for the parser: a byte of its strings and rawcodes that is no UTF-8 is kept, see above. */
+	public static Reader readerOf(final byte[] script) throws IOException {
+		return readerOf(script, 0, script.length);
+	}
+
+	static Reader readerOf(final byte[] script, final int start, final int end) throws IOException {
+		if (isUtf8(script, start, end)) {
+			return new InputStreamReader(new ByteArrayInputStream(script, start, end - start), StandardCharsets.UTF_8);
+		}
+		return new StringReader(fromBytes(script, start, end));
+	}
+
+	private static boolean isUtf8(final byte[] bytes, final int start, final int end) throws IOException {
+		int ascii = start;
+		while ((ascii < end) && (bytes[ascii] >= 0)) {
+			ascii++;
+		}
+		if (ascii == end) {
+			return true;
+		}
+		// A decoder made for the purpose tells of a stray byte instead of replacing it.
+		try (Reader reader = new InputStreamReader(new ByteArrayInputStream(bytes, ascii, end - ascii),
+				StandardCharsets.UTF_8.newDecoder())) {
+			final char[] text = new char[8192];
+			while (reader.read(text) != -1) {
+				continue;
+			}
+			return true;
+		}
+		catch (final CharacterCodingException e) {
+			return false;
+		}
+	}
+
 	private static boolean isStrayByte(final char c) {
 		return (c >= 0xDC80) && (c <= 0xDCFF);
 	}
 
 	private static boolean isAscii(final String s) {
-		for (int i = 0, n = s.length(); i < n; i++) {
+		return isAscii(s, s.length());
+	}
+
+	private static boolean isAscii(final String s, final int end) {
+		for (int i = 0; i < end; i++) {
 			if (s.charAt(i) >= 0x80) {
 				return false;
 			}
@@ -140,6 +186,39 @@ public final class JassStrings {
 		return sb.toString();
 	}
 
+	/**
+	 * Reads the texts of a script, which looks through one text a letter at a time: which one was last found to have
+	 * a byte for each character is remembered, so that it is not looked through whole for every letter.
+	 */
+	public static final class TextReader {
+		private String plain;
+
+		public int length(final String s) {
+			if ((s != null) && isPlain(s)) {
+				return s.length();
+			}
+			return JassStrings.length(s);
+		}
+
+		public String substring(final String s, final int start, final int end) {
+			if ((s != null) && (start >= 0) && (start <= end) && (end <= s.length())
+					&& ((s == this.plain) || isAscii(s, end))) {
+				return s.substring(start, end);
+			}
+			return JassStrings.substring(s, start, end);
+		}
+
+		private boolean isPlain(final String s) {
+			if (s != this.plain) {
+				if (!isAscii(s)) {
+					return false;
+				}
+				this.plain = s;
+			}
+			return true;
+		}
+	}
+
 	public static String substring(final String s, int start, int end) {
 		if (s == null) {
 			return null;
@@ -180,6 +259,16 @@ public final class JassStrings {
 			return fromBytes(bytes, 0, bytes.length);
 		}
 		return left + right;
+	}
+
+	/** Three texts joined from the left, without making the text of the first two. */
+	public static String concat(final String first, final String second, final String third) {
+		if (first.isEmpty() || second.isEmpty() || third.isEmpty()
+				|| ((first.length() + (long) second.length() + third.length()) > LONGEST)
+				|| isStrayByte(second.charAt(0)) || isStrayByte(third.charAt(0))) {
+			return concat(concat(first, second), third);
+		}
+		return first + second + third;
 	}
 
 	/** Only ASCII letters change case, like the original. */

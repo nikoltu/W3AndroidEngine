@@ -38,6 +38,7 @@ import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.protocol.LanTimings;
 import net.warsmash.lan.transport.LanLoop;
+import net.warsmash.lan.transport.LanAddress;
 import net.warsmash.lan.transport.LanDiscovery;
 import net.warsmash.lan.transport.LanNetwork;
 
@@ -93,6 +94,11 @@ public final class LanLauncherModel {
 		boolean official();
 
 		long dataChecksum();
+
+		/** Whether {@link #dataChecksum} is known: the game data are read in the background. */
+		default boolean dataChecksumKnown() {
+			return true;
+		}
 
 		/** Runs events on the thread the pages are drawn from. */
 		Executor ui();
@@ -215,11 +221,14 @@ public final class LanLauncherModel {
 		public MapIssue issue = MapIssue.NONE;
 	}
 
-	private static final Pattern ADDRESS = Pattern
-			.compile("^\\s*(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})(?::(\\d{1,5}))?\\s*$");
+	/** An IPv6 address has colons of its own, so one with a port is in brackets. */
+	private static final Pattern ADDRESS = Pattern.compile("^\\s*(?:\\[(.*:.*)\\]|([^:]*)|(.*:.*:.*))(?::(\\d{1,5}))?\\s*$");
 	private static final int MAX_CHAT_LINES = 200;
 	private static final long LIST_REFRESH_MS = 500;
 	private static final long PROBE_MS = 3000;
+	/** How often a page opened without a network looks whether there is one: asking lists the system's interfaces. */
+	private static final float NETWORK_LOOK_SECONDS = 2;
+	private static final int MAX_SEEN_HOSTS = 16;
 	private static final long HOST_TIP_MS = 10000;
 	/** Hashing the maps of the device for games in the list: a few at a time, however many games are announced. */
 	private static final int MAX_MAP_CHECKS = 2;
@@ -228,6 +237,7 @@ public final class LanLauncherModel {
 	private final LanAttention attention = new LanAttention();
 	private final Listener listener = new Listener();
 	private final List<ChatLine> chat = new ArrayList<>();
+	private int chatGone;
 	private final Map<Integer, Integer> loadStates = new HashMap<>();
 	private final Map<Integer, Integer> sending = new HashMap<>();
 	private final Map<String, Boolean> mapChecks = new HashMap<>();
@@ -252,11 +262,20 @@ public final class LanLauncherModel {
 	private Mode mode = Mode.JOIN;
 	private LanBrowser browser;
 	private String browseError;
+	/** The Join Game page is shown and its search waits for a network. */
+	private boolean waitingForNetwork;
+	private float networkLookIn;
+	/** Where games were seen, the latest last; null until the first search reads them. */
+	private List<String> seenHosts;
+	/** Those of {@link #seenHosts} the running search has found, so that each is moved to the end once. */
+	private final java.util.Set<String> hostsOfThisSearch = new java.util.HashSet<>();
 	private List<GameRow> games = Collections.emptyList();
 	private long lastRefresh;
 	private LanSession session;
 	private boolean hosting;
 	private boolean connecting;
+	/** Opens or joins the lobby once the checksum of the game data is known; null when nothing waits for it. */
+	private Runnable waitsForData;
 	private boolean welcomed;
 	private String error;
 	private String ipError;
@@ -346,6 +365,11 @@ public final class LanLauncherModel {
 
 	public List<ChatLine> chat() {
 		return Collections.unmodifiableList(this.chat);
+	}
+
+	/** How many of the lobby's oldest lines {@link #chat()} has let go of. */
+	public int chatGone() {
+		return this.chatGone;
 	}
 
 	public List<GameRow> games() {
@@ -485,12 +509,21 @@ public final class LanLauncherModel {
 	}
 
 	private void startBrowsing() {
-		if (this.browser != null) {
+		final boolean network = networkAvailable();
+		if ((this.browser != null) && network) {
 			return;
 		}
-		if (!networkAvailable()) {
-			this.games = Collections.emptyList();
+		if (!network) {
+			// a search from before the network was lost would keep the page from hearing of the next one
+			stopBrowsing();
+			this.waitingForNetwork = true;
+			this.networkLookIn = NETWORK_LOOK_SECONDS;
 			return;
+		}
+		if (this.waitingForNetwork) {
+			this.waitingForNetwork = false;
+			// a page without a network is drawn another way
+			touch();
 		}
 		try {
 			final LanBrowser b = new LanBrowser(this.env.network(), new LanTimings());
@@ -498,7 +531,8 @@ public final class LanLauncherModel {
 			this.browser = b;
 			this.browseError = null;
 			this.lastProbe = 0;
-			probeRejoinHosts(LanLoop.nowMs());
+			this.hostsOfThisSearch.clear();
+			probeKnownHosts(LanLoop.nowMs());
 		}
 		catch (final IOException | RuntimeException e) {
 			LauncherLog.w("The search for LAN games cannot run", e);
@@ -508,9 +542,11 @@ public final class LanLauncherModel {
 
 	/**
 	 * The games this device holds a key to are asked for at the hosts they were last played at, so a running game is
-	 * found when broadcasts do not reach (a hotspot, a filtering router); until it is found, every few seconds.
+	 * found when broadcasts do not reach (a hotspot, a filtering router); until it is found, every few seconds. The
+	 * hosts games were seen at before are asked as well, all the time: where broadcasts do not pass (a VPN) their
+	 * answers are all that keeps a game in the list.
 	 */
-	private void probeRejoinHosts(final long now) {
+	private void probeKnownHosts(final long now) {
 		final RejoinStore store = this.env.rejoinStore();
 		if (store == null || this.browser == null || (now - this.lastProbe) < PROBE_MS) {
 			return;
@@ -519,10 +555,16 @@ public final class LanLauncherModel {
 		final java.util.Set<java.net.InetAddress> hosts = new java.util.HashSet<>();
 		for (final RejoinKey key : store.all()) {
 			if (key.host() != null && !this.seenGames.contains(key.gameId)) {
-				final InetSocketAddress address = parseAddress(key.host());
+				final InetSocketAddress address = parseAddress(key.host(), this.env.network());
 				if (address != null) {
 					hosts.add(address.getAddress());
 				}
+			}
+		}
+		for (final String host : seenHosts(store)) {
+			final InetSocketAddress address = parseAddress(host, this.env.network());
+			if (address != null) {
+				hosts.add(address.getAddress());
 			}
 		}
 		if (!hosts.isEmpty()) {
@@ -530,7 +572,34 @@ public final class LanLauncherModel {
 		}
 	}
 
+	private List<String> seenHosts(final RejoinStore store) {
+		if (this.seenHosts == null) {
+			this.seenHosts = new ArrayList<>(store.hosts());
+		}
+		return this.seenHosts;
+	}
+
+	/** Keeps the address of a host in the list for later searches; only the latest are kept. */
+	private void hostSeen(final InetAddress address) {
+		final RejoinStore store = this.env.rejoinStore();
+		final String host = LanAddress.text(address);
+		if ((store == null) || (parseAddress(host) == null) || !this.hostsOfThisSearch.add(host)) {
+			return;
+		}
+		final List<String> hosts = seenHosts(store);
+		if (!hosts.isEmpty() && host.equals(hosts.get(hosts.size() - 1))) {
+			return;
+		}
+		hosts.remove(host);
+		hosts.add(host);
+		while (hosts.size() > MAX_SEEN_HOSTS) {
+			hosts.remove(0);
+		}
+		store.saveHosts(hosts);
+	}
+
 	private void stopBrowsing() {
+		this.waitingForNetwork = false;
 		if (this.browser != null) {
 			this.browser.close();
 			this.browser = null;
@@ -543,6 +612,11 @@ public final class LanLauncherModel {
 	/** Once per frame: the clock of the flash, the countdown, the list of games. */
 	public void update(final float deltaTime) {
 		this.attention.update(deltaTime);
+		if ((this.waitsForData != null) && this.env.dataChecksumKnown()) {
+			final Runnable begin = this.waitsForData;
+			this.waitsForData = null;
+			begin.run();
+		}
 		if (this.mode == Mode.COUNTDOWN) {
 			this.countdownLeft = Math.max(0, this.countdownLeft - deltaTime);
 			final int shown = (int) Math.ceil(this.countdownLeft);
@@ -554,10 +628,16 @@ public final class LanLauncherModel {
 		if (this.browser != null) {
 			final long now = LanLoop.nowMs();
 			this.browser.poll(now);
-			probeRejoinHosts(now);
+			probeKnownHosts(now);
 			if ((now - this.lastRefresh) >= LIST_REFRESH_MS) {
 				this.lastRefresh = now;
 				refreshGames();
+			}
+		}
+		else if (this.waitingForNetwork && !inSession()) {
+			this.networkLookIn -= deltaTime;
+			if (this.networkLookIn <= 0) {
+				startBrowsing();
 			}
 		}
 	}
@@ -568,6 +648,7 @@ public final class LanLauncherModel {
 		for (final LanDiscovery.Found found : this.browser.games()) {
 			final LanData.GameInfo info = found.info;
 			this.seenGames.add(info.gameId);
+			hostSeen(found.address);
 			final boolean other = (info.protocolVersion != LanProtocol.PROTOCOL_VERSION)
 					|| !info.engineVersion.equals(this.env.engineVersion())
 					|| !info.buildCommit.equals(this.env.buildCommit());
@@ -756,8 +837,15 @@ public final class LanLauncherModel {
 		return store == null ? null : store.load(gameId);
 	}
 
-	/** "192.168.1.40" or "192.168.1.40:6112"; null when the text is not an address. */
+	/** As {@link #parseAddress(String, LanNetwork)}, for an address that names its network itself. */
 	public static InetSocketAddress parseAddress(final String text) {
+		return parseAddress(text, null);
+	}
+
+	/**
+	 * "192.168.1.40", "192.168.1.40:6112", "fe80::1" or "[fe80::1]:6112"; null when the text is not an address.
+	 */
+	private static InetSocketAddress parseAddress(final String text, final LanNetwork network) {
 		if (text == null) {
 			return null;
 		}
@@ -765,32 +853,21 @@ public final class LanLauncherModel {
 		if (!m.matches()) {
 			return null;
 		}
-		final byte[] octets = new byte[4];
-		for (int i = 0; i < 4; i++) {
-			final int v = Integer.parseInt(m.group(i + 1));
-			if (v > 255) {
-				return null;
-			}
-			octets[i] = (byte) v;
-		}
 		int port = LanProtocol.DEFAULT_PORT;
-		if (m.group(5) != null) {
-			port = Integer.parseInt(m.group(5));
+		if (m.group(4) != null) {
+			port = Integer.parseInt(m.group(4));
 			if ((port < 1) || (port > 65535)) {
 				return null;
 			}
 		}
-		try {
-			return new InetSocketAddress(InetAddress.getByAddress(octets), port);
-		}
-		catch (final java.net.UnknownHostException e) {
-			return null;
-		}
+		final InetAddress address = LanAddress
+				.of((m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3)).trim(), null, network);
+		return address == null ? null : new InetSocketAddress(address, port);
 	}
 
 	/** Join by IP: the dialog's Connect. The outcome is the lobby, or {@link #ipError()}. */
 	public void joinByIp(final String text) {
-		final InetSocketAddress address = parseAddress(text);
+		final InetSocketAddress address = parseAddress(text, this.env.network());
 		if (address == null) {
 			this.ipError = LanText.badAddress();
 			return;
@@ -805,25 +882,49 @@ public final class LanLauncherModel {
 			return;
 		}
 		stopBrowsing();
+		final LanSession s;
 		try {
-			final LanSession s = newSession();
+			s = newSession();
+		}
+		catch (final RuntimeException e) {
+			connectFailed(e);
+			return;
+		}
+		this.connecting = true;
+		this.hosting = false;
+		if (this.env.dataChecksumKnown()) {
+			connect(s, address, rejoinKey);
+		}
+		else {
+			this.waitsForData = () -> connect(s, address, rejoinKey);
+		}
+	}
+
+	private void connect(final LanSession s, final InetSocketAddress address, final RejoinKey rejoinKey) {
+		try {
 			this.template = hostTemplate();
 			s.setHostTemplate(this.template);
-			this.connecting = true;
-			this.hosting = false;
 			final LanClient.Config config = clientConfig();
 			config.rejoinKey = rejoinKey;
 			s.connect(config, address);
 		}
 		catch (final IOException | RuntimeException e) {
-			LauncherLog.w("Unable to connect", e);
-			endSession();
-			this.ipError = LanText.connectFailed();
-			if (!this.askedByIp) {
-				this.error = this.ipError;
-			}
-			startBrowsing();
+			connectFailed(e);
 		}
+	}
+
+	private String connectFailedText() {
+		return LanText.connectFailed(this.env.network().hasVpn());
+	}
+
+	private void connectFailed(final Exception e) {
+		LauncherLog.w("Unable to connect", e);
+		endSession();
+		this.ipError = connectFailedText();
+		if (!this.askedByIp) {
+			this.error = this.ipError;
+		}
+		startBrowsing();
 	}
 
 	private LanSession newSession() {
@@ -837,7 +938,12 @@ public final class LanLauncherModel {
 		this.lobby = null;
 		this.pictureOffered = null;
 		this.readyMapFile = null;
+		// what the check of the last game's map finds says nothing of this one's
+		this.mapIssueCheck++;
+		this.mapIssue = null;
+		this.ownReadyAsked = false;
 		this.chat.clear();
+		this.chatGone = 0;
 		this.loadStates.clear();
 		this.sending.clear();
 		this.mapState = LanClient.MAP_CHECKING;
@@ -874,9 +980,7 @@ public final class LanLauncherModel {
 		c.buildCommit = this.env.buildCommit();
 		c.officialBuild = this.env.official();
 		c.dataChecksum = this.env.dataChecksum();
-		final String name = this.env.playerName();
-		c.playerName = name.length() > LanProtocol.MAX_PLAYER_NAME ? name.substring(0, LanProtocol.MAX_PLAYER_NAME)
-				: name;
+		c.playerName = LanText.fitting(this.env.playerName(), LanProtocol.MAX_PLAYER_NAME);
 		c.portrait = this.env.portrait() == null ? "" : this.env.portrait();
 		c.controlScheme = this.env.controlScheme();
 		c.mapIndex = this.env.mapIndex();
@@ -901,17 +1005,40 @@ public final class LanLauncherModel {
 			return LanText.noWifi();
 		}
 		stopBrowsing();
+		final LanSession s;
 		try {
-			final LanSession s = newSession();
-			this.hosting = true;
-			this.connecting = true;
+			s = newSession();
+		}
+		catch (final RuntimeException e) {
+			LauncherLog.w("Unable to host", e);
+			endSession();
+			return LanText.createFailed();
+		}
+		this.hosting = true;
+		this.connecting = true;
+		if (this.env.dataChecksumKnown()) {
+			return create(s, settings);
+		}
+		this.waitsForData = () -> {
+			final String problem = create(s, settings);
+			if (problem != null) {
+				setMode(Mode.JOIN);
+				this.error = problem;
+				startBrowsing();
+			}
+		};
+		return null;
+	}
+
+	private String create(final LanSession s, final CreateSettings settings) {
+		try {
 			final LanHost.Config hc = new LanHost.Config();
 			hc.engineVersion = this.env.engineVersion();
 			hc.buildCommit = this.env.buildCommit();
 			hc.officialBuild = this.env.official();
 			hc.dataChecksum = this.env.dataChecksum();
 			hc.options.gameName = settings.gameName.trim().isEmpty() ? LanText.defaultGameName(this.env.playerName())
-					: settings.gameName.trim();
+					: LanText.fitting(settings.gameName.trim(), LanProtocol.MAX_GAME_NAME);
 			hc.options.speed = settings.speed;
 			hc.options.observers = settings.observers;
 			hc.options.lockTeams = settings.lockTeams;
@@ -967,14 +1094,22 @@ public final class LanLauncherModel {
 	/** The lobby shows how far the maps this machine's host sends have got. */
 	private void watchMapSending(final LanHost host) {
 		host.setMapListener(new LanHost.MapListener() {
+			/** Not the host of a game before, which had another player under the same number. */
+			private boolean isOurs() {
+				final LanSession s = LanLauncherModel.this.session;
+				return (s != null) && (s.host() == host);
+			}
+
 			@Override
 			public void onMapSending(final int participantId, final long sent, final int total) {
 				final int percent = total <= 0 ? 0 : (int) Math.min(100, (sent * 100) / total);
 				LanLauncherModel.this.env.ui().execute(new Runnable() {
 					@Override
 					public void run() {
-						LanLauncherModel.this.sending.put(participantId, percent);
-						rebuildLobby();
+						if (isOurs()) {
+							LanLauncherModel.this.sending.put(participantId, percent);
+							rebuildLobby();
+						}
 					}
 				});
 			}
@@ -985,8 +1120,10 @@ public final class LanLauncherModel {
 					LanLauncherModel.this.env.ui().execute(new Runnable() {
 						@Override
 						public void run() {
-							LanLauncherModel.this.sending.remove(participantId);
-							rebuildLobby();
+							if (isOurs()) {
+								LanLauncherModel.this.sending.remove(participantId);
+								rebuildLobby();
+							}
 						}
 					});
 				}
@@ -1124,6 +1261,10 @@ public final class LanLauncherModel {
 		if (!this.hosting || (s == null) || (s.host() == null) || (this.mode != Mode.LOBBY) || (map.map == null)) {
 			return LanText.mapChangeFailed();
 		}
+		if ((map.mapFile != null) && (map.mapFile.length() != map.map.size)) {
+			// Taken away or written anew since it was read.
+			return LanText.mapIssue(MapIssue.NO_TERRAIN);
+		}
 		if (map.mapFile != null) {
 			this.env.mapIndex().addRoot(map.mapFile.getParentFile());
 		}
@@ -1158,8 +1299,7 @@ public final class LanLauncherModel {
 		final LanClient client = client();
 		final String trimmed = text == null ? "" : text.trim();
 		if ((client != null) && !trimmed.isEmpty()) {
-			client.chat(LanProtocol.CHAT_ALL, trimmed.length() > LanProtocol.MAX_CHAT
-					? trimmed.substring(0, LanProtocol.MAX_CHAT) : trimmed);
+			client.chat(LanProtocol.CHAT_ALL, LanText.fitting(trimmed, LanProtocol.MAX_CHAT));
 		}
 	}
 
@@ -1217,6 +1357,7 @@ public final class LanLauncherModel {
 		this.template = null;
 		this.hosting = false;
 		this.connecting = false;
+		this.waitsForData = null;
 		this.welcomed = false;
 		this.lobby = null;
 		this.lobbyState = null;
@@ -1246,11 +1387,12 @@ public final class LanLauncherModel {
 		addChat(null, text, true);
 	}
 
-	private void addChat(final String from, final String text, final boolean system) {
+	void addChat(final String from, final String text, final boolean system) {
 		touch();
 		this.chat.add(new ChatLine(from, text, system));
 		while (this.chat.size() > MAX_CHAT_LINES) {
 			this.chat.remove(0);
+			this.chatGone++;
 		}
 	}
 
@@ -1392,6 +1534,10 @@ public final class LanLauncherModel {
 		@Override
 		public void onReject(final LanMessages.Reject reject) {
 			LauncherLog.i("The host refused the connection: " + reject.reason + " " + reject.text);
+			if (LanLauncherModel.this.launched) {
+				// The engine plays on; it hears of the lost host next.
+				return;
+			}
 			final String text = LanText.reject(reject);
 			final boolean fromIp = LanLauncherModel.this.askedByIp;
 			endSession();
@@ -1417,16 +1563,16 @@ public final class LanLauncherModel {
 				return;
 			}
 			final boolean before = !LanLauncherModel.this.welcomed;
-			if ((LanLauncherModel.this.mode == Mode.LOADING) && LanLauncherModel.this.launched) {
+			if (LanLauncherModel.this.launched) {
 				// The engine plays on; its own side handles the lost host.
 				return;
 			}
 			endSession();
 			LanLauncherModel.this.setMode(Mode.JOIN);
 			if (before) {
-				LanLauncherModel.this.ipError = LanText.connectFailed();
+				LanLauncherModel.this.ipError = connectFailedText();
 				if (!LanLauncherModel.this.askedByIp) {
-					LanLauncherModel.this.error = LanText.connectFailed();
+					LanLauncherModel.this.error = connectFailedText();
 				}
 			}
 			else {
@@ -1592,9 +1738,12 @@ public final class LanLauncherModel {
 	private void startGame(final LanGameSetup start) {
 		final LanClient client = client();
 		final File file = client == null ? null : client.mapFile();
-		if ((file == null) || this.launched) {
-			// A rejoin finds its map after the answer came; it starts when the map is there.
-			if ((file == null) && ((this.mode != Mode.REJOIN) || (this.mapState == LanClient.MAP_FAILED))) {
+		if (this.launched) {
+			return;
+		}
+		if (file == null) {
+			// Who comes back to a game finds its map after the answer came; it starts when the map is there.
+			if ((this.mapState == LanClient.MAP_READY) || (this.mapState == LanClient.MAP_FAILED)) {
 				launchFailed();
 			}
 			return;

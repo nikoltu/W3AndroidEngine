@@ -258,7 +258,7 @@ final class MenuCampaigns {
 							rootFrame.setDecoratedText(missionName, campaign.getName());
 							rootFrame.setDecoratedText(missionNameHeader, campaign.getHeader());
 						});
-				this.campaignEntries.add(new CampaignEntry(campaign, section, campaignNumber++, campaignButtonUI,
+				this.campaignEntries.add(new CampaignEntry(campaign, campaignNumber++, campaignButtonUI,
 						missionSelectMenuUI, missionButtons));
 				if (campaign == this.currentCampaign) {
 					this.currentMissionSelectMenuUI = missionSelectMenuUI;
@@ -474,7 +474,7 @@ final class MenuCampaigns {
 	CampaignCatalog.Entry playCustomCampaign(final File file) {
 		try {
 			final War3Campaign campaign = War3Campaign.play(file);
-			CCampaignProgress.setCustomCampaign(campaign.getKey());
+			CCampaignProgress.startCustomCampaign(campaign.getKey());
 			this.customEntry = this.campaignCatalog.customEntry(campaign, CCampaignProgress.currentSnapshot());
 			return this.customEntry;
 		}
@@ -573,12 +573,12 @@ final class MenuCampaigns {
 		final boolean reforged = profileReforgedMaps();
 		final CCampaignProgress.Snapshot progress = CCampaignProgress.currentSnapshot();
 		for (final CampaignEntry entry : this.campaignEntries) {
-			final boolean opened = unlocked.contains(entry.section);
+			final CampaignCatalog.Entry catalogEntry = this.campaignCatalog.getEntry(entry.number);
+			final boolean opened = (catalogEntry != null) && unlocked.contains(catalogEntry.getProgressSection());
 			final boolean open = opened || entry.data.isDefaultOpen()
 					|| CCampaignProgress.isCampaignAvailable(entry.number);
 			entry.button.setVisible(open);
 			for (int i = 0; i < entry.missionButtons.size(); i++) {
-				final CampaignCatalog.Entry catalogEntry = this.campaignCatalog.getEntry(entry.number);
 				entry.missionButtons.get(i).setVisible(catalogEntry != null
 						? CampaignCatalog.isMissionListed(catalogEntry, i, reforged, opened, progress)
 						: open && ((i == 0) || opened || CCampaignProgress.isMissionAvailable(entry.number, i)));
@@ -704,17 +704,15 @@ final class MenuCampaigns {
 
 	private static final class CampaignEntry {
 		private final CampaignMenuData data;
-		private final String section;
 		private final int number;
 		private final CampaignButtonUI button;
 		private final CampaignMenuUI missionMenu;
 		private final List<CampaignButtonUI> missionButtons;
 
-		private CampaignEntry(final CampaignMenuData data, final String section, final int number,
+		private CampaignEntry(final CampaignMenuData data, final int number,
 				final CampaignButtonUI button, final CampaignMenuUI missionMenu,
 				final List<CampaignButtonUI> missionButtons) {
 			this.data = data;
-			this.section = section;
 			this.number = number;
 			this.button = button;
 			this.missionMenu = missionMenu;

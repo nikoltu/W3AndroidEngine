@@ -12,7 +12,7 @@ public enum ControlStyle {
 		if (controlStyles != null) {
 			for (final String flag : controlStyles.split("\\|")) {
 				if (!"".equals(flag)) {
-					set.add(ControlStyle.valueOf(flag));
+					FlagNames.add(set, ControlStyle.class, flag);
 				}
 			}
 		}

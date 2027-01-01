@@ -68,6 +68,12 @@ public class FogSettings {
 		}
 	}
 
+	/** For a program that asks {@link Shaders#fogSystem} for the share of the fog alone, which then is its colour. */
+	public void uploadShare(final ShaderProgram shader) {
+		uploadUniforms(shader);
+		shader.setUniformf("u_fogColor", 1f, 1f, 1f, this.maxOpacity);
+	}
+
 	/** The fog alpha is not a colour for the shaders; they read it as the opacity cap. */
 	public void uploadUniforms(final ShaderProgram shader) {
 		shader.setUniformf("u_fogColor", this.color.r, this.color.g, this.color.b, this.maxOpacity);
@@ -180,6 +186,19 @@ public class FogSettings {
 	public static Element menuFogOf(final DataTable miscData, final boolean reforged) {
 		final Element own = reforged ? miscData.get("ReforgedMenuZFog") : null;
 		return own != null ? own : miscData.get("MenuZFog");
+	}
+
+	/**
+	 * The block of the misc data with the fog of a scene that is a model of its own, or null: it is named after the
+	 * model's file.
+	 */
+	public static Element modelSceneFogOf(final DataTable miscData, final String modelPath) {
+		String name = modelPath.substring(Math.max(modelPath.lastIndexOf('\\'), modelPath.lastIndexOf('/')) + 1);
+		final int extension = name.lastIndexOf('.');
+		if (extension > 0) {
+			name = name.substring(0, extension);
+		}
+		return miscData.get(name + "ZFog");
 	}
 
 	/** The fog of a menu scene's block, with the newer fields for the Reforged graphics. */

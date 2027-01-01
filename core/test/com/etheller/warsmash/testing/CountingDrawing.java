@@ -1,6 +1,8 @@
 package com.etheller.warsmash.testing;
 
 import java.nio.Buffer;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
@@ -42,6 +44,7 @@ public class CountingDrawing extends NoDrawing {
 	public final Map<String, Pass> passes = new LinkedHashMap<>();
 	private static final Pattern ATTRIBUTE = Pattern.compile("(?m)^\\s*(?:layout\\s*\\([^)]*\\)\\s*)?(?:attribute|in)\\s+(?:highp\\s+)?\\w+\\s+(\\w+)\\s*;");
 	private Pass pass;
+	private String passName;
 	private final Map<Integer, String> sources = new HashMap<>();
 	private final Map<Integer, String> programs = new HashMap<>();
 	/** The source attached first, which is the vertex shader. */
@@ -63,6 +66,7 @@ public class CountingDrawing extends NoDrawing {
 
 	/** What follows is counted for this pass. */
 	public void pass(final String name) {
+		this.passName = name;
 		this.pass = this.passes.computeIfAbsent(name, key -> new Pass());
 	}
 
@@ -71,15 +75,103 @@ public class CountingDrawing extends NoDrawing {
 		pass("start");
 	}
 
-	/** What every draw was made with, when asked for. */
+	/** What every draw was made with, after the name of its pass, when asked for. */
 	public List<String> draws;
 
 	/** The program, its uniforms and the arrays it reads with where they point, and every texture and switch. */
 	protected void drawn(final String call) {
 		count(Kind.DRAW, false);
 		if (this.draws != null) {
-			this.draws.add(call + " " + drawnWith());
+			this.draws.add(this.passName + ": " + call + " " + drawnWith());
 		}
+	}
+
+	/** A draw of many models is noted as one of each, with what its program reads for the model in its uniforms' names. */
+	private void drawnMany(final String call, final int instances) {
+		if ((this.draws != null) && attributes(this.program).contains("a_places0")) {
+			drawnParticles(call, instances);
+			return;
+		}
+		final int location = attributes(this.program).indexOf("a_instance");
+		if ((location == -1) || (this.draws == null)) {
+			drawn(call + (location == -1 ? " " + instances : ""));
+			return;
+		}
+		final List<String> all = this.draws;
+		this.draws = null;
+		drawn(call);
+		this.draws = all;
+		final String[] pointer = this.state.get("attribute " + location).toString().split(" ");
+		final FloatBuffer numbers = this.contents.get(Integer.parseInt(pointer[0]));
+		final boolean ground = this.vertexSources.get(this.program).contains("u_groundZ a_instance.y");
+		for (int i = 0; i < instances; i++) {
+			final int at = (Integer.parseInt(pointer[5]) + (i * Integer.parseInt(pointer[4]))) / 4;
+			final Map<String, String> with = drawnWith();
+			with.remove("attribute a_instance");
+			with.remove("array a_instance");
+			with.remove("divisor a_instance");
+			with.put("uniform u_boneBase", Float.toString(numbers.get(at)));
+			if (with.remove("attribute a_look") != null) {
+				with.remove("array a_look");
+				with.remove("divisor a_look");
+				with.put("look", numbers.get(at + 2) + " " + numbers.get(at + 3) + " " + numbers.get(at + 4) + " "
+						+ numbers.get(at + 5));
+				if (numbers.get(at + 1) != 0) {
+					with.put("uniform u_groundFog", Float.toString(numbers.get(at + 1)));
+				}
+			}
+			if (ground) {
+				with.put("uniform u_groundZ", Float.toString(numbers.get(at + 1)));
+			}
+			this.draws.add(this.passName + ": " + call + " " + with);
+		}
+	}
+
+	/** Noted as one of each particle, with what is sent of it in place of where that lies. */
+	private void drawnParticles(final String call, final int instances) {
+		final List<String> all = this.draws;
+		this.draws = null;
+		drawn(call);
+		this.draws = all;
+		final Map<String, String> with = drawnWith();
+		final String[] pointer = with.get("attribute a_places0").split(" ");
+		with.keySet().removeIf(key -> key.startsWith("attribute ") && !key.equals("attribute a_position"));
+		final FloatBuffer numbers = this.contents.get(Integer.parseInt(pointer[0]));
+		final int stride = Integer.parseInt(pointer[4]) / 4;
+		final boolean plain = "0.0".equals(with.getOrDefault("uniform u_emitter", "0.0"));
+		for (int i = 0; i < instances; i++) {
+			final StringBuilder particle = new StringBuilder();
+			for (int k = 0; k < stride; k++) {
+				// a plain particle has no fourth place: nothing writes or reads it
+				if (plain && (k >= 9) && (k < 12)) {
+					continue;
+				}
+				particle.append(' ').append(Integer.toHexString(
+						Float.floatToRawIntBits(numbers.get((Integer.parseInt(pointer[5]) / 4) + (i * stride) + k))));
+			}
+			this.draws.add(this.passName + ": " + call + particle + " " + with);
+		}
+	}
+
+	/** What was sent to each buffer last. */
+	private final Map<Integer, FloatBuffer> contents = new HashMap<>();
+
+	/** The name in place of the location, as another program has it elsewhere. */
+	private String named(final String key) {
+		final String[] words = key.split(" ");
+		if (words[0].equals("uniform")) {
+			for (final Map.Entry<String, Integer> location : this.locations.entrySet()) {
+				if (location.getKey().startsWith(this.program + " ") && location.getValue().toString().equals(words[2])) {
+					return "uniform " + location.getKey().split(" ")[1];
+				}
+			}
+		}
+		if (words[0].equals("attribute") || words[0].equals("array") || words[0].equals("divisor")) {
+			final int location = Integer.parseInt(words[1]);
+			final List<String> names = attributes(this.program);
+			return words[0] + " " + (location < names.size() ? names.get(location) : words[1]);
+		}
+		return key;
 	}
 
 	/** The unit a whole number uniform names, which is a texture's for a sampler. */
@@ -95,6 +187,17 @@ public class CountingDrawing extends NoDrawing {
 
 	public boolean isBound(final int unit, final int target) {
 		return this.state.get("texture " + (GL_TEXTURE0 + unit) + " " + target) != null;
+	}
+
+	/** The source of the vertex shader of the program in use, then that of its pixel shader. */
+	protected String programSource() {
+		return this.programs.getOrDefault(this.program, "");
+	}
+
+	/** The buffer an array of the program in use is read from, 0 when it is not read from one. */
+	protected int bufferOfArray(final int location) {
+		return Boolean.TRUE.equals(this.state.get("array " + location))
+				? Integer.parseInt(this.state.getOrDefault("attribute " + location, "0").toString().split(" ")[0]) : 0;
 	}
 
 	private Map<String, String> drawnWith() {
@@ -118,12 +221,35 @@ public class CountingDrawing extends NoDrawing {
 			if (key.startsWith("texture ") && !read.contains(key.substring(0, key.lastIndexOf(' ') + 1))) {
 				continue;
 			}
+			// what is switched off is as good as not there
+			if (key.startsWith("array ") && !Boolean.TRUE.equals(entry.getValue())) {
+				continue;
+			}
 			// a pointer keeps the buffer it was made with, so the one bound at the draw is not read
 			if (!ofOther && !unread && !key.equals("unit") && !key.equals("buffer " + GL_ARRAY_BUFFER)) {
-				with.put(key, entry.getValue().toString());
+				with.put(named(key), key.equals("program") ? Integer.toHexString(this.programs.getOrDefault(this.program, "")
+						.substring(this.vertexSources.getOrDefault(this.program, "").length()).hashCode())
+						: entry.getValue().toString());
 			}
 		}
+		// a program of one instance makes of its uniforms what one of many reads as the look of each
+		if ("true".equals(with.get("enabled " + GL_BLEND)) && with.containsKey("uniform u_geosetColor")) {
+			final float[] vertex = floats(with.remove("uniform u_vertexColor"));
+			final float[] geoset = floats(with.remove("uniform u_geosetColor"));
+			final float alpha = Float.parseFloat(with.remove("uniform u_layerAlpha"));
+			with.put("look", (vertex[0] * geoset[2]) + " " + (vertex[1] * geoset[1]) + " " + (vertex[2] * geoset[0]) + " "
+					+ (vertex[3] * geoset[3] * alpha));
+		}
 		return with;
+	}
+
+	private static float[] floats(final String list) {
+		final String[] words = list.replaceAll("[\\[\\],]", "").split(" ");
+		final float[] floats = new float[words.length];
+		for (int i = 0; i < floats.length; i++) {
+			floats[i] = Float.parseFloat(words[i]);
+		}
+		return floats;
 	}
 
 	private boolean count(final Kind kind, final boolean again) {
@@ -148,7 +274,7 @@ public class CountingDrawing extends NoDrawing {
 		return Arrays.toString(Arrays.copyOfRange(values, offset, offset + count));
 	}
 
-	private List<String> attributes(final int program) {
+	protected List<String> attributes(final int program) {
 		return this.attributes.computeIfAbsent(program, key -> {
 			final List<String> names = new ArrayList<>();
 			String vertex = this.vertexSources.getOrDefault(program, "");
@@ -166,7 +292,7 @@ public class CountingDrawing extends NoDrawing {
 	}
 
 	private int location(final int program, final String name, final String word) {
-		if (!this.programs.getOrDefault(program, "").contains(word)) {
+		if (!Pattern.compile("uniform[^;]*\\b" + word + "\\b").matcher(this.programs.getOrDefault(program, "")).find()) {
 			return -1;
 		}
 		return this.locations.computeIfAbsent(program + " " + name, key -> this.locations.size());
@@ -203,6 +329,9 @@ public class CountingDrawing extends NoDrawing {
 			a1.put(0, this.vertexArrays);
 		}
 	}
+	/** How many vertex array objects were deleted. */
+	public int deletedVertexArrays;
+	@Override public void glDeleteVertexArrays(final int a0, final IntBuffer a1) { this.deletedVertexArrays += a0; }
 	/** Which vertex array object is bound. */
 	public int vertexArrays() { return this.vertexArrays; }
 	@Override public void glBindVertexArray(final int a0) {
@@ -234,15 +363,23 @@ public class CountingDrawing extends NoDrawing {
 	}
 	@Override public void glVertexAttribDivisor(final int a0, final int a1) { set(Kind.DIVISOR, "divisor " + a0, a1); }
 	@Override public void glBufferData(final int a0, final int a1, final Buffer a2, final int a3) { count(Kind.UPLOAD, false); this.pass.uploadedBytes += a2 == null ? 0 : a1; }
-	@Override public void glBufferSubData(final int a0, final int a1, final int a2, final Buffer a3) { count(Kind.UPLOAD, false); this.pass.uploadedBytes += a2; }
+	@Override public void glBufferSubData(final int a0, final int a1, final int a2, final Buffer a3) { count(Kind.UPLOAD, false); this.pass.uploadedBytes += a2;
+		if ((this.draws != null) && (a0 == GL_ARRAY_BUFFER) && (a3 instanceof ByteBuffer)) {
+			final ByteBuffer copy = ByteBuffer.allocate(a2).order(ByteOrder.nativeOrder());
+			for (int i = 0; i < a2; i++) {
+				copy.put(i, ((ByteBuffer) a3).get(a3.position() + i));
+			}
+			this.contents.put(this.arrayBuffer, copy.asFloatBuffer());
+		}
+	}
 	@Override public void glTexSubImage2D(final int a0, final int a1, final int a2, final int a3, final int a4, final int a5, final int a6, final int a7, final Buffer a8) {
 		count(Kind.TEXTURE_UPLOAD, false);
 		this.pass.uploadedBytes += a4 * a5 * (a7 == GL_FLOAT ? 16 : 4);
 	}
 	@Override public void glDrawArrays(final int a0, final int a1, final int a2) { drawn("glDrawArrays " + a0 + " " + a1 + " " + a2); }
 	@Override public void glDrawElements(final int a0, final int a1, final int a2, final int a3) { drawn("glDrawElements " + a0 + " " + a1 + " " + a2 + " " + a3); }
-	@Override public void glDrawArraysInstanced(final int a0, final int a1, final int a2, final int a3) { drawn("glDrawArraysInstanced " + a0 + " " + a1 + " " + a2 + " " + a3); }
-	@Override public void glDrawElementsInstanced(final int a0, final int a1, final int a2, final int a3, final int a4) { drawn("glDrawElementsInstanced " + a0 + " " + a1 + " " + a2 + " " + a3 + " " + a4); }
+	@Override public void glDrawArraysInstanced(final int a0, final int a1, final int a2, final int a3) { drawnMany("glDrawArraysInstanced " + a0 + " " + a1 + " " + a2, a3); }
+	@Override public void glDrawElementsInstanced(final int a0, final int a1, final int a2, final int a3, final int a4) { drawnMany("glDrawElements " + a0 + " " + a1 + " " + a2 + " " + a3, a4); }
 
 	@Override public void glUniform1f(final int a0, final float a1) { uniform(a0, a1); }
 	@Override public void glUniform1i(final int a0, final int a1) { uniform(a0, a1); }

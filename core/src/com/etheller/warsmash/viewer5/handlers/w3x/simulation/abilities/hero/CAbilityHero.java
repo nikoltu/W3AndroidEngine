@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -8,7 +9,6 @@ import java.util.Set;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.Aliased;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -33,8 +33,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CAbilityData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
 
 public class CAbilityHero extends AbstractCAbility {
+	private static final float MOST_ATTRIBUTE_POINTS = 1e9f;
 	private Set<War3ID> skillsAvailable;
 	private final List<CAbility> learnedAbilities;
 	private int xp;
@@ -128,6 +130,7 @@ public class CAbilityHero extends AbstractCAbility {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 
 	}
@@ -200,10 +203,10 @@ public class CAbilityHero extends AbstractCAbility {
 	 */
 	public void copyLearnedSkills(final CSimulation game, final CUnit unit, final CAbilityHero source) {
 		for (final CAbility learned : source.learnedAbilities) {
-			if (!(learned instanceof CLevelingAbility) || !(learned instanceof Aliased)) {
+			if (!(learned instanceof CLevelingAbility)) {
 				continue;
 			}
-			final War3ID alias = ((Aliased) learned).getAlias();
+			final War3ID alias = learned.getAlias();
 			final CAbilityType<?> abilityType = game.getAbilityData().getAbilityType(alias);
 			final CAbility copy = game.getAbilityData().createAbility(alias, game.getHandleIdAllocator().createId());
 			copy.setHero(true);
@@ -241,6 +244,9 @@ public class CAbilityHero extends AbstractCAbility {
 	public void restoreLearnedSkills(final CSimulation game, final CUnit unit,
 			final List<CStoredUnit.StoredSkill> skills) {
 		for (final CStoredUnit.StoredSkill skill : skills) {
+			if (game.getAbilityData().getLevelCount(skill.abilityId) < 0) {
+				continue; // Another map's skill that this one does not have: nothing to tell the player of.
+			}
 			for (int level = 0; level < skill.level; level++) {
 				learnSkill(game, unit, skill.abilityId);
 			}
@@ -350,8 +356,7 @@ public class CAbilityHero extends AbstractCAbility {
 	}
 
 	private static boolean isRetrainableSkill(final CSimulation game, final CUnit unit, final CAbility ability) {
-		if (!(ability instanceof Aliased) || !(ability instanceof CLevelingAbility)
-				|| (((CLevelingAbility) ability).getLevel() <= 0)) {
+		if (!(ability instanceof CLevelingAbility) || (((CLevelingAbility) ability).getLevel() <= 0)) {
 			return false;
 		}
 		if (ability instanceof AbilityBuilderAbility) {
@@ -801,21 +806,6 @@ public class CAbilityHero extends AbstractCAbility {
 		calculateDerivatedFields(game, unit);
 	}
 
-	public void setStrengthBuffBonus(final CSimulation game, final CUnit unit, final int strengthBuffBonus) {
-		this.strength.setBuffBonus(strengthBuffBonus);
-		calculateDerivatedFields(game, unit);
-	}
-
-	public void setAgilityBuffBonus(final CSimulation game, final CUnit unit, final int agilityBuffBonus) {
-		this.agility.setBuffBonus(agilityBuffBonus);
-		calculateDerivatedFields(game, unit);
-	}
-
-	public void setIntelligenceBuffBonus(final CSimulation game, final CUnit unit, final int intelligenceBuffBonus) {
-		this.intelligence.setBuffBonus(intelligenceBuffBonus);
-		calculateDerivatedFields(game, unit);
-	}
-
 	public void addStrengthBonus(final CSimulation game, final CUnit unit, final int strengthBonus) {
 		this.strength.setBonus(this.strength.getBonus() + strengthBonus);
 		calculateDerivatedFields(game, unit);
@@ -863,14 +853,14 @@ public class CAbilityHero extends AbstractCAbility {
 		final int prevStrength = this.strength.getCurrent();
 		final int prevAgility = this.agility.getCurrent();
 		final int prevIntelligence = this.intelligence.getCurrent();
-		this.strength.calculate(this.heroLevel);
-		this.agility.calculate(this.heroLevel);
-		this.intelligence.calculate(this.heroLevel);
+		this.strength.calculate(this.heroLevel, unit, NonStackingStatBuffType.STR, NonStackingStatBuffType.STRPCT);
+		this.agility.calculate(this.heroLevel, unit, NonStackingStatBuffType.AGI, NonStackingStatBuffType.AGIPCT);
+		this.intelligence.calculate(this.heroLevel, unit, NonStackingStatBuffType.INT, NonStackingStatBuffType.INTPCT);
 		final int currentStrength = this.strength.getCurrent();
 		final int currentIntelligence = this.intelligence.getCurrent();
 		final int currentAgility = this.agility.getCurrent();
 
-		final HeroStatValue primaryAttributeStat = getStat(unit.getUnitType().getPrimaryAttribute());
+		final HeroStatValue primaryAttributeStat = getStat(unit.getPrimaryAttribute());
 		final int primaryAttributeBase = primaryAttributeStat.getCurrentBase();
 		final int primaryAttributeBonus = primaryAttributeStat.getBonus() + primaryAttributeStat.getBuffBonus();
 		final float agiAttackSpeedBonus = gameplayConstants.getAgiAttackSpeedBonus() * currentAgility;
@@ -883,16 +873,16 @@ public class CAbilityHero extends AbstractCAbility {
 		}
 
 		// The whole points of the attribute before and after: rounding each change by itself would leave a rest behind.
-		final int hitPointIncrease = Math.round(gameplayConstants.getStrHitPointBonus() * currentStrength)
-				- Math.round(gameplayConstants.getStrHitPointBonus() * prevStrength);
+		final int hitPointIncrease = wholePoints(gameplayConstants.getStrHitPointBonus() * currentStrength)
+				- wholePoints(gameplayConstants.getStrHitPointBonus() * prevStrength);
 		final int oldMaximumLife = unit.getMaximumLife();
 		final float oldLife = unit.getLife();
 		// The attribute bonus goes into the base maximum: the buffs on top (Metamorphosis) are not counted twice.
 		unit.setMaximumLife(unit.getBaseMaximumLife() + hitPointIncrease);
 		unit.keepLifeShare(game, oldLife, oldMaximumLife);
 
-		final int manaPointIncrease = Math.round(gameplayConstants.getIntManaBonus() * currentIntelligence)
-				- Math.round(gameplayConstants.getIntManaBonus() * prevIntelligence);
+		final int manaPointIncrease = wholePoints(gameplayConstants.getIntManaBonus() * currentIntelligence)
+				- wholePoints(gameplayConstants.getIntManaBonus() * prevIntelligence);
 		final int oldMaximumMana = unit.getMaximumMana();
 		final float oldMana = unit.getMana();
 		unit.setMaximumMana(unit.getBaseMaximumMana() + manaPointIncrease);
@@ -910,6 +900,11 @@ public class CAbilityHero extends AbstractCAbility {
 		updateAttributeRegen(game, unit);
 	}
 
+	/** The life or mana of an attribute; with that of the unit itself it is still a number that fits. */
+	private static int wholePoints(final float points) {
+		return Math.round(Math.max(-MOST_ATTRIBUTE_POINTS, Math.min(MOST_ATTRIBUTE_POINTS, points)));
+	}
+
 	/** What Strength and Intelligence add to the regeneration; it depends on the owner of the hero too. */
 	public void updateAttributeRegen(final CSimulation game, final CUnit unit) {
 		final CGameplayConstants gameplayConstants = game.getGameplayConstants();
@@ -920,7 +915,7 @@ public class CAbilityHero extends AbstractCAbility {
 	}
 
 	public static final class HeroStatValue {
-		private final float perLevelFactor;
+		private float perLevelFactor;
 		private int base;
 		private int bonus;
 		private int buffbonus = 0;
@@ -932,8 +927,10 @@ public class CAbilityHero extends AbstractCAbility {
 			this.perLevelFactor = perLevelFactor;
 		}
 
-		public void calculate(final int level) {
+		public void calculate(final int level, final CUnit unit, final NonStackingStatBuffType flatBuffs,
+				final NonStackingStatBuffType percentBuffs) {
 			this.currentBase = this.base + (int) ((level - 1) * this.perLevelFactor);
+			this.buffbonus = unit.getAttributeBuffBonus(flatBuffs, percentBuffs, this.currentBase);
 			this.current = this.currentBase + (this.bonus + this.buffbonus);
 		}
 
@@ -941,12 +938,16 @@ public class CAbilityHero extends AbstractCAbility {
 			this.base = base;
 		}
 
-		public void setBonus(final int bonus) {
-			this.bonus = bonus;
+		public float getPerLevel() {
+			return this.perLevelFactor;
 		}
 
-		public void setBuffBonus(final int buffbonus) {
-			this.buffbonus = buffbonus;
+		public void setPerLevel(final float perLevel) {
+			this.perLevelFactor = perLevel;
+		}
+
+		public void setBonus(final int bonus) {
+			this.bonus = bonus;
 		}
 
 		public int getBase() {

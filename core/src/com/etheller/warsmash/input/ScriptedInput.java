@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Locale;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -130,7 +131,7 @@ public final class ScriptedInput {
 
 	/** One step of the current line; true when it is done. */
 	private boolean play(final WarsmashGdxMapScreen screen) {
-		final String command = this.current[0].toLowerCase();
+		final String command = this.current[0].toLowerCase(Locale.ROOT);
 		if ("key".equals(command)) {
 			final int keycode = keyCode(this.current[1]);
 			if (keycode < 0) {
@@ -277,7 +278,7 @@ public final class ScriptedInput {
 					this.arenaTo = true;
 				}
 			}
-			if (!screen.arenaPartScreenPoint(a[1].toLowerCase(), index, this.point)) {
+			if (!screen.arenaPartScreenPoint(a[1].toLowerCase(Locale.ROOT), index, this.point)) {
 				Log.error("Scripted input: no such Hero Arena part shown: " + String.join(" ", a));
 				return true;
 			}
@@ -355,7 +356,7 @@ public final class ScriptedInput {
 
 	private boolean resolvePoint(final WarsmashGdxMapScreen screen) {
 		final String[] a = this.current;
-		if ("card".equals(a[0].toLowerCase())) {
+		if ("card".equals(a[0].toLowerCase(Locale.ROOT))) {
 			final int[] out = new int[2];
 			if ((a.length < 3) || !screen.commandCardScreenPoint(Integer.parseInt(a[1]), Integer.parseInt(a[2]), out)) {
 				Log.error("Scripted input: no visible command card button for " + String.join(" ", a));

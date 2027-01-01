@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.nightelf.root;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -158,6 +159,7 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -206,6 +208,11 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 			return this.behaviorRoot.reset(game, point);
 		}
 		return caster.pollNextOrderBehavior(game);
+	}
+
+	/** A script took it from the unit or made something else of the unit: what it holds is no longer the unit's. */
+	public boolean isLost(final CUnit unit) {
+		return !isSwitchedOff() && !unit.getAbilities().contains(this);
 	}
 
 	/** Whether the unit can leave its place now. */
@@ -312,6 +319,21 @@ public class CAbilityRoot extends AbstractGenericSingleIconNoSmartActiveAbility 
 		}
 		for (final CAbility ability : taken) {
 			unit.add(game, ability);
+		}
+	}
+
+	@Override
+	public void setLevel(final CSimulation game, final CUnit unit, final int level) {
+		super.setLevel(game, unit, level);
+		if (this.behaviorRoot == null) {
+			return;
+		}
+		this.rootedAttacks = CUnitData.getEnabledAttacks(unit.getUnitSpecificAttacks(), this.rootedWeaponsAttackBits);
+		this.uprootedAttacks = CUnitData.getEnabledAttacks(unit.getUnitSpecificAttacks(),
+				this.uprootedWeaponsAttackBits);
+		unit.setUnitSpecificCurrentAttacks(this.rooted ? this.rootedAttacks : this.uprootedAttacks);
+		if (!this.rooted) {
+			unit.setDefenseType(this.uprootedDefenseType);
 		}
 	}
 

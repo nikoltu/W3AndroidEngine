@@ -8,6 +8,8 @@ import java.math.BigInteger;
  * and values below the smallest normal float become zero. Reals are kept in doubles that always hold such a value.
  */
 public final class JassNumbers {
+	/** Far wider than any text shown: a script that asks for billions of blanks must not take the memory of the game. */
+	private static final int MOST_WIDTH = 1 << 16;
 	private static final double TWO_POW_31 = 2147483648.0;
 	private static final double TWO_POW_128 = 0x1p128;
 	private static final double EQUAL_TOLERANCE = 0.001f;
@@ -250,7 +252,8 @@ public final class JassNumbers {
 		return (value < 0 ? "-" : "") + pad(builder.toString(), width) + closing;
 	}
 
-	private static String pad(final String text, final int width) {
+	private static String pad(final String text, final int asked) {
+		final int width = Math.min(asked, MOST_WIDTH);
 		if (text.length() >= (width + 1)) {
 			return text;
 		}

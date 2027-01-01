@@ -10,6 +10,7 @@ import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.util.JassStrings;
+import com.etheller.interpreter.ast.util.RealText;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
@@ -244,7 +245,7 @@ final class AbilityFieldNatives {
 	}
 
 	private static String text(final float value) {
-		return Float.toString(value);
+		return RealText.of(value);
 	}
 
 	/** What a native does with the field: the ability handle, the field row and the level, or null for any miss. */

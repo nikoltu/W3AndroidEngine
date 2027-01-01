@@ -41,6 +41,19 @@ public class Corner {
 		this.layerHeight = other.layerHeight;
 	}
 
+	/** A corner of these values; the flags are the bits above. */
+	protected Corner(final float groundHeight, final float waterHeight, final int flags, final int groundTexture,
+			final int groundVariation, final int cliffTexture, final int cliffVariation, final int layerHeight) {
+		this.groundHeight = groundHeight;
+		this.waterHeight = waterHeight;
+		this.flags = (byte) flags;
+		this.groundTexture = (byte) groundTexture;
+		this.groundVariation = (byte) groundVariation;
+		this.cliffTexture = (byte) cliffTexture;
+		this.cliffVariation = (byte) cliffVariation;
+		this.layerHeight = (byte) layerHeight;
+	}
+
 	public void load(final MapFileInput stream, final int version) throws IOException {
 		this.groundHeight = ((short) stream.readUInt16() - 8192) / (float) 512;
 

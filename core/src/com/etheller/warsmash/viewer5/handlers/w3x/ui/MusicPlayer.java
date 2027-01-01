@@ -6,7 +6,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMusicPlace;
 public interface MusicPlayer {
 	public void update();
 
+	/** Moves the music itself, also while thematic music plays over it. */
 	public void setMusicPosition(int positionMSecs);
+
+	/** Moves the thematic music, and nothing when none plays. */
+	default void setThematicMusicPosition(final int positionMSecs) {
+	}
 
 	public void stopMusic();
 
@@ -43,6 +48,14 @@ public interface MusicPlayer {
 	}
 
 	public void setVolume(int volume);
+
+	/** The loudness of thematic music, 0 to 127, or -1 for that of the other music, as before the first call. */
+	default void setThematicVolume(final int volume) {
+	}
+
+	default int getThematicVolume() {
+		return -1;
+	}
 
 	public void optionsChanged();
 

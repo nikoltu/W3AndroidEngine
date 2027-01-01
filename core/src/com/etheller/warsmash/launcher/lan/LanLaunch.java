@@ -3,9 +3,11 @@ package com.etheller.warsmash.launcher.lan;
 import java.io.File;
 import java.io.IOException;
 
+import com.badlogic.gdx.Gdx;
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.lan.LanSession;
 import com.etheller.warsmash.lan.LanSessions;
+import com.etheller.warsmash.lan.LanStateDumps;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherLog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MenuUI;
@@ -51,6 +53,9 @@ public final class LanLaunch {
 				LauncherLog.w("No game to start over");
 			}
 		});
+		if (session.stateDumps() == null) {
+			session.setStateFolder(Gdx.files.local(LanStateDumps.FOLDER).file());
+		}
 		session.setGameListener(start.listener());
 		return menu.startLan(start);
 	}

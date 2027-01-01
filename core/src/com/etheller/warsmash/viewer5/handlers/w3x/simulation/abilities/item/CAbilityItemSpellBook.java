@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -27,9 +28,17 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
  */
 public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implements CAbilityMenu {
 	private final List<War3ID> spellList = new ArrayList<>();
+	@SavedDefault("false")
+	private boolean cooldownShared;
+	/** The spells that wait for the cooldown of another spell of the book and not for their own. */
+	@SavedDefault("null")
+	private List<War3ID> waiting;
 	private int minimumSpells;
 	private int maximumSpells;
 	private final List<CAbility> spells = new ArrayList<>();
+	/** The book this one is a spell of. */
+	@SavedDefault("null")
+	private CAbilityItemSpellBook outerBook;
 
 	public CAbilityItemSpellBook(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -39,6 +48,7 @@ public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implem
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.spellList.clear();
 		this.spellList.addAll(CUnitData.parseIDList(worldEditorAbility.getFieldAsList(AbilityFields.DATA_A + level)));
+		this.cooldownShared = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_B + level, 0) != 0;
 		this.minimumSpells = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0);
 		this.maximumSpells = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_D + level, 0);
 	}
@@ -46,6 +56,49 @@ public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implem
 	/** Whether an item in an inventory slot carries the book (it has no button on the card), not the unit itself. */
 	public boolean isOfItem() {
 		return getItem() != null;
+	}
+
+	/**
+	 * Measured on 1.29: a cast of one spell of a book with a shared cooldown has the others of the book wait as long as the
+	 * cast one, whatever their own cooldown.
+	 */
+	public void shareCooldown(final CSimulation game, final CUnit unit, final War3ID cast, final float cooldown) {
+		if (!this.cooldownShared || !holds(cast)) {
+			return;
+		}
+		if (this.waiting == null) {
+			this.waiting = new ArrayList<>();
+		}
+		this.waiting.remove(cast);
+		for (final CAbility spell : this.spells) {
+			if (!cast.equals(spell.getAlias()) && unit.beginSharedCooldown(game, spell.getAlias(), cooldown)
+					&& !this.waiting.contains(spell.getAlias())) {
+				this.waiting.add(spell.getAlias());
+			}
+		}
+	}
+
+	public boolean isWaitingForAnother(final War3ID spellId) {
+		return (this.waiting != null) && this.waiting.contains(spellId);
+	}
+
+	/** Whether it is this book or one of those around it, which would open itself without end. */
+	private boolean isInside(final War3ID bookId) {
+		for (CAbilityItemSpellBook book = this; book != null; book = book.outerBook) {
+			if (bookId.equals(book.getAlias())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean holds(final War3ID spellId) {
+		for (final CAbility spell : this.spells) {
+			if (spellId.equals(spell.getAlias())) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override
@@ -91,12 +144,15 @@ public class CAbilityItemSpellBook extends AbstractCAbilityItemInstantUse implem
 		while ((this.spells.size() < spellCount) && !pool.isEmpty()) {
 			final War3ID spellId = pool.remove(game.getSeededRandom().nextInt(pool.size()));
 			final CAbilityType<?> abilityType = game.getAbilityData().getAbilityType(spellId);
-			if (abilityType == null) {
+			if ((abilityType == null) || isInside(spellId)) {
 				continue;
 			}
 			final CAbility spell = abilityType.createAbility(game.getHandleIdAllocator().createId());
 			if (spell instanceof AbstractCAbility) {
 				((AbstractCAbility) spell).setContainerMenuOrderId(getBaseOrderId());
+			}
+			if (spell instanceof CAbilityItemSpellBook) {
+				((CAbilityItemSpellBook) spell).outerBook = this;
 			}
 			this.spells.add(spell);
 			unit.add(game, spell);

@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityDataU
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.AbilityUI;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconTexture;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.ability.IconUI;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
@@ -30,7 +32,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUpgradeType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityDisableType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.cargohold.CAbilityCargoHoldCorpses;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityStatDetails;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.demonhunter.CAbilityImmolation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.units.CAbilitySentinel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.units.CAbilityShadowmeld;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.undead.units.CAbilityDropCorpses;
@@ -49,6 +53,7 @@ class WaitingAbilityButtonTest {
 	private static final War3ID HIDE = War3ID.fromString("Ashm");
 	private static final War3ID DROP = War3ID.fromString("Amed");
 	private static final War3ID OWL = War3ID.fromString("Aesn");
+	private static final War3ID DETAILS = War3ID.fromString("ASde");
 	private static final War3ID RESEARCH = War3ID.fromString("Rupc");
 
 	private static final class NoUpgrades extends CUpgradeData {
@@ -80,7 +85,7 @@ class WaitingAbilityButtonTest {
 	}
 
 	/** An ability with an autocast. */
-	private static final class Autocast extends CAbilityNoTargetSpellBase {
+	private static class Autocast extends CAbilityNoTargetSpellBase {
 		Autocast(final int handleId, final War3ID alias) {
 			super(handleId, alias);
 		}
@@ -122,7 +127,7 @@ class WaitingAbilityButtonTest {
 		this.owner = new CPlayer(null, new float[2], new War3MapConfigPlayer(0, 1), null);
 		TestObjects.set(this.game, "players", new ArrayList<>(List.of(this.owner)));
 		final Map<War3ID, AbilityUI> looks = new HashMap<>();
-		for (final War3ID id : List.of(CLOUD, HIDE, DROP, OWL)) {
+		for (final War3ID id : List.of(CLOUD, HIDE, DROP, OWL, DETAILS)) {
 			final IconUI icon = new IconUI(new IconTexture(null, "on"), new IconTexture(null, "off"), 0, 2, id.toString(),
 					"What it does.", 'X');
 			looks.put(id, new AbilityUI(icon, List.of(icon), List.of(icon), List.of(), List.of(), List.of(), List.of(),
@@ -224,5 +229,60 @@ class WaitingAbilityButtonTest {
 		TestObjects.set(this.game, "daytime", true);
 		TestObjects.set(hide, "permanent", true);
 		assertTrue(button(archer).enabled, "the kind that hides by day too");
+	}
+
+	/** A switch that is on gives the order that turns it off and says that it is on, and the card is shown anew. */
+	@Test
+	void aSkillThatIsSwitchedOnSaysSoUntilItIsOff() throws NoSuchFieldException {
+		final CAbilityImmolation immolation = new CAbilityImmolation(5, OWL, OWL, 0, 0, 0, 0, 0, 0,
+				EnumSet.noneOf(CTargetType.class), OWL);
+		final CUnit hunter = unit(immolation);
+		assertFalse(button(hunter).switchedOn);
+		assertEquals(OrderIds.immolation, button(hunter).id);
+		TestObjects.set(immolation, "active", true);
+		assertTrue(button(hunter).switchedOn);
+		assertEquals(OrderIds.unimmolation, button(hunter).id);
+		assertFalse(button(hunter).toggledOn, "the frame of the order being done is another thing");
+		final long on = layout();
+		this.card.buttons[0].switchedOn = false;
+		assertNotEquals(on, layout(), "the card is refreshed for this alone");
+		final CommandButtonModel copy = new CommandButtonModel();
+		copy.copyFrom(button(hunter));
+		assertTrue(copy.switchedOn);
+		TestObjects.set(immolation, "active", false);
+		assertFalse(button(hunter).switchedOn, "out of mana");
+	}
+
+	/** The other abilities of a held item have none. */
+	@Test
+	void theStatDetailsOfAHeldItemHaveAButton() throws NoSuchFieldException {
+		final CAbilityStatDetails details = new CAbilityStatDetails(5, DETAILS);
+		details.setIconShowing(false);
+		final CUnit hero = unit(details);
+		this.builder.build(this.game, hero, 0, 0, false, 0, this.card, null);
+		assertEquals(0, this.card.buttonCount, "of the hero itself, hidden");
+		details.setItemAbility(TestObjects.allocate(CItem.class), 0);
+		assertTrue(button(hero).enabled);
+		assertEquals(OrderIds.statDetails(), button(hero).id);
+		assertEquals(5, button(hero).abilityHandleId);
+		assertEquals("What it does.", button(hero).tooltip.body);
+	}
+
+	private long layout() {
+		return (Long) TestObjects.call(TestObjects.allocate(UiFrameWriter.class), "layoutHash",
+				new Class<?>[] { CommandCardModel.class }, this.card);
+	}
+
+	@Test
+	void anAutocastThatIsOnIsNoSwitch() throws NoSuchFieldException {
+		final Autocast web = new Autocast(5, OWL) {
+			@Override
+			public boolean isAutoCastOn() {
+				return true;
+			}
+		};
+		final CommandButtonModel button = button(unit(web));
+		assertTrue(button.autocastOn);
+		assertFalse(button.switchedOn);
 	}
 }

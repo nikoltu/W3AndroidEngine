@@ -45,6 +45,10 @@ public abstract class AbstractCAbilityRaceBuild extends AbstractCAbilityBuild {
 		final CUnitType unitType = game.getUnitData().getUnitType(orderIdAsRawtype);
 		roundTargetPoint(point, unitType);
 		final CPlayer player = game.getPlayer(caster.getPlayerIndex());
+		// Measured on 1.29: when the triggers of the order have spent the money, the worker does not go.
+		if ((player.getGold() < unitType.getGoldCost()) || (player.getLumber() < unitType.getLumberCost())) {
+			return caster.pollNextOrderBehavior(game);
+		}
 		player.chargeFor(unitType);
 		if (unitType.getFoodUsed() != 0) {
 			player.setFoodUsed(player.getFoodUsed() + unitType.getFoodUsed());

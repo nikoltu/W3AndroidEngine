@@ -30,6 +30,8 @@ public final class LanData {
 		public static final int FIXED_CONTROLLER = 2;
 		/** The seat's race is the map's. */
 		public static final int FIXED_RACE = 4;
+		/** The lobby's teams are the map's forces, which are numbered above its seats: none is brought under their count. */
+		public static final int TEAMS_ARE_FORCES = 8;
 
 		public SlotInfo copy() {
 			final SlotInfo s = new SlotInfo();
@@ -69,7 +71,8 @@ public final class LanData {
 			s.ready = r.bool();
 			s.pingMs = r.u16();
 			s.controlScheme = r.u8(1);
-			s.fixed = r.u8(SlotInfo.FIXED_TEAM | SlotInfo.FIXED_CONTROLLER | SlotInfo.FIXED_RACE);
+			s.fixed = r.u8(SlotInfo.FIXED_TEAM | SlotInfo.FIXED_CONTROLLER | SlotInfo.FIXED_RACE
+					| SlotInfo.TEAMS_ARE_FORCES);
 			return s;
 		}
 	}

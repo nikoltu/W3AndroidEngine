@@ -29,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEff
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectAuraData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectDefenseUpgradeBonus;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectEnableWeapons;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectGoldCapacity;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectHitPointRegen;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectHitPoints;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.upgrade.CUpgradeEffectHitPointsPcnt;
@@ -256,6 +257,10 @@ public class CUpgradeData {
 					case "renw":
 						upgradeEffects.add(
 								new CUpgradeEffectEnableWeapons(upgradeType.getFieldAsInteger(effectBaseMetaKey, 0)));
+						break;
+					case "rmin":
+						upgradeEffects.add(new CUpgradeEffectGoldCapacity(upgradeType.getFieldAsInteger(effectBaseMetaKey, 0),
+								upgradeType.getFieldAsInteger(effectModMetaKey, 0)));
 						break;
 					case "rlum":
 						upgradeEffects.add(new CUpgradeEffectLumberCapacity(upgradeType.getFieldAsInteger(effectBaseMetaKey, 0),

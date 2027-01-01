@@ -12,6 +12,10 @@ public class NewStackFrameInstruction implements JassInstruction {
 		this.opCost = opCost;
 	}
 
+	int getArgumentCount() {
+		return this.argumentCount;
+	}
+
 	@Override
 	public void run(final JassThread thread) {
 		thread.stackFrame = thread.globalScope.getCapturingThreads().beginCall(thread.stackFrame, this.argumentCount,

@@ -21,7 +21,6 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont.Glyph;
 import com.badlogic.gdx.graphics.g2d.BitmapFontCache;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator.FreeTypeFontParameter;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.lan.LanText;
@@ -29,6 +28,7 @@ import com.etheller.warsmash.parsers.fdf.FontGeneratorHolder;
 import com.etheller.warsmash.parsers.fdf.UnroundedAdvanceFontGenerator;
 import com.etheller.warsmash.util.LineBreaks;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.SteadyClock;
 
 /**
  * The loading screen of a map as Reforged shows it, laid out like its web interface's page in a 1080 pixel high
@@ -134,6 +134,10 @@ final class ReforgedLoadingScreen {
 	private static final long TIP_MILLIS = 5000;
 
 	private static final float DESIGN_HEIGHT = 1080;
+	/** How high above the bottom a campaign screen's texts end, above the bar. */
+	private static final float BAR_TOP = 170;
+	/** The smallest size the texts are tried at, in tenths of their own. */
+	private static final int LEAST_TEXT_TENTHS = 6;
 	private static final Color GOLD = new Color(0xffd428ff);
 	private static final Color OUTLINE = new Color(0, 0, 0, 0.6f);
 	private static final Color CHAPTER_GOLD = new Color(0xffdd33ff);
@@ -229,6 +233,8 @@ final class ReforgedLoadingScreen {
 	private int laidOutHeight = -1;
 	private String laidOutBarText;
 	private boolean layoutStale;
+	/** Where the lines of the map's text stop, from the top of the screen. */
+	private float detailsBottom = Float.POSITIVE_INFINITY;
 	private final List<BitmapFontCache> detailsCaches = new ArrayList<>();
 	private final List<BitmapFontCache> teamCaches = new ArrayList<>();
 	private final List<BitmapFontCache> barTextCaches = new ArrayList<>();
@@ -462,7 +468,7 @@ final class ReforgedLoadingScreen {
 		}
 		setBarText(tips.get(0));
 		this.tips = tips;
-		this.tipShown = TimeUtils.millis();
+		this.tipShown = SteadyClock.millis();
 	}
 
 	/** Lists the teams beside the map preview. */
@@ -496,9 +502,9 @@ final class ReforgedLoadingScreen {
 
 	/** Draws over the whole screen; the batch is drawing and projects screen pixels. */
 	void render(final SpriteBatch batch, final int width, final int height) {
-		if ((this.tips != null) && ((TimeUtils.millis() - this.tipShown) >= TIP_MILLIS)) {
+		if ((this.tips != null) && ((SteadyClock.millis() - this.tipShown) >= TIP_MILLIS)) {
 			this.barText = this.tips.get(this.tipRandom.nextInt(this.tips.size()));
-			this.tipShown = TimeUtils.millis();
+			this.tipShown = SteadyClock.millis();
 		}
 		if (this.layoutStale || (width != this.laidOutWidth) || (height != this.laidOutHeight)
 				|| !this.barText.equals(this.laidOutBarText)) {
@@ -539,7 +545,8 @@ final class ReforgedLoadingScreen {
 		}
 
 		// LoadingBar: 1100 x 70, 80 above the bottom.
-		this.bar.draw(batch, pictureX + ((pictureW - (1100 * s)) / 2), 80 * s, s, this.ratio);
+		final float barS = barScale(width, height);
+		this.bar.draw(batch, pictureX + ((pictureW - (1100 * barS)) / 2), 80 * s, barS, this.ratio);
 	}
 
 	private void renderMap(final SpriteBatch batch, final int width, final int height) {
@@ -557,7 +564,8 @@ final class ReforgedLoadingScreen {
 		}
 
 		// The bar is 1100 x 70 at the bottom centre, above the author line (18 high) and margins of 50 and 82.
-		this.bar.draw(batch, (width - (1100 * s)) / 2, 150 * s, s, this.ratio);
+		final float barS = barScale(width, height);
+		this.bar.draw(batch, (width - (1100 * barS)) / 2, 150 * s, barS, this.ratio);
 		for (final BitmapFontCache cache : this.detailsCaches) {
 			cache.draw(batch);
 		}
@@ -797,37 +805,76 @@ final class ReforgedLoadingScreen {
 		final float s = height / DESIGN_HEIGHT;
 		if (this.mapScreen) {
 			layOutMap(width, height, s);
-			layOutBarText(width / 2f, 150 * s, s, height);
+			layOutBarText(width / 2f, 150 * s, barScale(width, height), height);
 		}
 		else {
 			final float pictureW = Math.min((height * 16f) / 9f, width);
 			final float pictureX = (width - pictureW) / 2;
 			layOutCampaign(pictureX, pictureW, s, height);
-			layOutBarText(pictureX + (pictureW / 2), 80 * s, s, height);
+			layOutBarText(pictureX + (pictureW / 2), 80 * s, barScale(width, height), height);
 		}
 	}
 
-	private void layOutCampaign(final float pictureX, final float pictureW, final float s, final int height) {
-		final float detailsW = 600 * s;
-		final float detailsX = (pictureX + (pictureW * 0.9f)) - detailsW;
-		final float centre = detailsX + (detailsW / 2);
-		float top = (0.08f * height) + (460 * s);
+	/** The page is made for screens wider than high; on one that is not, the bar is as small as its width asks. */
+	private static float barScale(final int width, final int height) {
+		return Math.min(height / DESIGN_HEIGHT, width / 1140f);
+	}
 
+	/** The texts under the crest: as large as the page has them, smaller while they would run into the bar. */
+	private void layOutCampaign(final float pictureX, final float pictureW, final float s, final int height) {
+		final float centre = (pictureX + (pictureW * 0.9f)) - ((600 * s) / 2);
+		final float top = (0.08f * height) + (460 * s);
+		final float bottom = height - (BAR_TOP * s);
+		for (int tenths = 10; tenths >= LEAST_TEXT_TENTHS; tenths--) {
+			this.detailsCaches.clear();
+			if (layOutDetails(centre, top, 600 * s, (s * tenths) / 10, height) <= bottom) {
+				return;
+			}
+		}
+		// No size is small enough: the last lines would stand on the bar.
+		this.detailsBottom = bottom;
+		this.detailsCaches.clear();
+		layOutDetails(centre, top, 600 * s, (s * LEAST_TEXT_TENTHS) / 10, height);
+		this.detailsBottom = Float.POSITIVE_INFINITY;
+	}
+
+	/** @return the bottom of the last line, from the top of the screen */
+	private float layOutDetails(final float centre, final float detailsTop, final float detailsW, final float s,
+			final int height) {
+		float top = detailsTop;
 		final BitmapFont chapterFont = font(18 * s);
 		// Map-CustomTitle: 18, capitals, letter spacing 0.1 em, line height 0.9.
-		top = line(this.detailsCaches, chapterFont, null, this.chapter.toUpperCase(Locale.ROOT), 0.1f * 18 * s, centre,
-				top, 18 * 0.9f * s, CHAPTER_GOLD, 2 * s, height);
+		for (final String chapterLine : titleLines(chapterFont, null, this.chapter.toUpperCase(Locale.ROOT),
+				0.1f * 18 * s, detailsW)) {
+			top = line(this.detailsCaches, chapterFont, null, chapterLine, 0.1f * 18 * s, centre, top, 18 * 0.9f * s,
+					CHAPTER_GOLD, 2 * s, height);
+		}
 		// Map-Name: 36, small capitals, letter spacing 0.04 em, 4 below.
 		final BitmapFont nameFont = font(36 * s);
 		final BitmapFont smallCapsFont = font(36 * 0.75f * s);
-		top = line(this.detailsCaches, nameFont, smallCapsFont, this.name, 0.04f * 36 * s, centre, top + (2 * s),
-				36 * 1.2f * s, GOLD, 2 * s, height) + (4 * s);
+		top += 2 * s;
+		for (final String nameLine : titleLines(nameFont, smallCapsFont, this.name, 0.04f * 36 * s, detailsW)) {
+			top = line(this.detailsCaches, nameFont, smallCapsFont, nameLine, 0.04f * 36 * s, centre, top,
+					36 * 1.2f * s, GOLD, 2 * s, height);
+		}
+		top += 4 * s;
 		// Map-Description: 18, white, centred, letter spacing 0.06 em, line height 1.2.
 		final BitmapFont textFont = font(18 * s);
 		for (final String textLine : wrap(textFont, this.text, 0.06f * 18 * s, detailsW)) {
+			if ((top + (18 * 1.2f * s)) > this.detailsBottom) {
+				break;
+			}
 			top = line(this.detailsCaches, textFont, null, textLine, 0.06f * 18 * s, centre, top, 18 * 1.2f * s,
 					Color.WHITE, 2 * s, height);
 		}
+		return top;
+	}
+
+	/** A title stays on its one line while it has the room. */
+	private static List<String> titleLines(final BitmapFont font, final BitmapFont smallCaps, final String title,
+			final float tracking, final float maxWidth) {
+		return width(font, smallCaps, title, tracking) <= maxWidth ? Collections.singletonList(title)
+				: wrap(font, title, tracking, maxWidth);
 	}
 
 	/** LoadingBarText: 30, capitals, letter spacing 0.22 em, centred in the bar and 4 higher. */
@@ -869,7 +916,10 @@ final class ReforgedLoadingScreen {
 			place(this.detailsCaches, authorFont, authorSmall, this.author, 0.1f * 18 * s, authorLeft + byW,
 					authorTop, 18 * s, GOLD, 2 * s, height);
 		}
+		layOutGameInfo(width, height, s);
+	}
 
+	private void layOutGameInfo(final int width, final int height, final float pageS) {
 		// getPlayerCountScaling of the page: rows shrink with more players.
 		int players = 0;
 		int largestTeam = 0;
@@ -891,9 +941,11 @@ final class ReforgedLoadingScreen {
 		final float columnW = (390 * rowScale) + 74;
 		final float leftW = leftColumns.size() * columnW;
 		final float rightW = rightColumns.size() * columnW;
-		final float designW = width / s;
-		final float left = (designW - (leftW + 70 + 340 + 48 + rightW + 22)) / 2;
-		final float centreY = 75 + (780 / 2f);
+		final float infoW = leftW + 70 + 340 + 48 + rightW + 22;
+		// More players than the width has room for make all of it smaller, around the same middle.
+		final float s = Math.min(pageS, width / infoW);
+		final float left = ((width / s) - infoW) / 2;
+		final float centreY = ((75 + (780 / 2f)) * pageS) / s;
 
 		final float mapX = left + leftW + 70;
 		final float mapTop = centreY - 170;

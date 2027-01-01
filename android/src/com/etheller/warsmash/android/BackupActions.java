@@ -59,7 +59,8 @@ final class BackupActions {
 		}
 		catch (final ActivityNotFoundException e) {
 			Log.w(TAG, "No file picker", e);
-			show(request == REQUEST_SAVE ? R.string.backup_not_saved : R.string.backup_not_restored, null);
+			show(request == REQUEST_SAVE ? R.string.backup_not_saved : R.string.backup_not_restored,
+					this.activity.getString(R.string.picker_missing_detail));
 		}
 	}
 

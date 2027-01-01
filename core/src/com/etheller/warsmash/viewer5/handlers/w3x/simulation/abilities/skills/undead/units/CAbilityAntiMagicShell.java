@@ -11,6 +11,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 
 /**
  * Anti-magic Shell: with a shield life, a barrier that soaks up spell, magic and summoned unit damage until it
@@ -42,8 +44,10 @@ public class CAbilityAntiMagicShell extends CAbilityTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit != null) {
+			simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
 			for (final CAbility ability : targetUnit.getAbilities()) {
 				if (ability instanceof CBuffAntiMagicShell) {
 					targetUnit.remove(simulation, (CBuffAntiMagicShell) ability);
@@ -55,6 +59,11 @@ public class CAbilityAntiMagicShell extends CAbilityTargetSpellBase {
 					new CBuffAntiMagicShell(simulation.getHandleIdAllocator().createId(),
 							shield ? this.shieldBuffId : this.immunityBuffId, getDurationForTarget(targetUnit),
 							this.shieldLife, this.magicDamageReduction));
+			// Measured on 1.29: an enemy that gets the shell is told of two hits without damage, one of which every spell gives.
+			if (!simulation.getPlayer(caster.getPlayerIndex()).hasAlliance(targetUnit.getPlayerIndex(),
+					CAllianceType.PASSIVE)) {
+				targetUnit.raiseSpellEffectHitEvents(simulation, caster, 1);
+			}
 		}
 		return false;
 	}

@@ -8,9 +8,10 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundMixer;
 
 /**
  * A looping sound heard from a place in the world. Its loudness and side depend on where the camera is, so they are
- * set again every frame; it takes a voice of the sound device only while it can be heard.
+ * set again every frame; it takes a voice of the sound device only while it can be heard. One of the interface, heard
+ * from no place, is of this kind when the device had no voice for it as it began.
  */
-final class PositionalLoop {
+final class PositionalLoop implements CSoundMixer.WaitingLoop {
 	private static final float LEVEL_STEP = 0.002f;
 	private static final float AUDIBLE = 0.001f;
 	private static final int RETRY_FRAMES = 30;
@@ -22,9 +23,14 @@ final class PositionalLoop {
 	private final Sound sound;
 	private final AudioPanner panner;
 	private final float volume;
+	/** A fade, from 0 to 1. */
+	private float gain = 1;
 	private final int channel;
 	private final float pitch;
 	private final boolean heardOnlyWhereSeen;
+	private final boolean fromPlace;
+	/** What updates a loop of the interface, null for one of the world, which its context updates. */
+	private CSoundMixer mixer;
 	/** When the loop began: a loop heard again carries on from where it would be had it sounded all along. */
 	private long startedAt;
 	/** The device's voice, -1 while the loop is not audible. */
@@ -46,6 +52,7 @@ final class PositionalLoop {
 		this.channel = channel;
 		this.pitch = pitch;
 		this.heardOnlyWhereSeen = heardOnlyWhereSeen;
+		this.fromPlace = panner.isPositional();
 	}
 
 	/**
@@ -56,6 +63,14 @@ final class PositionalLoop {
 		this.virtualId = SoundLoops.register(this);
 		update();
 		return this.virtualId;
+	}
+
+	/** As {@link #begin}, for a loop the device has just refused a voice. */
+	long beginWaiting(final CSoundMixer mixer) {
+		this.mixer = mixer;
+		mixer.addWaitingLoop(this);
+		this.retryDelay = RETRY_FRAMES;
+		return begin();
 	}
 
 	/**
@@ -74,19 +89,27 @@ final class PositionalLoop {
 		return played % length;
 	}
 
+	void setGain(final float gain) {
+		this.gain = gain;
+	}
+
 	boolean isOf(final Sound other) {
 		return this.sound == other;
 	}
 
 	/** Ends the loop: its voice, if it has one, and every list that follows it. */
-	void stop() {
+	@Override
+	public void stop() {
 		if (this.stopped) {
 			return;
 		}
 		this.stopped = true;
 		releaseVoice();
 		SoundLoops.forget(this.virtualId);
-		if (this.panner.context != null) {
+		if (this.mixer != null) {
+			this.mixer.removeWaitingLoop(this);
+		}
+		else if (this.panner.context != null) {
 			this.panner.context.removeLoop(this);
 		}
 	}
@@ -115,15 +138,16 @@ final class PositionalLoop {
 		this.lastX = Float.NaN;
 	}
 
-	void update() {
+	@Override
+	public void update() {
 		if (this.stopped) {
 			return;
 		}
 		this.panner.refreshPosition();
 		final boolean heard = isHeard();
-		final float mixed = heard ? this.volume * CSoundMixer.audible().channelScale(this.channel) : 0;
-		final boolean threeD = this.panner.listener.is3DSupported();
-		final float level = threeD ? mixed : mixed * this.panner.getDistanceGain();
+		final float mixed = heard ? this.volume * this.gain * CSoundMixer.audible().channelScale(this.channel) : 0;
+		final boolean threeD = this.fromPlace && this.panner.isPlacedByDevice(this.sound);
+		final float level = threeD || !this.fromPlace ? mixed : mixed * this.panner.getDistanceGain();
 		// A voice is scarce: a loop out of range, unseen or muted holds none, and gets one when it is heard again.
 		if (level <= AUDIBLE) {
 			if (this.id != -1) {
@@ -193,6 +217,9 @@ final class PositionalLoop {
 	}
 
 	private boolean isHeard() {
+		if (!this.fromPlace) {
+			return true;
+		}
 		if (!this.panner.isWithinListenerDistance()) {
 			return false;
 		}
@@ -202,7 +229,7 @@ final class PositionalLoop {
 	}
 
 	private float pan() {
-		return this.panner.listener instanceof AudioContext.Listener.Placed
+		return this.fromPlace && (this.panner.listener instanceof AudioContext.Listener.Placed)
 				? ((AudioContext.Listener.Placed) this.panner.listener).pan(this.panner.x, this.panner.y,
 						this.panner.z)
 				: 0;

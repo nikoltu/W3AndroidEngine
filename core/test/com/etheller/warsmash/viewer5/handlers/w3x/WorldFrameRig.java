@@ -119,7 +119,7 @@ abstract class WorldFrameRig {
 	}
 
 	/** A unit that is where the test puts it. */
-	private static final class Walker extends CUnit {
+	static final class Walker extends CUnit {
 		private float atX;
 		private float atY;
 
@@ -211,6 +211,7 @@ abstract class WorldFrameRig {
 			@Override
 			public void glDrawElementsInstancedANGLE(final int mode, final int count, final int type,
 					final int indicesOffset, final int instanceCount) {
+				Gdx.gl30.glDrawElementsInstanced(mode, count, type, indicesOffset, instanceCount);
 			}
 
 			@Override
@@ -324,6 +325,9 @@ abstract class WorldFrameRig {
 
 	/** What a field of the kind starts with when it starts empty; null for what is only there later. */
 	private static Object empty(final Class<?> type) throws Exception {
+		if (type == java.util.Queue.class) {
+			return new java.util.concurrent.ConcurrentLinkedQueue<>();
+		}
 		if ((type == List.class) || (type == Collection.class)) {
 			return new ArrayList<>();
 		}
@@ -366,12 +370,23 @@ abstract class WorldFrameRig {
 		final float[] centerOffset = { -4096, -4096 };
 		final PathingGrid pathing = new PathingGrid(wpm, centerOffset);
 		final Terrain terrain = ground();
+		try {
+			final Constructor<?> banks = Class.forName(Terrain.class.getPackageName() + ".GroundBanks")
+					.getDeclaredConstructor();
+			banks.setAccessible(true);
+			TestObjects.set(terrain, "groundBanks", banks.newInstance());
+		}
+		catch (final ReflectiveOperationException e) {
+			throw new AssertionError(e);
+		}
+		TestObjects.set(terrain, "cliffTextures", new ArrayList<>());
 		TestObjects.set(terrain, "columns", CORNERS);
 		TestObjects.set(terrain, "rows", CORNERS);
 		TestObjects.set(terrain, "mapSize", new int[] { CORNERS, CORNERS });
 		TestObjects.set(terrain, "centerOffset", centerOffset);
 		TestObjects.set(terrain, "groundCornerHeights", new float[CORNERS * CORNERS]);
 		TestObjects.set(terrain, "waterHeights", new float[CORNERS * CORNERS]);
+		TestObjects.set(terrain, "waterExistsData", new byte[CORNERS * CORNERS]);
 		TestObjects.set(terrain, "waterHeightOffset", -10f);
 		TestObjects.set(terrain, "pathingGrid", pathing);
 		TestObjects.set(terrain, "viewer", this.map);
@@ -402,6 +417,7 @@ abstract class WorldFrameRig {
 		file.getSequences().add(sequence("Death", 2000));
 		file.getSequences().add(sequence("Attack - 1", 4000));
 		file.getSequences().add(sequence("Attack - 2", 6000));
+		file.getExtent().setMax(new float[] { 50, 0, 50 });
 		final MdlxTexture texture = new MdlxTexture();
 		texture.setPath("skin.blp");
 		file.getTextures().add(texture);
@@ -491,9 +507,13 @@ abstract class WorldFrameRig {
 		}
 	}
 
+	boolean walks(final int index) {
+		return true;
+	}
+
 	/** Round and round, so that every frame is like every other. */
 	private void place(final int index) {
-		final double angle = (this.frame + (index * 7)) * 0.02;
+		final double angle = ((walks(index) ? this.frame : 0) + (index * 7)) * 0.02;
 		final Walker unit = this.units.get(index);
 		unit.atX = (float) ((((index % 20) - 10) * 250) + (Math.cos(angle) * 100));
 		unit.atY = (float) ((((index / 20) - 8) * 300) + (Math.sin(angle) * 100));

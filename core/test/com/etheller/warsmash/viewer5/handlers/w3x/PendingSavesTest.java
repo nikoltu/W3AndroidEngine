@@ -38,6 +38,15 @@ class PendingSavesTest {
 	}
 
 	@Test
+	void allThatLeavesTheMapAfterASaveIsRunInItsOrder() {
+		this.viewer.requestSaveGame(new FileHandle("map.w3z"));
+		this.viewer.runAfterPendingSave(() -> this.done.add("next level"));
+		this.viewer.runAfterPendingSave(() -> this.done.add("menu"));
+		MapViewerSaves.runPendingSaveRequests(this.viewer);
+		assertEquals(Arrays.asList("map.w3z", "next level", "menu"), this.done);
+	}
+
+	@Test
 	void aLoadKeepsWhetherTheMapWantsTheScoreScreenFirst() {
 		this.viewer.setLoadGameListener((file, byScript, showScoreScreen) -> this.done
 				.add(file.name() + (byScript ? " by script" : "") + (showScoreScreen ? " after the score" : "")));
@@ -49,5 +58,17 @@ class PendingSavesTest {
 		MapViewerSaves.runPendingSaveRequests(this.viewer);
 		assertEquals(Arrays.asList("zone.w3z by script after the score", "zone.w3z by script", "player.w3z"),
 				this.done);
+	}
+
+	/** The score screen before the next mission is open: a map's own load does not lead elsewhere, the player's does. */
+	@Test
+	void aMapsLoadDoesNotReplaceTheNextMission() {
+		this.viewer.setLoadGameListener((file, byScript, showScoreScreen) -> this.done.add(file.name()));
+		this.viewer.requestLoadGame(new FileHandle("zone.w3z"), true, true);
+		TestObjects.set(this.viewer, "gameEnded", true);
+		MapViewerSaves.runPendingSaveRequests(this.viewer);
+		this.viewer.requestLoadGame(new FileHandle("player.w3z"));
+		MapViewerSaves.runPendingSaveRequests(this.viewer);
+		assertEquals(Arrays.asList("player.w3z"), this.done);
 	}
 }

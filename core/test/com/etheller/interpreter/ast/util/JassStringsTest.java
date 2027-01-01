@@ -83,4 +83,45 @@ class JassStringsTest {
 		final String most = doubled.substring(1);
 		assertEquals(most + "c", JassStrings.concat(most, "c"));
 	}
+
+	@Test
+	void theReaderAnswersLikeTheFunctionsForEveryPieceOfEveryText() {
+		final JassStrings.TextReader reader = new JassStrings.TextReader();
+		final String[] texts = { null, "", "plain", "|cffffcc00Gold|r", "a\u00e4b", "\u00e4", "ab\u20ac",
+				"x\ud83d\ude00y", "\udcc3a", "end\udca4" };
+		for (int round = 0; round < 2; round++) {
+			for (final String text : texts) {
+				assertEquals(JassStrings.length(text), reader.length(text), text);
+				for (int start = -2; start < 20; start++) {
+					for (int end = -2; end < 20; end++) {
+						assertEquals(JassStrings.substring(text, start, end), reader.substring(text, start, end),
+								text + " " + start + " " + end);
+					}
+				}
+				assertEquals(JassStrings.length(text), reader.length(text), text);
+			}
+		}
+	}
+
+	/** The reference is two at a time, which a script did before three were joined at once. */
+	@Test
+	void threeTextsJoinedAtOnceAreTheSameAsTwoAndOne() {
+		final StringBuilder almost = new StringBuilder();
+		while (almost.length() < (JassStrings.LONGEST - 2)) {
+			almost.append("long ");
+		}
+		almost.setLength(JassStrings.LONGEST - 2);
+		final String face = "\uD83D\uDE00";
+		final String[] texts = { "", "a", "|cff ", "\u0105", face, JassStrings.substring(face, 0, 1),
+				JassStrings.substring(face, 1, 3), JassStrings.substring(face, 3, 4), JassStrings.substring("\u20AC", 1, 2),
+				"x" + JassStrings.substring("\u20AC", 0, 1), almost.toString() };
+		for (final String first : texts) {
+			for (final String second : texts) {
+				for (final String third : texts) {
+					assertEquals(JassStrings.concat(JassStrings.concat(first, second), third),
+							JassStrings.concat(first, second, third));
+				}
+			}
+		}
+	}
 }

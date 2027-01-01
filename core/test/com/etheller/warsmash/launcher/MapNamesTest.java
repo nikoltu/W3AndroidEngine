@@ -9,14 +9,17 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.testing.TestArchive;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.ListItemEnum;
 import com.etheller.warsmash.util.ListItemMapProperty;
@@ -44,6 +47,64 @@ class MapNamesTest {
 
 	private MapListCache.Listing scan() throws IOException {
 		return MapListCache.scan(new FolderDataSource(this.temp.toPath()), null, "x");
+	}
+
+	@Test
+	void halfADownloadIsDamagedAndNotAMapWithoutInformation() throws IOException {
+		final java.util.Map<String, byte[]> files = new java.util.LinkedHashMap<>();
+		files.put("war3map.w3i", MapDownloadsTest.information());
+		files.put("war3map.w3e", new byte[5000]);
+		final byte[] whole = TestArchive.archive(files);
+		final File folder = new File(this.temp, "Maps/Custom");
+		assertTrue(folder.mkdirs());
+		Files.write(new File(folder, "whole.w3x").toPath(), whole);
+		Files.write(new File(folder, "half.w3x").toPath(), Arrays.copyOf(whole, whole.length / 2));
+		files.remove("war3map.w3i");
+		Files.write(new File(folder, "other.w3x").toPath(), TestArchive.archive(files));
+		final MapListCache.Listing listing = scan();
+		assertEquals(1, listing.maps.size());
+		assertEquals(2, listing.skipped.size());
+		assertEquals(MapListCache.Problem.UNREADABLE, listing.skipped.get(0).problem);
+		assertEquals(MapListCache.Problem.NO_INFORMATION, listing.skipped.get(1).problem);
+	}
+
+	/** The launcher's list and the engine's menu: colour codes and capitals are no letters of a name. */
+	@Test
+	void mapsAreListedByTheirNamesAsTheyRead() throws IOException {
+		final String[] names = { "|cffff0000alpha|r", "Beta", "|cff00ff00Castle|r", "castle siege", "\u00c9clair", "echo",
+			"Zebra", "|c00ffffff\u0410\u043d\u043d\u0430|r", "\u0431\u0430\u0448\u043d\u044f", "\u0412\u043e\u043b\u043a", "\uc804\uc7c1" };
+		for (int i = 0; i < names.length; i++) {
+			map("m" + (names.length - i) + ".w3x", information(names[i].getBytes(StandardCharsets.UTF_8)));
+		}
+		final List<String> expected = new ArrayList<>(Arrays.asList(names));
+		// "echo" and "eclair" as they are without the accent.
+		Collections.swap(expected, 4, 5);
+		assertEquals(expected, names(scan().maps));
+		final List<ListItemMapProperty> menu = new ArrayList<>();
+		for (final GameCatalog.MapEntry entry : scan().maps) {
+			menu.add(0, new ListItemMapProperty(entry.path, entry.name, entry.players, entry.melee));
+		}
+		menu.sort(ListItemMapProperty::compare);
+		final List<String> shown = new ArrayList<>();
+		for (final ListItemMapProperty item : menu) {
+			shown.add(item.mapName);
+		}
+		assertEquals(expected, shown);
+
+		// A list that an earlier build kept in its own order.
+		final File list = new File(this.temp, "maps.txt");
+		final MapListCache.Listing old = scan();
+		Collections.reverse(old.maps);
+		MapListCache.write(list, "header", old);
+		assertEquals(expected, names(MapListCache.read(list, "header").maps));
+	}
+
+	private static List<String> names(final List<GameCatalog.MapEntry> maps) {
+		final List<String> names = new ArrayList<>();
+		for (final GameCatalog.MapEntry entry : maps) {
+			names.add(entry.name);
+		}
+		return names;
 	}
 
 	/** The entry of the engine's own menu for the same map. */
@@ -131,5 +192,11 @@ class MapNamesTest {
 		Files.write(new File(this.temp, "Maps/Custom/The File.w3x/war3map.wts").toPath(),
 				"STRING 7\r\n{\r\nFrom the table\r\n}\r\n".getBytes(StandardCharsets.UTF_8));
 		assertEquals("From the table", listedName("TRIGSTR_007"));
+	}
+
+	@Test
+	void aNameForALineInOneColourHasNoCodes() {
+		assertEquals("DotA v6.78c AI 1.4e \"Farewell\"",
+				MapNames.withoutColours("DotA v6.78c |c00dd8dffAI 1.4e|r |c00fff864\"Farewell\"|r"));
 	}
 }

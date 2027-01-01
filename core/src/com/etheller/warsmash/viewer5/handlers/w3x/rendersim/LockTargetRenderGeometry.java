@@ -43,7 +43,7 @@ public class LockTargetRenderGeometry implements LockTarget {
 		final float y = overrideWorldRotation.y;
 		final float z = overrideWorldRotation.z;
 		final float w = overrideWorldRotation.w;
-		overrideWorldRotation.setFromAxisRad(0, 1, 0, angZ);
+		overrideWorldRotation.setFromAxisRad(0, 1, 0, -angZ);
 		overrideWorldRotation.mulLeft(x, y, z, w);
 	}
 

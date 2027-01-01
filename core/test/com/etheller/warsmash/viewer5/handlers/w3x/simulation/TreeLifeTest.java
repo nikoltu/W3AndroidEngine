@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -317,6 +318,17 @@ class TreeLifeTest extends SimulationTestWorld {
 		assertEquals(6, trees.size(), describe(wisps));
 	}
 
+	@Test
+	void aWispSentToATakenTreeByTheRallyPointTakesTheFreeOneNearestToItself() throws IOException {
+		hallAndWood();
+		this.hall.setRallyPoint(edge());
+		final CUnit wisp = create(WISP, OWNER, WOOD_X - 100, HALL_Y + 200);
+		final CUnit peon = create(PEON, OWNER, WOOD_X - 100, HALL_Y + 200);
+		assertSame(edge(), this.hall.getRallyTarget(this.game, wisp));
+		this.game.tagTreeOwned(edge());
+		assertSame(this.wood.get(4 * COLUMNS), this.hall.getRallyTarget(this.game, wisp));
+		assertSame(edge(), this.hall.getRallyTarget(this.game, peon));
+	}
 	/** However a Wisp leaves its tree, another one can have it. */
 	@Test
 	void theTreeOfAWispThatIsGoneIsFree() throws IOException {

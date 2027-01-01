@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -65,7 +66,7 @@ public final class CUnitProduction {
 			final double rallyDx = rallyPoint.getX() - trainerX;
 			final double rallyDy = rallyPoint.getY() - trainerY;
 			if ((rallyDx != 0) || (rallyDy != 0)) {
-				double angle = StrictMath.toDegrees(StrictMath.atan2(rallyDy, rallyDx));
+				double angle = Angles.toDegrees(StrictMath.atan2(rallyDy, rallyDx));
 				if (angle < 0) {
 					angle += 360;
 				}
@@ -737,11 +738,13 @@ public final class CUnitProduction {
 		game.getWorldCollision().addUnit(self);
 		self.setPoint(reviver.getX(), reviver.getY(), game.getWorldCollision(), game.getRegionManager());
 		self.setHidden(false);
+		self.death.diedAboard = false;
 		leaveFormOfDeath(self, game);
 		unlockTechtreeOnRevive(self, game);
-		self.setLife(game, self.getMaximumLife() * lifeFactor);
+		self.setLife(game, self.getMaximumLife() * Math.min(1, lifeFactor));
 		game.takeShadowPoolIds(self);
-		self.setMana((self.getMaximumMana() * manaFactor) + (manaStart * self.unitType.getManaInitial()));
+		self.setMana(Math.max(0, Math.min(self.getMaximumMana(),
+				(self.getMaximumMana() * manaFactor) + (manaStart * self.unitType.getManaInitial()))));
 		CUnitStats.startNewUnitRegen(self, game);
 		self.nudgeAround(game, reviver);
 		game.unitRepositioned(self); // dont blend animation
@@ -755,7 +758,7 @@ public final class CUnitProduction {
 		final ABTimedTransformationBuff form = self.death.formUntilRevived;
 		self.death.formUntilRevived = null;
 		if (form != null) {
-			form.leaveForm(game, self, false);
+			form.leaveFormsOfDeath(game, self);
 		}
 	}
 
@@ -800,7 +803,12 @@ public final class CUnitProduction {
 	 * is left out and none that was removed.
 	 */
 	static boolean isCounted(final CUnit self) {
-		return canBeCounted(self) && (!self.isDead() || self.death.falseDeath);
+		return canBeCounted(self) && (!self.isDead() || self.death.falseDeath || isCountedWhileDying(self));
+	}
+
+	/** What was being built is taken back first, by its abilities, before which the death lets no more buffs on. */
+	private static boolean isCountedWhileDying(final CUnit self) {
+		return self.death.stillCounted && !(self.production.constructing && self.death.takesNoBuffs);
 	}
 
 	static boolean canBeCounted(final CUnit self) {
@@ -892,8 +900,10 @@ public final class CUnitProduction {
 		self.setX(x);
 		self.setY(y);
 		game.getWorldCollision().addUnit(self);
-		self.setPoint(x, y, game.getWorldCollision(), game.getRegionManager());
+		// The point may be taken: the resurrection stones of the campaign stand on the spot they revive at.
+		self.setPointAndCheckUnstuck(x, y, game);
 		self.setHidden(false);
+		self.death.diedAboard = false;
 		leaveFormOfDeath(self, game);
 		unlockTechtreeOnRevive(self, game);
 		self.setLife(game, self.getMaximumLife());
@@ -901,9 +911,9 @@ public final class CUnitProduction {
 		game.getWorldCollision().addUnit(self);
 		game.takeShadowPoolIds(self);
 		final CGameplayConstants gameplayConstants = game.getGameplayConstants();
-		self.setMana(Math.min(self.getMaximumMana(),
+		self.setMana(Math.max(0, Math.min(self.getMaximumMana(),
 				(self.getMaximumMana() * gameplayConstants.getHeroReviveManaFactor())
-						+ (gameplayConstants.getHeroReviveManaStart() * self.unitType.getManaInitial())));
+						+ (gameplayConstants.getHeroReviveManaStart() * self.unitType.getManaInitial()))));
 		CUnitStats.startNewUnitRegen(self, game);
 		// Measured on 1.29: a hero revived by script uses its food again at once.
 		game.countFood(self);
@@ -1026,7 +1036,7 @@ public final class CUnitProduction {
 		}
 		self.checkDisabledAbilities(game, false);
 		game.unitCancelUpgradingEvent(self, upgradeIdType);
-		self.unitAnimationListener.playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 0.0f, true);
+		self.unitAnimationListener.playAnimation(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, true);
 
 		final CUnitType upgradeUnitType = game.getUnitData().getUnitType(upgradeIdType);
 		final int goldCost = upgradeGoldCost(self, game, upgradeUnitType);

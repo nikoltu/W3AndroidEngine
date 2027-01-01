@@ -59,6 +59,8 @@
 88: T8 UNIT_TARGET_IN_RANGE GetTriggerUnit=u0 GetTriggerWidget=yes GetTriggerPlayer=p0
 90: T9 UNIT_PICKUP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i2 GetTriggerPlayer=p0
 90: T0 PLAYER_UNIT_PICKUP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i2 GetTriggerPlayer=p0
+92: T9 UNIT_ISSUED_ORDER GetTriggerUnit=u2 GetOrderedUnit=u2 GetTriggerWidget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852008
+92: T0 PLAYER_UNIT_ISSUED_ORDER GetTriggerUnit=u2 GetOrderedUnit=u2 GetTriggerWidget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852008
 92: T9 UNIT_SPELL_CHANNEL GetTriggerUnit=u2 GetSpellAbilityUnit=u2 GetTriggerPlayer=p0 GetSpellAbilityId=AIha
 92: T0 PLAYER_UNIT_SPELL_CHANNEL GetTriggerUnit=u2 GetSpellAbilityUnit=u2 GetTriggerPlayer=p0 GetSpellAbilityId=AIha
 92: T9 UNIT_SPELL_CAST GetTriggerUnit=u2 GetSpellAbilityUnit=u2 GetTriggerPlayer=p0 GetSpellAbilityId=AIha
@@ -71,8 +73,6 @@
 92: T0 PLAYER_UNIT_SPELL_ENDCAST GetTriggerUnit=u2 GetSpellAbilityUnit=u2 GetTriggerPlayer=p0 GetSpellAbilityId=AIha
 92: T9 UNIT_USE_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i2 GetTriggerPlayer=p0
 92: T0 PLAYER_UNIT_USE_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i2 GetTriggerPlayer=p0
-92: T9 UNIT_ISSUED_ORDER GetTriggerUnit=u2 GetOrderedUnit=u2 GetTriggerWidget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852008
-92: T0 PLAYER_UNIT_ISSUED_ORDER GetTriggerUnit=u2 GetOrderedUnit=u2 GetTriggerWidget=yes GetTriggerPlayer=p0 GetIssuedOrderId=852008
 94: T9 UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i2 GetTriggerPlayer=p0
 94: T0 PLAYER_UNIT_DROP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i2 GetTriggerPlayer=p0
 96: T9 UNIT_PICKUP_ITEM GetTriggerUnit=u2 GetManipulatingUnit=u2 GetTriggerWidget=yes GetManipulatedItem=i1 GetTriggerPlayer=p0
@@ -101,6 +101,8 @@
 116: T1 PLAYER_UNIT_DAMAGING GetTriggerUnit=u7 GetEventDamageSource=u6 BlzGetEventDamageTarget=u7 GetTriggerPlayer=p1 GetEventDamage=10.000
 116: T9 UNIT_DAMAGED GetTriggerUnit=u7 GetEventDamageSource=u6 BlzGetEventDamageTarget=u7 GetTriggerPlayer=p1 GetEventDamage=10.000
 116: T1 PLAYER_UNIT_DAMAGED GetTriggerUnit=u7 GetEventDamageSource=u6 BlzGetEventDamageTarget=u7 GetTriggerPlayer=p1 GetEventDamage=10.000
+116: T9 UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u7 GetOrderedUnit=u7 GetOrderTargetUnit=u6 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p1 GetIssuedOrderId=851973
+116: T1 PLAYER_UNIT_ISSUED_TARGET_ORDER GetTriggerUnit=u7 GetOrderedUnit=u7 GetOrderTargetUnit=u6 GetTriggerWidget=yes GetOrderTarget=yes GetTriggerPlayer=p1 GetIssuedOrderId=851973
 118: T9 UNIT_SPELL_FINISH GetTriggerUnit=u6 GetSpellAbilityUnit=u6 GetTriggerPlayer=p0 GetSpellAbilityId=AHtb
 118: T0 PLAYER_UNIT_SPELL_FINISH GetTriggerUnit=u6 GetSpellAbilityUnit=u6 GetTriggerPlayer=p0 GetSpellAbilityId=AHtb
 118: T9 UNIT_SPELL_ENDCAST GetTriggerUnit=u6 GetSpellAbilityUnit=u6 GetTriggerPlayer=p0 GetSpellAbilityId=AHtb

@@ -148,29 +148,6 @@
 							}
 						}],
 						"elseActions": [{
-								"type": "if",
-								"condition": {
-									"type": "not",
-									"condition": {
-										"type": "doesUnitHaveBuff",
-										"unit": {
-											"type": "getEnumUnit"
-										},
-										"id": {
-											"type": "getFirstBuffId"
-										}
-									}
-								},
-								"thenActions": [{
-									"type": "raiseSpellHitEvents",
-									"source": {
-										"type": "getCastingUnit"
-									},
-									"target": {
-										"type": "getEnumUnit"
-									}
-								}]
-							},{
 								"type": "createTimedBuff",
 								"areaIsOver": {
 									"type": "f=0",
@@ -942,10 +919,7 @@
 					}
 				},{
 					"type": "for",
-					"times": {
-						"type": "getAbilityDataAsInteger",
-						"dataField": "A"
-					},
+					"times": {"type": "rawInteger", "value": 32},
 					"actions": [{
 						"type": "if",
 						"condition": {
@@ -1841,6 +1815,15 @@
 			}
 		},
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 				"type": "createTerrainWaveAtLocation",
 				"startLocation": {
 					"type": "createLocationFromOffset",

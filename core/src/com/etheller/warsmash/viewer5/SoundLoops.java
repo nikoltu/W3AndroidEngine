@@ -53,6 +53,14 @@ public final class SoundLoops {
 		}
 	}
 
+	/** Turns a loop heard from a place down for a fade, 1 being its own loudness. */
+	public static synchronized void setGain(final long id, final float gain) {
+		final PositionalLoop loop = PLACED.get(id);
+		if (loop != null) {
+			loop.setGain(gain);
+		}
+	}
+
 	/** Ends the loop an id from a play call names. */
 	public static void stop(final Sound sound, final long id) {
 		if (isLoopId(id)) {

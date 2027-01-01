@@ -15,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
@@ -68,6 +69,10 @@ final class AIAttack {
 	private static final float LESSER_ENEMY_WEIGHT = 0.9f;
 	private static final float FAR_TARGET_DISTANCE = 800f;
 	private static final float COMBAT_RADIUS = 500f;
+	private static final float HELP_RADIUS = 1200f;
+	private static final float SAME_FIGHT_RADIUS = 600f;
+	private static final float FAR_FROM_FIGHT = 2000f;
+	private static final int HELP_TICKS = CTimer.wholeSteps(10);
 	private static final float RING_LEAVE = 1000f;
 	private static final float RING_ENTER = 800f;
 	private static final float RING_PER_MEMBER = 25f;
@@ -134,7 +139,7 @@ final class AIAttack {
 			ai.attackCaptain.addRequestResult(got >= qty);
 			return got >= qty;
 		}
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (unit.getTypeId().equals(typeId) && canJoinAssault(ai, unit) && !ai.attackCaptain.isMember(unit)
 					&& isInjured(ai, unit)) {
 				ai.injured.add(unit);
@@ -592,11 +597,13 @@ final class AIAttack {
 				return true;
 			}
 		}
+		return isEnemyBeside(ai, true) || isAttacked(ai);
+	}
+
+	private static boolean isAttacked(final AIController ai) {
+		final AICaptain attack = ai.attackCaptain;
 		final float x = attack.getCenterX();
 		final float y = attack.getCenterY();
-		if (isEnemyBeside(ai, true)) {
-			return true;
-		}
 		final boolean[] attacked = new boolean[1];
 		ai.simulation.getWorldCollision().enumUnitsInRange(x, y, ATTACKER_RADIUS, (unit) -> {
 			if (ai.isEnemy(unit) && (unit.getCurrentBehavior() instanceof CBehaviorAttack)
@@ -662,15 +669,18 @@ final class AIAttack {
 					return;
 				}
 			}
-			unit.order(ai.simulation, OrderIds.attack, target);
+			if (!AIDefense.isHeldWhereItStands(ai, unit, target.getX(), target.getY())) {
+				unit.order(ai.simulation, OrderIds.attack, target);
+			}
 		}
 	}
 
-	/** A creep asleep at night is no fight until something wakes it. */
+	/** A creep asleep at night is no fight until something wakes it, and what no member can hurt is never one. */
 	private static CUnit enemyNear(final AIController ai, final float x, final float y, final float radius) {
 		final CUnit[] found = new CUnit[1];
 		ai.simulation.getWorldCollision().enumUnitsInRange(x, y, radius, (unit) -> {
-			if (ai.isEnemy(unit) && !unit.isNaturallyAsleep() && unit.isVisible(ai.simulation, ai.playerIndex)) {
+			if (canBeFought(ai, unit) && !unit.isNaturallyAsleep() && unit.isVisible(ai.simulation, ai.playerIndex)
+					&& canAnyAttack(ai, unit)) {
 				found[0] = unit;
 				return true;
 			}
@@ -717,19 +727,54 @@ final class AIAttack {
 		final AICaptain attack = ai.attackCaptain;
 		if ((attack.hasGoal() && ((ai.suicideTarget != null)
 				|| ((attack.getGoalUnit() != null) && (attack.getGoalUnit() == ai.getMegaTarget())))) || ((attack.size() <= 2) && !isCaptainHome(ai))
-				|| !canAnyAttack(ai, threat)) {
+				|| !canAnyAttack(ai, threat) || isHelpingElsewhere(ai, target)) {
 			return;
 		}
+		ai.helpPlace = new float[] { target.x, target.y, ai.ticks };
 		attack.setRetreating(false);
 		attack.setGoingHome(false);
 		for (final CUnit unit : attack.getMembers()) {
 			if (!isAboard(ai, unit) && !AIDefense.isTeleporting(unit)
 					&& !(unit.getCurrentBehavior() instanceof CBehaviorAttack)
-					&& !AIUnits.isAttackMovingTo(ai, unit, target) && unit.order(ai.simulation, OrderIds.attack, target)) {
+					&& !AIUnits.isAttackMovingTo(ai, unit, target) && !isFarFromSameFight(ai, unit, target)
+					&& !AIDefense.isHeldWhereItStands(ai, unit, target.x, target.y)
+					&& unit.order(ai.simulation, OrderIds.attack, target)) {
 				// Not to be called home on its way; it goes there once it stands idle.
 				ai.gatherOrdered.add(unit);
 			}
 		}
+	}
+
+	/**
+	 * Two towns under attack at once call in turns; a group that followed every call would walk to and fro between them
+	 * and help neither. While the place it was called to goes on calling, only one that is much nearer turns it round.
+	 */
+	private static boolean isHelpingElsewhere(final AIController ai, final AbilityPointTarget target) {
+		if (!isHelping(ai) || (distance(ai.helpPlace[0], ai.helpPlace[1], target.x, target.y) <= HELP_RADIUS)) {
+			return false;
+		}
+		final float x = ai.attackCaptain.getCenterX();
+		final float y = ai.attackCaptain.getCenterY();
+		return distance(x, y, target.x, target.y) > (distance(x, y, ai.helpPlace[0], ai.helpPlace[1]) / 2);
+	}
+
+	/** On a long way to the same fight a new way for each blow there is only a search more. */
+	private static boolean isFarFromSameFight(final AIController ai, final CUnit unit, final AbilityPointTarget target) {
+		if (isIdle(unit) || (unit.getCurrentOrder() == null) || (unit.getCurrentOrder().getOrderId() != OrderIds.attack)) {
+			return false;
+		}
+		final AbilityTarget current = unit.getCurrentOrder().getTarget(ai.simulation);
+		if (!(current instanceof AbilityPointTarget)) {
+			return false;
+		}
+		final float left = distance(unit.getX(), unit.getY(), current.getX(), current.getY());
+		return (left > FAR_FROM_FIGHT) && (distance(current.getX(), current.getY(), target.x,
+				target.y) <= Math.max(SAME_FIGHT_RADIUS, left * AIDefense.LONG_WAY_SHIFT));
+	}
+
+	/** Whether the attack group was called to a town a short time ago. */
+	private static boolean isHelping(final AIController ai) {
+		return (ai.helpPlace != null) && ((ai.ticks - ai.helpPlace[2]) <= HELP_TICKS);
 	}
 
 	private static boolean canAnyAttack(final AIController ai, final CUnit threat) {
@@ -833,7 +878,7 @@ final class AIAttack {
 			final float x, final float y) {
 		CUnit best = null;
 		float bestScore = Float.MAX_VALUE;
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ownerIndex)) {
 			if ((unit.getPlayerIndex() != ownerIndex) || unit.isDead() || unit.isHidden()) {
 				continue;
 			}
@@ -907,7 +952,7 @@ final class AIAttack {
 		}
 		final AbilityPointTarget home = new AbilityPointTarget(attack.getHomeX(), attack.getHomeY());
 		if (ai.groupsFlee && attack.hasGoal() && !attack.getMembers().isEmpty()
-				&& isInCombat(ai) && isOutmatched(ai)) {
+				&& (isInCombat(ai) || isAttacked(ai)) && isOutmatched(ai)) {
 			retreat(ai);
 		}
 		if (attack.isRetreating() && isCaptainHome(ai) && ((ai.ticks - ai.retreatTick) > 100)) {
@@ -944,7 +989,10 @@ final class AIAttack {
 			checkStuck(ai);
 		}
 		if (attack.hasGoal() && !departing) {
-			callBackStragglers(ai);
+			// Drawn up anew on its way to help, the group would be ordered on to its goal.
+			if (!isHelping(ai)) {
+				callBackStragglers(ai);
+			}
 			driveAttackCaptain(ai, true);
 		}
 		// Measured: the members beside a fight that goes on after the target has died stay and finish the camp; the
@@ -978,6 +1026,7 @@ final class AIAttack {
 		if (!attack.hasGoal() && !attack.isRetreating() && !attack.getMembers().isEmpty()) {
 			finishCamp(ai);
 			if (isInCombat(ai)) {
+				rouseMembers(ai);
 				gatherStandingMembers(ai);
 			}
 		}
@@ -1135,7 +1184,7 @@ final class AIAttack {
 	 * A member drawn off out of the ring around the group is called back with the plain move, unless it strikes what
 	 * the group fights; it takes the group's order again once it is back in. When more than a tenth of a group at no
 	 * fight is outside, the whole group is ordered on in formation instead. Members left outside since the group set
-	 * out are on their way as it is.
+	 * out are on their way as it is, and those called to a town's aid are on theirs.
 	 */
 	private static void callBackStragglers(final AIController ai) {
 		final AICaptain attack = ai.attackCaptain;
@@ -1151,8 +1200,8 @@ final class AIAttack {
 		CUnit fought = null;
 		for (final CUnit unit : attack.getMembers()) {
 			float away = distance(unit.getX(), unit.getY(), lead.getX(), lead.getY());
-			if ((away > RING_ENTER)
-					&& ai.simulation.getWayGates().areJoined(ai.simulation.getPathingGrid(), unit, lead)) {
+			if ((away > RING_ENTER) && (isCalledToTown(ai, unit)
+					|| ai.simulation.getWayGates().areJoined(ai.simulation.getPathingGrid(), unit, lead))) {
 				// Those on the two sides of a Way Gate are on the same way: called back or drawn up anew, they would
 				// meet in the gate, and all would stand there waiting for a way.
 				away = 0;
@@ -1175,6 +1224,9 @@ final class AIAttack {
 		if ((fought == null) && !left.isEmpty() && ((ai.stragglers.size() * 10) > count)) {
 			// One whose way to the goal is still being searched is left out: a new order would put its search last again.
 			for (final CUnit unit : attack.getMembers()) {
+				if (isCalledToTown(ai, unit)) {
+					continue;
+				}
 				if (!isWaitingForPath(unit) || (unit.getCurrentOrder() == null)
 						|| (unit.getCurrentOrder().getOrderId() == OrderIds.move)) {
 					attack.forgetOrder(unit);
@@ -1186,6 +1238,46 @@ final class AIAttack {
 			if (((fought == null) || (targetOf(unit) != fought)) && !AIDefense.isTeleporting(unit)
 					&& unit.order(ai.simulation, OrderIds.move, new AbilityPointTarget(lead.getX(), lead.getY()))) {
 				attack.markOrdered(unit);
+			}
+		}
+	}
+
+	/**
+	 * Told by the order: of a group with a goal only those sent by {@link #defendTown} attack-move to another place. One
+	 * that fights is drawn off all the same, unless that is the place's own fight.
+	 */
+	private static boolean isCalledToTown(final AIController ai, final CUnit unit) {
+		if (isIdle(unit) || (unit.getCurrentOrder() == null)
+				|| (unit.getCurrentOrder().getOrderId() != OrderIds.attack)) {
+			return false;
+		}
+		final AbilityTarget place = unit.getCurrentOrder().getTarget(ai.simulation);
+		return (place instanceof AbilityPointTarget)
+				&& (distance(place.getX(), place.getY(), ai.attackCaptain.getGoalX(),
+						ai.attackCaptain.getGoalY()) > GATHERED_RADIUS)
+				&& (!ai.stagePointSet || (distance(place.getX(), place.getY(), ai.stageX, ai.stageY) > GATHERED_RADIUS))
+				&& ((targetOf(unit) == null) || isInTownOfFriend(ai, place.getX(), place.getY()));
+	}
+
+	private static boolean isInTownOfFriend(final AIController ai, final float x, final float y) {
+		final boolean[] found = new boolean[1];
+		ai.simulation.getWorldCollision().enumUnitsInRange(x, y, ATTACKER_RADIUS, (unit) -> {
+			found[0] = unit.isBuilding() && !unit.isDead() && ((unit.getPlayerIndex() == ai.playerIndex)
+					|| (!ai.simulation.isNeutralPlayer(unit.getPlayerIndex())
+							&& ai.player.hasAlliance(unit.getPlayerIndex(), CAllianceType.PASSIVE)));
+			return found[0];
+		});
+		return found[0];
+	}
+
+	/**
+	 * Without a goal there are no orders to end the stand of a hero that has cast an instant spell on himself: he would
+	 * watch the fight beside him to its end.
+	 */
+	private static void rouseMembers(final AIController ai) {
+		for (final CUnit unit : ai.attackCaptain.getMembers()) {
+			if (unit.hasStoppedLookingForTargets() && isIdle(unit) && !isAboard(ai, unit)) {
+				unit.order(ai.simulation, OrderIds.attack, new AbilityPointTarget(unit.getX(), unit.getY()));
 			}
 		}
 	}

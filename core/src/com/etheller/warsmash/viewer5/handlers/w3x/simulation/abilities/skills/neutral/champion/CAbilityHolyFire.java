@@ -58,6 +58,7 @@ public class CAbilityHolyFire extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.spawnTemporarySpellEffectOnPoint(target.getX(), target.getY(), 0, getAlias(), CEffectType.SPECIAL,
 				0);
 		for (final CUnit unit : CSpellArea.unitsIn(simulation, caster, target.getX(), target.getY(), this.area,

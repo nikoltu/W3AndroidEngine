@@ -1,5 +1,6 @@
 package com.etheller.interpreter.ast.execution.instruction;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,7 +56,21 @@ public class LocalExtractingJassStatementVisitor implements JassStatementVisitor
 
 	@Override
 	public JassStatement visit(JassIfElseIfStatement statement) {
-		final JassStatement newElseIfTail = statement.getElseifTail().accept(this);
+		// From the last branch to the first, without a call for each: there may be thousands.
+		final ArrayDeque<JassIfElseIfStatement> branches = new ArrayDeque<>();
+		JassStatement tail = statement;
+		while (tail instanceof JassIfElseIfStatement) {
+			branches.push((JassIfElseIfStatement) tail);
+			tail = ((JassIfElseIfStatement) tail).getElseifTail();
+		}
+		JassStatement newTail = tail.accept(this);
+		for (final JassIfElseIfStatement branch : branches) {
+			newTail = withoutLocals(branch, newTail);
+		}
+		return newTail;
+	}
+
+	private JassStatement withoutLocals(final JassIfElseIfStatement statement, final JassStatement newElseIfTail) {
 		final List<JassStatement> newThenStatements = visitAll(statement.getThenStatements());
 		if ((newElseIfTail == statement.getElseifTail()) && (newThenStatements == statement.getThenStatements())) {
 			return statement;

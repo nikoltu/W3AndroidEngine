@@ -66,6 +66,9 @@ final class CampaignPage extends LauncherViews {
 		{ R.string.campaign_fk_prologue_header, R.string.campaign_fk_prologue },
 		{ R.string.campaign_fk_forsaken_header, R.string.campaign_fk_forsaken } };
 
+	/** The page the files of a movie row are looked for on, so that a double tap plays them once; -1 for none. */
+	private int askingMovies = -1;
+
 	CampaignPage(final LauncherActivity activity) {
 		super(activity);
 	}
@@ -419,7 +422,9 @@ final class CampaignPage extends LauncherViews {
 			this.activity.preferences.edit().remove(KEY_CAMPAIGN_PART).apply();
 			showMissions();
 		};
-		return campaignRow(entry.getData().getHeader(), entry.getData().getName(), entry == chosen, choose,
+		return campaignRow(entry.getProblem() != null ? LauncherText.get(entry.getProblem())
+				: entry.getData().getHeader(), entry.getData().getName(), entry == chosen,
+				entry.isLeftOut() ? null : choose,
 				MapIssue.NONE, false,
 				CampaignResult.campaignIcon(entry, this.activity.campaigns.progress, reforgedMaps(entry)),
 				this.activity.campaigns.isImported(entry) ? v -> askDelete(entry) : null);
@@ -469,7 +474,7 @@ final class CampaignPage extends LauncherViews {
 		final float rowH = campaignRowH();
 		final RowList rows = longList(scrollList(content, campaignListX(), 0, campaignListW(), b.contentH));
 		final int chosenRow = fillCustomCampaigns(rows, this.activity.campaigns, chosen, rowH);
-		if (this.activity.campaigns.custom.isEmpty()) {
+		if (rows.count() == 0) {
 			place(content, lines(getString(R.string.campaign_custom_none), b.body, this.activity.art.text2(), 3),
 					campaignListX(), 0, campaignListW(), -1);
 		}
@@ -498,7 +503,10 @@ final class CampaignPage extends LauncherViews {
 			}
 			if (line.kind == CampaignChoice.ListLine.FOLDER) {
 				addFolderRow(rows, line.folder, open, KEY_CAMPAIGN_FOLDER, rowH,
-						() -> fillCustomCampaigns(rows, campaigns, chosen, rowH));
+						() -> {
+							fillCustomCampaigns(rows, campaigns, chosen, rowH);
+							rows.revealWayBack(open);
+						});
 				continue;
 			}
 			if (line.entry == chosen) {
@@ -587,14 +595,7 @@ final class CampaignPage extends LauncherViews {
 		// first of a campaign that is won all through.
 		int chosen = this.activity.preferences.getInt(KEY_MISSION, -1);
 		if ((chosen < 0) || (chosen >= missions.size()) || !CampaignCatalog.isMissionOpen(entry, chosen, progress)) {
-			chosen = 0;
-			for (int i = 0; i < missions.size(); i++) {
-				if (CampaignCatalog.isMissionOpen(entry, i, progress)
-						&& !CampaignCatalog.isMissionWon(entry, i, progress, reforgedMaps)) {
-					chosen = i;
-					break;
-				}
-			}
+			chosen = Math.max(0, CampaignChoice.firstToWin(entry, progress, reforgedMaps));
 		}
 		final int chosenListed = part == null ? -1 : CampaignChoice.chosenOfPart(entry, part,
 				this.activity.preferences.getInt(KEY_MISSION, -1), progress);
@@ -659,7 +660,7 @@ final class CampaignPage extends LauncherViews {
 			}
 			final MapIssue issue = number < 0 ? MapIssue.NONE : missionIssue(entry, number);
 			final View.OnClickListener tap = number < 0 ? v -> playMovies(mission.getMovies())
-					: v -> launchMission(entry, number, LauncherActivity.PAGE_MISSIONS);
+					: v -> launchMission(entry, number, LauncherActivity.PAGE_MISSIONS, chosenDifficulty());
 			final View row;
 			if (reforged) {
 				// A mission of a part may be won on a later of its maps than the one it starts with.
@@ -799,8 +800,21 @@ final class CampaignPage extends LauncherViews {
 	}
 
 	private void playMovies(final List<String> names) {
+		final int generation = this.activity.generation;
+		if (this.askingMovies == generation) {
+			return;
+		}
+		this.askingMovies = generation;
 		final int width = this.activity.getResources().getDisplayMetrics().widthPixels;
 		this.activity.catalog.movies(names, width, movies -> {
+			// The player may have gone on while the movies were looked for.
+			if (generation != this.activity.generation) {
+				return;
+			}
+			this.askingMovies = -1;
+			if (!this.activity.resumed || this.activity.launching) {
+				return;
+			}
 			if ((movies == null) || movies.isEmpty() || this.activity.isFinishing()) {
 				Log.w(LauncherActivity.TAG, "No movie to play for " + names);
 				return;
@@ -938,7 +952,16 @@ final class CampaignPage extends LauncherViews {
 					}), mx, menuY, versionW, menuH);
 			mx += versionW + gap;
 		}
-		if ((result == null) && entry.isVariableDifficulty()) {
+		if ((result == null) && !entry.isVariableDifficulty()) {
+			final float difficultyW = t ? 300 : 190;
+			final String fixed = CampaignChoice.fixedDifficulty(entry, glueList(DIFFICULTIES, 1)[0].toString());
+			final TextView shown = fitted(text(glueLabel(fixed, fixed), textSize, this.activity.art.text()), textSize,
+					difficultyW);
+			shown.setGravity(Gravity.CENTER);
+			place(content, shown, mx, menuY, difficultyW, menuH);
+			mx += difficultyW + gap;
+		}
+		else if (result == null) {
 			final String current = this.activity.preferences.getString(KEY_DIFFICULTY, DIFFICULTIES[0][0]);
 			int selected = 0;
 			for (int i = 0; i < DIFFICULTIES.length; i++) {
@@ -1184,7 +1207,8 @@ final class CampaignPage extends LauncherViews {
 				this.activity.campaigns.progress, result, reforgedMaps(entry));
 		this.activity.campaignResult = null;
 		if (next >= 0) {
-			launchMission(entry, next, LauncherActivity.PAGE_MISSIONS);
+			launchMission(entry, next, LauncherActivity.PAGE_MISSIONS,
+					CampaignResult.continueDifficulty(result, chosenDifficulty()));
 		}
 		else {
 			showMissions();
@@ -1273,7 +1297,12 @@ final class CampaignPage extends LauncherViews {
 				this.activity.profiles.campaignMaps(this.activity.profiles.current()));
 	}
 
-	void launchMission(final CampaignCatalog.Entry entry, final int mission, final int returnPage) {
+	private String chosenDifficulty() {
+		return this.activity.preferences.getString(KEY_DIFFICULTY, DIFFICULTIES[0][0]);
+	}
+
+	void launchMission(final CampaignCatalog.Entry entry, final int mission, final int returnPage,
+			final String difficulty) {
 		final MapIssue issue = missionIssue(entry, mission);
 		if (issue != MapIssue.NONE) {
 			this.activity.stopGoingOn();
@@ -1284,7 +1313,6 @@ final class CampaignPage extends LauncherViews {
 				.putString(KEY_CUSTOM_CAMPAIGN, CampaignChoice.customChoice(entry)).putInt(KEY_MISSION, mission)
 				.putInt(KEY_CAMPAIGN_PART, entry.getParts().indexOf(entry.partOfButton(mission))).apply();
 		this.activity.launchGame(this.activity.campaigns.mission(entry, mission,
-				this.activity.profiles.campaignMaps(this.activity.profiles.current()),
-				this.activity.preferences.getString(KEY_DIFFICULTY, DIFFICULTIES[0][0])), returnPage);
+				this.activity.profiles.campaignMaps(this.activity.profiles.current()), difficulty), returnPage);
 	}
 }

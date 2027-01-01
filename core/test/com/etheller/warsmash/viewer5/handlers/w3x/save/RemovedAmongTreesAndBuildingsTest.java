@@ -159,7 +159,7 @@ class RemovedAmongTreesAndBuildingsTest {
 			@Override
 			void play(final int step, final ContinuedGame game) {
 				if (step == 5) {
-					order(game, "x0c1", 0, "ANvc", OrderIds.volcano, 1600, 1500, false);
+					order(game, "x0c1", 0, "ANvc", OrderIds.volcano, 1700, 1500, false);
 				}
 			}
 		};

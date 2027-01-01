@@ -35,7 +35,8 @@ if(project.hasProperty("args")) {
 application {
 	mainClass = project.ext.mainClassName
 	applicationName = 'warsmash'
-	applicationDefaultJvmArgs = []
+	// An exception thrown at one place many times keeps its stack, which a crash log needs.
+	applicationDefaultJvmArgs = ['-XX:-OmitStackTraceInFastThrow']
 }
 
 task runGame(dependsOn: classes, type: JavaExec) {
@@ -44,6 +45,7 @@ task runGame(dependsOn: classes, type: JavaExec) {
     standardInput = System.in
     workingDir = project.assetsDir
     ignoreExitValue = true
+    jvmArgs application.applicationDefaultJvmArgs
     args "-args", cmdargs
 }
 
@@ -128,6 +130,7 @@ task corpusClasspath(dependsOn: testClasses) {
 dependencies {
     testImplementation platform("org.junit:junit-bom:6.1.3")
     testImplementation "org.junit.jupiter:junit-jupiter"
+    testImplementation "org.ow2.asm:asm:9.10.1"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
     // The made-up game data and the helpers of the engine's own tests.
     testImplementation files({ rootProject.project(":core").sourceSets.test.output.classesDirs }) { builtBy ":core:testClasses" }
@@ -135,4 +138,12 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // As in the core module: -PtestForks=3.
+    maxParallelForks = providers.gradleProperty('testForks').getOrElse('1') as int
+    jvmArgs '-XX:+UseSerialGC'
+    // Games with a Lua script load the library the lua module builds for this machine.
+    dependsOn ":lua:buildNativeDesktop"
+    doFirst {
+        systemProperty "warsmash.lua.native", project(":lua").ext.nativeLibrary.absolutePath
+    }
 }

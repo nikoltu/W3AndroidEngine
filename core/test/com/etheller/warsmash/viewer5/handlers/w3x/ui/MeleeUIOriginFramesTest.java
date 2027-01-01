@@ -12,7 +12,7 @@ import com.etheller.warsmash.testing.TestObjects;
 class MeleeUIOriginFramesTest {
 	@Test
 	void theLabelOfTheBuffBarIsNumberTwentyTwo() {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "rootFrame", TestObjects.allocate(GameUI.class));
 		final MeleeUIInfoPanel panel = new MeleeUIInfoPanel(ui);
 		TestObjects.set(ui, "infoPanel", panel);

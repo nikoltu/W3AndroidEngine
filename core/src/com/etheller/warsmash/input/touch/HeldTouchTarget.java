@@ -161,6 +161,11 @@ public final class HeldTouchTarget implements TouchTarget {
 	}
 
 	@Override
+	public void touchZoomEnd() {
+		this.game.touchZoomEnd();
+	}
+
+	@Override
 	public void touchStick(final float right, final float up, final boolean held) {
 		// The stick is asked on every frame while it is held; it works from the frame's copy and holds the
 		// simulation itself for the rare things that read units.

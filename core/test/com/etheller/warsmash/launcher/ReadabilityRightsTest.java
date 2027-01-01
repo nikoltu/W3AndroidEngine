@@ -262,7 +262,7 @@ class ReadabilityRightsTest {
 	 */
 	@Test
 	void theChecksAnswerAsTheirVersionNumberSays() throws IOException {
-		assertEquals(3, FolderCheckCache.LOGIC_VERSION, "raise it with the checks, see this test's comment");
+		assertEquals(4, FolderCheckCache.LOGIC_VERSION, "raise it with the checks, see this test's comment");
 		assertEquals(
 				"empty: 0 files|0 files|unreadable=0 names=[] partial=false content=[SCRIPTS, REQUIRED_FILES, NO_CAMPAIGN_LIST, NO_MELEE_MAPS]\n"
 				+ "melee: 5 files|5 files|unreadable=1 names=[maps/b_locked.w3x] partial=false content=[SCRIPTS, REQUIRED_FILES, NO_CAMPAIGN_LIST]\n"

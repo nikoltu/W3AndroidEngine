@@ -12,9 +12,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEve
 class EventRegistrationFaultsTest {
 	private static final String START = EveryEventBothWaysTest.TYPES + EveryEventBothWaysTest.NATIVES + String.join("\n",
 			"native RemoveTriggerEvent takes trigger t, event e returns nothing",
+			"native TriggerRegisterOnTick takes trigger t returns event", "native DestroyTrigger takes trigger t returns nothing",
+			"native GetTriggeringTrigger takes nothing returns trigger",
 			"native GetOwningPlayer takes unit u returns player", "globals", "integer step = 0", "trigger trg = null",
 			"unit who = null", "event own = null", "real watched = 0", "endglobals",
 			"function Run takes nothing returns nothing", "call Say(\"event \" + I2S(GetHandleId(GetTriggerEventId())))",
+			"endfunction", "function End takes nothing returns nothing", "call DestroyTrigger(GetTriggeringTrigger())",
 			"endfunction", "");
 
 	private static String told(final String registers, final String happens) throws IOException {
@@ -63,5 +66,22 @@ class EventRegistrationFaultsTest {
 	void aVariableEventWithoutAComparisonEndsNoThread() throws IOException {
 		assertEquals("3: goes on", told("call TriggerRegisterVariableEvent(trg, \"watched\", null, 1)",
 				"set watched = 2"));
+	}
+
+	@Test
+	void aTriggerDestroyedBeforeItsFirstTickNeverRuns() throws IOException {
+		assertEquals("3: goes on", told("", "call TriggerRegisterOnTick(trg)\ncall DestroyTrigger(trg)"));
+	}
+
+	@Test
+	void aTickEventRemovedByAnotherOneOfTheSameTickRunsNoMore() throws IOException {
+		assertEquals("3: goes on\n3: event 0", told("",
+				"set own = TriggerRegisterOnTick(trg)\ncall TriggerRegisterOnTick(trg)\ncall TriggerAddAction(trg, function End)"));
+	}
+
+	@Test
+	void ofTwoTickEventsOfATriggerTheOtherOneStays() throws IOException {
+		assertEquals("3: goes on\n3: event 0\n4: event 0\n5: event 0\n6: event 0\n7: event 0\n8: event 0", told("",
+				"set own = TriggerRegisterOnTick(trg)\ncall TriggerRegisterOnTick(trg)\ncall RemoveTriggerEvent(trg, own)"));
 	}
 }

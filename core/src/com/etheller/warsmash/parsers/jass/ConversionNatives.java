@@ -10,6 +10,7 @@ import com.etheller.interpreter.ast.util.JassStrings;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
+import com.etheller.interpreter.ast.value.JassValue;
 import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.interpreter.ast.value.UnknownEnumHandle;
@@ -19,6 +20,7 @@ import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.units.custom.WTS;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.item.CItemTypeJass;
@@ -345,11 +347,11 @@ final class ConversionNatives {
 	static void registerConversionAndStringNatives(final JassProgram jassProgramVisitor, final GameUI gameUI) {
 		jassProgramVisitor.getJassNativeManager().createNative("Deg2Rad", (arguments, globalScope, triggerScope) -> {
 			final Double value = arguments.get(0).visit(RealJassValueVisitor.getInstance());
-			return RealJassValue.of(StrictMath.toRadians(value));
+			return RealJassValue.of(Angles.toRadians(value));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Rad2Deg", (arguments, globalScope, triggerScope) -> {
 			final Double value = arguments.get(0).visit(RealJassValueVisitor.getInstance());
-			return RealJassValue.of(StrictMath.toDegrees(value));
+			return RealJassValue.of(Angles.toDegrees(value));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("Sin", (arguments, globalScope, triggerScope) -> {
 			final Double value = arguments.get(0).visit(RealJassValueVisitor.getInstance());
@@ -423,9 +425,11 @@ final class ConversionNatives {
 			final Double r = arguments.get(0).visit(RealJassValueVisitor.getInstance());
 			return IntegerJassValue.of(r.intValue());
 		});
+		final RecentTexts recentTexts = new RecentTexts();
 		jassProgramVisitor.getJassNativeManager().createNative("I2S", (arguments, globalScope, triggerScope) -> {
-			final Integer i = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-			return new StringJassValue(i.toString());
+			final JassValue i = arguments.get(0);
+			return recentTexts.ofNumber(i instanceof IntegerJassValue ? ((IntegerJassValue) i).getValue()
+					: i.visit(IntegerJassValueVisitor.getInstance()));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("R2S", (arguments, globalScope, triggerScope) -> {
 			final Double r = arguments.get(0).visit(RealJassValueVisitor.getInstance());
@@ -445,16 +449,17 @@ final class ConversionNatives {
 			final String s = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 			return RealJassValue.of(JassNumbers.stringToReal(s));
 		});
+		final JassStrings.TextReader texts = new JassStrings.TextReader();
 		jassProgramVisitor.getJassNativeManager().createNative("SubString", (arguments, globalScope, triggerScope) -> {
 			final String s = nullable(arguments, 0, StringJassValueVisitor.getInstance());
 			int start = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 			int end = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
-			return new StringJassValue(JassStrings.substring(s, start, end));
+			return recentTexts.of(texts.substring(s, start, end));
 		});
 		jassProgramVisitor.getJassNativeManager().createNative("StringLength",
 				(arguments, globalScope, triggerScope) -> {
 					final String s = gameUI.getTrigStr(nullable(arguments, 0, StringJassValueVisitor.getInstance()));
-					return IntegerJassValue.of(JassStrings.length(s));
+					return IntegerJassValue.of(texts.length(s));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("StringCase", (arguments, globalScope, triggerScope) -> {
 			final String s = gameUI.getTrigStr(nullable(arguments, 0, StringJassValueVisitor.getInstance()));
@@ -486,5 +491,39 @@ final class ConversionNatives {
 					final String key = arguments.get(0).visit(StringJassValueVisitor.getInstance());
 					return IntegerJassValue.of(key == null ? 0 : gameUI.getLocalizedHotkey(key));
 				});
+	}
+
+	/**
+	 * The texts of numbers a script turned into text lately, and those of single letters: it mostly asks for the same
+	 * ones again, for a board each second or along a text letter by letter.
+	 */
+	private static final class RecentTexts {
+		private static final int NUMBERS = 1024;
+
+		private final int[] numbers = new int[NUMBERS];
+		private final StringJassValue[] numberTexts = new StringJassValue[NUMBERS];
+		private final StringJassValue[] letters = new StringJassValue[128];
+
+		StringJassValue ofNumber(final int number) {
+			final int place = number & (NUMBERS - 1);
+			StringJassValue text = this.numberTexts[place];
+			if ((text == null) || (this.numbers[place] != number)) {
+				text = new StringJassValue(Integer.toString(number));
+				this.numbers[place] = number;
+				this.numberTexts[place] = text;
+			}
+			return text;
+		}
+
+		StringJassValue of(final String text) {
+			if ((text == null) || (text.length() != 1) || (text.charAt(0) >= this.letters.length)) {
+				return new StringJassValue(text);
+			}
+			final char letter = text.charAt(0);
+			if (this.letters[letter] == null) {
+				this.letters[letter] = new StringJassValue(text);
+			}
+			return this.letters[letter];
+		}
 	}
 }

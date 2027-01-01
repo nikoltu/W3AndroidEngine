@@ -30,6 +30,11 @@ public class CPlayerEvent extends RemovableTriggerEvent {
 		return this.trigger;
 	}
 
+	/** False while its trigger is switched off, so that nobody has to tell it anything. */
+	public boolean isListening() {
+		return (this.trigger == null) || this.trigger.isEnabled();
+	}
+
 	public JassGameEventsWar3 getEventType() {
 		return this.eventType;
 	}
@@ -41,12 +46,14 @@ public class CPlayerEvent extends RemovableTriggerEvent {
 
 	public void fire(final CUnit hero, final TriggerExecutionScope scope) {
 		CommonTriggerExecutionScope.of(scope).defaultTriggeringPlayer(this.player);
-		this.globalScope.queueTrigger(this.filter, CommonTriggerExecutionScope.filterScope(scope, hero), this.trigger,
-				scope, scope);
+		this.globalScope.queueTrigger(this.filter,
+				this.filter == null ? null : CommonTriggerExecutionScope.filterScope(scope, hero), this.trigger, scope,
+				scope);
 	}
 
 	public void fire(final CPlayer player, final TriggerExecutionScope scope) {
-		this.globalScope.queueTrigger(this.filter, CommonTriggerExecutionScope.filterScope(scope, player), this.trigger,
+		this.globalScope.queueTrigger(this.filter,
+				this.filter == null ? null : CommonTriggerExecutionScope.filterScope(scope, player), this.trigger,
 				scope, scope);
 	}
 }

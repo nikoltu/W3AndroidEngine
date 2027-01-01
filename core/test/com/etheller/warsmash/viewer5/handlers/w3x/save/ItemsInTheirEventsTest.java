@@ -58,7 +58,7 @@ class ItemsInTheirEventsTest {
 
 		@Override
 		String misc() {
-			return "ItemStackingEnabled=1\nPawnItemRange=300\nPawnItemRate=0.5\nGiveItemRange=150";
+			return "ItemStackingEnabled=1\nPawnItemRange=300\nPawnItemRate=0.5\nGiveItemRange=150\nFollowItemRange=1000";
 		}
 
 		@Override
@@ -140,8 +140,8 @@ class ItemsInTheirEventsTest {
 				return;
 			}
 			final String[] said = what.split(" ");
-			this.heard.add(said[0].substring(18) + (said[1].equals("" + this.hero.getHandleId()) ? " hero" : " other")
-					+ (said[2].equals("" + this.item.getHandleId()) ? " it" : " another"));
+			this.heard.add(said[0].substring(18) + (said[1].equals("" + this.hero.getScriptHandleId()) ? " hero" : " other")
+					+ (said[2].equals("" + this.item.getScriptHandleId()) ? " it" : " another"));
 			this.gold.add(game.game.getPlayer(0).getGold());
 			if (!said[0].endsWith("DROP_ITEM")) {
 				this.dropped.remove(said[2]);
@@ -156,7 +156,7 @@ class ItemsInTheirEventsTest {
 				return;
 			}
 			this.acted = true;
-			final CUnit carrier = said[1].equals("" + this.other.getHandleId()) ? this.other : this.hero;
+			final CUnit carrier = said[1].equals("" + this.other.getScriptHandleId()) ? this.other : this.hero;
 			switch (this.act) {
 			case REMOVE_ITEM:
 				game.call("RemoveItem", this.item);
@@ -442,7 +442,8 @@ class ItemsInTheirEventsTest {
 				game.call("UnitRemoveAbility", illusion, War3ID.fromString("AInv").getValue());
 				break;
 			}
-			game.playTo(20);
+			// A dead illusion holds its copies until it is gone.
+			game.playTo(600);
 			assertEquals(end.equals("no inventory"), !illusion.isDead() && !illusion.isRemovedFromGame(), end);
 			assertEquals(List.of(), game.said, end);
 			assertEquals(items - copies.size(), game.game.getItems().size(), end);
@@ -525,10 +526,10 @@ class ItemsInTheirEventsTest {
 			if ((said.length != 3) || !what.startsWith("EVENT") || (game.game.getGameTurnTick() < 60)) {
 				return;
 			}
-			final CUnit unit = game.game.getUnit(Integer.parseInt(said[1]));
+			final CUnit unit = (CUnit) game.told(Integer.parseInt(said[1]));
 			if (what.startsWith("EVENT_PLAYER_UNIT_DROP") && (unit.getInventoryData() != null)
 					&& (held(unit, 4) == null)) {
-				game.call("UnitDropItemSlot", unit, game.game.getWidget(Integer.parseInt(said[2])), 4);
+				game.call("UnitDropItemSlot", unit, game.told(Integer.parseInt(said[2])), 4);
 			}
 		}
 

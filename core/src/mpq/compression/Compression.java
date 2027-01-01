@@ -77,7 +77,10 @@ public class Compression {
 	 * @throws DecompressionException when decompression fails
 	 */
 	public ByteBuffer blockDecompress3(ByteBuffer in, int size) throws DecompressionException{
-		byte mask = in.get();
+		byte mask = in.get(in.position());
+		// Sound is packed twice in every version, and a protector raises the version of an archive packed the older way.
+		if( mask != FLAG_LZMA && (mask & FLAG_SPARSE) == 0 ) return blockDecompress2(in, size);
+		in.get();
 		
 		ByteBuffer out = fetchBuffer(size);
 		boolean flip = true;

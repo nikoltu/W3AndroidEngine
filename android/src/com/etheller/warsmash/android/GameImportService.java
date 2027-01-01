@@ -1,7 +1,6 @@
 package com.etheller.warsmash.android;
 
 import java.io.File;
-import java.util.Locale;
 
 import android.app.ActivityManager;
 import android.app.Notification;
@@ -23,19 +22,22 @@ import android.os.PowerManager;
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.launcher.GameImport;
 import com.etheller.warsmash.launcher.GameImportRunner;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.PackerBackend;
 
 /**
- * Keeps the game data build of "Import your game" going while the player uses another app or turns the screen off:
+ * Keeps the game data build of "Import your game", or the unpacking of a data package, going while the player uses another app or turns the screen off:
  * a data sync foreground service with the build's progress in its notification, a partial wake lock, and the battery
  * watched for heat and charge (the build pauses and goes on by itself). The build itself lives in the process, not in
  * the service, so the gate window shows the same build when it is made again. The system may end a data sync service
- * after six hours a day (Android 15); the build then stops as if cancelled and the next start continues it.
+ * after six hours a day (Android 15); the build then stops as if cancelled and the next start continues it, and so it
+ * is with a package.
  */
 public final class GameImportService extends Service {
 	private static final String CHANNEL = "game-import";
 	private static final int NOTIFICATION_ID = 6113;
 	private static final long TICK_MILLIS = 1000;
+	private static final String ACTION_CANCEL_PACKAGE = "com.etheller.warsmash.android.CANCEL_PACKAGE";
 
 	/** The build of this process, or null; made by the gate window. */
 	private static GameImportRunner runner;
@@ -89,6 +91,9 @@ public final class GameImportService extends Service {
 
 	@Override
 	public int onStartCommand(final Intent intent, final int flags, final int startId) {
+		if ((intent != null) && ACTION_CANCEL_PACKAGE.equals(intent.getAction())) {
+			DataFolderActivity.cancelPackage();
+		}
 		showNotification();
 		return START_NOT_STICKY;
 	}
@@ -111,6 +116,7 @@ public final class GameImportService extends Service {
 			build.flow.log("service time used up");
 			build.cancel();
 		}
+		DataFolderActivity.stopPackage();
 		stopSelf();
 	}
 
@@ -130,11 +136,21 @@ public final class GameImportService extends Service {
 
 	private void tick() {
 		final GameImportRunner build = existing();
-		if ((build == null) || !build.flow.busy()) {
+		final boolean building = (build != null) && build.flow.busy();
+		if (!building && !DataFolderActivity.importingPackage()) {
 			stopForeground(STOP_FOREGROUND_REMOVE);
 			stopSelf();
 			return;
 		}
+		if (building) {
+			watchDevice(build);
+			build.tick();
+		}
+		showNotification();
+		this.handler.postDelayed(this.tick, TICK_MILLIS);
+	}
+
+	private void watchDevice(final GameImportRunner build) {
 		final Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
 		if (battery != null) {
 			final int tenths = battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
@@ -144,9 +160,6 @@ public final class GameImportService extends Service {
 			build.device(tenths == Integer.MIN_VALUE ? Float.NaN : tenths / 10f, plugged,
 					(level >= 0) && (scale > 0) ? (level * 100) / scale : -1);
 		}
-		build.tick();
-		showNotification();
-		this.handler.postDelayed(this.tick, TICK_MILLIS);
 	}
 
 	private void showNotification() {
@@ -164,13 +177,26 @@ public final class GameImportService extends Service {
 					.setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_PROGRESS);
 		}
 		final GameImportRunner build = existing();
-		final GameImport.Progress progress = build == null ? null : build.flow.progress();
-		final int permille = progress == null ? 0 : (int) Math.round(progress.fraction * 1000);
-		final boolean paused = (build != null) && (build.flow.phase() == GameImport.Phase.PAUSED);
-		this.notification.setProgress(1000, permille, progress == null)
+		final boolean unpacking = DataFolderActivity.importingPackage();
+		final GameImport.Progress progress = unpacking || (build == null) ? null : build.flow.progress();
+		final int known = unpacking ? DataFolderActivity.packagePermille()
+				: progress == null ? -1 : (int) Math.round(progress.fraction * 1000);
+		final int permille = Math.max(0, known);
+		final boolean paused = !unpacking && (build != null) && (build.flow.phase() == GameImport.Phase.PAUSED);
+		if (unpacking) {
+			final PendingIntent cancel = PendingIntent.getService(this, 1,
+					new Intent(this, GameImportService.class).setAction(ACTION_CANCEL_PACKAGE),
+					PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+			this.notification.setActions(new Notification.Action.Builder(null,
+					words.getString(R.string.data_folder_import_cancel), cancel).build());
+		}
+		else {
+			this.notification.setActions();
+		}
+		this.notification.setProgress(1000, permille, known < 0)
 				.setContentText(paused ? words.getString(build.flow.pause() == GameImport.Pause.HOT
 						? R.string.import_paused_hot : R.string.import_paused_battery)
-						: String.format(Locale.ROOT, "%d%%", permille / 10));
+						: LauncherNumbers.percent(permille / 10));
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
 			startForeground(NOTIFICATION_ID, this.notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
 		}

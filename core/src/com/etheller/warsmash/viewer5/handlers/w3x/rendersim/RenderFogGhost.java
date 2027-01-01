@@ -71,17 +71,38 @@ public final class RenderFogGhost {
 		this.usesAltMinimapIcon = this.frameMode ? source.isFrameUsesAltMinimapIcon()
 				: this.unit.isUsesAltMinimapIcon();
 		this.minimapLandmarkKind = this.frameMode ? source.getMinimapLandmarkKind()
-				: RenderUnit.minimapLandmarkKindOf(this.unit);
+				: RenderUnit.minimapLandmarkKindOf(map.simulation, this.unit);
 		this.buildingShadowFile = source.getTypeData().getBuildingShadow();
 		final MdxComplexInstance seen = source.instance;
-		this.instance = (MdxComplexInstance) ((MdxModel) seen.model).addInstance();
+		// A building never drawn so far can still wait for its model. Building it here would do so for all the
+		// buildings seen at the start in one frame, so the ghost waits for it as the building does.
+		final boolean waiting = seen.isWaiting() && seen.model.isPending();
+		this.instance = (MdxComplexInstance) (waiting ? ((MdxModel) seen.model).addWaitingInstance()
+				: ((MdxModel) seen.model).addInstance());
 		this.instance.setTransformation(seen.localLocation, seen.localRotation, seen.localScale);
 		this.instance.copyReplaceableTexturesFrom(seen);
 		System.arraycopy(seen.vertexColor, 0, this.baseColor, 0, this.baseColor.length);
 		this.instance.setSequenceLoopMode(seen.sequenceLoopMode);
-		this.instance.setSequence(seen.sequence);
-		this.instance.setFrame(seen.frame);
+		if (waiting) {
+			standWhenBuilt(source);
+		}
+		else {
+			this.instance.setSequence(seen.sequence);
+			this.instance.setFrame(seen.frame);
+		}
 		show(map);
+	}
+
+	/** The animation the unit waits to show, as it was when last seen; a ghost holds it still. */
+	private void standWhenBuilt(final RenderUnit source) {
+		final RenderWidget.UnitAnimationListenerImpl wanted = new RenderWidget.UnitAnimationListenerImpl(this.instance,
+				0, 0);
+		wanted.takeWantedAnimation(source.getAnimationListener());
+		final Runnable play = this.instance.modelLoadedObserver;
+		this.instance.modelLoadedObserver = () -> {
+			play.run();
+			this.instance.setAnimationSpeed(0);
+		};
 	}
 
 	private RenderFogGhost(final War3MapViewer map, final SavedFogGhost saved, final RenderUnitType typeData) {
@@ -106,6 +127,10 @@ public final class RenderFogGhost {
 		System.arraycopy(saved.color, 0, this.baseColor, 0, this.baseColor.length);
 		if (saved.sequence != null) {
 			showSequence(saved);
+		}
+		else {
+			// saved before its model was built: an instance with no sequence would show all its parts at once
+			SequenceUtils.randomStandSequence(this.instance);
 		}
 		show(map);
 	}

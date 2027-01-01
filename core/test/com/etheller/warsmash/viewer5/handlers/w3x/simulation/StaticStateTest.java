@@ -50,14 +50,14 @@ class StaticStateTest {
 			"simulation.pathing.PathDebugProbe#corridorField", "simulation.pathing.PathDebugProbe#corridorFieldTried",
 			"save.SavedObjectGraph#RETIRED_CLASSES",
 			// step, terrain and sine tables filled once from constants
-			"jass.JassMath$SineTable#VALUES",
+			"jass.JassMath$SineTable#VALUES", "jass.ai.AIShops#ORBS", "jass.ai.AIShops#WANTED",
 			"simulation.pathing.CPathfindingProcessor#MOVEMENT_PATHABLE", "simulation.pathing.CPathfindingProcessor#STEP_X",
 			"simulation.pathing.CPathfindingProcessor#STEP_Y", "simulation.pathing.search.LocalSearch#STEP_X", "simulation.pathing.search.LocalSearch#STEP_Y", "simulation.CStructureWalk#STEP_X", "simulation.CStructureWalk#STEP_Y", "simulation.CStructureWalk#NEXT_STEPS", "simulation.CStructureWalk#STEPS_PAST_A_CORNER", "simulation.pathing.RegionGraph#STEP_X", "simulation.pathing.RegionGraph#STEP_Y", "simulation.pathing.CPathfindingProcessor#STEP_LENGTH",
 			"simulation.behaviors.StepAside#STEP_X", "simulation.behaviors.StepAside#STEP_Y",
 			"simulation.pathing.CPathfindingProcessor#STEP_COSTS", "simulation.pathing.CPathfindingProcessor#STEP_NEEDS",
 			"simulation.CBuildingPlaceSearch#HALLS_NEAR_MINES",
 			// Scratch enumerators, reset before every use within one call.
-			"simulation.CGameplayConstants#NEGATIVE_ARMOR_DAMAGE_RATIO", "simulation.CUnitPlacement#regionCheckerImpl", "simulation.CUnitAcquisition#autoAttackTargetFinderEnum",
+			"simulation.CGameplayConstants#NEGATIVE_ARMOR_DAMAGE_RATIO", "simulation.CUnitPlacement#regionCheckerImpl", "simulation.CUnitVisibility#KINDS", "simulation.CUnitAcquisition#autoAttackTargetFinderEnum",
 			"simulation.CUnitAcquisition#autocastTargetFinderEnum",
 			// The checksum switch and its file, which holds every game the process runs.
 			"simulation.MovementTrace#all", "simulation.MovementTrace#handles", "simulation.MovementTrace#writer", "simulation.MovementTrace#linesLeft", "simulation.MovementTrace#lastLine",
@@ -70,7 +70,7 @@ class StaticStateTest {
 			"simulation.players.vision.CPlayerFogOfWar#SMALL_RADIUS_CELLS",
 			// The player profile: its files, campaign progress and game caches as saved on disk.
 			"simulation.campaign.CSaveStorage#profile", "simulation.campaign.CSaveStorage#profileLeft", "simulation.campaign.CSaveStorage#lastBackgroundWrite",
-			"simulation.campaign.CSaveStorage#lastSmallWrite",
+			"simulation.campaign.CSaveStorage#lastSmallWrite", "simulation.campaign.CSaveStorage#FILES_TO_COME",
 			"simulation.campaign.CCampaignProgress#campaignList", "simulation.campaign.CCampaignProgress#loaded",
 			"simulation.campaign.CCampaignProgress#allMissionsOpen",
 			"simulation.campaign.CCampaignProgress#PROGRESS", "simulation.campaign.CGameCache#loadedFromDisk",
@@ -120,7 +120,7 @@ class StaticStateTest {
 			// Classes of script instructions that fit any program.
 			"interpreter.ast.util.CompiledScripts#PROGRAM_INDEPENDENT",
 			// What the saved games list shows of saves that failed to load.
-			"save.SavedGame#FAILED_LOADS", "save.SavedGame#unreportedFailure", "save.SavedGame#CHECKED",
+			"save.SavedGame#FAILED_LOADS", "save.SavedGame#unreportedFailure", "save.SavedGame#lastHeader", "save.SavedGame#CHECKED",
 			// Saving and loading: what is known of classes and of script functions, and the size the last save needed.
 			"save.SavedGameRules#DROPPED_CLASSES", "save.SavedGameRules#NAMEABLE_CLASSES",
 			"save.SavedGameRules#REPLACEABLE_CLASSES", "save.SavedGameRules#CONSTANTS", "save.SavedObjectGraph#FIELDS", "save.SavedObjectGraph#FIELD_PLANS",
@@ -158,8 +158,8 @@ class StaticStateTest {
 			"simulation.sound.SoundFileDuration#MPEG2_BITRATES",
 			"simulation.sound.SoundFileDuration#MPEG1_SAMPLE_RATES",
 			"simulation.sound.WavPcm#MS_ADAPT", "simulation.sound.WavPcm#IMA_INDEX", "simulation.sound.WavPcm#IMA_STEP",
-			"jass.ai.AIAttack#SIEGE_UNITS", "jass.ai.AIMapKnowledge#STRUCTURE_CREEPS", "jass.ai.AIMapKnowledge#BUILDING_POWER", "jass.ai.AIWalking#STEPS", "jass.ai.AIWalking#STEP_COSTS",
-			"jass.ai.AIWalking#STEP_COLUMNS", "jass.ai.AIWalking#STEP_ROWS", "save.SavedGameRules#DROPPED_PREFIXES", "movie.Movies#WIDTHS",
+			"jass.ai.AIAttack#SIEGE_UNITS", "jass.ai.AIShops#WANTED", "jass.ai.AIMapKnowledge#STRUCTURE_CREEPS", "jass.ai.AIMapKnowledge#BUILDING_POWER", "jass.ai.AIWalking#STEPS", "jass.ai.AIWalking#STEP_COSTS",
+			"jass.ai.AIWalking#STEP_COLUMNS", "jass.ai.AIWalking#STEP_ROWS", "save.SavedGameRules#DROPPED_PREFIXES", "movie.Movies#WIDTHS", "movie.IntroFilms#NAMES",
 			"movie.Movies#AUDIO_EXTENSIONS", "constants#DEFAULT_JASS_FILE_LIST",
 			"interpreter.JassParser#_decisionToDFA", "interpreter.JassParser#ruleNames",
 			"interpreter.JassParser#_LITERAL_NAMES", "interpreter.JassParser#_SYMBOLIC_NAMES",
@@ -180,15 +180,17 @@ class StaticStateTest {
 			"GlueBackdropRenderer.java", "GameCatalog.java", "HotkeyCatalog.java", "DataContentCheck.java",
 			"WarsmashGdxFDFTestRenderScreen.java",
 			// Game launch: the script that configures the game before it exists.
-			"ConfigNatives.java",
+			"ConfigNatives.java", "MapScriptAhead.java",
 			// The skin and the game data are taken at construction of the menu or game UI; the capture itself.
 			"GameUI.java", "GameDataConstants.java"));
 
 	private static final Set<String> RENDER_ALLOWED = new HashSet<>(Arrays.asList(
-			"w3x.simthread.SimThreadGuard#simThread", "w3x.simthread.SimThreadGuard#glThread", "w3x.simthread.SimThreadGuard#renderOwnsSimulation",
+			"w3x.simthread.SimThreadGuard#simThread", "w3x.simthread.SimThreadGuard#glThread", "w3x.simthread.SimThreadGuard#loadingThread", "w3x.simthread.SimThreadGuard#renderOwnsSimulation",
 			"w3x.simthread.SimThreadGuard#renderHoldsSimulation", "w3x.simthread.SimThreadGuard#threadsAlternate", "w3x.simthread.SimThreadMode#current",
 			// Debug list of calls that crossed threads, only filled with -Dwarsmash.simthread.guard=collect.
 			"w3x.simthread.SimThreadGuard#VIOLATIONS", "w3x.simthread.SimThreadGuard#CROSSINGS", "w3x.simthread.SimThreadGuard#lastReport", "w3x.simthread.SimThreadGuard#hookInstalled", "w3x.simthread.SimThreadGuard#pendingCrossing", "w3x.simthread.SimThreadGuard#simStartNanos", "w3x.simthread.SimThreadGuard#simSteps",
+			// What the particle effect files hold that the engine can show, by the version and path of the file.
+			"mdx.pkb.PkbCache#ANALYSED",
 			// Whether this run has logged a hold taken where none belongs.
 			"w3x.simthread.SimThreadGuard#drawnLogged", "w3x.simthread.SimThreadGuard#holdLogged",
 			// Scratch objects of the render thread, filled and read within one call.
@@ -214,8 +216,8 @@ class StaticStateTest {
 			"mdx.Particle#lifeSpanHeap", "mdx.Particle#gravityHeap", "mdx.Particle#speedHeap", "mdx.Particle#tempVector",
 			"mdx.Particle2#widthHeap", "mdx.Particle2#lengthHeap", "mdx.Particle2#latitudeHeap", "mdx.Particle2#variationHeap",
 			"mdx.Particle2#speedHeap", "mdx.Particle2#gravityHeap", "mdx.ParticleEmitter#emissionRateHeap",
-			"mdx.ParticleEmitter2#emissionRateHeap", "mdx.Ribbon#vectorHeap", "mdx.Ribbon#colorHeap", "mdx.Ribbon#alphaHeap",
-			"mdx.Ribbon#slotHeap",
+			"mdx.ParticleEmitter2#emissionRateHeap", "mdx.Ribbon#vectorHeap", "mdx.RibbonEmitter#colorHeap", "mdx.RibbonEmitter#alphaHeap",
+			"mdx.RibbonEmitter#slotHeap",
 			"mdx.SetupSimpleGroups#alphaHeap",
 			"mdx.RigidPose#heap", "mdx.ModelTop#heap", "mdx.ModelTop#worlds", "mdx.ModelTop#blend",
 			// Tables and shared values filled once from constants, never written.
@@ -249,7 +251,7 @@ class StaticStateTest {
 			"w3x.ui.ReforgedLoadingScreen#BACKGROUNDS", "w3x.ui.ReforgedLoadingScreen#RACE_CRESTS",
 			"w3x.ui.ReforgedLoadingScreen#RACE_ICONS",
 			"w3x.ui.replay.ReplayPanel#SPEEDS", "w3x.Variations#CLIFF_VARS", "w3x.Variations#CITY_CLIFF_VARS",
-			"w3x.War3MapViewer#ORIGIN_STRING_LIST", "mdx.FilterMode#ERROR_DEFAULT", "mdx.FilterMode#MODULATE_2X", "mdx.Geoset#NO_PIECES", "mdx.ModelTop#DIRECTIONS", "mdx.ModelTop#UPWARD", "mdx.ModelTop#FORM_TAGS", "mdx.ModelTop#UPGRADE_LEVELS",
+			"mdx.FilterMode#ERROR_DEFAULT", "mdx.FilterMode#MODULATE_2X", "mdx.Geoset#NO_PIECES", "mdx.Geoset#NO_ARRAYS", "mdx.ModelTop#DIRECTIONS", "mdx.ModelTop#UPWARD", "mdx.ModelTop#FORM_TAGS", "mdx.ModelTop#UPGRADE_LEVELS",
 			"mdx.FilterMode#MODULATE", "mdx.FilterMode#ADDITIVE_ALPHA", "mdx.FilterMode#BLEND",
 			"mdx.ReplaceableIds#REPLACEABLE_ID_TO_STR", "mdx.ReplaceableIds#TEAM_TEXTURE_COUNTS", "mdx.Sd#forcedInterpMap", "mdx.Sd#defVals", "mdx.SdSequence#NO_TANS",
 			"mdx.Sequence#PRIMARY_TAGS", "mdx.Sequence#SECONDARY_TAGS",
@@ -268,7 +270,8 @@ class StaticStateTest {
 	private static final Set<String> PROCESS_ALLOWED = new HashSet<>(Arrays.asList(
 			// Blizzard.j as the lobby wrote it in Lua; a text that is only read.
 			"core.parsers.lua.LuaMapScript#writtenBlizzard",
-			"core.util.PerfStats#simThreadSeen",
+			"core.util.SlowRecord#PICTURE_PARTS", "core.util.SlowRecord#STEP_PARTS",
+			"core.util.PerfStats#simThreadSeen", "core.parsers.fdf.GameUI#SKIN_RACES",
 			// The map site list asks no faster than a set gap and reads the site's robots.txt once per run.
 			"core.launcher.EpicWar#lastRequest", "core.launcher.EpicWar#robotsChecked",
 			// Process-wide caches bounded by their key space or their size: the build info, the CASC mounts and parsed
@@ -287,6 +290,9 @@ class StaticStateTest {
 			"core.units.HashedGameObject#SHARED_VALUES", "core.units.HashedGameObject#SHARED_SINGLE_LISTS",
 			"core.units.HashedGameObject#SHARED_LISTS",
 			// what the last game made of the tables' files, known by their content; a game has a copy of its own
+			// the folder those are kept in for the next start, set from the files of the app, and what is still to be written
+			"core.units.ObjectTableFiles#directory", "core.units.ObjectTableFiles#WAITING",
+			"core.units.KeptTables#SLK", "core.units.KeptTables#TXT",
 			"core.util.KeptBetweenGames#things",
 			// The text tables of the interface, shared by equal files while memory allows.
 			"core.util.WorldEditStrings#LOADED",
@@ -296,14 +302,14 @@ class StaticStateTest {
 			// starts; scratch of the render thread; the open resource scopes of the screens.
 			"core.GammaOverlay#frame", "core.GammaOverlay#shader", "core.GammaOverlay#shaderFailed",
 			"core.GammaOverlay#context", "core.GammaOverlay#generation",
-			"core.viewer5.ModelLoadFault#PARTS", "core.viewer5.ModelLoadFault#BUILD_PARTS", "core.viewer5.ModelLoadFault#FAILED", "core.viewer5.RenderScaler#currentTarget", "core.util.FrameLimiter#maxFps", "core.util.FrameLimiter#deadline", "core.util.DisplayRateHint$Holder#installed",
+			"core.viewer5.ModelLoadFault#PARTS", "core.viewer5.ModelLoadFault#BUILD_PARTS", "core.viewer5.ModelLoadFault#FAILED", "core.viewer5.RenderScaler#currentTarget", "core.util.FrameLimiter#maxFps", "core.util.FrameLimiter#deadline", "core.util.FrameLimiter#refreshParts", "core.util.DisplayRateHint$Holder#installed",
 			"core.util.GraphicsContext#generation", "core.util.UiLinearAlpha#LINEAR", "core.util.UiLinearAlpha#IDLE", "core.util.HiddenFiles#PREFIXES", "core.parsers.fdf.DynamicFontGeneratorHolder#POOL",
 			"core.parsers.fdf.FontGeneratorHolder#LIVE", "core.parsers.fdf.GlyphFallbackFont#ANDROID_FONTS",
 			"core.parsers.fdf.GlyphFallbackFont#files", "core.parsers.fdf.GlyphFallbackFont#OPENED",
 			"core.parsers.fdf.GlyphFallbackFont#MISSING", "core.parsers.fdf.frames.StringFrame#shapeRenderer",
 			"core.parsers.fdf.frames.FadingSpriteBatch#SAMPLER_NAMES",
 			"core.viewer5.gl.Extensions#angleInstancedArrays", "core.viewer5.gl.Extensions#dynamicShadowExtension",
-			"core.viewer5.gl.Extensions#wireframeExtension", "core.viewer5.gl.Extensions#audio", "core.viewer5.FogSettings#SCENE_FIELDS", "core.viewer5.SoundLoops#PLACED", "core.viewer5.SoundLoops#nextId", "core.viewer5.PositionalLoop#clock",
+			"core.viewer5.gl.Extensions#wireframeExtension", "core.viewer5.gl.Extensions#programBinaries", "core.viewer5.gl.Extensions#audio", "core.viewer5.FogSettings#SCENE_FIELDS", "core.viewer5.SoundLoops#PLACED", "core.viewer5.SoundLoops#nextId", "core.viewer5.PositionalLoop#clock",
 			"core.viewer5.gl.Extensions#GL_LINE", "core.viewer5.gl.Extensions#GL_FILL", "core.WarsmashGdxGame#VAO",
 			"core.WarsmashPreviewApplication#VAO", "core.viewer5.Node#previousWorldHeap",
 			"core.util.SessionResources#OPEN",
@@ -420,7 +426,7 @@ class StaticStateTest {
 			"core.util.WarsmashConstants#DEFAULT_JASS_FILE_LIST", "core.util.WarsmashConstants#JASS_FILE_LIST",
 			"core.util.WarsmashConstants#ABILITY_COMPATIBILITY",
 			// The GL thread's texture upload buffer, reused for every upload; it holds no game's state.
-			"core.util.UploadStaging#kept", "core.util.UploadStaging#oversized",
+			"core.util.UploadStaging#kept", "core.util.UploadStaging#used", "core.util.UploadStaging#oversized",
 			// Tables, arrays and sets filled once when the class loads and never written again (object data field lists,
 			// launcher menus and names, skin art, anchor priorities, decoder tables, lookup maps).
 			// the names of an archive's own files, which it does not list, filled once from constants
@@ -465,7 +471,7 @@ class StaticStateTest {
 			"core.units.manager.MutableObjectData#CATEGORY_FIELDS",
 			"core.units.manager.MutableObjectData#FIELD_SETTINGS_FIELDS", "core.units.StandardObjectData#CLASSIC_QUALITIES",
 			"core.units.StandardObjectData#CLASSIC_FALLBACK_QUALITIES", "core.units.StandardObjectData#GRAPHICS_FIELDS",
-			"core.units.StandardObjectData#UNIT_TEXT_FILES", "core.units.StandardObjectData#ITEM_TEXT_FILES", "core.units.StandardObjectData#ABILITY_TEXT_FILES", "core.units.StandardObjectData#UPGRADE_TEXT_FILES",
+			"core.units.StandardObjectData#UNIT_TEXT_FILES", "core.units.StandardObjectData#UNIT_TABLES", "core.units.StandardObjectData#ITEM_TEXT_FILES", "core.units.StandardObjectData#ABILITY_TEXT_FILES", "core.units.StandardObjectData#UPGRADE_TEXT_FILES",
 			"core.util.DataSourceFileHandle#SOUND_EXTENSIONS", "core.util.RenderMathUtils#EMPTY_FLOAT_ARRAY",
 			"core.util.RenderMathUtils#FLOAT_VEC3_ZERO", "core.util.RenderMathUtils#FLOAT_QUAT_DEFAULT",
 			"core.util.RenderMathUtils#FLOAT_VEC3_ONE", "core.viewer5.handlers.blp.JpegDecoder#ZIGZAG", "core.viewer5.handlers.blp.Etc2Encoder#COLOR_MODIFIERS", "core.viewer5.handlers.blp.Etc2Encoder#ALPHA_MODIFIERS", "core.viewer5.handlers.blp.Etc2Encoder$Nearest#INDEX", "core.viewer5.handlers.blp.Etc2Encoder$Nearest#SQUARED", "core.viewer5.handlers.blp.Etc2Encoder$Multipliers#OF", "core.viewer5.handlers.blp.Etc2Encoder$Classes#OF", "core.viewer5.handlers.blp.Etc2Encoder$Quantized#FIVE", "core.viewer5.handlers.blp.Etc2Encoder$Quantized#FOUR", "core.viewer5.handlers.blp.Etc2Encoder#SUBS", "core.viewer5.handlers.blp.TextureTranscoder#folder", "core.viewer5.handlers.blp.TextureTranscoder#folderTried",

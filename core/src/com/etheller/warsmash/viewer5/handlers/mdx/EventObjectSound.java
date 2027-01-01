@@ -9,6 +9,7 @@ import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.Disposable;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.handlers.w3x.PlayLimit;
 import com.etheller.warsmash.viewer5.handlers.w3x.SharedSounds;
 
 /**
@@ -20,6 +21,7 @@ final class EventObjectSound implements Disposable {
 	private final FileHandle backgroundHandle;
 	private final FileHandle ownHandle;
 	private final SharedSounds.File file;
+	final PlayLimit limit = new PlayLimit();
 	private Sound sound;
 	// The plays that wait for the sound, null while none is being made.
 	private List<Consumer<Sound>> waiting;

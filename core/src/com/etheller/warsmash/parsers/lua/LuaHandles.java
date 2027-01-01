@@ -1,19 +1,27 @@
 package com.etheller.warsmash.parsers.lua;
 
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 
+import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
+import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.interpreter.ast.util.HandleReferences;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
+import com.etheller.warsmash.parsers.jass.triggers.BoolExprCondition;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerAction;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerCondition;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerEventHandle;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerPart;
 
 /**
  * The engine objects a Lua script holds. A script sees one value per object (a light userdata carrying the number
@@ -30,24 +38,26 @@ import com.etheller.interpreter.ast.value.HandleJassValue;
  * take it and gets a number of its own.
  */
 final class LuaHandles {
-	private final List<HandleJassValue> values = new ArrayList<>();
+	private final LuaHandleNumbers numbers = new LuaHandleNumbers();
 	private final Map<Object, Integer> ids = new IdentityHashMap<>();
 	/**
 	 * The numbers of constants the script has under a second type that has nothing to do with the first: an event's
 	 * number is an event of the game, of a player and of a unit alike.
 	 */
 	private final Map<HandleJassType, Map<Object, Integer>> otherTypes = new IdentityHashMap<>();
-	/** The handle id each released number had; 0 for a number that is held or whose object had none. */
-	private int[] releasedIds = new int[256];
-	/** One null handle per type stands in the list for the objects of that type that were destroyed. */
-	private final Map<HandleJassType, HandleJassValue> destroyed = new IdentityHashMap<>();
-	/** The number a destroyed object had, by its handle id; an entry goes stale when the id is given to another object. */
+	/**
+	 * What the script got of each trigger it has: such a part is never destroyed itself, and goes with the trigger, or it
+	 * would be held, with the unit it was for, as long as the game lasts.
+	 */
+	private final Map<Trigger, List<TriggerPart>> triggerParts = new IdentityHashMap<>();
+	/** The number a destroyed object had, by its handle id, until nothing holds the object any more. */
 	private final Map<Integer, Released> releasedByHandleId = new HashMap<>();
-	private static final int FIRST_CLEANING = 1024;
-	/** How many entries the map above has when the ones of no use are looked for again. */
-	private int nextCleaning = FIRST_CLEANING;
+	/** An object that nothing holds cannot be given to the script again, so it does not matter when its entry goes. */
+	private final ReferenceQueue<Object> goneForGood = new ReferenceQueue<>();
 	private int live;
 	private boolean reuseIds;
+	/** How many numbers the loaded save had; the released ones among them come into the map above when asked for. */
+	private int loadedNumbers;
 
 	/** The script counts its own references to handles (transpiled JASS), so destroyed handles give their ids back. */
 	void setReuseIds(final boolean reuseIds) {
@@ -61,26 +71,38 @@ final class LuaHandles {
 		if (id == null) {
 			if (javaValue instanceof CHandle) {
 				// A destroyed object the game still hands out (a corpse in a group) keeps the number it had.
-				final int handleId = ((CHandle) javaValue).getHandleId();
-				final Released before = this.releasedByHandleId.get(handleId);
+				final int handleId = ((CHandle) javaValue).getScriptHandleId();
+				final Released before = releasedWith(handleId, javaValue);
 				if (before != null) {
 					if (before.names(javaValue)) {
 						return before.number;
 					}
-					this.releasedByHandleId.remove(handleId);
+					// A thread may still be told of a destroyed object whose id went to another one, which keeps its entry.
+					if (!isDestroyed(javaValue)) {
+						this.releasedByHandleId.remove(handleId);
+					}
 				}
 			}
-			this.values.add(handle);
+			id = this.numbers.add(handle);
 			this.live++;
 			if (!this.reuseIds && (javaValue instanceof CAllocatedHandle)) {
 				HandleReferences.keepId((CAllocatedHandle) javaValue);
 			}
-			id = this.values.size();
 			this.ids.put(javaValue, id);
 			return id;
 		}
-		final HandleJassType held = this.values.get(id - 1).getType();
+		final HandleJassType held = this.numbers.held(id).getType();
 		return held == handle.getType() ? id : idAsWell(handle, id, held);
+	}
+
+	/** The number {@link #idOf} gives for the object as a value of the type if it has it already, else 0. */
+	long knownIdOf(final Object javaValue, final HandleJassType type) {
+		final Integer id = this.ids.get(javaValue);
+		return (id != null) && (this.numbers.held(id).getType() == type) ? id : 0;
+	}
+
+	private static boolean isDestroyed(final Object javaValue) {
+		return (javaValue instanceof CAllocatedHandle) && ((CAllocatedHandle) javaValue).isHandleReleased();
 	}
 
 	/**
@@ -90,7 +112,7 @@ final class LuaHandles {
 	private int idAsWell(final HandleJassValue handle, final int id, final HandleJassType held) {
 		final HandleJassType type = handle.getType();
 		if (held.isAssignableFrom(type)) {
-			this.values.set(id - 1, handle);
+			this.numbers.set(id, handle);
 			return id;
 		}
 		if (type.isAssignableFrom(held) || !(handle.getJavaValue() instanceof Enum)) {
@@ -99,12 +121,16 @@ final class LuaHandles {
 		final Map<Object, Integer> ofType = this.otherTypes.computeIfAbsent(type, key -> new IdentityHashMap<>());
 		Integer other = ofType.get(handle.getJavaValue());
 		if (other == null) {
-			this.values.add(handle);
+			other = this.numbers.add(handle);
 			this.live++;
-			other = this.values.size();
 			ofType.put(handle.getJavaValue(), other);
 		}
 		return other;
+	}
+
+	/** The script got this event, action or condition of the trigger. */
+	void partOf(final Trigger trigger, final TriggerPart part) {
+		this.triggerParts.computeIfAbsent(trigger, key -> new ArrayList<>(2)).add(part);
 	}
 
 	/** An object the script destroyed was given to it once more: its number names it again. */
@@ -113,12 +139,11 @@ final class LuaHandles {
 		if (!(javaValue instanceof CHandle) || this.ids.containsKey(javaValue)) {
 			return;
 		}
-		final int handleId = ((CHandle) javaValue).getHandleId();
-		final Released before = this.releasedByHandleId.get(handleId);
+		final int handleId = ((CHandle) javaValue).getScriptHandleId();
+		final Released before = releasedWith(handleId, javaValue);
 		if ((before != null) && before.names(javaValue)) {
 			this.releasedByHandleId.remove(handleId);
-			this.releasedIds[before.number - 1] = 0;
-			this.values.set(before.number - 1, handle);
+			this.numbers.revive(before.number, handle);
 			this.ids.put(javaValue, before.number);
 			this.live++;
 		}
@@ -126,30 +151,41 @@ final class LuaHandles {
 
 	/** The handle with this number, or null for none (a number whose object was destroyed has none). */
 	HandleJassValue get(final long id) {
-		if ((id < 1) || (id > this.values.size())) {
-			return null;
-		}
-		final HandleJassValue handle = this.values.get((int) id - 1);
-		return handle == null || handle.getJavaValue() == null ? null : handle;
+		return this.numbers.held(id);
 	}
 
 	/** The handle with this number, a null handle of its type once the object is destroyed; null for no such number. */
 	HandleJassValue valueOf(final long id) {
-		return (id >= 1) && (id <= this.values.size()) ? this.values.get((int) id - 1) : null;
+		return this.numbers.handleOf(id);
 	}
 
 	/** The game object of the number, a destroyed one while the game still holds it; null for none. */
 	Object objectOf(final long id) {
-		if ((id < 1) || (id > this.values.size())) {
-			return null;
-		}
-		final Object held = this.values.get((int) id - 1).getJavaValue();
+		final HandleJassValue held = this.numbers.held(id);
 		if (held != null) {
-			return held;
+			return held.getJavaValue();
 		}
 		final int handleId = releasedHandleId(id);
 		final Released released = handleId > 0 ? this.releasedByHandleId.get(handleId) : null;
-		return (released != null) && (released.number == id) && (released.object != null) ? released.object.get() : null;
+		return (released != null) && (released.number == id) ? released.get() : null;
+	}
+
+	/**
+	 * The destroyed object of the number while the game waits with its id for the script's variables to let go of it, else
+	 * null. Only then is it sure to be there: what nothing waits for goes when the garbage collector comes.
+	 */
+	HandleJassValue destroyedButHeld(final long id, final HandleJassType type) {
+		final HandleJassValue place = valueOf(id);
+		if ((place == null) || !type.isAssignableFrom(place.getType())) {
+			return null;
+		}
+		final Object object = objectOf(id);
+		if (!isDestroyed(object)) {
+			return null;
+		}
+		final CAllocatedHandle handle = (CAllocatedHandle) object;
+		return (handle.getScriptHandleId() > 0) && !handle.isHandleIdKept() && (handle.getReferenceCount() >= 0)
+				? new HandleJassValue(place.getType(), object) : null;
 	}
 
 	/** The same object as a value of the type, if the type accepts it. */
@@ -158,17 +194,20 @@ final class LuaHandles {
 		if ((handle == null) || type.isAssignableFrom(handle.getType())) {
 			return handle;
 		}
-		return null;
+		// Condition and Filter of one function give the same handle, which is a value of both their types.
+		return (handle.getJavaValue() instanceof BoolExprCondition) && (type.getSuperType() != null)
+				&& (type.getSuperType() == handle.getType().getSuperType())
+						? new HandleJassValue(type, handle.getJavaValue()) : null;
 	}
 
 	/** True for a number that was given to an object the game has destroyed since. */
 	boolean isReleased(final long id) {
-		return (id >= 1) && (id <= this.values.size()) && (get(id) == null);
+		return (id >= 1) && (id <= this.numbers.size()) && (get(id) == null);
 	}
 
 	/** The handle id the destroyed object of the number had, 0 if unknown. */
 	int releasedHandleId(final long id) {
-		return (id >= 1) && (id <= this.releasedIds.length) ? this.releasedIds[(int) id - 1] : 0;
+		return this.numbers.destroyedId(id);
 	}
 
 	/**
@@ -177,7 +216,17 @@ final class LuaHandles {
 	 * @return true if the script held the object
 	 */
 	boolean release(final Object javaValue) {
-		return release(javaValue, object -> object instanceof CHandle ? ((CHandle) object).getHandleId() : 0);
+		return release(javaValue, object -> object instanceof CHandle ? ((CHandle) object).getScriptHandleId() : 0);
+	}
+
+	/** What the script got of the trigger that is destroyed, once; each lets go of it. */
+	List<TriggerPart> takeParts(final Object trigger) {
+		final List<TriggerPart> parts = this.triggerParts.remove(trigger);
+		if (parts == null) {
+			return Collections.emptyList();
+		}
+		parts.forEach(TriggerPart::triggerGone);
+		return parts;
 	}
 
 	/** @param handleIds gives the id a script reads of the object */
@@ -186,112 +235,131 @@ final class LuaHandles {
 		if (id == null) {
 			return false;
 		}
-		final HandleJassValue held = this.values.get(id - 1);
-		// The type stays, so a saved game and the natives still know what the number was.
-		this.values.set(id - 1, this.destroyed.computeIfAbsent(held.getType(), type -> new HandleJassValue(type, null)));
-		if (id > this.releasedIds.length) {
-			this.releasedIds = Arrays.copyOf(this.releasedIds, Math.max(id, this.releasedIds.length * 2));
-		}
+		takeParts(javaValue);
 		final int handleId = handleIds.applyAsInt(javaValue);
-		this.releasedIds[id - 1] = handleId;
+		// The type stays, so a saved game and the natives still know what the number was.
+		this.numbers.destroy(id, handleId);
 		if (handleId > 0) {
-			this.releasedByHandleId.put(handleId, new Released(id, javaValue));
-			if (this.releasedByHandleId.size() >= this.nextCleaning) {
-				// An object that nothing holds any more cannot be given to the script again. Which ones these are by now
-				// is up to the garbage collector, but nothing can ask for them.
-				this.releasedByHandleId.values().removeIf(Released::isGoneForGood);
-				this.nextCleaning = Math.max(FIRST_CLEANING, this.releasedByHandleId.size() * 2);
+			this.releasedByHandleId.put(handleId, new Released(id, handleId, javaValue, this.goneForGood));
+			Released gone = (Released) this.goneForGood.poll();
+			while (gone != null) {
+				this.releasedByHandleId.remove(gone.handleId, gone);
+				gone = (Released) this.goneForGood.poll();
 			}
 		}
 		this.live--;
 		return true;
 	}
 
-	/** The handles in the order of their numbers; a destroyed object's place holds a null handle of its type. */
-	List<HandleJassValue> snapshot() {
-		return new ArrayList<>(this.values);
+	/** What a save keeps of the numbers. */
+	LuaHandleNumbers numbers() {
+		return this.numbers;
 	}
 
-	/** The handle ids of the destroyed objects by number, for a save. */
-	int[] snapshotReleasedIds() {
-		return Arrays.copyOf(this.releasedIds, this.values.size());
-	}
-
-	/** Takes the handles of a saved game; their numbers are the positions in the list. */
-	void restore(final List<HandleJassValue> saved, final int[] savedReleasedIds) {
-		this.values.clear();
+	/** After the numbers of a saved game were put into {@link #numbers}. */
+	void restored() {
 		this.ids.clear();
 		this.otherTypes.clear();
-		this.values.addAll(saved);
-		this.live = 0;
-		for (int i = 0; i < saved.size(); i++) {
-			final Object javaValue = saved.get(i).getJavaValue();
-			if (javaValue != null) {
-				if (this.ids.putIfAbsent(javaValue, i + 1) != null) {
-					this.otherTypes.computeIfAbsent(saved.get(i).getType(), key -> new IdentityHashMap<>())
-							.put(javaValue, i + 1);
-				}
-				this.live++;
-			}
-		}
-		this.releasedIds = new int[Math.max(256, saved.size())];
+		this.triggerParts.clear();
 		this.releasedByHandleId.clear();
-		if (savedReleasedIds != null) {
-			System.arraycopy(savedReleasedIds, 0, this.releasedIds, 0,
-					Math.min(savedReleasedIds.length, this.releasedIds.length));
-			for (int i = 0; i < saved.size(); i++) {
-				if (this.releasedIds[i] > 0) {
-					this.releasedByHandleId.put(this.releasedIds[i], new Released(i + 1, null));
-				}
+		this.live = 0;
+		this.numbers.forEachHeld((handle, number) -> {
+			if (this.ids.putIfAbsent(handle.getJavaValue(), number) != null) {
+				this.otherTypes.computeIfAbsent(handle.getType(), key -> new IdentityHashMap<>())
+						.put(handle.getJavaValue(), number);
 			}
-		}
-	}
-
-	/** After a load: the destroyed object whose id was not given back yet; the script may hold its number. */
-	void notReturned(final Object javaValue) {
-		final Released released = this.releasedByHandleId.get(((CHandle) javaValue).getHandleId());
-		if (released != null) {
-			this.releasedByHandleId.put(((CHandle) javaValue).getHandleId(), new Released(released.number, javaValue));
-		}
+			this.live++;
+		});
+		findTriggerParts();
+		this.loadedNumbers = this.numbers.size();
 	}
 
 	/**
-	 * A destroyed object's number; the object is not kept alive. One from a saved game is known by its id only, which a
-	 * new object may have been given since: that one is not destroyed.
+	 * The number a destroyed object with the id had. Of those in the save, hundreds of thousands in a long game, one is
+	 * looked for when the game still hands out its object.
 	 */
-	private static final class Released {
-		final int number;
-		final WeakReference<Object> object;
-
-		Released(final int number, final Object object) {
-			this.number = number;
-			this.object = object == null ? null : new WeakReference<>(object);
+	private Released releasedWith(final int handleId, final Object javaValue) {
+		final Released released = this.releasedByHandleId.get(handleId);
+		if ((released != null) || (this.loadedNumbers == 0) || (handleId <= 0) || !isDestroyed(javaValue)) {
+			return released;
 		}
+		final int number = this.numbers.lastDestroyedWith(handleId);
+		if ((number == 0) || (number > this.loadedNumbers)) {
+			return null;
+		}
+		final Released found = new Released(number, handleId, javaValue, this.goneForGood);
+		this.releasedByHandleId.put(handleId, found);
+		return found;
+	}
 
-		boolean isGoneForGood() {
-			return (this.object != null) && (this.object.get() == null);
+	private void findTriggerParts() {
+		final Map<RemovableTriggerEvent, TriggerEventHandle> handleOfEvent = new IdentityHashMap<>();
+		this.numbers.forEachHeld((handle, number) -> {
+			final Object javaValue = handle.getJavaValue();
+			if (javaValue instanceof TriggerEventHandle) {
+				handleOfEvent.put(TriggerEventHandle.eventOf(javaValue), (TriggerEventHandle) javaValue);
+			}
+		});
+		this.numbers.forEachHeld((handle, number) -> {
+			final Object javaValue = handle.getJavaValue();
+			if (javaValue instanceof Trigger) {
+				for (final RemovableTriggerEvent event : ((Trigger) javaValue).getEvents()) {
+					final TriggerEventHandle part = handleOfEvent.get(event);
+					if (part != null) {
+						partOf((Trigger) javaValue, part);
+					}
+				}
+			}
+			else if ((javaValue instanceof TriggerAction) && holds(((TriggerAction) javaValue).getTrigger())) {
+				partOf(((TriggerAction) javaValue).getTrigger(), (TriggerAction) javaValue);
+			}
+			else if ((javaValue instanceof TriggerCondition) && holds(((TriggerCondition) javaValue).getTrigger())) {
+				partOf(((TriggerCondition) javaValue).getTrigger(), (TriggerCondition) javaValue);
+			}
+		});
+	}
+
+	private boolean holds(final Trigger trigger) {
+		return (trigger != null) && this.ids.containsKey(trigger);
+	}
+
+	/** After a load: the objects whose id was not given back yet; the script may hold the numbers of destroyed ones. */
+	void notReturned(final List<CHandle> handles) {
+		final Map<Integer, CHandle> byId = new HashMap<>();
+		handles.forEach(handle -> byId.put(handle.getScriptHandleId(), handle));
+		this.numbers.forEachDestroyed((number, handleId) -> {
+			final CHandle handle = handleId > 0 ? byId.get(handleId) : null;
+			if (handle != null) {
+				this.releasedByHandleId.put(handleId, new Released(number, handleId, handle, this.goneForGood));
+			}
+		});
+	}
+
+	/** A destroyed object's number; the object is not kept alive. */
+	private static final class Released extends WeakReference<Object> {
+		final int number;
+		final int handleId;
+
+		Released(final int number, final int handleId, final Object object, final ReferenceQueue<Object> goneForGood) {
+			super(object, goneForGood);
+			this.number = number;
+			this.handleId = handleId;
 		}
 
 		boolean names(final Object candidate) {
-			return this.object == null
-					? (candidate instanceof CAllocatedHandle) && ((CAllocatedHandle) candidate).isHandleReleased()
-					: this.object.get() == candidate;
+			return get() == candidate;
 		}
 	}
 
 	/** The numbers given so far, destroyed objects included. */
 	int size() {
-		return this.values.size();
+		return this.numbers.size();
 	}
 
 	/** The held objects by handle type, the largest groups first; for the memory log. */
 	String heldByType() {
 		final Map<String, Integer> counts = new HashMap<>();
-		for (final HandleJassValue handle : this.values) {
-			if ((handle != null) && (handle.getJavaValue() != null)) {
-				counts.merge(handle.getType().getName(), 1, Integer::sum);
-			}
-		}
+		this.numbers.forEachHeld((handle, number) -> counts.merge(handle.getType().getName(), 1, Integer::sum));
 		final List<Map.Entry<String, Integer>> sorted = new ArrayList<>(counts.entrySet());
 		sorted.sort((a, b) -> b.getValue() - a.getValue());
 		final StringBuilder text = new StringBuilder();

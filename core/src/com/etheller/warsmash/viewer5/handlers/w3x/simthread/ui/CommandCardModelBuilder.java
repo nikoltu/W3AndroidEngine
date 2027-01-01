@@ -43,6 +43,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.CAb
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.combat.CAbilityColdArrows;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.CAbilityStatDetails;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffTimedLife;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericNoIconAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
@@ -170,6 +171,11 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 				card.addHeroSkill(skill.getValue());
 			}
 		}
+		if ((targeting || (subMenuOrderId != 0)) && !takesOrders()) {
+			// Its menu went with the control over it: there is nothing left to cancel.
+			end();
+			return;
+		}
 		if (targeting) {
 			final IconUI cancelUI = this.abilityDataUI.getCancelUI();
 			place(null, 0, cancelUI.getIconPath(), cancelUI.getButtonPositionX(), cancelUI.getButtonPositionY(),
@@ -204,6 +210,13 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 		}
 		placeLists();
 		end();
+	}
+
+	private boolean takesOrders() {
+		return (this.unit.getPlayerIndex() == this.localPlayerIndex)
+				|| this.game.getPlayer(this.unit.getPlayerIndex()).hasAlliance(this.localPlayerIndex,
+						CAllianceType.SHARED_CONTROL)
+				|| (this.unit.getNeutralBuildingData() != null);
 	}
 
 	/** Gives the buttons of the building's lists their places, in the order the original game does. */
@@ -512,7 +525,8 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 		if ((ability instanceof CAbilityDropCorpses) && !CAbilityDropCorpses.hasCorpses(this.unit)) {
 			return null;
 		}
-		if ((this.menuBaseOrderId == 0) && ability.isIconShowing()) {
+		if ((this.menuBaseOrderId == 0) && (ability.isIconShowing()
+				|| ((ability instanceof CAbilityStatDetails) && ((CAbilityStatDetails) ability).hasButton()))) {
 			final AbilityUI ui = this.abilityDataUI.getUI(ability.getAlias());
 			if (ui == null) {
 				// An ability the object data has no interface row for (a map's own hidden helper) has no button.
@@ -752,10 +766,9 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 			boolean controlShared = this.game.getPlayer(this.unit.getPlayerIndex()).hasAlliance(this.localPlayerIndex,
 					CAllianceType.SHARED_CONTROL);
 			if (!controlShared) {
-				final CAbilityNeutralBuilding neutralBuildingData = this.unit.getNeutralBuildingData();
-				if (neutralBuildingData != null) {
-					final CUnit selectedPlayerUnit = neutralBuildingData.getSelectedPlayerUnit(this.localPlayerIndex);
-					if (selectedPlayerUnit != null) {
+				// At another's shop there are only its wares and the choice of who buys them.
+				if ((this.unit.getNeutralBuildingData() != null) && CAbilityNeutralBuilding.isForPatrons(ability)) {
+					if (CAbilityNeutralBuilding.patronOf(this.unit, this.localPlayerIndex) != null) {
 						controlShared = true;
 					} else {
 						requiresPatron = true;
@@ -805,6 +818,26 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 					menuButton, toolTip, uberTip, bodyVersion, hotkey, goldCost, lumberCost, foodCost, manaCost, cooldownRemaining,
 					cooldownMax, numberOverlay, disabled || clickDisabled);
 		}
+	}
+
+	private static boolean isSwitchedOn(final CAbility ability, final int orderId) {
+		final int shown = switchedOnOrder(ability);
+		return (shown == ArenaHudModel.ON_EVERY_ORDER) || ((shown != 0) && (shown == orderId));
+	}
+
+	/**
+	 * Which button of a skill that is switched on shows it, by its order: of a skill with a button for each of its two
+	 * orders, the one that switches it on. 0 for a skill that is not switched on.
+	 */
+	public static int switchedOnOrder(final CAbility ability) {
+		if (!(ability instanceof GenericSingleIconActiveAbility)
+				|| !((GenericSingleIconActiveAbility) ability).isToggleOn()) {
+			return 0;
+		}
+		return (ability instanceof AbilityBuilderActiveAbility)
+				&& ((AbilityBuilderActiveAbility) ability).isSeparateOnAndOff()
+						? ((AbilityBuilderActiveAbility) ability).getBaseOrderId()
+						: ArenaHudModel.ON_EVERY_ORDER;
 	}
 
 	/** Maps and helper abilities hide a button with -11 as its column or its row. */
@@ -879,6 +912,7 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 		button.autocastable = autoCastId != 0;
 		button.autocastOn = autoCastActive;
 		button.toggledOn = active;
+		button.switchedOn = isSwitchedOn(ability, orderId);
 		button.cooldownRemaining = cooldownRemaining;
 		button.cooldownTotal = cooldownMax;
 		button.charges = numberOverlay;
@@ -1196,6 +1230,11 @@ public final class CommandCardModelBuilder implements CAbilityVisitor<Void> {
 					final int nextLevel = this.unit.getAbilityLevel(unitType) + 1;
 					final IconUI learnIconUI = abilityUI.getLearnIconUI();
 					if (learnIconUI == null) {
+						continue;
+					}
+					final int levels = this.game.getAbilityData().getLevelCount(unitType);
+					if ((levels >= 0) && (nextLevel > Math.max(1, levels))) {
+						// Without points the ability tells only that, and not that there is nothing more to learn.
 						continue;
 					}
 					addCommandButton(ability, learnIconUI, TooltipText.learnTip(learnIconUI.getToolTip(), nextLevel),

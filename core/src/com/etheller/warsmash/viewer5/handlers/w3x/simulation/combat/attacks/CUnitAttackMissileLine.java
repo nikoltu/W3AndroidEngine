@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks;
 
 import java.util.EnumSet;
+import java.util.List;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
@@ -8,6 +9,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetWidgetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackDamageFlags;
@@ -75,6 +77,16 @@ public class CUnitAttackMissileLine extends CUnitAttackMissile {
 		return this.artillery;
 	}
 
+	@Override
+	public EnumSet<CTargetType> getAreaOfEffectTargets() {
+		return this.spillTargets;
+	}
+
+	@Override
+	public void setAreaOfEffectTargets(final EnumSet<CTargetType> areaOfEffectTargets) {
+		this.spillTargets = areaOfEffectTargets;
+	}
+
 	/** What a hit spills onto behind its target (the data's damage loss factor and splash targets). */
 	public void setSpill(final float damageLossFactor, final EnumSet<CTargetType> spillTargets) {
 		this.damageLossFactor = damageLossFactor;
@@ -89,12 +101,21 @@ public class CUnitAttackMissileLine extends CUnitAttackMissile {
 	public void doDamage(final CSimulation cSimulation, final CUnit source, final AbilityTarget target,
 			final float damage, final float x, final float y, final int bounceIndex,
 			final CUnitAttackListener attackListener, final CUnitAttackSettings settings) {
+		doDamage(cSimulation, source, target, damage, x, y, bounceIndex, attackListener, settings, null, source.getX(),
+				source.getY());
+	}
+
+	@Override
+	public void doDamage(final CSimulation cSimulation, final CUnit source, final AbilityTarget target,
+			final float damage, final float x, final float y, final int bounceIndex,
+			final CUnitAttackListener attackListener, final CUnitAttackSettings settings,
+			final List<CWidget> chainTargets, final float fromX, final float fromY) {
 		super.doDamage(cSimulation, source, target, damage, x, y, bounceIndex, attackListener, settings);
 		if ((this.damageSpillDistance <= 0) || this.spillTargets.isEmpty()) {
 			return;
 		}
-		final float dx = x - source.getX();
-		final float dy = y - source.getY();
+		final float dx = x - fromX;
+		final float dy = y - fromY;
 		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
 		if (length <= 0) {
 			return;
@@ -122,6 +143,14 @@ public class CUnitAttackMissileLine extends CUnitAttackMissile {
 			}
 			return false;
 		});
+	}
+
+	@Override
+	public void landWithoutTarget(final CSimulation cSimulation, final CUnit source, final CUnit lostTarget,
+			final float damage, final float x, final float y, final CUnitAttackListener attackListener,
+			final CUnitAttackSettings settings, final float fromX, final float fromY) {
+		doDamage(cSimulation, source, new AbilityPointTarget(x, y), damage, x, y, 0, attackListener, settings, null, fromX,
+				fromY);
 	}
 
 	public CUnitAttackSettings initialSettings() {

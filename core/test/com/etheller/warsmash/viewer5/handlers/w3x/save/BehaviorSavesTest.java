@@ -108,18 +108,24 @@ class BehaviorSavesTest {
 	/** The same in every game of a story. */
 	private static final int[] HANDLES = new int[5];
 
-	private static Map<String, String> look(final ContinuedGame game) {
-		final Map<String, String> look = new HashMap<>();
+	private static Map<String, Map<String, String>> look(final ContinuedGame game) {
+		final Map<String, Map<String, String>> looks = new HashMap<>();
 		for (final CUnit unit : game.game.getUnits()) {
-			final String name = unit.getTypeId() + " " + unit.getHandleId() + " ";
-			BehaviorSpells.state(unit).forEach((key, value) -> look.put(name + key, value));
+			final Map<String, String> look = BehaviorSpells.state(unit, new HashMap<>());
+			looks.put(unit.getTypeId() + " " + unit.getHandleId() + " ", look);
 			for (final CAbility ability : unit.getAbilities()) {
 				if (ability instanceof AbilityBuilderAbility) {
-					stored(name + ability.getAlias() + " ", ((AbilityBuilderAbility) ability).getLocalStore(), look);
+					stored(ability.getAlias() + " ", ((AbilityBuilderAbility) ability).getLocalStore(), look);
 				}
 			}
 		}
-		return look;
+		return looks;
+	}
+
+	private static Map<String, String> listed(final Map<String, Map<String, String>> looks) {
+		final Map<String, String> listed = new TreeMap<>();
+		looks.forEach((unit, look) -> look.forEach((key, value) -> listed.put(unit + key, value)));
+		return listed;
 	}
 
 	/** What the ability keeps for its actions. */
@@ -147,7 +153,7 @@ class BehaviorSavesTest {
 		final Told story = new Told(id, own);
 		final ContinuedGame whole = new ContinuedGame(story);
 		final int[] checksums = new int[END + 1];
-		final List<Map<String, String>> looks = new ArrayList<>();
+		final List<Map<String, Map<String, String>>> looks = new ArrayList<>();
 		final int[] said = new int[END + 1];
 		final Map<Integer, ContinuedGame.Saved> saves = new TreeMap<>();
 		whole.playTo(ORDER);
@@ -169,17 +175,18 @@ class BehaviorSavesTest {
 				loaded = ContinuedGame.load(story, save.getValue());
 				for (int step = from; (step <= END) && (difference == null); step++) {
 					loaded.playTo(step);
-					final Map<String, String> look = look(loaded);
-					final Map<String, String> expected = looks.get(step - ORDER);
-					if (!look.equals(expected)) {
+					final Map<String, Map<String, String>> now = look(loaded);
+					if (!now.equals(looks.get(step - ORDER))) {
+						final Map<String, String> look = listed(now);
+						final Map<String, String> expected = listed(looks.get(step - ORDER));
 						final StringBuilder text = new StringBuilder();
-						for (final Map.Entry<String, String> entry : new TreeMap<>(expected).entrySet()) {
+						for (final Map.Entry<String, String> entry : expected.entrySet()) {
 							if (!entry.getValue().equals(look.get(entry.getKey()))) {
 								text.append(entry).append(" -> ").append(look.get(entry.getKey())).append("; ");
 							}
 						}
 						look.keySet().removeAll(expected.keySet());
-						difference = text.append(new TreeMap<>(look)).toString();
+						difference = text.append(look).toString();
 					}
 					else if (loaded.checksum() != checksums[step]) {
 						difference = "checksum";

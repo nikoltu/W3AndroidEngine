@@ -40,14 +40,14 @@ class LanResumeAckTest {
 		b.client.turnProcessed(played);
 		final int held = played + syncLimit;
 		waitFor("the host waiting for B", () -> b.client.lastTurn() >= held);
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		assertEquals(held, b.client.lastTurn(), "the host runs no further ahead than the sync limit");
 
 		final LanFaultInjector f = new LanFaultInjector(9);
 		b.loop.setFaultInjector(f);
 		f.cut();
 		waitFor("mended", () -> rec.reconnected >= 1);
-		Thread.sleep(200);
+		LanTestSupport.sleep(200);
 		assertEquals(held, a.client.lastTurn(),
 				"B holds turns its game has not played; the host must not count them and run further ahead");
 

@@ -38,9 +38,6 @@ public class Flac {
 		public Music(final OpenALAudio audio, final FileHandle file) {
 			super(audio, file);
 			this.input = open(file);
-			if (audio.noDevice) {
-				return;
-			}
 			setup(this.input.channels, this.input.sampleRate);
 		}
 
@@ -103,8 +100,10 @@ public class Flac {
 		}
 		try (PcmStream input = new PcmStream(fileBytes)) {
 			// A damaged header can claim gigabytes: past what a file of this size usually holds, the samples have to come.
-			final int length = (int) Math.min(input.dataLength, Integer.MAX_VALUE - 8);
-			byte[] pcm = new byte[(int) Math.min(length, Math.max(USUAL_PCM_BYTES, 8L * fileBytes.length))];
+			final int length = (int) Math.min(input.dataLength == 0 ? Long.MAX_VALUE : input.dataLength,
+					Integer.MAX_VALUE - 8);
+			byte[] pcm = new byte[(int) Math.min(length,
+					input.dataLength == 0 ? 8L * fileBytes.length : Math.max(USUAL_PCM_BYTES, 8L * fileBytes.length))];
 			int total = 0;
 			while (total < length) {
 				if (total == pcm.length) {
@@ -125,7 +124,7 @@ public class Flac {
 	}
 
 	/**
-	 * Decodes a FLAC track block by block into 16-bit (or the source depth, up to 16) little endian PCM, as it is
+	 * Decodes a FLAC track of any depth block by block into 16-bit little endian PCM, as it is
 	 * read. Only one decoded block lives in memory, so long tracks and ambient loops need no sample arrays. Layouts
 	 * wider than stereo are folded to stereo, even channels to the left and odd ones to the right, since libgdx plays
 	 * only mono and stereo.
@@ -137,8 +136,8 @@ public class Flac {
 		private final int[][] block;
 		private final int[] counts = new int[2];
 		private final byte[] frame;
-		private final int bytesPerSample;
-		private final int downsampleBytes;
+		/** How many bits deeper than 16 the source is. */
+		private final int excessBits;
 		private final MessageDigest md5;
 		private final byte[] md5Buffer;
 		private int blockLength;
@@ -150,6 +149,7 @@ public class Flac {
 
 		final int channels;
 		final int sampleRate;
+		/** The bytes the header tells of, 0 when it does not know how many there are. */
 		final long dataLength;
 
 		PcmStream(final byte[] fileBytes) throws IOException {
@@ -160,29 +160,23 @@ public class Flac {
 				;
 			}
 			this.streamInfo = this.decoder.streamInfo;
-			if ((this.streamInfo.sampleDepth % 8) != 0) {
-				throw new UnsupportedOperationException("Only whole-byte sample depth supported");
-			}
 			this.sourceChannels = this.streamInfo.numChannels;
 			this.channels = Math.min(this.sourceChannels, 2);
 			for (int j = 0; j < this.sourceChannels; j++) {
 				this.counts[j % 2]++;
 			}
 			this.sampleRate = this.streamInfo.sampleRate;
-			final int sourceBytes = this.streamInfo.sampleDepth / 8;
-			if (sourceBytes >= 3) {
-				this.downsampleBytes = sourceBytes - 2;
-				this.bytesPerSample = 2;
-			}
-			else {
-				this.downsampleBytes = 0;
-				this.bytesPerSample = sourceBytes;
-			}
-			this.dataLength = this.streamInfo.numSamples * this.channels * this.bytesPerSample;
+			this.excessBits = this.streamInfo.sampleDepth - 16;
+			this.dataLength = this.streamInfo.numSamples * this.channels * 2;
 			this.block = new int[this.sourceChannels][65536];
-			this.frame = new byte[this.channels * this.bytesPerSample];
+			this.frame = new byte[this.channels * 2];
 			this.md5 = newMd5();
-			this.md5Buffer = new byte[this.sourceChannels * (this.streamInfo.sampleDepth / 8)];
+			this.md5Buffer = new byte[this.sourceChannels * hashedBytes()];
+		}
+
+		/** A sample of a depth between whole bytes is hashed as one of the next whole byte. */
+		private int hashedBytes() {
+			return (this.streamInfo.sampleDepth + 7) / 8;
 		}
 
 		private static MessageDigest newMd5() {
@@ -244,17 +238,9 @@ public class Flac {
 				else {
 					val = this.block[c][i];
 				}
-				for (int k = 0; k < this.downsampleBytes; k++) {
-					val = val >>> 8;
-				}
-				if (this.bytesPerSample == 1) {
-					this.frame[p++] = (byte) (val + 128);
-				}
-				else {
-					for (int k = 0; k < this.bytesPerSample; k++) {
-						this.frame[p++] = (byte) (val >>> (k * 8));
-					}
-				}
+				val = this.excessBits >= 0 ? val >> this.excessBits : val << -this.excessBits;
+				this.frame[p++] = (byte) val;
+				this.frame[p++] = (byte) (val >> 8);
 			}
 			this.frameLength = p;
 			this.framePosition = 0;
@@ -262,7 +248,7 @@ public class Flac {
 		}
 
 		private void hashBlock() {
-			final int numBytes = this.streamInfo.sampleDepth / 8;
+			final int numBytes = hashedBytes();
 			for (int i = 0; i < this.blockLength; i++) {
 				int l = 0;
 				for (int j = 0; j < this.sourceChannels; j++) {

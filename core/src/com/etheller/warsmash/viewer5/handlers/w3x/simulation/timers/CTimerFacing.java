@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers;
 
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -31,7 +32,7 @@ public class CTimerFacing extends CTimer {
 		}
 		final float ticks = duration / TICK_SECONDS;
 		return (ticks < MIN_STEP_RADIANS)
-				|| (Math.abs((float) Math.toRadians(delta) / ticks) < MIN_STEP_RADIANS);
+				|| (Math.abs((float) Angles.toRadians(delta) / ticks) < MIN_STEP_RADIANS);
 	}
 
 	public CTimerFacing(final CUnit unit, final float facing, final float duration) {

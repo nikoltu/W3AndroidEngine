@@ -43,6 +43,10 @@ public class JassStackFrame {
 		if (argumentCount != 0) {
 			final List<JassValue> values = caller.contents;
 			final int end = values.size();
+			if (argumentCount == 1) {
+				this.contents.add(caller.pop());
+				return;
+			}
 			for (int i = end - argumentCount; i < end; i++) {
 				this.contents.add(values.get(i));
 			}
@@ -50,6 +54,13 @@ public class JassStackFrame {
 				caller.pop();
 			}
 		}
+	}
+
+	/** The same for a frame that holds its arguments already. */
+	public void beginCall(final JassStackFrame caller, final int returnAddressInstructionPtr) {
+		this.stackBase = caller;
+		this.parameterCount = this.contents.size();
+		this.returnAddressInstructionPtr = returnAddressInstructionPtr;
 	}
 
 	/** Back to the state of a new frame that has no caller and no arguments. */

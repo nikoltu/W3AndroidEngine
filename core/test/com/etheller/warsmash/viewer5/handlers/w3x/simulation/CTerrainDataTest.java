@@ -199,7 +199,7 @@ class CTerrainDataTest {
 		final CTerrainData terrain = new CTerrainData(map(), 'L');
 		assertEquals((layer(0, 0) - 2) * 128f, terrain.getLocationZ(x(0), y(0)));
 		final float halfway = (((layer(0, 0) + layer(1, 0) + layer(0, 1) + layer(1, 1)) / 4f) - 2) * 128f;
-		assertEquals(halfway, terrain.getLocationZ(x(0.5f), y(0.5f)), 0.001f);
+		assertEquals(halfway, terrain.getGroundZ(x(0.5f), y(0.5f)), 0.001f);
 
 		terrain.setDeformation(0, 0, 1, 1, new float[] { 64 });
 		assertEquals(((layer(0, 0) - 2) * 128f) + 64, terrain.getLocationZ(x(0), y(0)), 0.001f);
@@ -211,10 +211,32 @@ class CTerrainDataTest {
 	}
 
 	@Test
+	void raisingAPointOutsideTheMapChangesNothingAndItsLastCornerIsRaised() throws IOException {
+		final CTerrainData terrain = new CTerrainData(map(), 'L');
+		for (final float[] outside : new float[][] { { -2, 0 }, { 0, -2 }, { COLUMNS, 0 }, { 0, ROWS },
+				{ 1e9f, 1e9f }, { -1e9f, 0 } }) {
+			assertFalse(terrain.adjustGround(x(outside[0]), y(outside[1]), 512), outside[0] + " " + outside[1]);
+		}
+		for (int row = 0; row < (ROWS - 1); row++) {
+			for (int column = 0; column < (COLUMNS - 1); column++) {
+				assertEquals((layer(column, row) - 2) * 128f, terrain.getLocationZ(x(column), y(row)), 0.001f);
+			}
+		}
+		assertTrue(terrain.adjustGround(x(COLUMNS - 1), y(ROWS - 1), 512));
+	}
+
+	@Test
 	void locationZOverWaterIsTheWaterSurfaceWhenHigher() throws IOException {
 		final CTerrainData terrain = new CTerrainData(map(), 'L', CCliffLayout.CliffTypes.NONE, 10);
 		// Water height 0 at every corner, raised by the tileset's 10 levels.
 		assertEquals(10 * 128f, terrain.getLocationZ(x(1), y(1)), 0.001f);
 		assertEquals((layer(0, 0) - 2) * 128f, terrain.getLocationZ(x(0), y(0)), 0.001f);
+	}
+
+	@Test
+	void theNearestCornerSaysWhetherThereIsWater() throws IOException {
+		final CTerrainData terrain = new CTerrainData(map(), 'L', CCliffLayout.CliffTypes.NONE, 10);
+		assertEquals(10 * 128f, terrain.getLocationZ(x(0.6f), y(0.6f)), 0.001f);
+		assertEquals(terrain.getGroundZ(x(0.4f), y(0.4f)), terrain.getLocationZ(x(0.4f), y(0.4f)), 0.001f);
 	}
 }

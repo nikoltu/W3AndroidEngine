@@ -44,8 +44,9 @@ public class CGlobalWidgetEvent extends CGlobalEvent {
 
 	@Override
 	public void fire(final CWidget triggerWidget, final TriggerExecutionScope scope) {
-		this.globalScope.queueTrigger(this.filter, triggerWidget.visit(ScopeBuilder.INSTANCE.reset(scope)),
-				this.trigger, scope, scope);
+		this.globalScope.queueTrigger(this.filter,
+				this.filter == null ? null : triggerWidget.visit(ScopeBuilder.INSTANCE.reset(scope)), this.trigger,
+				scope, scope);
 	}
 
 	public static void releaseStaticReferences() {

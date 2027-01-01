@@ -28,6 +28,14 @@ public class Quadtree<T> {
 	@SavedTransient
 	private Quadtree<T>[] quarters;
 	private boolean leaf = true;
+	/**
+	 * Of the whole tree: the leaf in which an object moved last and its node there, the last of the leaf, while nothing
+	 * else has changed the tree. A script moves a unit by its x and then by its y.
+	 */
+	@SavedTransient
+	private Quadtree<T> lastLeaf;
+	@SavedTransient
+	private Node<T> lastNode;
 	private final boolean keepCoveringLeaves;
 	private LeafMasks<T> masks;
 	private int leafMask;
@@ -103,11 +111,15 @@ public class Quadtree<T> {
 	}
 
 	public void add(final T object, final Rectangle bounds) {
+		this.lastLeaf = null;
+		this.lastNode = null;
 		final Node<T> node = new Node<T>(object, bounds);
 		add(node, 0);
 	}
 
 	public void remove(final T object, final Rectangle bounds) {
+		this.lastLeaf = null;
+		this.lastNode = null;
 		remove(object, bounds, false);
 	}
 
@@ -126,7 +138,7 @@ public class Quadtree<T> {
 
 	private void translate(final T object, final Rectangle prevBoundsToUpdate, final float xShift, final float yShift,
 			final boolean keepQuarters) {
-		if (translateInLeaf(object, prevBoundsToUpdate, xShift, yShift)) {
+		if (translateWithin(object, prevBoundsToUpdate, xShift, yShift, keepQuarters)) {
 			return;
 		}
 		Node<T> node = remove(object, prevBoundsToUpdate, keepQuarters);
@@ -140,64 +152,125 @@ public class Quadtree<T> {
 	}
 
 	/**
-	 * Moves an object that stays in the one leaf it is in, which is where nearly every step of a unit ends: it goes to
-	 * the end of that leaf, as when it is taken out and put in again. False, with nothing changed, when it is in
-	 * several leaves, goes to another one, or its leaf would have been merged or split meanwhile.
+	 * Moves an object within the smallest node that holds it before and after, as nothing above that one changes. In the
+	 * one leaf it is in, which is where nearly every step of a unit ends, it goes to the end, as when it is taken out and
+	 * put in again. False, with nothing changed, when the nodes above may change too.
 	 */
-	private boolean translateInLeaf(final T object, final Rectangle bounds, final float xShift, final float yShift) {
+	private boolean translateWithin(final T object, final Rectangle bounds, final float xShift, final float yShift,
+			final boolean keepQuarters) {
 		final float newX = bounds.x + xShift;
 		final float newY = bounds.y + yShift;
 		final float left = Math.min(bounds.x, newX);
 		final float bottom = Math.min(bounds.y, newY);
 		final float right = Math.max(bounds.x + bounds.width, newX + bounds.width);
 		final float top = Math.max(bounds.y + bounds.height, newY + bounds.height);
+		final Quadtree<T> lastLeaf = this.lastLeaf;
+		if ((lastLeaf != null) && (this.lastNode.object == object) && (this.lastNode.bounds == bounds)
+				&& lastLeaf.holds(left, bottom, right, top)) {
+			// It is the last one there already, and nothing else has changed since it was put there.
+			bounds.x = newX;
+			bounds.y = newY;
+			return true;
+		}
+		this.lastLeaf = null;
+		this.lastNode = null;
 		Quadtree<T> parent = null;
 		Quadtree<T> tree = this;
+		int depth = 0;
 		while (!tree.leaf) {
-			parent = tree;
-			switch (tree.quartersOverlapped(left, bottom, right, top)) {
-			case NORTHEAST:
-				tree = tree.northeast;
+			final Quadtree<T> quarter = tree.quarterHolding(left, bottom, right, top);
+			if (quarter == null) {
 				break;
-			case NORTHWEST:
-				tree = tree.northwest;
-				break;
-			case SOUTHWEST:
-				tree = tree.southwest;
-				break;
-			case SOUTHEAST:
-				tree = tree.southeast;
-				break;
-			default:
-				return false;
 			}
+			parent = tree;
+			tree = quarter;
+			depth++;
 		}
-		final Array<Node<T>> nodes = tree.nodes;
-		if ((nodes.size > SPLIT_THRESHOLD) || !tree.bounds.overlaps(bounds) || !((tree.bounds.x < (newX + bounds.width))
-				&& ((tree.bounds.x + tree.bounds.width) > newX) && (tree.bounds.y < (newY + bounds.height))
-				&& ((tree.bounds.y + tree.bounds.height) > newY))) {
+		if (tree.leaf) {
+			if (tree.translateInLeaf(object, bounds, newX, newY, parent)) {
+				if (!this.keepCoveringLeaves) {
+					this.lastLeaf = tree;
+					this.lastNode = tree.nodes.peek();
+				}
+				return true;
+			}
+			tree = parent;
+			depth--;
+		}
+		// One that may become a leaf may let the nodes above it become one too.
+		if ((depth <= 0) || isFlat(bounds) || !this.bounds.overlaps(bounds) || !this.bounds.contains(newX, newY)
+				|| tree.mayMerge()) {
+			return false;
+		}
+		Node<T> node = tree.remove(object, bounds, keepQuarters);
+		bounds.x = newX;
+		bounds.y = newY;
+		if (node == null) {
+			node = new Node<T>(object, bounds);
+		}
+		tree.add(node, depth);
+		return true;
+	}
+
+	/** Whether the sides lie within this node, so that no other leaf can hold them. */
+	private boolean holds(final float left, final float bottom, final float right, final float top) {
+		return (this.bounds.x < left) && (this.bounds.y < bottom) && ((this.bounds.x + this.bounds.width) > right)
+				&& ((this.bounds.y + this.bounds.height) > top);
+	}
+
+	private boolean translateInLeaf(final T object, final Rectangle bounds, final float newX, final float newY,
+			final Quadtree<T> parent) {
+		if ((this.nodes.size > SPLIT_THRESHOLD) || !this.bounds.overlaps(bounds)
+				|| !((this.bounds.x < (newX + bounds.width)) && ((this.bounds.x + this.bounds.width) > newX)
+						&& (this.bounds.y < (newY + bounds.height))
+						&& ((this.bounds.y + this.bounds.height) > newY))) {
 			return false;
 		}
 		if ((parent != null) && parent.mergesWith(-1)) {
 			return false;
 		}
-		for (int i = 0; i < nodes.size; i++) {
-			final Node<T> node = nodes.get(i);
+		for (int i = 0; i < this.nodes.size; i++) {
+			final Node<T> node = this.nodes.get(i);
 			if (node.object == object) {
 				if (node.bounds != bounds) {
 					return false;
 				}
-				nodes.removeIndex(i);
-				if (tree.coverState == COVER_SOME_NOT) {
-					tree.coverState = COVER_UNKNOWN;
+				this.nodes.removeIndex(i);
+				if (this.coverState == COVER_SOME_NOT) {
+					this.coverState = COVER_UNKNOWN;
 				}
 				bounds.x = newX;
 				bounds.y = newY;
-				tree.appendNode(node);
+				appendNode(node);
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** The one quarter the sides lie in, or null when they reach into several or none. */
+	private Quadtree<T> quarterHolding(final float left, final float bottom, final float right, final float top) {
+		switch (quartersOverlapped(left, bottom, right, top)) {
+		case NORTHEAST:
+			return this.northeast;
+		case NORTHWEST:
+			return this.northwest;
+		case SOUTHWEST:
+			return this.southwest;
+		case SOUTHEAST:
+			return this.southeast;
+		default:
+			return null;
+		}
+	}
+
+	/** Whether this can be a leaf once an object, which may be in all its quarters, is taken out. */
+	private boolean mayMerge() {
+		return (this.northeast.leaf && this.northwest.leaf && this.southwest.leaf && this.southeast.leaf)
+				? mergesWith(-4) : (this.northeast.leaf || this.northeast.mayMerge())
+						&& (this.northwest.leaf || this.northwest.mayMerge())
+						&& (this.southwest.leaf || this.southwest.mayMerge())
+						&& (this.southeast.leaf || this.southeast.mayMerge());
 	}
 
 	public boolean intersect(final Rectangle bounds, final QuadtreeIntersector<T> intersector) {
@@ -442,20 +515,24 @@ public class Quadtree<T> {
 	}
 
 	private int quartersOverlapped(final float left, final float bottom, final float right, final float top) {
-		final Rectangle upperRight = this.northeast.bounds;
-		final Rectangle lowerLeft = this.southwest.bounds;
+		// The sides of the quarters as makeQuarters gives them, without a look at four more objects.
+		final Rectangle whole = this.bounds;
+		final float halfWidth = whole.width / 2;
+		final float halfHeight = whole.height / 2;
+		final float middleX = whole.x + halfWidth;
+		final float middleY = whole.y + halfHeight;
 		int columns = 0;
-		if ((upperRight.x < right) && ((upperRight.x + upperRight.width) > left)) {
+		if ((middleX < right) && ((middleX + halfWidth) > left)) {
 			columns = NORTHEAST | SOUTHEAST;
 		}
-		if ((lowerLeft.x < right) && ((lowerLeft.x + lowerLeft.width) > left)) {
+		if ((whole.x < right) && (middleX > left)) {
 			columns |= NORTHWEST | SOUTHWEST;
 		}
 		int rows = 0;
-		if ((upperRight.y < top) && ((upperRight.y + upperRight.height) > bottom)) {
+		if ((middleY < top) && ((middleY + halfHeight) > bottom)) {
 			rows = NORTHEAST | NORTHWEST;
 		}
-		if ((lowerLeft.y < top) && ((lowerLeft.y + lowerLeft.height) > bottom)) {
+		if ((whole.y < top) && (middleY > bottom)) {
 			rows |= SOUTHWEST | SOUTHEAST;
 		}
 		return columns & rows;

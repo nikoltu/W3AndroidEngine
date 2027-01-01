@@ -15,6 +15,7 @@ import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CExtensibleHandleAbstract;
 import com.etheller.interpreter.ast.util.HandleWait;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
@@ -33,10 +34,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.IgnoringAbilit
 public abstract class CWidget extends CExtensibleHandleAbstract implements AbilityTarget, CAllocatedHandle {
 	protected static final Rectangle tempRect = new Rectangle();
 	private static final AtomicInteger SERIALS = new AtomicInteger();
+	/** The same on every machine of a game and never given again, so orders and ties may go by it. */
 	private final int handleId;
+	/** From the handle table, for scripts only; 0 in a save from before the two were told apart. */
+	@SavedDefault("0")
+	private int scriptHandleId;
 	/**
-	 * Tells this widget from an earlier or later one with the same handle id: a freed id is given out again, while
-	 * the render side may still show the widget that held it. 0 for a widget loaded from a save.
+	 * Tells this widget from an earlier or later one with the same handle id, as the widgets of older saves can have,
+	 * while the render side may still show the widget that held it. 0 for a widget loaded from a save.
 	 */
 	@SavedTransient
 	private final int creationSerial = SERIALS.incrementAndGet();
@@ -62,6 +67,15 @@ public abstract class CWidget extends CExtensibleHandleAbstract implements Abili
 	@Override
 	public int getHandleId() {
 		return this.handleId;
+	}
+
+	@Override
+	public int getScriptHandleId() {
+		return this.scriptHandleId == 0 ? this.handleId : this.scriptHandleId;
+	}
+
+	public void setScriptHandleId(final int scriptHandleId) {
+		this.scriptHandleId = scriptHandleId;
 	}
 
 	/** Any thread: see {@link #creationSerial}. */

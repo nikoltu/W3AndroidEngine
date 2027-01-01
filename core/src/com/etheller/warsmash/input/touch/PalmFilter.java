@@ -83,6 +83,8 @@ public final class PalmFilter {
 			}
 			return true;
 		case DOWN:
+			// The one before it with this number may have lifted unseen.
+			this.dropped.remove(event.pointerId);
 			if (pen) {
 				this.penActive = true;
 				return true;
@@ -107,6 +109,12 @@ public final class PalmFilter {
 		default:
 			return true;
 		}
+	}
+
+	/** Whether the pen that comes down now ends what the hand under it has begun: it landed a moment before the pen. */
+	boolean penEndsFingers(final PointerEvent event) {
+		return (this.policy == PenFingerPolicy.IGNORE) && (event.action == PointerEvent.Action.DOWN)
+				&& ((event.tool == PointerEvent.Tool.STYLUS) || (event.tool == PointerEvent.Tool.ERASER));
 	}
 
 	private void penLeft(final long timeMillis) {

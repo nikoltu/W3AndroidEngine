@@ -1,10 +1,13 @@
 package com.etheller.warsmash.parsers.fdf.frames;
 
+import java.util.List;
+
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
+import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
 import com.etheller.warsmash.parsers.fdf.frames.MenuFrame.MenuClickListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.FrameTextFit;
 
@@ -21,6 +24,8 @@ public class PopupMenuFrame extends GlueTextButtonFrame {
 	private float titleWidth;
 	private float titleHeight;
 	private float titleGivenWidth;
+	private GameUI gameUI;
+	private Viewport viewport;
 
 	public PopupMenuFrame(final String name, final UIFrame parent) {
 		super(name, parent);
@@ -35,6 +40,7 @@ public class PopupMenuFrame extends GlueTextButtonFrame {
 							closeOtherLists();
 						}
 						bringListToFront();
+						placeList();
 					}
 				}
 			}
@@ -52,6 +58,47 @@ public class PopupMenuFrame extends GlueTextButtonFrame {
 				((AbstractUIFrame) root).placeByLevel(this.popupMenuFrame);
 			}
 		}
+	}
+
+	/** The list hangs under its button, and stands on it where the screen ends too soon under the button. */
+	private void placeList() {
+		if ((this.viewport == null) || !(this.popupMenuFrame instanceof MenuFrame)) {
+			return;
+		}
+		final MenuFrame list = (MenuFrame) this.popupMenuFrame;
+		if (!isPlacedByButton(list)) {
+			// a script gave the list a place of its own
+			return;
+		}
+		list.positionBounds(this.gameUI, this.viewport);
+		final float middle = this.viewport.getCamera().position.y;
+		final float half = this.viewport.getWorldHeight() / 2;
+		final float under = toHudY(this, this.renderBounds.y) - (middle - half);
+		final float over = (middle + half) - toHudY(this, this.renderBounds.y + this.renderBounds.height);
+		final float height = toHudY(list, list.renderBounds.y + list.renderBounds.height) - toHudY(list, list.renderBounds.y);
+		final boolean up = (under < height) && (over > under);
+		if (up == list.getFramePoints().contains(FramePoint.BOTTOMLEFT)) {
+			return;
+		}
+		list.clearFramePointAssignments();
+		list.addSetPoint(new SetPoint(up ? FramePoint.BOTTOMLEFT : FramePoint.TOPLEFT, this,
+				up ? FramePoint.TOPLEFT : FramePoint.BOTTOMLEFT, 0, 0));
+		list.addSetPoint(new SetPoint(up ? FramePoint.BOTTOMRIGHT : FramePoint.TOPRIGHT, this,
+				up ? FramePoint.TOPRIGHT : FramePoint.BOTTOMRIGHT, 0, 0));
+		list.positionBounds(this.gameUI, this.viewport);
+	}
+
+	private boolean isPlacedByButton(final MenuFrame list) {
+		final List<FramePointAssignment> points = list.getFramePointAssignments();
+		if (points.size() != 2) {
+			return false;
+		}
+		for (final FramePointAssignment point : points) {
+			if (!(point instanceof SetPoint) || (((SetPoint) point).getOther() != this)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private UIFrame root() {
@@ -173,11 +220,14 @@ public class PopupMenuFrame extends GlueTextButtonFrame {
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
 		super.innerPositionBounds(gameUI, viewport);
+		this.gameUI = gameUI;
+		this.viewport = viewport;
 		if (this.popupArrowFrame != null) {
 			this.popupArrowFrame.positionBounds(gameUI, viewport);
 		}
 		if (this.popupMenuFrame != null) {
 			this.popupMenuFrame.positionBounds(gameUI, viewport);
+			placeList();
 		}
 		fitTitle(gameUI);
 	}

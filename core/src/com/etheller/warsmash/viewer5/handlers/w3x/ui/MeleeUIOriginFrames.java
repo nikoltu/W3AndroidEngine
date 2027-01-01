@@ -229,6 +229,11 @@ final class MeleeUIOriginFrames {
 		return this.minimapProxy;
 	}
 
+	/** Null as long as no script asked for the minimap or hid the interface. */
+	UIFrame madeMinimapProxy() {
+		return this.minimapProxy;
+	}
+
 	private UIFrame portraitProxy() {
 		if (this.portraitProxy == null) {
 			this.portraitProxy = placeHolder("PortraitOrigin",

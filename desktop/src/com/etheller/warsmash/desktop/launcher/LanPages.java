@@ -12,15 +12,18 @@ import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.lan.LanSessions;
 import com.etheller.warsmash.launcher.CustomGame;
 import com.etheller.warsmash.launcher.EngineSettings;
+import com.etheller.warsmash.launcher.FittedLine;
 import com.etheller.warsmash.launcher.GameCatalog;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LaunchGuard;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherLanguage;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.lan.LanDelayMark;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
+import com.etheller.warsmash.launcher.lan.LanLobbyTeams;
 import com.etheller.warsmash.launcher.lan.LanLobbyView;
 import com.etheller.warsmash.launcher.lan.LanPortraitId;
 import com.etheller.warsmash.launcher.LauncherText;
@@ -43,7 +46,8 @@ final class LanPages {
 	final LanLauncherModel model;
 	private final LanNetwork network = new com.etheller.warsmash.desktop.DesktopLanNetwork();
 	private LanMapIndex index;
-	private volatile long dataChecksum;
+	/** Null until the game data are read. */
+	private volatile Long dataChecksum;
 	private final StringBuilder ip = new StringBuilder();
 	private final StringBuilder gameName = new StringBuilder();
 	private final StringBuilder chat = new StringBuilder();
@@ -75,7 +79,9 @@ final class LanPages {
 	}
 
 	void dataOpened() {
-		this.s.catalog.dataChecksum(sum -> this.dataChecksum = sum);
+		this.dataChecksum = null;
+		// data that cannot be read are like no one else's
+		this.s.catalog.dataChecksum(sum -> this.dataChecksum = sum == null ? Long.valueOf(0) : sum);
 		this.env.mapIndex().setVirtualMaps(this.s.catalog.virtualMaps());
 	}
 
@@ -140,7 +146,13 @@ final class LanPages {
 
 		@Override
 		public long dataChecksum() {
-			return LanPages.this.dataChecksum;
+			final Long checksum = LanPages.this.dataChecksum;
+			return checksum == null ? 0 : checksum;
+		}
+
+		@Override
+		public boolean dataChecksumKnown() {
+			return LanPages.this.dataChecksum != null;
 		}
 
 		@Override
@@ -248,18 +260,6 @@ final class LanPages {
 	/** What that map file says of itself, for everybody in the lobby; null until read. */
 	private GameCatalog.MapDetails lobbyMap;
 
-	/** The number of the force the map puts a slot in, or -1 when it does not group its players. */
-	private int forceOf(final int slot) {
-		if ((this.lobbyMap != null) && this.lobbyMap.customForces && (this.lobbyMap.forces.size() > 1)) {
-			for (final GameCatalog.Slot s : this.lobbyMap.slots) {
-				if (s.id == slot) {
-					return s.force;
-				}
-			}
-		}
-		return -1;
-	}
-
 	/** The picture of the lobby's map once this machine has the file and has read it; null until then. */
 	private TextureRegion lobbyPicture() {
 		final File file = this.model.lobbyMapFile();
@@ -346,6 +346,11 @@ final class LanPages {
 		this.model.update(delta);
 	}
 
+	/** Whether players or their games are listened to, also while another page shows. */
+	boolean inSession() {
+		return this.model.inSession();
+	}
+
 	void dispose() {
 		this.model.launcherClosed();
 	}
@@ -394,8 +399,8 @@ final class LanPages {
 			this.model.takeError();
 			this.s.dialog = LauncherScreen.Dialog.LAN_NOTICE;
 		}
-		final String failed = this.model.takeMapFailure();
-		if ((failed != null) && (this.s.dialog == LauncherScreen.Dialog.NONE)) {
+		final String failed = this.s.dialog == LauncherScreen.Dialog.NONE ? this.model.takeMapFailure() : null;
+		if (failed != null) {
 			this.noticeTitle = this.model.mapFailureTitle();
 			this.noticeLine = failed;
 			this.s.dialog = LauncherScreen.Dialog.LAN_NOTICE;
@@ -403,6 +408,8 @@ final class LanPages {
 		switch (mode) {
 		case JOIN:
 		case CREATE:
+			// A new lobby is entered from here; it starts at its first slot.
+			g.toTop("lanSlots");
 			tabs(g, b);
 			if (mode == LanLauncherModel.Mode.JOIN) {
 				joinPage(g, b, t);
@@ -560,7 +567,7 @@ final class LanPages {
 				{ LanText.mapSize(), sized ? info.mapWidth + " x " + info.mapHeight : "" } };
 			for (int i = 0; i < (sized ? facts.length : facts.length - 1); i++) {
 				final float fy = my + (t ? 60 : 32) + (i * fs * 1.5f);
-				g.text(facts[i][0], ix, fy, kx, fs * 1.4f, fs, g.palette.gold, Align.left);
+				g.caption(facts[i][0], ix, fy, kx - 4, fs * 1.4f, fs, g.palette.gold);
 				g.fittedLine(facts[i][1], ix + kx, fy, iw - kx, fs * 1.4f, fs, g.palette.text, Align.left);
 			}
 			final float ay = top + th + gap;
@@ -628,7 +635,7 @@ final class LanPages {
 		g.fill(x, y, size, size, c);
 		g.gradient(x, y, size, size, 0x00000000, 0x99000000, true);
 		if ((name != null) && !name.isEmpty()) {
-			g.text(name.substring(0, 1).toUpperCase(), x, y, size, size, size * 0.5f, 0xFFFFFFFF, Align.center);
+			g.text(name.substring(0, 1).toUpperCase(LauncherLanguage.locale(LauncherLanguage.current())), x, y, size, size, size * 0.5f, 0xFFFFFFFF, Align.center);
 		}
 	}
 
@@ -676,7 +683,7 @@ final class LanPages {
 				{ LauncherText.get("lan_tileset"), details.tileset } };
 			for (int i = 0; i < facts.length; i++) {
 				final float fy = my + (t ? 60 : 32) + (i * fs * 1.5f);
-				g.text(facts[i][0], ix, fy, kx, fs * 1.4f, fs, g.palette.gold, Align.left);
+				g.caption(facts[i][0], ix, fy, kx - 4, fs * 1.4f, fs, g.palette.gold);
 				g.fittedLine(facts[i][1], ix + kx, fy, iw - kx, fs * 1.4f, fs, g.palette.text, Align.left);
 			}
 			if (t) {
@@ -800,8 +807,6 @@ final class LanPages {
 		final boolean countdown = this.model.mode() == LanLauncherModel.Mode.COUNTDOWN;
 		g.text(view.title() + "  ·  " + view.readyText(), x + pf + 12, top + pf - 8, leftW - (2 * pf) - 24, 50,
 				t ? 34 : 20, g.palette.text, Align.left);
-		final float gp = t ? 12 : 6;
-		final float rowH = t ? 104 : 92;
 		final float ph = t ? 84 : 72;
 		final float pp = t ? 84 : 66;
 		final float raceW = t ? 300 : 150;
@@ -815,27 +820,30 @@ final class LanPages {
 		final float xr = x1 + nameW;
 		final float listTop = top + pf + (t ? 96 : 28);
 		final float listH = b.contentH - pf - (listTop - top) - pf;
+		final int watchRows = view.watchers.size() + (view.canWatch ? 2 : 0);
+		lobbyPicture();
+		final List<LanLobbyTeams.Group> groups = LanLobbyTeams.of(view.rows, this.lobbyMap);
+		final float headTextH = t ? 60 : 40;
+		// A portrait's rim reaches over the top of a row that was made lower to fit; the heading keeps clear of it.
+		final float headH = headTextH + 4;
+		int heads = 0;
+		for (final LanLobbyTeams.Group group : groups) {
+			heads += group.heading != null ? 1 : 0;
+		}
+		final float usualGp = t ? 12 : 6;
+		final float usualPitch = (t ? 104 : 92) + usualGp;
+		final float pitch = slotPitch(listH - (heads * headH), view.rows.size(), usualPitch, ph + 4);
+		final float gp = pitch < usualPitch ? Math.min(usualGp, pitch - ph) : usualGp;
+		final float rowH = pitch - gp;
+		final float contentH = ((view.rows.size() + (watchRows > 0 ? 1 : 0) + watchRows) * pitch) + (heads * headH);
 		if (t) {
 			final float hy = listTop - 34;
-			final String[] heads = { this.s.glue("RACE"), this.s.glue("TEAM"), this.s.glue("COLOR"), LauncherText.get("lan_handicap") };
+			final String[] columns = { this.s.glue("RACE"), this.s.glue("TEAM"), this.s.glue("COLOR"), LauncherText.get("lan_handicap") };
 			final float[] hx = { xr, xr + raceW + gp, xr + raceW + teamW + (2 * gp), xr + raceW + teamW + colW + (3 * gp) };
-			for (int i = 0; i < heads.length; i++) {
-				g.text(heads[i], hx[i], hy, 200, 28, 22, g.palette.text2, Align.left);
+			for (int i = 0; i < columns.length; i++) {
+				g.text(columns[i], hx[i], hy, 200, 28, 22, g.palette.text2, Align.left);
 			}
 		}
-		final int watchRows = view.watchers.size() + (view.canWatch ? 2 : 0);
-		// As in Warcraft's own lobby the slots stand under the names the map gives its forces (nations, tribes).
-		lobbyPicture();
-		final List<LanLobbyView.Row> rows = new java.util.ArrayList<>(view.rows);
-		rows.sort(java.util.Comparator.comparingInt(row -> forceOf(row.slot)));
-		final float headH = t ? 60 : 40;
-		int heads = 0;
-		for (int i = 0; i < rows.size(); i++) {
-			final int force = forceOf(rows.get(i).slot);
-			heads += (force >= 0) && ((i == 0) || (force != forceOf(rows.get(i - 1).slot))) ? 1 : 0;
-		}
-		final float contentH = ((view.rows.size() + (watchRows > 0 ? 1 : 0) + watchRows) * (rowH + gp))
-				+ (heads * headH);
 		final float offset = g.beginList("lanSlots", x0 - 4, listTop, leftW - (2 * pf) - 4, listH, contentH);
 		float y = listTop - offset;
 		final String[] races = this.s.glueList(CustomGame.RACES, 0);
@@ -843,24 +851,22 @@ final class LanPages {
 		for (int i = 0; i < colorNames.length; i++) {
 			colorNames[i] = this.s.glue(CustomGame.COLOR_NAMES[i][0]);
 		}
-		final String[] teams = new String[Math.max(1, view.rows.size())];
+		final String[] teams = new String[view.teams];
 		for (int i = 0; i < teams.length; i++) {
 			teams[i] = Integer.toString(i + 1);
 		}
 		final String[] handicaps = { "100%", "90%", "80%", "70%", "60%", "50%" };
-		int lastForce = -1;
-		for (final LanLobbyView.Row row : rows) {
-			final int force = forceOf(row.slot);
-			if ((force >= 0) && (force != lastForce) && (force < this.lobbyMap.forces.size())) {
-				g.text(GlueText.plain(this.lobbyMap.forces.get(force)), x0, y, leftW - (2 * pf) - 24, headH,
-						t ? 34 : 21, g.palette.gold, Align.left);
+		for (final LanLobbyTeams.Group group : groups) {
+			if (group.heading != null) {
+				g.text(group.heading, x0, y, leftW - (2 * pf) - 24, headTextH, t ? 34 : 21, g.palette.gold, Align.left);
 				y += headH;
 			}
-			lastForce = force;
-			final float ry = y + ((rowH - ph) / 2);
-			drawSlot(g, view, row, x0, x1, xr, y, ry, rowH, ph, pp, nameW, raceW, teamW, colW, hcW, rdW, gp, t, races,
-					teams, colorNames, handicaps);
-			y += rowH + gp;
+			for (final LanLobbyView.Row row : group.rows) {
+				final float ry = y + ((rowH - ph) / 2);
+				drawSlot(g, view, row, x0, x1, xr, y, ry, rowH, ph, pp, nameW, raceW, teamW, colW, hcW, rdW, gp, t, races,
+						teams, colorNames, handicaps);
+				y += rowH + gp;
+			}
 		}
 		if (watchRows > 0) {
 			g.text(LauncherText.get("lan_observers_referees_head"), x0, y + (rowH * 0.3f), 600, rowH * 0.4f, t ? 28 : 17, g.palette.gold,
@@ -914,20 +920,25 @@ final class LanPages {
 		final float my = top + pf + (t ? 8 : 2);
 		g.fill(mx - 3, my - 3, ms + 6, ms + 6, 0xFF555555);
 		g.fill(mx, my, ms, ms, 0xFF000000);
-		final boolean known = (this.s.mapDetails != null) && this.model.isHosting() && (this.s.minimap != null);
-		g.image(known ? this.s.minimap : this.s.art.image(SkinArt.MINIMAP_UNKNOWN), mx, my, ms, ms);
+		final TextureRegion picture = lobbyPicture();
+		g.image(picture != null ? picture : this.s.art.image(SkinArt.MINIMAP_UNKNOWN), mx, my, ms, ms);
 		final float fx = mx + ms + (t ? 30 : 12);
 		final float fw = (rx + rightW) - fx - pf;
 		g.text(view.mapLabel(), fx, my - 4, fw, t ? 46 : 26, t ? 34 : 18, g.palette.text, Align.left);
 		final float fs = t ? 28 : 15;
-		final float kx = t ? 250 : 120;
 		final String[][] facts = { { LauncherText.get("lan_game_speed_colon"), LanText.speed(view.options.speed) },
 			{ LanText.observersLabel(), LanText.observers(view.options.observers) },
 			{ LauncherText.get("lan_lock_teams_colon"), view.options.lockTeams ? LanText.yes() : LanText.no() },
 			{ LauncherText.get("lan_teams_together_colon"), view.options.teamsTogether ? LanText.yes() : LanText.no() } };
+		float valueW = 0;
+		for (final String[] fact : facts) {
+			valueW = Math.max(valueW, g.width(fact[1], fs * FittedLine.LEAST) + 4);
+		}
+		// A long value takes room from the labels, which get smaller before they are cut.
+		final float kx = Math.min(t ? 250 : 120, Math.max(fw / 2, fw - valueW));
 		for (int i = 0; i < 4; i++) {
 			final float fy = my + (t ? 56 : 28) + (i * fs * 1.55f);
-			g.text(facts[i][0], fx, fy, kx, fs * 1.5f, fs, g.palette.gold, Align.left);
+			g.caption(facts[i][0], fx, fy, kx - 4, fs * 1.5f, fs, g.palette.gold);
 			g.fittedLine(facts[i][1], fx + kx, fy, fw - kx, fs * 1.5f, fs, g.palette.text, Align.left);
 		}
 		final float cy = top + th + gap;
@@ -952,7 +963,7 @@ final class LanPages {
 		for (int i = Math.max(0, lines.size() - shown); i < lines.size(); i++) {
 			final LanLauncherModel.ChatLine line = lines.get(i);
 			if (line.system) {
-				g.text(line.text, rx + pf + 10, ly, inner, lh, lf, g.palette.text2, Align.left);
+				g.fittedLine(line.text, rx + pf + 10, ly, inner, lh, lf, g.palette.text2, Align.left);
 			}
 			else {
 				final float nameWidth = g.width(line.from + ": ", lf);
@@ -1010,6 +1021,14 @@ final class LanPages {
 			}
 			g.button("lanStartOff", this.s.glue("KEY_START_GAME"), pri[0], b.backY, pri[1], b.backH, t ? 36 : 30, Gui.TONE_OFF);
 		}
+	}
+
+	/**
+	 * From one slot's top to the next: the usual, or a little less when that shows every slot without scrolling.
+	 */
+	static float slotPitch(final float room, final int slots, final float usual, final float least) {
+		final float fit = slots > 0 ? (float) Math.floor(room / slots) : usual;
+		return (fit < usual) && (fit >= least) ? fit : usual;
 	}
 
 	/**
@@ -1114,8 +1133,8 @@ final class LanPages {
 			}
 			final float delayW = delay(g, row.pingMs, x1, y + (rowH * 0.56f), rowH * 0.34f, t ? 22 : 14);
 			if (!tag.isEmpty()) {
-				g.fittedText(tag, x1 + delayW, y + (rowH * 0.56f), nameMax - delayW, rowH * 0.34f, t ? 22 : 14,
-						g.palette.gold, Align.left);
+				g.caption(tag, x1 + delayW, y + (rowH * 0.56f), nameMax - delayW, rowH * 0.34f, t ? 22 : 14,
+						g.palette.gold);
 			}
 		}
 		if (!player) {
@@ -1329,7 +1348,7 @@ final class LanPages {
 				final String[][] facts = { { LauncherText.get("lan_players"), details.suggested }, { LanText.mapSize(), details.size } };
 				for (int i = 0; i < facts.length; i++) {
 					final float fy = top + ms + 14 + (fs * 2) + (i * fs * 1.5f);
-					g.text(facts[i][0], rx, fy, rw * 0.45f, fs * 1.4f, fs, g.palette.gold, Align.left);
+					g.caption(facts[i][0], rx, fy, (rw * 0.45f) - 4, fs * 1.4f, fs, g.palette.gold);
 					g.fittedLine(facts[i][1], rx + (rw * 0.45f), fy, rw * 0.55f, fs * 1.4f, fs, g.palette.text, Align.left);
 				}
 			}
@@ -1394,7 +1413,7 @@ final class LanPages {
 				g.palette.text2, Align.left);
 		g.focus = "lanIp";
 		g.field("lanIp", this.ip, x + edge + 20, y + edge + (t ? 140 : 84), w - (2 * edge) - 40, t ? 120 : 90,
-				t ? 40 : 26, 21, "192.168.1.40");
+				t ? 40 : 26, 47, "192.168.1.40");
 		final String problem = this.model.ipError();
 		g.text(problem != null ? problem : "", x + edge + 20, y + edge + (t ? 270 : 168), w - (2 * edge) - 40,
 				t ? 44 : 30, t ? 30 : 19, RED, Align.left);

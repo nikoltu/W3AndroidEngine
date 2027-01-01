@@ -1,7 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -34,6 +36,7 @@ import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.lan.LanPlay;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.handlers.w3x.LeftGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
@@ -52,10 +55,19 @@ final class MeleeUIMenus {
 	private boolean questsButtonAvailable = true;
 	private boolean alliesButtonAvailable = true;
 	private boolean upperBarLocked;
+	private Runnable showEndGamePanel;
 	private SimpleButtonFrame chatButton;
-	private boolean savingFromMenu;
+	/** The save made because the memory runs low, until it is written. */
+	private FileHandle lowMemorySave;
+	private boolean savedForLowMemory;
+	/** The paths of the saves the player asked for, until their end is known. */
+	private final Set<String> savesFromMenu = new HashSet<>();
+	/** A map that saves every minute does not say every minute that it cannot. */
+	private boolean failedSaveTold;
 	private Runnable closeMenuAction;
 	private GlueTextButtonFrame[] escMenuButtons;
+	/** Null when the menu's frames have none. */
+	private StringFrame pauseButtonText;
 	private Runnable escMenuBackAction;
 
 	final MeleeUI ui;
@@ -63,6 +75,8 @@ final class MeleeUIMenus {
 	private int shownLumber = Integer.MIN_VALUE;
 	private int shownFoodUsed = Integer.MIN_VALUE;
 	private int shownFoodCap = Integer.MIN_VALUE;
+	/** The player the frames' numbers were shown of last: in a replay another one may have the same. */
+	private int shownPlayer = Integer.MIN_VALUE;
 
 	final UpkeepNotice upkeepNotice;
 
@@ -91,6 +105,9 @@ final class MeleeUIMenus {
 		this.ui.resourceBarGoldText.setWidth(this.ui.resourceBarUpkeepText.getAssignedWidth());
 
 		this.ui.upperButtonBar = this.ui.rootFrame.createSimpleFrame("UpperButtonBarFrame", this.ui.consoleUI, 0);
+		if (this.ui.upperButtonBar instanceof SimpleFrame) {
+			((SimpleFrame) this.ui.upperButtonBar).setChildrenInLayers(true);
+		}
 		this.ui.upperButtonBar.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.consoleUI, FramePoint.TOPLEFT, 0,
 				0));
 
@@ -213,7 +230,7 @@ final class MeleeUIMenus {
 		final UIFrame escMenuInnerMainPanel = this.ui.rootFrame.getFrameByName("MainPanel", 0);
 		final GlueTextButtonFrame pauseButton = (GlueTextButtonFrame) this.ui.rootFrame.getFrameByName("PauseButton",
 				0);
-		final StringFrame pauseButtonText = (StringFrame) this.ui.rootFrame.getFrameByName("PauseButtonText", 0);
+		this.pauseButtonText = (StringFrame) this.ui.rootFrame.getFrameByName("PauseButtonText", 0);
 		final GlueTextButtonFrame saveGameButton = (GlueTextButtonFrame) this.ui.rootFrame
 				.getFrameByName("SaveGameButton", 0);
 		final GlueTextButtonFrame loadGameButton = (GlueTextButtonFrame) this.ui.rootFrame
@@ -263,8 +280,6 @@ final class MeleeUIMenus {
 				final War3MapViewer viewer = MeleeUIMenus.this.ui.war3MapViewer;
 				final boolean pause = !viewer.isGamePaused(War3MapViewer.PauseSource.PLAYER);
 				MeleeUIMenus.this.ui.unitOrderListener.setGamePaused(pause);
-				MeleeUIMenus.this.ui.rootFrame.setText(pauseButtonText, MeleeUIMenus.this.ui.rootFrame.getTemplates()
-						.getDecoratedString(pause ? "KEY_RESUME_GAME" : "KEY_PAUSE_GAME"));
 			}
 		});
 		GameOptions.get().apply();
@@ -312,10 +327,11 @@ final class MeleeUIMenus {
 					if (store != null) {
 						this.ui.war3MapViewer.setRenderScale(store.percent() / 100f);
 					}
+					this.ui.war3MapViewer.graphicsOptionsChanged();
 				}, () -> {
 					this.closeMenuAction.run();
 					this.ui.openTouchLayoutEditor();
-				}, this.ui.war3MapViewer.getGameData());
+				}, this.ui.tooltips::setMenuTip, this.ui.war3MapViewer.getGameData());
 		this.ui.openMenuAction = () -> this.menuButton.onClick(Input.Buttons.LEFT);
 		this.closeMenuAction = () -> returnButton.onClick(Input.Buttons.LEFT);
 		this.escMenuButtons = new GlueTextButtonFrame[] { pauseButton, saveGameButton, loadGameButton,
@@ -348,12 +364,13 @@ final class MeleeUIMenus {
 				// An observer has no say in the game: its menu has no Pause Game.
 				pauseButton.setVisible(!MeleeUIMenus.this.ui.isSinglePlayerGame()
 						&& !((lanPlay != null) && lanPlay.isObserver()));
+				showPause();
 				setUpperButtonsEnabled(false);
 				MeleeUIMenus.this.ui.chat.closeEntry();
 				// A replay's menu has no Save Game, Load Game or Restart Mission (measured).
 				final boolean replay = MeleeUIMenus.this.ui.war3MapViewer.isReplayPlayback();
 				MeleeUIMenus.this.ui.gameMenu
-						.setSaveAndLoadEnabled(!MeleeUIMenus.this.ui.war3MapViewer.isNetworkGame() && !replay);
+						.setSaveAndLoadEnabled(isSavingAllowed());
 				endGameRestartButton.setEnabled(!MeleeUIMenus.this.ui.war3MapViewer.isNetworkGame()
 						&& !MeleeUIMenus.this.ui.war3MapViewer.isRestartMissionDisabled() && !replay);
 				if (markButton != null) {
@@ -375,6 +392,9 @@ final class MeleeUIMenus {
 				escMenuMainPanel.setVisible(false);
 				MeleeUIMenus.this.ui.smashEscMenu.setVisible(false);
 				escMenuInnerMainPanel.setVisible(false);
+				// F10 closes the menu from these pages too
+				escMenuInnerEndGamePanel.setVisible(false);
+				escMenuInnerConfirmQuitPanel.setVisible(false);
 			}
 		});
 		if (markButton != null) {
@@ -391,6 +411,7 @@ final class MeleeUIMenus {
 				updateEscMenuCurrentPanel(escMenuBackdrop, escMenuMainPanel, escMenuInnerEndGamePanel);
 			}
 		});
+		this.showEndGamePanel = () -> endGameButton.onClick(Input.Buttons.LEFT);
 		endGamePreviousButton.setOnClick(new Runnable() {
 			@Override
 			public void run() {
@@ -503,6 +524,15 @@ final class MeleeUIMenus {
 		this.ui.timeIndicator.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
 	}
 
+	/** The menu's pause button says what it does now, also when another player stopped the game or let it go on. */
+	void showPause() {
+		if (this.pauseButtonText != null) {
+			this.ui.rootFrame.setText(this.pauseButtonText, this.ui.rootFrame.getTemplates().getDecoratedString(
+					this.ui.war3MapViewer.isGamePaused(War3MapViewer.PauseSource.PLAYER) ? "KEY_RESUME_GAME"
+							: "KEY_PAUSE_GAME"));
+		}
+	}
+
 	private void updateEscMenuCurrentPanel(final UIFrame escMenuBackdrop, final UIFrame escMenuMainPanel,
 			final UIFrame escMenuInnerMainPanel) {
 		this.ui.smashEscMenu.setWidth(escMenuInnerMainPanel.getAssignedWidth());
@@ -598,7 +628,7 @@ final class MeleeUIMenus {
 
 	/**
 	 * The player panel of the frame being presented, when it is the player the bar shows; null without a frame (the
-	 * bar then asks the player). Zero in everything is a panel never written.
+	 * bar then asks the player).
 	 */
 	private PlayerPanelState panel() {
 		final SimFrame frame = this.ui.unitView.presentedFrame();
@@ -606,11 +636,7 @@ final class MeleeUIMenus {
 			return null;
 		}
 		final PlayerPanelState panel = frame.ui.panel;
-		if ((panel.playerIndex != this.ui.war3MapViewer.getViewingPlayerIndex())
-				|| ((panel.gold == 0) && (panel.lumber == 0) && (panel.foodCap == 0) && (panel.foodUsed == 0))) {
-			return null;
-		}
-		return panel;
+		return panel.written && (panel.playerIndex == this.ui.war3MapViewer.getViewingPlayerIndex()) ? panel : null;
 	}
 
 	/**
@@ -621,6 +647,10 @@ final class MeleeUIMenus {
 		final PlayerPanelState panel = panel();
 		if (panel == null) {
 			return;
+		}
+		if (panel.playerIndex != this.shownPlayer) {
+			this.shownPlayer = panel.playerIndex;
+			refreshResourceBar();
 		}
 		if (panel.gold != this.shownGold) {
 			this.shownGold = panel.gold;
@@ -717,8 +747,8 @@ final class MeleeUIMenus {
 		return GameUI.convertY(this.ui.uiViewport, -0.05f);
 	}
 
-	void followKeyboard() {
-		this.ui.gameMenu.followKeyboard(escMenuTop());
+	void updateGameMenu() {
+		this.ui.gameMenu.update(escMenuTop());
 	}
 
 	void setMenuFocus(final FocusableFrame frame) {
@@ -747,17 +777,87 @@ final class MeleeUIMenus {
 		this.ui.gameMenu.showLoadDialog();
 	}
 
-	private void saveFromMenu(final String name) {
-		this.ui.unitOrderListener.saveGame(name);
-		this.savingFromMenu = true;
-		this.ui.war3MapViewer.requestSaveGame(CSaveStorage.savedGame(name));
+	private boolean isSavingAllowed() {
+		return !this.ui.war3MapViewer.isNetworkGame() && !this.ui.war3MapViewer.isReplayPlayback();
 	}
 
-	private void onGameSaved(final FileHandle file, final boolean saved) {
-		if (this.savingFromMenu) {
-			this.savingFromMenu = false;
-			this.ui.messages.displayTimedText(0, 0, 10, saved ? savedMessage()
-					: this.ui.rootFrame.smashString("SMASH_SAVE_FAILED", "Could not save the game."));
+	/** Opens the game menu at the panel of a quick key; nothing while the menu or that panel is not to be had. */
+	void openQuickPanel(final QuickKey key) {
+		if ((this.ui.openMenuAction == null) || !this.menuButton.isEnabled()
+				|| (((key == QuickKey.SAVE) || (key == QuickKey.LOAD)) && !isSavingAllowed())) {
+			return;
+		}
+		this.ui.openMenuAction.run();
+		switch (key) {
+		case SAVE:
+			this.ui.gameMenu.showSaveDialog();
+			break;
+		case LOAD:
+			this.ui.gameMenu.showLoadDialog();
+			break;
+		case HELP:
+			this.ui.gameMenu.showHelp();
+			break;
+		case OPTIONS:
+			this.ui.gameMenu.showOptions();
+			break;
+		case QUIT:
+			this.showEndGamePanel.run();
+			break;
+		default:
+			break;
+		}
+	}
+
+	private void saveFromMenu(final String name) {
+		this.ui.unitOrderListener.saveGame(name);
+		final FileHandle file = CSaveStorage.savedGameToWrite(name);
+		this.savesFromMenu.add(file.path());
+		this.ui.war3MapViewer.requestSaveGame(file);
+	}
+
+	void saveForLowMemory(final String name) {
+		this.ui.unitOrderListener.saveGame(name);
+		this.lowMemorySave = CSaveStorage.savedGameToWrite(name);
+		this.ui.war3MapViewer.requestSaveGame(this.lowMemorySave);
+	}
+
+	boolean isSavedForLowMemory() {
+		return this.savedForLowMemory;
+	}
+
+	private void onGameSaved(final FileHandle file, final CSaveStorage.Written written) {
+		if ((this.lowMemorySave != null) && file.path().equals(this.lowMemorySave.path())) {
+			this.lowMemorySave = null;
+			if (written == CSaveStorage.Written.DONE) {
+				this.savedForLowMemory = true;
+				this.ui.messages.displayTimedText(0, 0, 20,
+						LauncherText.inGame("low_memory_saved", file.nameWithoutExtension()));
+			}
+			return;
+		}
+		final boolean fromMenu = this.savesFromMenu.remove(file.path());
+		if (written == CSaveStorage.Written.DONE) {
+			this.failedSaveTold = false;
+			if (fromMenu) {
+				LeftGame.remove(this.ui.war3MapViewer);
+				this.ui.messages.displayTimedText(0, 0, 10, savedMessage());
+			}
+		}
+		else if (fromMenu || !this.failedSaveTold) {
+			this.failedSaveTold = true;
+			this.ui.messages.displayTimedText(0, 0, 10, failedMessage(written));
+		}
+	}
+
+	private String failedMessage(final CSaveStorage.Written written) {
+		switch (written) {
+		case STORAGE_FULL:
+			return LauncherText.inGame("game_not_saved_full");
+		case NOT_WRITABLE:
+			return LauncherText.inGame("game_not_saved_file");
+		default:
+			return this.ui.rootFrame.smashString("SMASH_SAVE_FAILED", "Could not save the game.");
 		}
 	}
 
@@ -854,7 +954,7 @@ final class MeleeUIMenus {
 		return chat > 0 ? chat : fontHeights.getFieldFloatValue("WorldFrameMessage");
 	}
 
-	private void setChatFocus(final FocusableFrame frame) {
+	void setChatFocus(final FocusableFrame frame) {
 		if (frame == this.chatFocus) {
 			return;
 		}
@@ -922,7 +1022,7 @@ final class MeleeUIMenus {
 				this.ui.quitMission();
 				return;
 			}
-			refuseLoad(this.ui.rootFrame.getTemplates().getDecoratedString(SavedGameDialog.reasonKey(state)), byScript);
+			refuseLoad(SavedGameDialog.reason(this.ui.rootFrame, state), byScript);
 			return;
 		}
 		try {
@@ -943,7 +1043,7 @@ final class MeleeUIMenus {
 		}
 		catch (final IOException exc) {
 			Log.error(exc);
-			refuseLoad(exc.getMessage(), byScript);
+			refuseLoad(SavedGameDialog.reason(this.ui.rootFrame, SavedGame.Loadability.DAMAGED), byScript);
 		}
 	}
 

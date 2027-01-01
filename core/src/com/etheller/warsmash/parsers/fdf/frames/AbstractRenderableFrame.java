@@ -45,6 +45,8 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 	private int fieldStamp;
 	private boolean replaced;
 	private float renderScale = 1f;
+	/** Made when the frame is first drawn scaled or off its parents' scales; its own, as its children draw meanwhile. */
+	private ScaleMatrices scaleMatrices;
 	protected int level;
 	private float renderAlpha = 1f;
 	/** The owner and the holder of a frame kept beside its owner (a button keeps no children), whose opacity still reaches it. */
@@ -61,7 +63,7 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 	protected float assignedHeight;
 	protected float assignedWidth;
 
-	private FieldSpace fieldSpace() {
+	FieldSpace fieldSpace() {
 		if (this.fieldSpace == null) {
 			for (UIFrame frame = this; frame != null; frame = frame.getParent()) {
 				if (frame instanceof GameUI) {
@@ -267,6 +269,10 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 		this.renderBounds.height = height;
 	}
 
+	/** A script set the frame's points or size: a frame that sizes what it draws by itself has it follow from here on. */
+	public void sizedByScript() {
+	}
+
 	private FramePointAssignment getByPriority(final FramePoint[] priorities) {
 		FramePointAssignment filled = null;
 		for (final FramePoint priorityFramePoint : priorities) {
@@ -292,6 +298,11 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 	/** What places the frame, in the order of the points. */
 	public List<FramePointAssignment> getFramePointAssignments() {
 		return new ArrayList<>(this.framePointToAssignment.values());
+	}
+
+	/** What places this point of the frame; null for a point that is not set. */
+	public FramePointAssignment getFramePointAssignment(final FramePoint point) {
+		return this.framePointToAssignment.get(point);
 	}
 
 	/** The points the frame has, in the same order. */
@@ -321,6 +332,16 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 		placesChanged();
 		this.framePointToAssignment.put(setPoint.getMyPoint(), setPoint);
 		this.filledPoints.add(setPoint.getMyPoint());
+	}
+
+	/** Whether a point of the frame is set to this other frame. */
+	public boolean isPlacedBy(final UIFrame other) {
+		for (final FramePointAssignment assignment : this.framePointToAssignment.values()) {
+			if ((assignment instanceof SetPoint) && (((SetPoint) assignment).getOther() == other)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Whether the frame has no point but this one (none when null), so nothing else has placed it since. */
@@ -609,6 +630,96 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 		innerPositionBounds(gameUI, viewport);
 	}
 
+	/** Tells what a side of this frame is worked out from in {@link #positionBounds}. */
+	void sideGoesBy(final int side, final FrameRings rings) {
+		if ((this.parent == null) || (this instanceof GameUI)) {
+			return;
+		}
+		final boolean horizontal = (side == FrameRings.LEFT) || (side == FrameRings.RIGHT);
+		final int low = horizontal ? FrameRings.LEFT : FrameRings.BOTTOM;
+		final int high = horizontal ? FrameRings.RIGHT : FrameRings.TOP;
+		if (this.framePointToAssignment.isEmpty()) {
+			if (side == low) {
+				rings.goesBy(this, null, this.parent, low);
+			}
+			else {
+				rings.goesBy(this, null, this, low);
+			}
+			return;
+		}
+		final FramePointAssignment lowAnchor = horizontal ? getLeftAnchor() : getBottomAnchor();
+		final FramePointAssignment highAnchor = horizontal ? getRightAnchor() : getTopAnchor();
+		final FramePointAssignment middle = horizontal ? getCenterHorizontalAnchor() : getCenterVerticalAnchor();
+		final boolean sized = (horizontal ? this.assignedWidth : this.assignedHeight) != 0;
+		if (lowAnchor != null) {
+			if (side == low) {
+				goesByPoint(lowAnchor, horizontal, rings);
+			}
+			else if (!sized && (highAnchor != null)) {
+				goesByPoint(highAnchor, horizontal, rings);
+			}
+			else {
+				rings.goesBy(this, null, this, low);
+				if (!sized && (middle != null)) {
+					goesByPoint(middle, horizontal, rings);
+				}
+			}
+		}
+		else if (highAnchor != null) {
+			if (side == high) {
+				goesByPoint(highAnchor, horizontal, rings);
+			}
+			else {
+				rings.goesBy(this, null, this, high);
+				if (!sized && (middle != null)) {
+					goesByPoint(middle, horizontal, rings);
+				}
+			}
+		}
+		else if (middle != null) {
+			goesByPoint(middle, horizontal, rings);
+		}
+	}
+
+	private void goesByPoint(final FramePointAssignment anchor, final boolean horizontal, final FrameRings rings) {
+		if (!(anchor instanceof SetPoint)) {
+			return;
+		}
+		final SetPoint point = (SetPoint) anchor;
+		final int low = horizontal ? FrameRings.LEFT : FrameRings.BOTTOM;
+		final int high = horizontal ? FrameRings.RIGHT : FrameRings.TOP;
+		final FramePoint[] lows = horizontal ? LEFT_ANCHOR_PRIORITY : BOTTOM_ANCHOR_PRIORITY;
+		final FramePoint[] highs = horizontal ? RIGHT_ANCHOR_PRIORITY : TOP_ANCHOR_PRIORITY;
+		if (!isOneOf(point.getOtherPoint(), highs)) {
+			rings.goesBy(this, point, point.getOther(), low);
+		}
+		if (!isOneOf(point.getOtherPoint(), lows)) {
+			rings.goesBy(this, point, point.getOther(), high);
+		}
+	}
+
+	private static boolean isOneOf(final FramePoint point, final FramePoint[] points) {
+		for (final FramePoint each : points) {
+			if (each == point) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Where the point puts the frame now, on the screen as at the usual size. */
+	public float getPlaceX(final FramePointAssignment point, final GameUI gameUI, final Viewport viewport) {
+		final float x = anchorX(point, gameUI, viewport);
+		final FieldSpace space = fieldSpace();
+		return (space != null) && space.isSplit() && !isOnField() ? space.toFieldX(x) : x;
+	}
+
+	public float getPlaceY(final FramePointAssignment point, final GameUI gameUI, final Viewport viewport) {
+		final float y = anchorY(point, gameUI, viewport);
+		final FieldSpace space = fieldSpace();
+		return (space != null) && space.isSplit() && !isOnField() ? space.toFieldY(y) : y;
+	}
+
 	private float fromParentX(final float x) {
 		return isOnField(this.parent) == isOnField() ? x : isOnField() ? fromHudX(this, x) : toHudX(this.parent, x);
 	}
@@ -718,11 +829,27 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 		return this.framePointToAssignment.size() > 1;
 	}
 
+	private FramePoint firstPointOf(final FramePoint[] points) {
+		for (final FramePoint point : points) {
+			if (this.framePointToAssignment.containsKey(point)) {
+				return point;
+			}
+		}
+		return null;
+	}
+
 	private float pivotFraction(final boolean horizontal) {
 		if (this.framePointToAssignment.size() != 1) {
 			return 0.5f;
 		}
-		switch (this.framePointToAssignment.keySet().iterator().next()) {
+		FramePoint only = firstPointOf(LEFT_ANCHOR_PRIORITY);
+		if (only == null) {
+			only = firstPointOf(RIGHT_ANCHOR_PRIORITY);
+		}
+		if (only == null) {
+			only = firstPointOf(CENTER_HORIZ_ANCHOR_PRIORITY);
+		}
+		switch (only) {
 		case TOPLEFT:
 			return horizontal ? 0 : 1;
 		case TOP:
@@ -775,7 +902,18 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 		if ((this.renderScale == 1f) || (depth > 8) || this.framePointToAssignment.isEmpty()) {
 			return false;
 		}
-		for (final FramePointAssignment assignment : this.framePointToAssignment.values()) {
+		// Left, right and middle are all nine points; asked every frame, so it makes no iterator.
+		return allIgnoreAncestorScale(LEFT_ANCHOR_PRIORITY, depth) && allIgnoreAncestorScale(RIGHT_ANCHOR_PRIORITY, depth)
+				&& allIgnoreAncestorScale(CENTER_HORIZ_ANCHOR_PRIORITY, depth);
+	}
+
+	/** Whether every point the frame has of these is set to the screen or to a frame drawn at its own scale alone. */
+	private boolean allIgnoreAncestorScale(final FramePoint[] points, final int depth) {
+		for (final FramePoint point : points) {
+			final FramePointAssignment assignment = this.framePointToAssignment.get(point);
+			if (assignment == null) {
+				continue;
+			}
 			if (!(assignment instanceof SetPoint)) {
 				return false;
 			}
@@ -904,7 +1042,16 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 
 	@Override
 	public final void render(final SpriteBatch batch, final BitmapFont font20, final GlyphLayout glyphLayout) {
-		if (this.visible && !this.scriptHidden && !this.replaced && !isHiddenByAncestor()) {
+		renderInside(null, batch, font20, glyphLayout);
+	}
+
+	/**
+	 * @param drawn the frame that is being drawn with this one inside, whose own parents were found shown for that, or null
+	 */
+	final void renderInside(final UIFrame drawn, final SpriteBatch batch, final BitmapFont font20,
+			final GlyphLayout glyphLayout) {
+		if (this.visible && !this.scriptHidden && !this.replaced
+				&& (((drawn != null) && (drawn == this.parent)) || !isHiddenByAncestor())) {
 			final FieldSpace space = fieldSpace();
 			if ((space == null) || !space.isSplit() || (space.drawing == isOnField())) {
 				renderInPlace(batch, font20, glyphLayout);
@@ -922,11 +1069,11 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 
 	private void renderInPlace(final SpriteBatch batch, final BitmapFont font20, final GlyphLayout glyphLayout) {
 		final boolean detached = ignoresAncestorScale() && hasScaledAncestor();
-		final Matrix4 attached = detached ? new Matrix4(batch.getTransformMatrix()) : null;
 		if (detached) {
-			final Matrix4 own = new Matrix4(attached);
-			undoAncestorScales(own);
-			batch.setTransformMatrix(own);
+			final ScaleMatrices matrices = scaleMatrices();
+			matrices.attached.set(batch.getTransformMatrix());
+			undoAncestorScales(matrices.drawn.set(matrices.attached));
+			batch.setTransformMatrix(matrices.drawn);
 		}
 		if (this.renderScale != 1f) {
 			renderScaled(batch, font20, glyphLayout);
@@ -935,19 +1082,33 @@ public abstract class AbstractRenderableFrame implements UIFrame {
 			renderFaded(batch, font20, glyphLayout);
 		}
 		if (detached) {
-			batch.setTransformMatrix(attached);
+			batch.setTransformMatrix(this.scaleMatrices.attached);
 		}
 	}
 
 	private void renderScaled(final SpriteBatch batch, final BitmapFont font20, final GlyphLayout glyphLayout) {
 		final float centerX = getScalePivotX();
 		final float centerY = getScalePivotY();
-		final Matrix4 outer = new Matrix4(batch.getTransformMatrix());
-		final Matrix4 scaled = new Matrix4(outer).translate(centerX, centerY, 0).scale(this.renderScale,
-				this.renderScale, 1f).translate(-centerX, -centerY, 0);
-		batch.setTransformMatrix(scaled);
+		final ScaleMatrices matrices = scaleMatrices();
+		matrices.outer.set(batch.getTransformMatrix());
+		batch.setTransformMatrix(matrices.drawn.set(matrices.outer).translate(centerX, centerY, 0)
+				.scale(this.renderScale, this.renderScale, 1f).translate(-centerX, -centerY, 0));
 		renderFaded(batch, font20, glyphLayout);
-		batch.setTransformMatrix(outer);
+		batch.setTransformMatrix(matrices.outer);
+	}
+
+	private ScaleMatrices scaleMatrices() {
+		if (this.scaleMatrices == null) {
+			this.scaleMatrices = new ScaleMatrices();
+		}
+		return this.scaleMatrices;
+	}
+
+	private static final class ScaleMatrices {
+		private final Matrix4 attached = new Matrix4();
+		private final Matrix4 outer = new Matrix4();
+		/** Handed to the batch, which copies it. */
+		private final Matrix4 drawn = new Matrix4();
 	}
 
 	private void renderFaded(final SpriteBatch batch, final BitmapFont font20, final GlyphLayout glyphLayout) {

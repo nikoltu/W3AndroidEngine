@@ -55,7 +55,7 @@ class ItemsToTheLastChargeTest {
 		void whileSaid(final String what, final ContinuedGame game) {
 			final String[] said = what.split(" ");
 			if (said[0].equals(this.event) && (this.times-- > 0)) {
-				this.act.accept(game, (CItem) game.game.getWidget(Integer.parseInt(said[2])));
+				this.act.accept(game, (CItem) game.told(Integer.parseInt(said[2])));
 			}
 		}
 	}
@@ -388,7 +388,7 @@ class ItemsToTheLastChargeTest {
 			// The items in the order they were met: Lua keeps the numbers of handles from being used again for longer.
 			final String[] words = what.split(" ");
 			final int at = words[0].equals("heard") ? 3 : 1;
-			final CWidget item = game.game.getWidget(Integer.parseInt(words[at]));
+			final CWidget item = game.told(Integer.parseInt(words[at]));
 			if (!this.met.contains(item)) {
 				this.met.add(item);
 			}
@@ -461,7 +461,7 @@ class ItemsToTheLastChargeTest {
 			}
 			final int time = times[0]++;
 			if (time == 1) {
-				now.call("RemoveItem", now.game.getWidget(Integer.parseInt(what.substring(what.indexOf(' ') + 1))));
+				now.call("RemoveItem", now.told(Integer.parseInt(what.substring(what.indexOf(' ') + 1))));
 				now.call("RemoveItem", lying.get(11));
 			}
 			else if (time == 4) {
@@ -580,7 +580,7 @@ class ItemsToTheLastChargeTest {
 		assertEquals(100, restocked.get(1) - restocked.get(0));
 		assertEquals(100, restocked.get(2) - restocked.get(1));
 		// Counts as far as a script may go, and types there are none of.
-		for (final int[] count : new int[][] { { -1, 3, -1 }, { Integer.MIN_VALUE, 3, Integer.MIN_VALUE }, { 5, 3, 3 }, { 5, -1, -1 },
+		for (final int[] count : new int[][] { { -1, 3, -1 }, { Integer.MIN_VALUE, 3, Integer.MIN_VALUE }, { 5, 3, 3 }, { 5, -1, 1 },
 				{ Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE } }) {
 			game.call("AddItemToStock", shop, item, count[0], count[1]);
 			assertEquals(count[2], stock(game, shop));

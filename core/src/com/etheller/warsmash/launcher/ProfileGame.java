@@ -101,6 +101,11 @@ public final class ProfileGame {
 		return "victory".equals(this.result);
 	}
 
+	/** The result as the score screen told it: a player who leaves a LAN game has lost it. */
+	public String shownResult() {
+		return SOURCE_LAN.equals(this.source) && !this.observer && "quit".equals(this.result) ? "defeat" : this.result;
+	}
+
 	/**
 	 * Whether the game counts in the statistics (wins, losses, races, hours and the filters' totals). A game after a
 	 * cheat does not, except a campaign mission won: that mission is completed all the same. Of a game that was left and

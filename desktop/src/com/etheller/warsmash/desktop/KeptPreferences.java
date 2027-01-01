@@ -13,7 +13,6 @@ import java.util.Set;
 import java.util.function.Function;
 
 import com.badlogic.gdx.Preferences;
-import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.etheller.warsmash.util.KeptFile;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.ProgramLock;
@@ -80,7 +79,8 @@ public final class KeptPreferences implements Preferences {
 			takeOver(mine, merged);
 		}
 		catch (final IOException e) {
-			throw new GdxRuntimeException("Error writing preferences: " + this.file, e);
+			// A full disk or a folder that may not be written ends no menu: the changes go along with the next write.
+			Log.error("The settings could not be written: " + e);
 		}
 	}
 

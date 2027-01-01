@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.StringBundle;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
 
 class CGameplayConstantsMiscKeysTest {
 	private static CGameplayConstants constants(final String misc) {
@@ -36,6 +38,9 @@ class CGameplayConstantsMiscKeysTest {
 		assertFalse(stock.isAnimatedUnitsBestowAuras());
 		assertFalse(stock.isMoveSpeedBonusesStack());
 		assertTrue(stock.isMassTeleportCluster());
+		assertTrue(stock.isTownPortalCluster());
+		assertTrue(stock.isAmuletOfRecallCluster());
+		assertTrue(stock.isDarkSummoningCluster());
 		assertEquals(0.25f, stock.getReactionDelay(), 1e-6f);
 		assertEquals(1.66f, stock.getEtherealHealBonus(), 1e-6f);
 	}
@@ -54,5 +59,45 @@ class CGameplayConstantsMiscKeysTest {
 		assertFalse(map.isMassTeleportCluster());
 		assertEquals(5f, map.getReactionDelay(), 1e-6f);
 		assertEquals(3f, map.getEtherealHealBonus(), 1e-6f);
+	}
+
+	@Test
+	void eachClusterKeySwitchesItsOwnTeleportOnly() {
+		final String[] keys = { "MassTeleportCluster", "TownPortalCluster", "AmuletOfRecallCluster",
+				"DarkSummoningCluster" };
+		for (int i = 0; i < keys.length; i++) {
+			final CGameplayConstants map = constants(keys[i] + "=0\n");
+			assertEquals(i != 0, map.isMassTeleportCluster(), keys[i]);
+			assertEquals(i != 1, map.isTownPortalCluster(), keys[i]);
+			assertEquals(i != 2, map.isAmuletOfRecallCluster(), keys[i]);
+			assertEquals(i != 3, map.isDarkSummoningCluster(), keys[i]);
+		}
+	}
+
+	@Test
+	void theUpgradeConstantOverridesTheKindOfMap() {
+		for (final boolean melee : new boolean[] { false, true }) {
+			assertEquals(!melee, constants("ReactionDelay=1\n").isUpgradeInProgressIdChange(melee));
+			assertFalse(constants("UpgradeInProgressIdChange=0\n").isUpgradeInProgressIdChange(melee));
+			assertTrue(constants("UpgradeInProgressIdChange=1\n").isUpgradeInProgressIdChange(melee));
+		}
+	}
+
+	/** Every attack type takes its entry by its number, however few a map's list has. */
+	@Test
+	void aShortListOfTheDamageToEtherealUnitsHasAnEntryForEveryAttackType() {
+		final float[] few = constants("EtherealDamageBonus=0,2\n").getEtherealDamageBonus();
+		final float[] all = constants("EtherealDamageBonus=0,0.5,0,1.66,0,1.66,0\n").getEtherealDamageBonus();
+		assertEquals(CAttackType.VALUES.length, few.length);
+		assertEquals(0, few[CAttackType.NORMAL.ordinal()]);
+		assertEquals(1, few[CAttackType.HERO.ordinal()]);
+		assertArrayEquals(new float[] { 1.66f, 0, 0.5f, 0, 1.66f, 0, 0, 1 }, all);
+	}
+
+	@Test
+	void levelsAreReadUpToTheHighestOneAMapCanUse() {
+		assertEquals(10000, constants("MaxHeroLevel=10000\n").getMaxHeroLevel());
+		assertEquals(0, constants("MaxHeroLevel=10\nNeedHeroXP=,\n").getNeedHeroXP(0));
+		assertEquals(0, constants("MaxHeroLevel=0\n").getNeedHeroXP(3));
 	}
 }

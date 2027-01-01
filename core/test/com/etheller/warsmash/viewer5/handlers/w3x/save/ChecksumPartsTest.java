@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -13,8 +14,10 @@ import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassType;
+import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
@@ -106,5 +109,20 @@ class ChecksumPartsTest {
 			assertEquals(!change.getKey().equals("jass"), same.value() != other.value(), change.getKey());
 			assertEquals(List.of(change.getKey()), different(same, other));
 		}
+	}
+
+	@Test
+	void whatTheMapKeepsOfItsOwnPlayerDoesNotCountBesideAComputerPlayerEither() throws Exception {
+		final ContinuedGame game = new ContinuedGame(new RandomWorld(RandomWorld.Kind.COMPUTER, List.of()));
+		game.playTo(3);
+		final GlobalScope computer = game.game.getPlayer(1).getAiScript().getGlobalScope();
+		computer.createGlobal("ownOfComputer", JassType.INTEGER);
+		final int before = SimulationChecksum.compute(game.game);
+		game.game.getGlobalScope().getAssignableGlobal("heard").setValue(new IntegerJassValue(4));
+		assertEquals(4, computer.getGlobal("heard").visit(IntegerJassValueVisitor.getInstance()), "one variable");
+		assertEquals(before, SimulationChecksum.compute(game.game));
+		computer.getAssignableGlobal("ownOfComputer").setValue(new IntegerJassValue(1000));
+		assertNotEquals(before, SimulationChecksum.compute(game.game));
+		game.close();
 	}
 }

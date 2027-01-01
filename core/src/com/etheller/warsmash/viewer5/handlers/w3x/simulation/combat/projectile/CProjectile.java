@@ -207,6 +207,11 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 			@Override
 			public void onFire(final CSimulation simulation) {
 				hit(simulation);
+				if (!CProjectile.this.done) {
+					// What it hit has sent it back, and the game has already taken it out of the air.
+					CProjectile.this.done = true;
+					flyAgain(simulation);
+				}
 			}
 		};
 		timer.startAt(game, hitTime);
@@ -253,6 +258,10 @@ public abstract class CProjectile extends CExtensibleHandleAbstract implements C
 	}
 
 	protected abstract void onHitTarget(CSimulation game);
+
+	/** Sets out for its new target from where it is, as another missile. */
+	protected void flyAgain(final CSimulation game) {
+	}
 
 	private void hit(final CSimulation game) {
 		final boolean before = enterCast(game);

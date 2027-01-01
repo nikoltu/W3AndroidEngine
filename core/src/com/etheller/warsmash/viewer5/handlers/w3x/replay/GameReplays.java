@@ -5,11 +5,18 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 import java.util.zip.CRC32;
 
 import com.badlogic.gdx.Gdx;
@@ -23,6 +30,7 @@ import com.etheller.warsmash.launcher.MapFiles;
 import com.etheller.warsmash.parsers.w3x.War3Map;
 import com.etheller.warsmash.launcher.StorageRoot;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.CampaignMaps;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -34,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayException;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayHeader;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
 import net.warsmash.util.FileClaim;
 
@@ -46,6 +55,12 @@ public final class GameReplays {
 	public static final String FOLDER = "Replay";
 	public static final String EXTENSION = ".wsr";
 	public static final String LAST_REPLAY = "LastReplay";
+	/** The folder in that of the replays where each game's replay is kept, when the player wants all of them. */
+	public static final String KEPT_FOLDER = "Autosaved";
+	/** What some system the folder may be copied to refuses in a file name. */
+	private static final Pattern NOT_IN_A_NAME = Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]");
+	/** Disks take names of 255 bytes: this leaves room for a number behind the name and the longest extension. */
+	private static final int MOST_KEPT_NAME_BYTES = 240;
 	/** More recordings than this are not under way at once; the names are held by something else. */
 	private static final int MOST_AT_ONCE = 100;
 	/**
@@ -209,19 +224,17 @@ public final class GameReplays {
 	public static CReplayHeader header(final DataSource dataSource, final String mapFile, final War3MapViewer viewer,
 			final War3MapConfig config, final int localPlayerIndex, final long recordedAt) throws IOException {
 		final long[] map = mapChecksum(dataSource, mapFile);
-		return CReplayHeader.of(engineVersion(), BuildInfo.current().getBuildId(),
-				BuildInfo.current().isOfficial(), mapFile, (int) map[0], map[1], dataChecksum(dataSource),
-				recordedAt, viewer.getGameSeed(), localPlayerIndex, viewer.getTimeScale(), config,
-				CHECKSUM_INTERVAL, CGameCache.snapshot(), viewer.isCampaignGame())
-				.withStartTime(viewer.getGameStartTime());
+		return startedHeader(mapFile, viewer, config, localPlayerIndex, recordedAt).withContents((int) map[0], map[1],
+				dataChecksum(dataSource));
 	}
 
-	/** The same, with the players that play with a keyboard and mouse marked (bit i: player slot i). */
-	public static CReplayHeader header(final DataSource dataSource, final String mapFile, final War3MapViewer viewer,
-			final War3MapConfig config, final int localPlayerIndex, final long recordedAt,
-			final int keyboardAndMouseSlots) throws IOException {
-		return header(dataSource, mapFile, viewer, config, localPlayerIndex, recordedAt)
-				.withKeyboardAndMouseSlots(keyboardAndMouseSlots);
+	/** The header without the checksums, see {@link ReplayHeaderAhead}. */
+	public static CReplayHeader startedHeader(final String mapFile, final War3MapViewer viewer,
+			final War3MapConfig config, final int localPlayerIndex, final long recordedAt) {
+		return CReplayHeader.of(engineVersion(), BuildInfo.current().getBuildId(),
+				BuildInfo.current().isOfficial(), mapFile, 0, 0, 0, recordedAt, viewer.getGameSeed(), localPlayerIndex, viewer.getTimeScale(), config,
+				CHECKSUM_INTERVAL, CGameCache.snapshot(), viewer.isCampaignGame())
+				.withStartTime(viewer.getGameStartTime());
 	}
 
 	public static ReplayRecording startRecording(final War3MapViewer viewer, final CReplayHeader header)
@@ -240,6 +253,9 @@ public final class GameReplays {
 				: lastReplay();
 		final ReplayRecording recording = record(viewer.simulation, header, forced != null ? target : null, target,
 				checksum != null ? checksum : SimulationChecksum.sliced(header.getChecksumInterval()));
+		if (forced == null) {
+			recording.keepCopyIf(() -> GameOptions.get().isKeepEveryReplay());
+		}
 		viewer.setReplaySession(recording);
 		return recording;
 	}
@@ -268,6 +284,40 @@ public final class GameReplays {
 		throw new IOException("no name is free for a recording in " + folder());
 	}
 
+	/**
+	 * Copies the replay of a game that ended into {@link #KEPT_FOLDER}, under the time the game started and its map's
+	 * name; no file there is ever written over.
+	 */
+	static FileHandle keepCopy(final FileHandle replay, final CReplayHeader header) throws IOException {
+		final FileHandle folder = replay.sibling(KEPT_FOLDER);
+		Files.createDirectories(folder.file().toPath());
+		final String name = keptName(header);
+		for (int number = 1;; number++) {
+			final FileHandle copy = folder.child(name + (number > 1 ? " " + number : "") + EXTENSION);
+			try {
+				AtomicFileWrite.writeNew(copy.file(), out -> Files.copy(replay.file().toPath(), out));
+			}
+			catch (final FileAlreadyExistsException taken) {
+				// also by another program that keeps a replay in the same second
+				continue;
+			}
+			GameMarks.follow(replay.file(), copy.file(), false);
+			return copy;
+		}
+	}
+
+	private static String keptName(final CReplayHeader header) {
+		final String path = header.getMapPath();
+		final String file = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+		final String map = NOT_IN_A_NAME.matcher(file.replaceFirst("(?i)\\.w3[xmn]$", "")).replaceAll("");
+		String name = (DateTimeFormatter.ofPattern("yyyy-MM-dd HH-mm-ss", Locale.ROOT).withZone(ZoneId.systemDefault())
+				.format(Instant.ofEpochMilli(header.getRecordedAt())) + " " + map).trim();
+		while (name.getBytes(StandardCharsets.UTF_8).length > MOST_KEPT_NAME_BYTES) {
+			name = name.substring(0, name.offsetByCodePoints(name.length(), -1)).trim();
+		}
+		return name;
+	}
+
 	private static String temporaryName(final int number) {
 		return TEMP_REPLAY + (number > 1 ? " " + number : "") + EXTENSION;
 	}
@@ -275,6 +325,11 @@ public final class GameReplays {
 	/** Whether a replay has the name of one that is being written, or that a cut off game left. */
 	public static boolean isTemporary(final String fileName) {
 		return fileName.matches(TEMP_REPLAY + "( [0-9]+)?\\" + EXTENSION);
+	}
+
+	/** Whether the next game may write its own replay over one of this name, which lies in {@link #FOLDER} itself. */
+	public static boolean isWrittenByGames(final String fileName) {
+		return fileName.matches("(?i)(" + TEMP_REPLAY + "( [0-9]+)?|" + LAST_REPLAY + ")\\" + EXTENSION);
 	}
 
 	public static CReplay load(final FileHandle file) throws IOException {
@@ -516,10 +571,30 @@ public final class GameReplays {
 	 * same for the data of any graphics set: the simulation does not read the graphics packages.
 	 */
 	public static int dataChecksum(final DataSource gameData) throws IOException {
+		final CRC32 crc = new CRC32();
+		addFiles(crc, gameData.graphicsIndependent(), DATA_FILES);
+		return (int) crc.getValue();
+	}
+
+	/**
+	 * The same with the files a replay's header does not vouch for (one more file in it would refuse every replay there
+	 * is): the computer players' scripts and what the changes of a map's objects are read by.
+	 */
+	public static int sharedDataChecksum(final DataSource gameData) throws IOException {
 		final DataSource dataSource = gameData.graphicsIndependent();
 		final CRC32 crc = new CRC32();
+		addFiles(crc, dataSource, DATA_FILES);
+		addFiles(crc, dataSource, "Scripts\\human.ai", "Scripts\\orc.ai", "Scripts\\undead.ai", "Scripts\\elf.ai",
+				"Units\\UnitMetaData.slk", "Units\\AbilityMetaData.slk", "Units\\AbilityBuffMetaData.slk",
+				"Units\\UpgradeMetaData.slk", "Units\\UpgradeEffectMetaData.slk", "Units\\DestructableMetaData.slk",
+				"Doodads\\DoodadMetaData.slk");
+		return (int) crc.getValue();
+	}
+
+	private static void addFiles(final CRC32 crc, final DataSource dataSource, final String... files)
+			throws IOException {
 		final byte[] buffer = new byte[1 << 16];
-		for (final String file : DATA_FILES) {
+		for (final String file : files) {
 			crc.update(file.getBytes(StandardCharsets.UTF_8));
 			long size = -1;
 			if (dataSource.has(file)) {
@@ -538,7 +613,6 @@ public final class GameReplays {
 				crc.update((int) (size >>> shift));
 			}
 		}
-		return (int) crc.getValue();
 	}
 
 	/** Tells when {@link #dataChecksum} has to be made again: the files it reads that are files of their own. */
@@ -559,8 +633,19 @@ public final class GameReplays {
 
 	/** The CRC-32 and the size of the map file. */
 	public static long[] mapChecksum(final DataSource dataSource, final String mapFile) throws IOException {
+		return mapChecksum(dataSource, mapFile, () -> false);
+	}
+
+	/** @param stopped asked between the parts of the file, whether to give up with an error */
+	static long[] mapChecksum(final DataSource dataSource, final String mapFile, final BooleanSupplier stopped)
+			throws IOException {
 		final CRC32 crc = new CRC32();
-		final long size = readMap(dataSource, mapFile, (buffer, length) -> crc.update(buffer, 0, length));
+		final long size = readMap(dataSource, mapFile, (buffer, length) -> {
+			if (stopped.getAsBoolean()) {
+				throw new InterruptedIOException("Not needed any more");
+			}
+			crc.update(buffer, 0, length);
+		});
 		return new long[] { crc.getValue(), size };
 	}
 
@@ -611,7 +696,7 @@ public final class GameReplays {
 	}
 
 	private interface MapBytes {
-		void read(byte[] buffer, int length);
+		void read(byte[] buffer, int length) throws IOException;
 	}
 
 	private static long readMap(final DataSource dataSource, final String mapFile, final MapBytes sink)

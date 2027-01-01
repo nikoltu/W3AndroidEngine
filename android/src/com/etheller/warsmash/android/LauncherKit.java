@@ -19,6 +19,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Bundle;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -26,10 +27,13 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.SkinArt;
+import com.etheller.warsmash.launcher.SliderSteps;
 import com.etheller.warsmash.launcher.TabGlow;
 
 /**
@@ -902,6 +906,9 @@ final class LauncherKit {
 		private Listener listener;
 		private int value;
 		private int stops;
+		private int places;
+		private CharSequence caption;
+		private TextView shown;
 		private final int touchSlop;
 		private float downX;
 		private float downY;
@@ -933,6 +940,57 @@ final class LauncherKit {
 		/** A slider of that many places the knob stands on, one after the other; 0 leaves it free. */
 		void setStops(final int stops) {
 			this.stops = stops;
+		}
+
+		/** How many values a slider has whose knob goes freely between them, for the steps of a screen reader. */
+		void setPlaces(final int places) {
+			this.places = places;
+		}
+
+		/** @param shown the view that shows the value beside the slider, or null where only its ends are named */
+		void setSpoken(final CharSequence caption, final TextView shown) {
+			this.caption = caption;
+			this.shown = shown;
+			Spoken.silent(shown);
+		}
+
+		private CharSequence spokenValue() {
+			return this.shown != null ? this.shown.getText()
+					: getContext().getString(R.string.options_percent, this.value);
+		}
+
+		@Override
+		public void onInitializeAccessibilityNodeInfo(final AccessibilityNodeInfo info) {
+			super.onInitializeAccessibilityNodeInfo(info);
+			info.setClassName(SeekBar.class.getName());
+			info.setContentDescription(this.caption == null ? spokenValue() : this.caption + ", " + spokenValue());
+			// It is clickable for the finger only: a click by itself does nothing.
+			info.setClickable(false);
+			info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+			if (isEnabled() && (this.value < 100)) {
+				info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+			}
+			if (isEnabled() && (this.value > 0)) {
+				info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+			}
+		}
+
+		@Override
+		public boolean performAccessibilityAction(final int action, final Bundle arguments) {
+			final boolean up = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+			if (!up && (action != AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+				return super.performAccessibilityAction(action, arguments);
+			}
+			final int next = SliderSteps.next(this.value, this.places, up);
+			if (!isEnabled() || (next == this.value)) {
+				return false;
+			}
+			setValue(next);
+			if (this.listener != null) {
+				this.listener.changed(next, true);
+			}
+			announceForAccessibility(spokenValue());
+			return true;
 		}
 
 		private float travel() {

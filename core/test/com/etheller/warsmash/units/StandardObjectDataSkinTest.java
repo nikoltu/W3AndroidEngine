@@ -3,6 +3,8 @@ package com.etheller.warsmash.units;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -127,5 +129,25 @@ class StandardObjectDataSkinTest {
 		assertEquals("three\\bush", hd.getField("file"));
 		assertEquals(3, hd.getFieldValue("numVar"));
 		assertEquals(1, hd.getClassic().getFieldValue("numVar"));
+	}
+
+	/** The skins are the largest texts of 2.0 data; only what a map has of its own is compared with them. */
+	@Test
+	void theSkinIsReadOnceForAMapWithoutTablesOfItsOwn() throws Exception {
+		final int[] reads = new int[1];
+		final DataSource game = new FolderDataSource(game().toPath()) {
+			@Override
+			public InputStream getResourceAsStream(final String path) throws IOException {
+				if (path.endsWith("UnitSkin.txt")) {
+					reads[0]++;
+				}
+				return super.getResourceAsStream(path);
+			}
+		};
+		final DataSource map = new FolderDataSource(folder("map", "war3map.j", "").toPath());
+		final WarcraftData units = new StandardObjectData(new CompoundDataSource(Arrays.asList(game, map)),
+				GraphicsSet.CLASSIC, map).getStandardUnits();
+		assertEquals(1, reads[0]);
+		assertEquals("units\\human\\footman\\footman", units.get("hfoo").getField("file"));
 	}
 }

@@ -61,9 +61,15 @@ public final class PerfIndicator {
 	}
 
 	/** The device's thermal status (0 none ... 6 shutdown), -1 when it does not tell one. */
-	static int thermalStatus() {
+	public static int thermalStatus() {
 		final Probe platform = probe;
 		return platform == null ? -1 : platform.thermalStatus();
+	}
+
+	/** The device's temperature in degrees Celsius, NaN when it does not tell one. */
+	public static float temperatureC() {
+		final Probe platform = probe;
+		return platform == null ? Float.NaN : platform.temperatureC();
 	}
 
 	/**

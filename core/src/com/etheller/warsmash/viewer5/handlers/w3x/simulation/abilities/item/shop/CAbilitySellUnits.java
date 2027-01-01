@@ -271,9 +271,7 @@ public final class CAbilitySellUnits extends AbstractCAbility {
 		// Measured on 1.29: a camp keeps its units off the border of its pathing picture, as a building that trains does.
 		soldUnit.placeTrainedUnit(game, caster, null);
 		game.unitTrainedEvent(caster, soldUnit);
-		final CAbilityNeutralBuilding neutralBuildingData = caster.getNeutralBuildingData();
-		final CUnit buyingUnit = neutralBuildingData == null ? null
-				: neutralBuildingData.getPatron(playerIndex);
+		final CUnit buyingUnit = CAbilityNeutralBuilding.patronOf(caster, playerIndex);
 		CShopEvents.fireSellEvents(game, caster, soldUnit, buyingUnit);
 		CUnit.alertCreepsToPurchase(game, caster, game.getGameplayConstants().getUnitSaleAggroRange(), soldUnit,
 				buyingUnit);

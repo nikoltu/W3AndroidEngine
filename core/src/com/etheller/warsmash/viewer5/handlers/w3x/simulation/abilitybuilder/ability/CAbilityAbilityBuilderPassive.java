@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -14,6 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitTypeRequirement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityVisitor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbilityGenericSingleIconPassiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.callback.stringcallbacks.ABStringCallback;
@@ -51,7 +53,7 @@ public class CAbilityAbilityBuilderPassive extends AbilityGenericSingleIconPassi
 		this.config = config;
 		this.localStore = localStore;
 		localStore.put(ABLocalStoreKeys.ABILITY, this);
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		final int levels = editorData.getFieldAsInteger(AbilityFields.LEVELS, 0);
 		localStore.put(ABLocalStoreKeys.ISABILITYLEVELED, levels > 1);
 		localStore.put(ABLocalStoreKeys.ISABILITYMAGIC, false);
@@ -108,25 +110,25 @@ public class CAbilityAbilityBuilderPassive extends AbilityGenericSingleIconPassi
 	
 	@Override
 	public int getAbilityIntField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getFieldValue(field);
 	}
 	
 	@Override
 	public float getAbilityFloatField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getFieldFloatValue(field);
 	}
 	
 	@Override
 	public String getAbilityStringField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getField(field);
 	}
 	
 	@Override
 	public boolean getAbilityBooleanField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getFieldValue(field) != 0;
 	}
 
@@ -207,8 +209,8 @@ public class CAbilityAbilityBuilderPassive extends AbilityGenericSingleIconPassi
 			if (item.getItemType().isIgnoreCooldown()) {
 				return War3ID.NONE;
 			} else {
-				if (item.getItemType().getCooldownGroup() != null) {
-					return item.getItemType().getCooldownGroup();
+				if (item.getCooldownGroup() != null) {
+					return item.getCooldownGroup();
 				}
 			}
 			return getCode();
@@ -329,6 +331,7 @@ public class CAbilityAbilityBuilderPassive extends AbilityGenericSingleIconPassi
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(CSimulation game, CUnit unit) {
 	}
 

@@ -113,10 +113,11 @@ class DamagedArchiveTest {
 		return Arrays.copyOf(buffer, length + 1);
 	}
 
-	private static byte[] bzipped(final byte[] sector) throws IOException {
+	static byte[] bzipped(final byte[] sector) throws IOException {
 		final ByteArrayOutputStream out = new ByteArrayOutputStream();
 		out.write(0x10);
-		try (BZip2CompressorOutputStream stream = new BZip2CompressorOutputStream(out)) {
+		// the smallest blocks: the reader makes room for a whole one each time, whatever is in it
+		try (BZip2CompressorOutputStream stream = new BZip2CompressorOutputStream(out, 1)) {
 			stream.write(sector);
 		}
 		return out.toByteArray();
@@ -139,7 +140,9 @@ class DamagedArchiveTest {
 
 	private static Stored sectored(final String name, final byte[] content, final List<byte[]> sectors,
 			final int size, final int flags) {
-		final int key = Cryption.HashString(name, Cryption.MPQ_HASH_FILE_KEY);
+		final int nameKey = Cryption.HashString(name.substring(name.lastIndexOf('\\') + 1), Cryption.MPQ_HASH_FILE_KEY);
+		// a key that depends on the place is that of the first file, behind the header of the oldest version
+		final int key = (flags & FIX_KEY) != 0 ? Cryption.adjustFileDecryptKey(nameKey, 32, size) : nameKey;
 		final boolean encrypted = (flags & ENCRYPTED) != 0;
 		final ByteBuffer table = ByteBuffer.allocate((sectors.size() + 1) * 4).order(ByteOrder.LITTLE_ENDIAN);
 		final ByteArrayOutputStream data = new ByteArrayOutputStream();

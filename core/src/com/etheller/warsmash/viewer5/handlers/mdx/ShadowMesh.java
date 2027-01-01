@@ -254,7 +254,15 @@ final class ShadowMesh {
 			if (layers.isEmpty() || (skin == null) || (skin.length != (vertices * 8))) {
 				return null;
 			}
-			final MdlxLayer layer = layers.get(0);
+			final long[] types = new long[layers.size()];
+			for (int j = 0; j < types.length; j++) {
+				types[j] = layers.get(j).shaderTypeId;
+			}
+			final int[] hdLayers = SetupGeosets.hdLayers(types);
+			if (hdLayers.length != 1) {
+				return null;
+			}
+			final MdlxLayer layer = layers.get(hdLayers[0]);
 			final int coordId = (int) layer.getCoordId();
 			if ((coordId < 0) || (coordId >= uvSets.length) || (uvSets[coordId].length != (vertices * 2))
 					|| (layer.getTextureId() >= textures.size())) {
@@ -303,7 +311,7 @@ final class ShadowMesh {
 			this.filterMode = layer.filterMode;
 			this.teamGlow = (layer.textureId < model.replaceables.size())
 					&& (model.replaceables.get(layer.textureId) == 2);
-			this.uvOffset = this.geoset.uvOffset + (layer.coordId * this.vertices * 8);
+			this.uvOffset = this.geoset.uvOffset(layer.coordId);
 		}
 
 		@Override

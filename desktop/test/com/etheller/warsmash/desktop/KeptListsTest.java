@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.datasources.FolderIndexStore;
 import com.etheller.warsmash.launcher.MapListCache;
+import com.etheller.warsmash.units.ObjectTableFiles;
 
 /** The desktop keeps the list of a large data folder for its next start, as Android does. */
 class KeptListsTest {
@@ -23,6 +24,7 @@ class KeptListsTest {
 	void keepNone() {
 		FolderIndexStore.use(null);
 		MapListCache.setShared(null);
+		ObjectTableFiles.use(null);
 	}
 
 	@Test

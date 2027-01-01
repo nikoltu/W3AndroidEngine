@@ -74,9 +74,9 @@ final class PooledSounds {
 		final SoundPool streams = this.pool;
 		this.worker = new SoundStreamWorker("SoundPoolWorker", new SoundStreamWorker.Backend() {
 			@Override
-			public int play(final int sampleId, final float left, final float right, final int loop,
-					final float rate) {
-				return streams.play(sampleId, left, right, 1, loop, rate);
+			public int play(final int sampleId, final float left, final float right, final int priority,
+					final int loop, final float rate) {
+				return streams.play(sampleId, left, right, priority, loop, rate);
 			}
 
 			@Override
@@ -124,8 +124,27 @@ final class PooledSounds {
 				streams.unload(sampleId);
 			}
 		}, PooledSounds::isInBackground, SystemClock::uptimeMillis, MAX_LATE_START_MILLIS,
-				e -> Log.e(TAG, "Sound pool call failed", e));
+				e -> Log.e(TAG, "Sound pool call failed", e), MAX_STREAMS);
 		this.pool.setOnLoadCompleteListener((soundPool, sampleId, status) -> loaded(sampleId, status == 0));
+	}
+
+	/** What the pool holds of the sound, 0 of one that is streamed. */
+	static long decodedBytes(final Sound sound) {
+		return sound instanceof PooledSound ? ((PooledSound) sound).decodedBytes : 0;
+	}
+
+	/** Plays a sound heard from a place in the world: when all streams are taken, such a one gives way. */
+	static long playInWorld(final Sound sound, final float volume, final float pitch, final float pan,
+			final boolean looping) {
+		if (sound instanceof PooledSound) {
+			return ((PooledSound) sound).start(volume, pitch, pan, looping, true);
+		}
+		return looping ? sound.loop(volume, pitch, pan) : sound.play(volume, pitch, pan);
+	}
+
+	/** How long the sound is, 0 when its file does not tell. */
+	static float seconds(final Sound sound) {
+		return sound instanceof PooledSound ? ((PooledSound) sound).seconds : 0;
 	}
 
 	Sound newSound(final String path) {
@@ -139,13 +158,14 @@ final class PooledSounds {
 		}
 		synchronized (this) {
 			final int sampleId = this.pool.load(path, 1);
-			final PooledSound sound = new PooledSound(this, sampleId);
+			final long bytes = format == null ? 0 : format.decodedBytes();
+			final PooledSound sound = new PooledSound(this, sampleId, bytes,
+					format == null ? 0 : format.seconds);
 			if (sampleId == 0) {
 				sound.loaded(false);
 			}
 			else {
 				this.loading.put(sampleId, sound);
-				final long bytes = format == null ? 0 : format.decodedBytes();
 				this.pooledBytes.put(sampleId, bytes);
 				this.totalPooledBytes += bytes;
 			}
@@ -230,11 +250,16 @@ final class PooledSounds {
 		private final PooledSounds owner;
 		private final SoundStreamWorker worker;
 		private final int sampleId;
+		private final long decodedBytes;
+		private final float seconds;
 		private final Map<Long, SoundStreamWorker.Stream> plays = new LinkedHashMap<>();
 		private boolean ready;
 		private boolean gone;
 
-		private PooledSound(final PooledSounds owner, final int sampleId) {
+		private PooledSound(final PooledSounds owner, final int sampleId, final long decodedBytes,
+				final float seconds) {
+			this.decodedBytes = decodedBytes;
+			this.seconds = seconds;
 			this.owner = owner;
 			this.worker = owner.worker;
 			this.sampleId = sampleId;
@@ -273,12 +298,17 @@ final class PooledSounds {
 			this.plays.remove(id);
 		}
 
-		private synchronized long start(final float volume, final float pitch, final float pan, final boolean looping) {
+		private long start(final float volume, final float pitch, final float pan, final boolean looping) {
+			return start(volume, pitch, pan, looping, false);
+		}
+
+		private synchronized long start(final float volume, final float pitch, final float pan, final boolean looping,
+				final boolean ofWorld) {
 			if (this.gone) {
 				return -1;
 			}
 			final SoundStreamWorker.Stream play = new SoundStreamWorker.Stream(this.sampleId, volume, pitch, pan,
-					looping, SystemClock.uptimeMillis());
+					looping, SystemClock.uptimeMillis(), ofWorld, this.seconds);
 			final long id = this.owner.nextPlayId();
 			if (this.ready) {
 				startStream(id, play);

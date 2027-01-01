@@ -26,6 +26,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUni
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderTargetWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CPathfindingProcessor;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoStagePathing;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimerQueue;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
@@ -75,6 +76,9 @@ class OrderedTargetOutOfSightTest {
 				if (processor != null) {
 					processor.update(this.game);
 				}
+			}
+			if (this.game.getTwoStagePathing() != null) {
+				this.game.getTwoStagePathing().update(this.game);
 			}
 		}
 	}
@@ -239,6 +243,9 @@ class OrderedTargetOutOfSightTest {
 				processor.update(this.game);
 			}
 		}
+		if (this.game.getTwoStagePathing() != null) {
+			this.game.getTwoStagePathing().update(this.game);
+		}
 	}
 
 	@Test
@@ -281,6 +288,14 @@ class OrderedTargetOutOfSightTest {
 		moveTargetTo(X + 1900);
 		final int steps = stepsUntilIdle(units);
 		assertTrue(steps < 100, "idle after " + steps);
+	}
+
+	/** Each waits for the others on their way once, not again and again while it stands beside the spot. */
+	@Test
+	void norDoesItWithTheTwoStageSearch() {
+		TestObjects.set(this.game, "twoStagePathing", new TwoStagePathing(this.game.getPathingGrid(),
+				this.game.getWorldCollision(), this.game.getPathfindingProcessors().length));
+		aGroupDoesNotWaitAroundTheSpotWhereItsTargetHid();
 	}
 
 	private boolean targetStillValid() {

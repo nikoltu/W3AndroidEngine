@@ -91,6 +91,16 @@ class MapFoldersTest {
 	}
 
 	@Test
+	void theWayUpKnowsTheRowOneCameFrom() {
+		final MapFolders.Folder top = MapFolders.build(sample(), null);
+		final List<MapFolders.Row> data = MapFolders.view(top.find("d"), MapFolders::all);
+		assertEquals(3, MapFolders.rowToward(data, "d/frozenthrone"));
+		assertEquals(3, MapFolders.rowToward(data, "d/frozenthrone/ladder"));
+		assertEquals(-1, MapFolders.rowToward(data, "d"));
+		assertEquals(-1, MapFolders.rowToward(data, "d/frozen"));
+	}
+
+	@Test
 	void countsFollowTheFilterAndFoldersWithNothingToShowAreLeftOut() {
 		final MapFolders.Folder top = MapFolders.build(sample(), null);
 		final List<String> rows = describe(MapFolders.view(top.find("d"), map -> map.players >= 4));

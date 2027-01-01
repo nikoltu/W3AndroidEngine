@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Locale;
 
 import com.etheller.warsmash.WarsmashGdxMapScreen;
@@ -30,6 +31,7 @@ public final class GameArtSource {
 		if (children == null) {
 			return null;
 		}
+		Arrays.sort(children);
 		final String[] archives = { "war3.mpq", "war3local.mpq", "war3x.mpq", "war3xlocal.mpq", "war3patch.mpq" };
 		int count = 0;
 		final StringBuilder lines = new StringBuilder();

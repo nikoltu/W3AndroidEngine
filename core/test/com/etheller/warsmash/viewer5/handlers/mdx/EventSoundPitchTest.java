@@ -11,6 +11,7 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.MappedDataRow;
+import com.etheller.warsmash.viewer5.handlers.w3x.PlayLimit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.SoundLabelParams;
 
@@ -67,7 +68,7 @@ class EventSoundPitchTest {
 		final Sound file = (Sound) Proxy.newProxyInstance(Sound.class.getClassLoader(), new Class<?>[] { Sound.class },
 				(proxy, method, arguments) -> null);
 		// it would need the sound context
-		EventObjectSnd.start(null, object, file, 0, 0, 0);
+		EventObjectSnd.start(null, object, file, new PlayLimit(), 0, 0, 0);
 	}
 
 	@Test

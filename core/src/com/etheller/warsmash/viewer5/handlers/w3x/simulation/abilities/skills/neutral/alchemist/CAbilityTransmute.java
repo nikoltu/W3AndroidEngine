@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.n
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -29,6 +30,8 @@ public class CAbilityTransmute extends CAbilityTargetSpellBase {
 	private float goldFactor;
 	private float lumberFactor;
 	private int maximumLevel;
+	@SavedDefault("false")
+	private boolean bountyAllowed;
 	private float projectileSpeed;
 	private boolean projectileHomingEnabled;
 	private War3ID buffId;
@@ -47,6 +50,7 @@ public class CAbilityTransmute extends CAbilityTargetSpellBase {
 		this.goldFactor = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0);
 		this.lumberFactor = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		this.maximumLevel = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0);
+		this.bountyAllowed = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_D + level, 0) != 0;
 		this.projectileSpeed = worldEditorAbility.getFieldAsFloat(AbilityFields.PROJECTILE_SPEED, 0);
 		this.projectileHomingEnabled = worldEditorAbility.getFieldAsBoolean(AbilityFields.PROJECTILE_HOMING_ENABLED,
 				0);
@@ -74,6 +78,7 @@ public class CAbilityTransmute extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
 				(float) caster.angleTo(targetUnit), this.projectileSpeed, this.projectileHomingEnabled, targetUnit,
 				new CAbilityProjectileListener() {
@@ -86,7 +91,9 @@ public class CAbilityTransmute extends CAbilityTargetSpellBase {
 					public void onHit(final CSimulation game, final CProjectile projectile,
 							final AbilityTarget target) {
 						final CUnit hitUnit = target.visit(AbilityTargetUnitVisitor.INSTANCE);
-						if ((hitUnit != null) && !hitUnit.isDead()) {
+						if ((hitUnit != null) && !hitUnit.isDead()
+								&& isHitByMissile(game, caster, hitUnit, projectile)) {
+							game.createTemporarySpellEffectOnUnit(hitUnit, getAlias(), CEffectType.TARGET);
 							transmute(game, caster, hitUnit);
 						}
 					}
@@ -100,6 +107,9 @@ public class CAbilityTransmute extends CAbilityTargetSpellBase {
 		simulation.createTemporarySpellEffectOnUnit(unit, this.buffId, CEffectType.SPECIAL);
 		unit.kill(simulation);
 		final CPlayer player = simulation.getPlayer(caster.getPlayerIndex());
+		if (this.bountyAllowed) {
+			unit.giveBounty(simulation, player);
+		}
 		if (gold > 0) {
 			player.addGold(gold);
 			simulation.unitGainResourceEvent(unit, player.getId(), ResourceType.GOLD, gold);

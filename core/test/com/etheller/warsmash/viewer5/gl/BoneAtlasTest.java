@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.gl;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,6 +58,8 @@ class BoneAtlasTest {
 		private final BoneAtlas.Place place = new BoneAtlas.Place(null);
 		private final float[] matrices;
 		private boolean changed = true;
+		private long version = -1;
+		private float[] ofVersion;
 
 		private Packed(final int bones) {
 			this.matrices = new float[bones * 16];
@@ -74,6 +77,13 @@ class BoneAtlasTest {
 				atlas.add(this.place, this.matrices);
 			}
 			this.changed = false;
+			if (this.place.getVersion() == this.version) {
+				assertArrayEquals(this.ofVersion, this.matrices);
+			}
+			else {
+				this.version = this.place.getVersion();
+				this.ofVersion = this.matrices.clone();
+			}
 		}
 	}
 
@@ -131,6 +141,37 @@ class BoneAtlasTest {
 					assertPacked(all[i], texels);
 				}
 			}
+		}
+	}
+
+	/** In a paused game the matrices are worked out again, and are the same ones. */
+	@Test
+	void theVersionStaysWhileNothingMoves() {
+		final BoneAtlas atlas = new BoneAtlas(new Textures());
+		final Random random = new Random(8);
+		final Packed[] all = new Packed[50];
+		for (int i = 0; i < all.length; i++) {
+			all[i] = new Packed(30);
+			all[i].pose(random);
+		}
+		final long[] before = new long[all.length];
+		for (int frame = 0; frame < 100; frame++) {
+			if (frame == 50) {
+				all[20].pose(random);
+			}
+			atlas.begin();
+			for (int i = 0; i < all.length; i++) {
+				all[i].changed |= (i % 2) == 0;
+				all[i].pack(atlas);
+				if ((frame > 40) && ((frame < 50) || (i < 20))) {
+					assertEquals(before[i], all[i].version);
+				}
+				else if ((frame == 50) && (i == 20)) {
+					assertTrue(before[i] != all[i].version);
+				}
+				before[i] = all[i].version;
+			}
+			atlas.upload();
 		}
 	}
 

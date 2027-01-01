@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 import org.lwjgl.opengl.Display;
@@ -48,6 +49,7 @@ import com.etheller.warsmash.datasources.GpuMemory;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.input.PointerHolder;
+import com.etheller.warsmash.input.WindowMode;
 import com.etheller.warsmash.launcher.MenuScene;
 import com.etheller.warsmash.launcher.CampaignChoice;
 import com.etheller.warsmash.launcher.CampaignResult;
@@ -86,6 +88,8 @@ import com.etheller.warsmash.launcher.MapFilter;
 import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.MapIssue;
 import com.etheller.warsmash.launcher.MapListCache;
+import com.etheller.warsmash.launcher.MapMemory;
+import com.etheller.warsmash.launcher.PerformanceProfile;
 import com.etheller.warsmash.lan.LanSessions;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.HotkeyCatalog;
@@ -97,8 +101,13 @@ import com.etheller.warsmash.launcher.LauncherDates;
 import com.etheller.warsmash.launcher.LauncherKeys;
 import com.etheller.warsmash.launcher.LauncherLanguage;
 import com.etheller.warsmash.launcher.LauncherNumbers;
+import com.etheller.warsmash.launcher.CrashReport;
+import com.etheller.warsmash.launcher.LauncherStarts;
 import com.etheller.warsmash.launcher.ProblemReport;
+import com.etheller.warsmash.desktop.DesktopCrashLogs;
 import com.etheller.warsmash.desktop.DesktopSessionLog;
+import com.etheller.warsmash.desktop.FreeMemory;
+import com.etheller.warsmash.desktop.WindowsGraphicsChoice;
 import com.etheller.warsmash.launcher.LauncherLog;
 import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.launcher.LauncherStore;
@@ -118,17 +127,18 @@ import com.etheller.warsmash.launcher.ResultMotion;
 import com.etheller.warsmash.launcher.ScenePlacement;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.SkinChoice;
+import com.etheller.warsmash.launcher.UnloggedGames;
 import com.etheller.warsmash.launcher.UpdateCheck;
 import com.etheller.warsmash.movie.Movies;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.AtomicFileWrite;
 import com.etheller.warsmash.util.DataSourceFileHandle;
+import com.etheller.warsmash.util.IdleFrames;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMenuData;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
@@ -137,13 +147,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
  * The launcher in the engine's window: the Android launcher's pages, skins and choices drawn with the engine, with
  * the window, mouse and keyboard of a desktop. A game starts in the same window and comes back here when it ends.
  */
-public final class LauncherScreen implements Screen, InputProcessor {
+public class LauncherScreen implements Screen, InputProcessor {
 	/** The launcher's own preferences on the desktop. */
 	public static final String PREFERENCES = "WarsmashLauncher";
 	static final String KEY_UI_SCALE = "desktopUiScale";
 	/** The folder the last map or campaign was imported from. */
 	private static final String KEY_IMPORT_FOLDER = "desktopImportFolder";
 	static final String KEY_FULLSCREEN = "desktopFullscreen";
+	static final String KEY_BORDERLESS = "desktopBorderless";
 	static final String KEY_VSYNC = "desktopVsync";
 	static final String KEY_WINDOW = "desktopWindow";
 	/** The engine configuration the launcher writes when the player chooses the game data. */
@@ -179,11 +190,14 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		NONE,
 		EXIT,
 		MESSAGE,
+		/** A map that may not fit in the memory. */
+		BIG_MAP,
 		/** A game that did not start, with the bug report offered. */
 		NOT_STARTED,
 		DELETE_SAVE,
 		DELETE_REPLAY,
 		DELETE_MAP,
+		DELETE_IMPORTED,
 		DELETE_CAMPAIGN,
 		BACKUP_ASK,
 		/** A backup is being written or put back: nothing else can be done until it is. */
@@ -226,6 +240,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	/** The result whose coming in is being drawn, and when it began (nanoseconds). */
 	private GameResult resultShown;
 	private long resultSince;
+	private final LauncherStarts starts;
+	/** Whether a page, or the window that asks for the game data, was drawn; the next frame knows it was shown. */
+	private boolean pageDrawn;
 	private final Preferences launcherPreferences;
 	final DesktopStore preferences;
 	private final DesktopStore engineStore;
@@ -236,6 +253,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	/** The game's cursor, drawn once the game data is open. */
 	private LauncherCursor cursor;
 	private volatile boolean dataFailed;
+	/** The folder the player chose for the game data is not there: deleted, or on a drive that is not connected. */
+	private volatile boolean dataGone;
 	private volatile boolean dataReady;
 	/** What the open game data was found to be, looked up once with it. */
 	private volatile boolean reforgedData;
@@ -257,6 +276,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private final float[] partShadeStops = CampaignChoice.partShadeStops();
 	private final int[] partShadeColours = CampaignChoice.partShadeColours();
 	private DesktopTransition transition;
+	private final IdleFrames idleFrames = new IdleFrames();
 	Profiles profiles;
 	GameCatalog catalog;
 	GameCatalog.Campaigns campaigns;
@@ -266,6 +286,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	GameCatalog.MapDetails mapDetails;
 	TextureRegion minimap;
 	private List<GameCatalog.SaveEntry> saveList;
+	private GameCatalog.LeftGameEntry leftGame;
 	private final CustomGame lobby = new CustomGame();
 	private GlueBackdropRenderer renderer;
 	private final GlueBackdropRenderer.Request[] shownScenes = new GlueBackdropRenderer.Request[GlueBackdropRenderer.LAYERS];
@@ -316,6 +337,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private Sound click;
 	private boolean playingMovie;
 	private String dataStatus = "";
+	/** The heading of the first window while it tells {@link #dataStatus}, or null while it has nothing to tell. */
+	private String dataProblem;
 	/** What to say of an import the program did not outlive, until the player imports again. */
 	private String importInterrupted;
 	/** The package import running for the game data page, or null. */
@@ -334,6 +357,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private boolean setupSearched;
 	/** The search of the device's usual places is running. */
 	private volatile boolean setupSearching;
+	/** The chosen folder of extracted data whose files are being looked at, or null. */
+	private File dataChecking;
 	/** The folder the player last chose, for the window that says it holds no game. */
 	private File setupChosen;
 	/** The art of the game that was found, before there is game data: opened off the window's thread. */
@@ -355,8 +380,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	/** The command whose new key the next key press is, on the Controls page. */
 	private String capturing;
 
-	public LauncherScreen(final WarsmashGdxMultiScreenGame game, final DataTable ini, final String iniPath) {
+	public LauncherScreen(final WarsmashGdxMultiScreenGame game, final DataTable ini, final String iniPath,
+			final LauncherStarts starts) {
 		this.game = game;
+		this.starts = starts;
 		this.iniPath = iniPath;
 		this.launcherPreferences = Gdx.app.getPreferences(PREFERENCES);
 		this.preferences = new DesktopStore(this.launcherPreferences, this.disk);
@@ -370,6 +397,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			LauncherLanguage.useData(this.ini);
 			readStrings();
 		}
+		this.profiles.finishRename();
+		this.disk.run(() -> this.profiles.recordGames(null, 0, null, new UnloggedGames(this.saves)));
+		this.disk.run(this.profiles::finishDeleting);
 		this.disk.run(this.profiles::look);
 		this.lan = new LanPages(this);
 		// Before the data is opened: that locks the targets it recovers.
@@ -379,13 +409,24 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			this.dataStatus = this.importInterrupted;
 		}
 		openData();
+		this.disk.run(() -> this.profiles.unreadableText(this.profiles.current()), line -> {
+			if ((line != null) && (this.dialog == Dialog.NONE)) {
+				message(s("profile_unreadable_title"), line);
+			}
+		});
 	}
 
 	/** The launcher's texts, in the language chosen for it in Options; English until one is chosen. */
 	private void readStrings() {
 		LauncherLanguage.use(this.preferences.getString(LauncherLanguage.KEY, LauncherLanguage.ENGLISH));
+		this.strings = readTexts();
+		LauncherText.use(this.strings);
+	}
+
+	static LauncherStrings readTexts() {
+		final LauncherStrings texts;
 		try (InputStream in = LauncherScreen.class.getResourceAsStream("/strings.xml")) {
-			this.strings = new LauncherStrings(in);
+			texts = new LauncherStrings(in);
 		}
 		catch (final IOException | RuntimeException e) {
 			throw new IllegalStateException("The launcher's texts are missing from the class path", e);
@@ -395,14 +436,14 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			try (InputStream in = LauncherScreen.class
 					.getResourceAsStream("/" + LauncherLanguage.folder(language) + "/strings.xml")) {
 				if (in != null) {
-					this.strings.overlay(in);
+					texts.overlay(in);
 				}
 			}
 			catch (final IOException | RuntimeException e) {
 				LauncherLog.w("The launcher's translation could not be read", e);
 			}
 		}
-		LauncherText.use(this.strings);
+		return texts;
 	}
 
 	private void chooseLauncherLanguage(final String code) {
@@ -426,12 +467,14 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	}
 
 	/** What was read of the data after its pages showed, unless the data was changed for other meanwhile. */
-	private void takeFacts(final DataSource of, final BytesFile sound, final boolean installed, final String version) {
+	private void takeFacts(final DataSource of, final BytesFile sound, final boolean installed, final String version,
+			final DataFacts facts) {
 		// Not by the settings: a game started meanwhile read them anew, for the same data.
 		if (this.data == of) {
 			this.clickFile = sound;
 			this.installedData = installed;
 			this.dataVersion = version;
+			this.dataFacts = facts;
 		}
 	}
 
@@ -439,6 +482,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private void openData() {
 		this.dataReady = false;
 		this.dataFailed = false;
+		this.dataGone = false;
+		final boolean chosen = this.iniFile.equals(new File(USER_INI));
 		final DataTable ini = this.ini;
 		final boolean recover = !this.recovered;
 		this.recovered = true;
@@ -472,14 +517,25 @@ public final class LauncherScreen implements Screen, InputProcessor {
 						new File(com.etheller.warsmash.desktop.DesktopLauncher.MAP_LIST_FILE), Gdx.app::postRunnable, shared);
 				this.data = shared;
 				this.dataReady = true;
+				LauncherDates.prepare();
 				final BytesFile sound = BytesFile.read(shared, "Sound\\Interface\\MouseClick1.ogg");
 				final boolean installed = installedGame(ini);
 				final String version = readDataVersion(ini, installed);
-				Gdx.app.postRunnable(() -> takeFacts(shared, sound, installed, version));
+				final DataFacts facts = new DataFacts(ini, shared);
+				Gdx.app.postRunnable(() -> takeFacts(shared, sound, installed, version, facts));
 			}
 			catch (final Exception | LinkageError e) {
 				LauncherLog.w("The game data could not be read", e);
+				final File folder = chosen ? dataFolder(ini) : null;
+				this.dataGone = (folder != null) && !folder.exists();
 				this.dataFailed = true;
+			}
+			catch (final OutOfMemoryError e) {
+				LauncherLog.w("The game data do not fit in the memory", e);
+				Gdx.app.postRunnable(() -> {
+					tellDataProblem("out_of_memory_title", s("data_memory_detail"));
+					this.dataFailed = true;
+				});
 			}
 		}, "LauncherData");
 		thread.setDaemon(true);
@@ -523,11 +579,30 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		this.catalog = this.openedCatalog;
 		this.openedCatalog = null;
 		this.catalog.setEdition(roc() ? LauncherKeys.EDITION_ROC : LauncherKeys.EDITION_TFT);
+		final boolean intros = !this.introsAsked && this.preferences.getBoolean(LauncherKeys.KEY_INTROS, true)
+				&& !this.preferences.getBoolean(LauncherKeys.KEY_INTROS_SEEN, false);
+		this.introsAsked = true;
+		if (intros) {
+			// Asked for before the lists, and the window stays black until the first one plays.
+			this.playingMovie = true;
+			this.catalog.introFilms(Gdx.graphics.getWidth(),
+					films -> {
+						if ((films != null) && !films.isEmpty()) {
+							this.preferences.edit().putBoolean(LauncherKeys.KEY_INTROS_SEEN, true).apply();
+						}
+						play(films == null ? Collections.emptyList() : films);
+					});
+		}
 		readCatalog();
 		this.lan.dataOpened();
-		startRenderer();
-		updateMusic();
+		if (!intros) {
+			startRenderer();
+			updateMusic();
+		}
 	}
+
+	/** Whether this start of the program has shown its intro films, or found that they are turned off. */
+	private boolean introsAsked;
 
 	/** The campaigns follow the edition in game data that list them per edition. */
 	private void editionChanged() {
@@ -542,7 +617,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 
 	/** What the catalog reads for the pages. */
 	private enum CatalogList {
-		CAMPAIGNS, CONTENT, MAPS, SAVES, REPLAYS
+		CAMPAIGNS, CONTENT, MAPS, SAVES, REPLAYS, LEFT_GAME
 	}
 
 	/** The answer of a reading that counts only while no later one of the same list was asked for. */
@@ -592,6 +667,72 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		this.catalog.saves(latest(CatalogList.SAVES, found -> this.saveList = found));
 	}
 
+	private void readLeftGame() {
+		this.catalog.leftGame(latest(CatalogList.LEFT_GAME, found -> this.leftGame = found));
+	}
+
+	private DataFacts dataFacts;
+
+	/** What was found of the open game data; looked up here only when its page shows before that. */
+	private DataFacts dataFacts() {
+		if ((this.dataFacts == null) || !this.dataFacts.of(this.ini, this.data)) {
+			this.dataFacts = new DataFacts(this.ini, this.data);
+		}
+		return this.dataFacts;
+	}
+
+	private void readDataFacts() {
+		final DataTable of = this.ini;
+		final DataSource open = this.data;
+		this.disk.run(() -> new DataFacts(of, open), found -> {
+			if ((found != null) && found.of(this.ini, this.data)) {
+				this.dataFacts = found;
+			}
+		});
+	}
+
+	/** Whether the session logs are on, null until the page asks for it. */
+	private Boolean sessionLogs;
+	private EngineSettings settings;
+	private DataTable settingsIni;
+	private String settingsProfile;
+	/** Counts the readings, so that only the newest is taken. */
+	private int settingsReads;
+
+	/**
+	 * The engine's settings the pages show and change. Their files are read when a page opens or the window is returned
+	 * to, not in every frame.
+	 */
+	private EngineSettings settings() {
+		final String profile = this.profiles.current();
+		if ((this.settings == null) || (this.settingsIni != this.ini) || !profile.equals(this.settingsProfile)) {
+			this.settings = new EngineSettings(this.saves, profile, this.iniFile);
+			this.settingsIni = this.ini;
+			this.settingsProfile = profile;
+		}
+		return this.settings;
+	}
+
+	/** The settings are read beside the window; a page that shows one before that reads them itself. */
+	private void readSettings() {
+		this.settings = null;
+		this.sessionLogs = null;
+		final String profile = this.profiles.current();
+		final DataTable of = this.ini;
+		final int number = ++this.settingsReads;
+		this.disk.run(() -> {
+			final EngineSettings read = new EngineSettings(this.saves, profile, this.iniFile);
+			read.customFolder();
+			return read;
+		}, read -> {
+			if ((this.settings == null) && (read != null) && (number == this.settingsReads)) {
+				this.settings = read;
+				this.settingsIni = of;
+				this.settingsProfile = profile;
+			}
+		});
+	}
+
 	private void readReplays() {
 		this.catalog.replays(latest(CatalogList.REPLAYS, found -> this.replayList = found));
 	}
@@ -601,10 +742,14 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	 * read is shown; the old list stays until the new one is read.
 	 */
 	private void readList(final Page of) {
+		readSettings();
 		if (this.catalog == null) {
 			return;
 		}
 		switch (of) {
+		case HOME:
+			readLeftGame();
+			break;
 		case LOAD:
 			readSaves();
 			break;
@@ -618,6 +763,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		case CUSTOM_CAMPAIGNS:
 			readCampaigns();
 			break;
+		case OPTIONS:
+			readDataFacts();
+			break;
 		default:
 			break;
 		}
@@ -628,6 +776,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		this.unlockEntries = null;
 		this.maps = null;
 		this.saveList = null;
+		this.leftGame = null;
 		this.mapDetails = null;
 		this.dataContent = null;
 		this.catalog.campaigns(latest(CatalogList.CAMPAIGNS, found -> {
@@ -651,6 +800,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		this.catalog.dataContent(latest(CatalogList.CONTENT, found -> this.dataContent = found));
 		readMaps();
 		readSaves();
+		readLeftGame();
 		this.replayList = null;
 		readReplays();
 	}
@@ -724,12 +874,21 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		return glue(key, s("glue_" + key.toLowerCase(Locale.ROOT)));
 	}
 
+	private static final float FACT_LABEL_LEAST = 0.75f;
+
 	/** A label and its value: the label in gold on the left, the value beside it on the right. */
 	private void fact(final String[] fact, final float x, final float y, final float w, final float h, final float size,
 			final int colour) {
-		final float labelW = LauncherBoard.factLabelWidth(this.gui.width(fact[0], size) + 2, w);
-		final float valueX = labelW + (size * LauncherBoard.FACT_GAP);
-		this.gui.text(fact[0], x, y, labelW, h, size, this.gui.palette.gold, Align.left);
+		float labelW = LauncherBoard.factLabelWidth(this.gui.width(fact[0], size) + 2, w);
+		float valueX = labelW + (size * LauncherBoard.FACT_GAP);
+		float labelSize = size;
+		if (this.gui.width(fact[1], FittedLine.line(this.gui, fact[1], w - valueX, size).size) > (w - valueX)) {
+			// The label gives the value some of its room before the value is cut.
+			labelSize = size * FACT_LABEL_LEAST;
+			labelW = LauncherBoard.factLabelWidth(this.gui.width(fact[0], labelSize) + 2, w);
+			valueX = labelW + (labelSize * LauncherBoard.FACT_GAP);
+		}
+		this.gui.fittedLine(fact[0], x, y, labelW, h, labelSize, this.gui.palette.gold, Align.left);
 		this.gui.fittedLine(fact[1], x + valueX, y, w - valueX, h, size, colour, Align.right);
 	}
 
@@ -742,6 +901,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 
 	@Override
 	public void show() {
+		readSettings();
 		Gdx.input.setInputProcessor(this);
 		// A game left the pointer held.
 		PointerHolder.hold(false);
@@ -749,6 +909,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			((LwjglApplication) Gdx.app).setCloseRequestListener(() -> {
 				// Closing the window on Home is a plain intention; elsewhere it may be a slip.
 				if ((this.art == null) || ((this.page == Page.HOME) && (this.dialog == Dialog.NONE))) {
+					this.starts.launcherLeft();
 					return true;
 				}
 				this.gui.closeMenu();
@@ -772,25 +933,74 @@ public final class LauncherScreen implements Screen, InputProcessor {
 
 	@Override
 	public void render(final float delta) {
+		this.idleFrames.start();
+		if (this.pageDrawn) {
+			this.starts.pageShown();
+		}
+		if (!drawFrame(delta)) {
+			this.idleFrames.stop();
+			return;
+		}
+		this.idleFrames.end(mayRest(), picture());
+	}
+
+	/** Whether nothing moves but what the pages draw: no scene, recording or cursor plays, and nobody is waited for. */
+	private boolean mayRest() {
+		if ((this.transition != null) || (this.pendingChange != null) || (this.nextArt != null)
+				|| ((this.gameImport != null) && (this.gameImport.flow.phase() != GameImport.Phase.IDLE))
+				|| (this.page == Page.LAN) || this.lan.inSession() || (this.dataChecking != null)) {
+			return false;
+		}
+		// Without art the first window shows, which stands still once there is no data to wait for.
+		if (this.art == null ? !this.dataFailed : this.art.isReading()) {
+			return false;
+		}
+		if (((this.foundArt != null) && this.foundArt.isReading()) || ((this.cursor != null) && !this.cursor.isStill())) {
+			return false;
+		}
+		for (int layer = 0; layer < GlueBackdropRenderer.LAYERS; layer++) {
+			if (((this.renderer != null) && (this.sceneKeys[layer] != null))
+					|| ((this.recordings[layer] != null) && this.recordings[layer].animated)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** A number of what the window shows: the pages, and the cursor where the mouse is. */
+	private long picture() {
+		return (((this.gui.batch.getPicture() * 31) + Gdx.input.getX()) * 31) + Gdx.input.getY();
+	}
+
+	boolean windowActive() {
+		return Display.isActive();
+	}
+
+	/** @return whether a page or the first window was drawn */
+	private boolean drawFrame(final float delta) {
 		Gdx.gl.glViewport(0, 0, Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
 		Gdx.gl.glClearColor(0, 0, 0, 1);
 		Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT | GL20.GL_DEPTH_BUFFER_BIT);
 		if (this.playingMovie) {
-			return;
+			return false;
 		}
 		checkUpdates();
 		offerStoppedImport();
 		checkPointerAtLaunch();
 		if ((this.art == null) && this.dataReady && this.openedArt.update()) {
 			dataOpened();
+			if (this.playingMovie) {
+				return false;
+			}
 		}
 		this.board = LauncherBoard.window(Math.max(1, Gdx.graphics.getWidth()), Math.max(1, Gdx.graphics.getHeight()),
 				uiPercent());
+		this.gui.batch.startPicture(true);
 		if (this.art == null) {
 			drawWaiting();
-			return;
+			return true;
 		}
-		final boolean front = Display.isActive();
+		final boolean front = windowActive();
 		if (front && !this.inFront && !this.checkingMap) {
 			readList(this.page);
 		}
@@ -808,11 +1018,12 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		}
 		if (this.goingOn && goOn()) {
 			Gdx.graphics.setContinuousRendering(true);
-			return;
+			return false;
 		}
 		if (this.renderer != null) {
 			this.renderer.render();
-			Gdx.graphics.setContinuousRendering(true);
+			// Without a scene it asks for no more frames.
+			Gdx.graphics.setContinuousRendering(!this.idleFrames.isResting());
 			// The scenes leave their own GL state behind; the batch expects the defaults.
 			Gdx.gl30.glBindVertexArray(0);
 			Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
@@ -853,6 +1064,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			this.cursor = new LauncherCursor(this.data);
 		}
 		this.cursor.render(Gdx.input.getX(), Gdx.input.getY(), menuScene());
+		this.pageDrawn = true;
+		return true;
 	}
 
 	/** Starts the mission after a cinematic; false once a page shows again, as the mission cannot start. */
@@ -939,6 +1152,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				window.line(SetupWindow.Row.TEXT, this.importInterrupted);
 			}
 			act = SetupWindowView.draw(this.gui, this.board, skinned ? shown : null, emblem(), window);
+			this.pageDrawn = true;
 		}
 		else {
 			this.gui.text(s("launcher_reading"), 0, (this.board.height / 2) - 60, this.board.width, 120,
@@ -959,7 +1173,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			return;
 		}
 		final DisplayMode screen = Gdx.graphics.getDisplayMode();
-		final int[] grown = Gdx.graphics.isFullscreen() ? null
+		final int[] grown = LauncherWindow.mode() != WindowMode.WINDOW ? null
 				: LauncherWindow.grown(width, height, screen.width, screen.height);
 		if (grown != null) {
 			Gdx.graphics.setWindowedMode(grown[0], grown[1]);
@@ -985,6 +1199,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 
 	@Override
 	public void hide() {
+		this.idleFrames.stop();
 		endTransition();
 		if (this.cursor != null) {
 			this.cursor.showArrow();
@@ -997,6 +1212,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 
 	@Override
 	public void dispose() {
+		this.idleFrames.stop();
 		this.lan.dispose();
 		endTransition();
 		stopRenderer();
@@ -1613,7 +1829,29 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				this.dialog = Dialog.SESSION_LOG_NOTICE;
 			}
 		}
+		offerLeftGame();
 		shell(RAIL.length, true);
+	}
+
+	/** The game left by leaving the program, in one line at the bottom of Home. */
+	private void offerLeftGame() {
+		final GameCatalog.LeftGameEntry left = this.leftGame;
+		if (left == null) {
+			return;
+		}
+		final Gui g = this.gui;
+		final LauncherBoard b = this.board;
+		final boolean loadable = left.save.loadable();
+		g.panel(b.leftGameX, b.leftGameY, b.leftGameW, b.leftGameH, b.pageFrame * 0.6f);
+		final int state = loadable ? g.hit("leftGame", b.leftGameX, b.leftGameY, b.leftGameW, b.leftGameH) : 0;
+		g.fittedText(s("launcher_go_on") + ": " + left.line(this::s), b.leftGameX + b.pageInset + 8, b.leftGameY,
+				b.leftGameW - (2 * (b.pageInset + 8)), b.leftGameH, b.leftGameH * 0.38f,
+				!loadable ? SkinArt.Palette.DISABLED : (state & Gui.HOVER) != 0 ? g.palette.text : g.palette.gold,
+				Align.left);
+		if ((state & Gui.CLICK) != 0) {
+			playClick();
+			launchGame(loadRequest(left.save), Page.HOME);
+		}
 	}
 
 	// ---------------------------------------------------------------- Campaign and Missions
@@ -1955,7 +2193,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		}
 		// The Reforged campaign screen asks for the version and difficulty on the chosen campaign's page.
 		if (!this.art.reforged) {
-			difficultyBoxes(true);
+			difficultyBoxes(true, null);
 		}
 	}
 
@@ -1978,7 +2216,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			g.lines(s("campaign_custom_none"), x, top, w, 300, b.body, g.palette.text2, Align.left);
 		}
 		if (!this.art.reforged) {
-			difficultyBoxes(false);
+			difficultyBoxes(false, chosen);
 		}
 		if (g.button("campImport", s("campaign_import"), b.backX, b.backY, b.backW, b.backH, t ? 36 : 30,
 				Gui.TONE_NORMAL)) {
@@ -1993,6 +2231,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private List<CampaignChoice.ListLine> customLines;
 	private FileFolders<CampaignCatalog.Entry> customLinesOf;
 	private String customLinesFolder;
+	/** The folder the custom campaigns' list showed before the one just opened, for the next frame. */
+	private String leftCampaignFolder;
 
 	/** The lines of the open folder of the custom campaigns, made again when the folder or the campaigns changed. */
 	private List<CampaignChoice.ListLine> customCampaignLines(final CampaignCatalog.Entry chosen) {
@@ -2024,6 +2264,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				sectionHeader(line.index, x, y, w, rowH * SECTION_HEIGHT);
 			}
 			else if (line.kind == CampaignChoice.ListLine.FOLDER) {
+				if ((this.leftCampaignFolder != null) && line.folder.leadsTo(this.leftCampaignFolder)) {
+					g.reveal(id, (y - top) + offset, folderRowH(line.folder, rowH), listH);
+				}
 				final String target = folderRow(line.folder, this.customLinesFolder, x, y, w, rowH, LauncherBoard.rowReach(rowH));
 				if (target != null) {
 					goTo = target;
@@ -2047,9 +2290,13 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				final float deleteSize = rowH * 0.5f;
 				final float rowW = imported ? w - deleteSize - (rowH * 0.24f) : w;
 				if (!shown) {
-					g.outOfView(row, x, y, rowW, rowH);
+					if (!entry.isLeftOut()) {
+						g.outOfView(row, x, y, rowW, rowH);
+					}
 				}
-				else if (campaignRow(row, data.getHeader(), data.getName(), entry == chosen, false, false,
+				else if (campaignRow(entry.isLeftOut() ? null : row,
+						entry.getProblem() != null ? s(entry.getProblem()) : data.getHeader(), data.getName(),
+						entry == chosen, entry.isLeftOut(), false,
 						CampaignResult.campaignIcon(entry, this.campaigns.progress, reforgedMaps(entry)), x, y, rowW,
 						rowH)) {
 					playClick();
@@ -2080,8 +2327,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			y += lineHeight(line, rowH);
 		}
 		g.endList();
+		this.leftCampaignFolder = null;
 		if (goTo != null) {
 			this.preferences.edit().putString(LauncherKeys.KEY_CAMPAIGN_FOLDER, goTo).apply();
+			this.leftCampaignFolder = this.customLinesFolder;
 			g.reveal(id, 0, 1, listH);
 		}
 	}
@@ -2090,8 +2339,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	 * The campaign version and difficulty boxes at the bottom left, their labels above their menus.
 	 *
 	 * @param withVersion the game's own campaigns: the custom ones have no version, and their import button below
+	 * @param chosen the custom campaign chosen, which may be made for one difficulty only, or null
 	 */
-	private void difficultyBoxes(final boolean withVersion) {
+	private void difficultyBoxes(final boolean withVersion, final CampaignCatalog.Entry chosen) {
 		final Gui g = this.gui;
 		final LauncherBoard b = this.board;
 		final boolean t = b.tablet;
@@ -2132,6 +2382,12 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		g.edit(dx, dy, boxW, boxH, edge, 0);
 		g.text(glue("SELECT_DIFFICULTY_LEVEL"), dx + inner, dy + inner, innerW, labelH, label,
 				g.palette.gold, Align.left);
+		final float my = dy + inner + labelH + gap;
+		if ((chosen != null) && !chosen.isVariableDifficulty()) {
+			final String fixed = CampaignChoice.fixedDifficulty(chosen, glueList(LauncherKeys.DIFFICULTIES, 1)[0]);
+			g.fittedText(glue(fixed, fixed), dx + inner, my, innerW, menuH, t ? 34 : 26, g.palette.text, Align.left);
+			return;
+		}
 		final String current = this.preferences.getString(LauncherKeys.KEY_DIFFICULTY,
 				LauncherKeys.DIFFICULTIES[0][0]);
 		int selected = 0;
@@ -2140,7 +2396,6 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				selected = i;
 			}
 		}
-		final float my = dy + inner + labelH + gap;
 		g.dropdown("difficulty", glueList(LauncherKeys.DIFFICULTIES, 1), selected, dx + inner, my, innerW, menuH,
 				t ? 34 : 26, true, null, choice -> this.preferences.edit()
 						.putString(LauncherKeys.KEY_DIFFICULTY, LauncherKeys.DIFFICULTIES[choice][0]).apply());
@@ -2165,11 +2420,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		if ((chosen < 0) || (chosen >= count) || !CampaignCatalog.isMissionOpen(entry, chosen, progress)) {
 			if (entry.isCustom()) {
 				// A custom campaign has every button open from the start: its next mission is the first not yet won.
-				for (int i = 0; i < count; i++) {
-					if (CampaignCatalog.isMissionOpen(entry, i, progress)
-							&& !CampaignCatalog.isMissionWon(entry, i, progress, reforgedMaps)) {
-						return i;
-					}
+				final int next = CampaignChoice.firstToWin(entry, progress, reforgedMaps);
+				if (next >= 0) {
+					return next;
 				}
 			}
 			return Math.max(0, CampaignChoice.furthestMission(entry, progress, reforgedMaps));
@@ -2275,7 +2528,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 					playMovies(mission.getMovies());
 				}
 				else {
-					launchMission(entry, index, Page.MISSIONS);
+					launchMission(entry, index, Page.MISSIONS, chosenDifficulty());
 				}
 			}
 			y += rowH;
@@ -2414,7 +2667,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		final float menuY = y + shield + gap;
 		final float text = t ? 32 : 22;
 		final float folderW = t ? 120 : 84;
-		final float difficultyW = t ? 300 : 150;
+		final float difficultyW = t ? 300 : 190;
 		float mx = tx;
 		if (result != null) {
 			final float continueW = t ? 340 : 170;
@@ -2446,8 +2699,12 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				g.dropdown("difficulty", glueList(LauncherKeys.DIFFICULTIES, 1), selected, mx, menuY, difficultyW,
 						menuH, text, true, null, choice -> this.preferences.edit()
 								.putString(LauncherKeys.KEY_DIFFICULTY, LauncherKeys.DIFFICULTIES[choice][0]).apply());
-				mx += difficultyW + gap;
 			}
+			else {
+				final String fixed = CampaignChoice.fixedDifficulty(entry, glueList(LauncherKeys.DIFFICULTIES, 1)[0]);
+				g.fittedText(glue(fixed, fixed), mx, menuY, difficultyW, menuH, text, g.palette.text, Align.center);
+			}
+			mx += difficultyW + gap;
 		}
 		if (g.button("saves", "", mx, menuY, folderW, menuH, text, Gui.TONE_NORMAL)) {
 			playClick();
@@ -2615,7 +2872,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				reforgedMaps(entry));
 		this.campaignResult = null;
 		if (next >= 0) {
-			launchMission(entry, next, Page.MISSIONS);
+			launchMission(entry, next, Page.MISSIONS,
+					CampaignResult.continueDifficulty(result, chosenDifficulty()));
 		}
 	}
 
@@ -2672,8 +2930,11 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		this.playingMovie = true;
 		stopRenderer();
 		disposeCursor();
-		final List<com.etheller.warsmash.movie.Movie> movies = Movies.find(this.data, names,
-				Gdx.graphics.getWidth());
+		play(Movies.find(this.data, names, Gdx.graphics.getWidth()));
+	}
+
+	/** Plays the movies in place of the launcher's pages, which come back after them. */
+	private void play(final List<com.etheller.warsmash.movie.Movie> movies) {
 		Movies.play(movies, () -> Gdx.app.postRunnable(() -> {
 			this.playingMovie = false;
 			this.game.setScreen(this);
@@ -2710,7 +2971,12 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		}
 	}
 
-	private void launchMission(final CampaignCatalog.Entry entry, final int mission, final Page returnPage) {
+	private String chosenDifficulty() {
+		return this.preferences.getString(LauncherKeys.KEY_DIFFICULTY, LauncherKeys.DIFFICULTIES[0][0]);
+	}
+
+	private void launchMission(final CampaignCatalog.Entry entry, final int mission, final Page returnPage,
+			final String difficulty) {
 		final MapIssue issue = missionIssue(entry, mission);
 		if (issue != MapIssue.NONE) {
 			this.messageTitle = s("game_not_started");
@@ -2723,8 +2989,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				.putInt(LauncherKeys.KEY_MISSION, mission)
 				.putInt(LauncherKeys.KEY_CAMPAIGN_PART, entry.getParts().indexOf(entry.partOfButton(mission))).apply();
 		launchGame(this.campaigns.mission(entry, mission,
-				this.profiles.campaignMaps(this.profiles.current()),
-				this.preferences.getString(LauncherKeys.KEY_DIFFICULTY, LauncherKeys.DIFFICULTIES[0][0])), returnPage);
+				this.profiles.campaignMaps(this.profiles.current()), difficulty), returnPage);
 	}
 
 	// ---------------------------------------------------------------- Custom Games
@@ -2766,7 +3031,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		float y = top;
 		for (final String[] fact : facts) {
 			final float row = mapFactRow(g, fact[1], this.board);
-			g.text(fact[0], x, y, 270, MAP_FACT_ROW, MAP_FACT, g.palette.gold, Align.left);
+			g.caption(fact[0], x, y, 270, MAP_FACT_ROW, MAP_FACT, g.palette.gold);
 			if (row > MAP_FACT_ROW) {
 				g.lines(fact[1], x, y + MAP_FACT_ROW, MAP_FACT_X + room, row - MAP_FACT_ROW, MAP_FACT_WRAPPED,
 						g.palette.text, Align.left);
@@ -2915,6 +3180,40 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		});
 	}
 
+	/** How many imported maps the question is about. */
+	private int importedCount;
+
+	private void askDeleteImported() {
+		final File root = customFolder();
+		this.disk.run(() -> CustomContent.importedMaps(root).size(), count -> {
+			if ((count == null) || (this.dialog != Dialog.NONE)) {
+				return;
+			}
+			if (count == 0) {
+				showMessage(s("options_delete_imported"), s("game_delete_imported_none"));
+				return;
+			}
+			this.importedCount = count;
+			this.dialog = Dialog.DELETE_IMPORTED;
+		});
+	}
+
+	private void deleteImported() {
+		final File root = customFolder();
+		this.disk.run(() -> CustomContent.deleteImportedMaps(root), deleted -> {
+			if (deleted == null) {
+				return;
+			}
+			final String chosen = this.preferences.getString(LauncherKeys.KEY_MAP, null);
+			if ((chosen != null) && chosen.startsWith("Maps\\Custom\\")) {
+				this.preferences.edit().remove(LauncherKeys.KEY_MAP).apply();
+			}
+			readMaps();
+			showMessage(s("options_delete_imported"),
+					this.strings.get(LauncherText.counted("game_delete_imported_done", deleted), deleted));
+		});
+	}
+
 	private CampaignCatalog.Entry deletedCampaign;
 
 	private void deleteCampaign(final CampaignCatalog.Entry entry) {
@@ -2950,6 +3249,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private String folderRowsOf;
 	private MapFolders.Folder folderRowsTree;
 	private MapFolders.Folder openFolder;
+	/** The folder just left, whose row is brought into view in the one above it. */
+	private String leftFolder;
 	/** What the map lists are narrowed to; the lists of a custom game and of a LAN game share it, as they do the map. */
 	private final MapFilter mapFilter = new MapFilter();
 	private final StringBuilder mapSearch = new StringBuilder();
@@ -2964,7 +3265,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		final String key = this.lanMapList ? LauncherKeys.KEY_LAN_MAP_FOLDER : LauncherKeys.KEY_MAP_FOLDER;
 		final MapFolders.Folder tree = this.catalog.mapFolders();
 		final MapFolders.Folder open = MapFolders.open(tree, this.preferences.getString(key, null), chosen);
-		final String of = key + "|" + open.id + "|" + this.mapFilter.changes();
+		final String of = key + "|" + open.id + "|" + this.mapFilter.changes() + "|" + LauncherLanguage.current();
 		if ((this.folderRows == null) || (tree != this.folderRowsTree) || !of.equals(this.folderRowsOf)) {
 			this.folderRows = this.mapFilter.rows(tree, open);
 			this.folderRowsTree = tree;
@@ -3017,15 +3318,16 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			g.folderMark(x + 8 + indent, markY, markSize, openOne);
 		}
 		final String label = item.kind == MapFolders.Kind.UP ? s("game_map_folder_up") : item.title;
-		final float countW = item.count >= 0 ? line * 1.1f : 0;
+		final String count = item.count >= 0 ? Integer.toString(item.count) : "";
+		final float countW = item.count >= 0 ? g.width(count, line * 0.4f) + (line * 0.25f) : 0;
 		final float edge = (this.board.tablet ? 14 : 8) + 14;
-		final float textX = x + 8 + indent + markSize + 16;
-		final boolean cut = g.text(label, textX, y, w - (textX - x) - countW - edge, h,
+		final float textX = x + 8 + indent + markSize + 8;
+		final boolean cut = g.fittedText(label, textX, y, w - (textX - x) - countW - edge, h,
 				way || (item.kind == MapFolders.Kind.UP) ? line * 0.46f : line * 0.56f,
 				item.kind == MapFolders.Kind.UP ? g.palette.text2 : way && !openOne ? g.palette.gold : g.palette.text,
 				Align.left);
 		if (item.count >= 0) {
-			g.text(Integer.toString(item.count), (x + w) - countW - edge, y, countW, h, line * 0.4f,
+			g.text(count, (x + w) - countW - edge, y, countW, h, line * 0.4f,
 					g.palette.text2, Align.right);
 		}
 		if (cut && ((state & Gui.HOVER) != 0)) {
@@ -3043,7 +3345,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		final Gui g = this.gui;
 		final boolean t = this.board.tablet;
 		final float h = t ? 80 : 72;
-		final float menuW = t ? 190 : 140;
+		final float menuW = t ? 220 : 170;
 		final float size = t ? 32 : 24;
 		final int before = this.mapFilter.changes();
 		g.field("mapFilter", this.mapSearch, x, y, w - menuW - 8, h, size, 60, s("mapdl_search"));
@@ -3112,6 +3414,17 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			rowY += rowH;
 		}
 		String goTo = null;
+		if (this.leftFolder != null) {
+			final int back = MapFolders.rowToward(lines, this.leftFolder);
+			this.leftFolder = null;
+			if (back >= 0) {
+				float top = this.lanMapList ? 0 : 2 * rowH;
+				for (int i = 0; i < back; i++) {
+					top += folderRowH(lines.get(i), rowH);
+				}
+				g.reveal("maps", top, rowH, h);
+			}
+		}
 		for (final MapFolders.Row item : lines) {
 			final float itemH = folderRowH(item, rowH);
 			if (item.kind == MapFolders.Kind.SKIPPED) {
@@ -3173,7 +3486,11 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			if ((state & (Gui.CLICK | Gui.RIGHT)) != 0) {
 				playClick();
 				if (!entry.path.equals(chosen) || (this.mapDetails == null)) {
-					this.preferences.edit().putString(LauncherKeys.KEY_MAP, entry.path).apply();
+					// A map found by a search stays in view once the search is over, as after a game.
+					this.preferences.edit().putString(LauncherKeys.KEY_MAP, entry.path)
+							.putString(this.lanMapList ? LauncherKeys.KEY_LAN_MAP_FOLDER : LauncherKeys.KEY_MAP_FOLDER,
+									MapFolders.idOf(entry.path))
+							.apply();
 					loadMapDetails(entry.path);
 				}
 				if (((state & Gui.DOUBLE) != 0) && !this.lanMapList) {
@@ -3198,6 +3515,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			this.preferences.edit()
 					.putString(this.lanMapList ? LauncherKeys.KEY_LAN_MAP_FOLDER : LauncherKeys.KEY_MAP_FOLDER, goTo)
 					.apply();
+			this.leftFolder = this.openFolder.id;
 			g.reveal("maps", 0, 1, h);
 		}
 		if (this.mapFilter.isActive() && !MapFilter.hasMaps(lines)) {
@@ -3294,13 +3612,18 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			glue("RANDOM_HERO") };
 	}
 
+	/** The least width of the team menu, by the height of the menus. */
+	private static final float TEAM_LEAST = 1.6f;
+
 	private void slotRows(final GameCatalog.MapDetails details, final float x, final float top, final float w,
 			final float h, final float menuH, final float pitch, final float size, final float headSize) {
 		final Gui g = this.gui;
 		final boolean t = this.board.tablet;
 		final float gap = t ? 28 : 16;
 		final float available = w - (3 * gap);
-		final float[] widths = { available * 0.42f, available * 0.246f, available * 0.148f, available * 0.186f };
+		// A team's number needs its room beside the arrow however narrow the row is.
+		final float teamW = Math.max(available * 0.148f, menuH * TEAM_LEAST);
+		final float[] widths = { (available * 0.548f) - teamW, available * 0.266f, teamW, available * 0.186f };
 		float rowsTop = top + 20;
 		if (headSize > 0) {
 			final String[] heads = { glue("PLAYERS"), glue("RACE"), glue("TEAM"),
@@ -3372,7 +3695,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		final String format = glue("TEAM_FORMAT").replace("%s", "%d");
 		for (int i = 0; i < names.length; i++) {
 			try {
-				names[i] = String.format(Locale.ROOT, format, i + 1);
+				names[i] = format.indexOf('%') == format.lastIndexOf('%')
+						? format.replace("%d", Integer.toString(i + 1))
+						: String.format(Locale.ROOT, format, i + 1);
 			}
 			catch (final RuntimeException e) {
 				names[i] = Integer.toString(i + 1);
@@ -3446,15 +3771,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				g.image(SkinArt.ICON_SEARCH, (x + w) - glass - (fieldH * 0.3f), top + ((fieldH - glass) / 2), glass,
 						glass);
 				top += fieldH + (t ? 16 : 8);
-				final String filter = this.saveFilter.toString().trim().toLowerCase(Locale.ROOT);
-				if (!filter.isEmpty()) {
-					shown = new ArrayList<>();
-					for (final GameCatalog.SaveEntry entry : this.saveList) {
-						if (entry.name.toLowerCase(Locale.ROOT).contains(filter)) {
-							shown.add(entry);
-						}
-					}
-				}
+				shown = GameCatalog.savesWith(this.saveList, this.saveFilter.toString());
 			}
 			final float offset = g.beginList("saves", x, top, w, (b.contentY + b.contentH) - pf - 14 - top,
 					shown.size() * rowH);
@@ -3475,10 +3792,13 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				}
 				final float alpha = loadable ? 1 : 0.5f;
 				g.image(this.art.image(SkinArt.ICON_FILE), x + 12, y + ((rowH - icon) / 2), icon, icon, alpha);
-				g.text(entry.name, x + 12 + icon + 18, y, w * 0.6f, rowH, rowH * 0.42f,
+				final String saved = format.format(new Date(entry.saved));
+				final float nameX = x + 12 + icon + 18;
+				final float dateW = Math.min(w * 0.6f, g.width(saved, rowH * 0.34f) + 2);
+				final float dateX = (x + w) - 16 - dateW;
+				g.text(entry.name, nameX, y, Math.min(w * 0.6f, dateX - 12 - nameX), rowH, rowH * 0.42f,
 						loadable ? g.palette.text : SkinArt.Palette.DISABLED, Align.left);
-				g.text(format.format(new Date(entry.saved)), x + (w * 0.5f), y, (w * 0.5f) - 16, rowH, rowH * 0.34f,
-						g.palette.text2, Align.right);
+				g.fittedLine(saved, dateX, y, dateW, rowH, rowH * 0.34f, g.palette.text2, Align.right);
 				if (!loadable && ((state & Gui.HOVER) != 0)) {
 					g.tip(entry.reasonText(this::s));
 				}
@@ -3568,6 +3888,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private List<GameCatalog.ReplayEntry> replayFoldersOf;
 	private List<FileFolders.Row<GameCatalog.ReplayEntry>> replayRows;
 	private String replayRowsFolder;
+	/** The folder the replay list showed before the one just opened, for the next frame. */
+	private String leftReplayFolder;
 
 	/** The rows of the open folder of the replays, made again when the folder or the replays changed. */
 	private List<FileFolders.Row<GameCatalog.ReplayEntry>> replayRows(final GameCatalog.ReplayEntry chosen) {
@@ -3605,9 +3927,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			return raceName(entry.players.get(0));
 		}
 		if (entry.players.size() == 2) {
-			return raceName(entry.players.get(0)) + " vs " + raceName(entry.players.get(1));
+			return this.strings.get("replay_versus", raceName(entry.players.get(0)), raceName(entry.players.get(1)));
 		}
-		return entry.players.size() + " " + glue("PLAYERS").toLowerCase(Locale.ROOT);
+		return this.strings.get("replay_players", entry.players.size());
 	}
 
 	private void startReplay(final GameCatalog.ReplayEntry entry) {
@@ -3665,6 +3987,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			String goTo = null;
 			for (final FileFolders.Row<GameCatalog.ReplayEntry> row : rows) {
 				if (row.folder != null) {
+					if ((this.leftReplayFolder != null) && row.folder.leadsTo(this.leftReplayFolder)) {
+						g.reveal("replays", (y - top) + offset, folderRowH(row.folder, rowH), h);
+					}
 					final String target = folderRow(row.folder, this.replayRowsFolder, x, y, w, rowH);
 					if (target != null) {
 						goTo = target;
@@ -3692,7 +4017,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				final float textX = x + 12 + icon + 18;
 				final String when = t ? format.format(new Date(entry.recorded)) : CampaignChoice.elapsed(entry.length);
 				// A replay that is never played says why on a third line, under the map's.
-				final boolean third = entry.unsupported;
+				final boolean third = entry.isKindUnsupported();
 				g.text(entry.name, textX, y + (rowH * (third ? 0.02f : 0.08f)), (w * 0.62f) - icon,
 						rowH * (third ? 0.36f : 0.5f), rowH * (third ? 0.25f : 0.3f),
 						playable ? g.palette.text : SkinArt.Palette.DISABLED, Align.left);
@@ -3713,7 +4038,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 							secondH, secondSize, secondColour);
 				}
 				if (third) {
-					g.fittedLine(s("replay_not_supported").replace("%1$s", entry.version), textX, y + (rowH * 0.66f),
+					g.fittedLine(entry.kindProblem(), textX, y + (rowH * 0.66f),
 							w - (textX - x) - 16, rowH * 0.3f, rowH * 0.17f, SkinArt.Palette.DANGER_TEXT, Align.left);
 				}
 				if ((state & (Gui.CLICK | Gui.RIGHT)) != 0) {
@@ -3743,8 +4068,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				y += rowH;
 			}
 			g.endList();
+			this.leftReplayFolder = null;
 			if (goTo != null) {
 				this.preferences.edit().putString(LauncherKeys.KEY_REPLAY_FOLDER, goTo).apply();
+				this.leftReplayFolder = this.replayRowsFolder;
 				g.reveal("replays", 0, 1, h);
 			}
 		}
@@ -3896,7 +4223,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		g.field("renameReplay", this.renameField, x + edge + 20, y + edge + (t ? 100 : 70), w - (2 * edge) - 40,
 				t ? 112 : 80, t ? 40 : 28, 64, "");
 		final String typed = this.renameField.toString().trim();
-		final boolean usable = (entry != null) && !CSaveStorage.safeName(typed).isEmpty();
+		final boolean usable = (entry != null) && GameCatalog.canRename(entry, typed);
 		final File target = usable ? GameCatalog.replayFile(entry, typed) : null;
 		g.text(target != null ? GameReplays.FOLDER + "/" + entry.choice(target.getName()) : "", x + edge + 20,
 				y + edge + (t ? 220 : 160), w - (2 * edge) - 40, t ? 50 : 36, t ? 30 : 22, g.palette.text2,
@@ -3982,6 +4309,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			if (this.touchEditor.draw(g, b, s("options_touch_mirror"), s("options_touch_reset"), s("options_touch_done"),
 					this::playClick)) {
 				this.touchEditor = null;
+				// It writes with settings of its own.
+				this.settings = null;
 			}
 			return;
 		}
@@ -3997,9 +4326,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		}
 		final float x = b.contentX + pf;
 		final float w = b.contentW - (2 * pf);
-		final EngineSettings engine = new EngineSettings(this.saves, this.profiles.current(), this.iniFile);
-		engine.setGraphicsSet((this.data != null) && graphicsSet().isAvailable(this.data) ? graphicsSet()
-				: GraphicsSet.CLASSIC);
+		final EngineSettings engine = settings();
+		engine.setGraphicsSet(dataFacts().has(graphicsSet()) ? graphicsSet() : GraphicsSet.CLASSIC);
 		final OptionCells oc = new OptionCells(g, b, this::playClick);
 		final List<OptionCells.Group> groups = new ArrayList<>();
 		switch (tabs[this.optionsTab]) {
@@ -4130,14 +4458,17 @@ public final class LauncherScreen implements Screen, InputProcessor {
 							else {
 								stopRenderer();
 							}
-						}, null)));
+						}, null))
+				.add(oc.check("intros", s("options_intros"), this.preferences.getBoolean(LauncherKeys.KEY_INTROS, true),
+						true, on -> this.preferences.edit().putBoolean(LauncherKeys.KEY_INTROS, on).remove(LauncherKeys.KEY_INTROS_SEEN).apply(),
+						s("options_intros_tip"))));
 		final OptionCells.Group language = group(oc, "options_group_language", "options_group_language_tip");
 		language.add(oc.captioned(s("options_cell_launcher"),
 				oc.dropdown("launcherLanguage", LauncherLanguage.names(),
 						LauncherLanguage.index(LauncherLanguage.current()), true,
 						choice -> chooseLauncherLanguage(LauncherLanguage.codes()[choice]), null)));
-		final String played = DataFolderCheck.playedLanguage(this.ini);
-		final List<String> languages = DataFolderCheck.playableLanguages(this.ini);
+		final String played = dataFacts().played;
+		final List<String> languages = dataFacts().languages;
 		if (languages.size() > 1) {
 			final String[] shown = new String[languages.size()];
 			for (int i = 0; i < shown.length; i++) {
@@ -4177,28 +4508,81 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				.add(rowCheck(oc, engine, LauncherOptions.TOOLTIPS, true).alone())
 				.add(rowCheck(oc, engine, LauncherOptions.HERO_BARS, true).alone())
 				.add(rowCheck(oc, engine, LauncherOptions.HEALTH_BARS, true).alone())
-				.add(rowCheck(oc, engine, LauncherOptions.TEAM_HEALTH_BARS, true).alone())
 				.add(rowCheck(oc, engine, LauncherOptions.GOLDMINE_COUNTER, true).alone())
 				.add(rowCheck(oc, engine, LauncherOptions.COOLDOWN_NUMBERS, true).alone())
+				.add(rowCheck(oc, engine, LauncherOptions.DAMAGE_NUMBERS, true).alone())
+				.add(rowCheck(oc, engine, LauncherOptions.SMOOTH_ZOOM, true).alone())
+				.add(rowChoice(oc, engine, LauncherOptions.HEALTH_BAR_COLORS, true).alone())
 				.add(rowChoice(oc, engine, LauncherOptions.HERO_MINIMAP_COLORS, true)));
 	}
 
 	// ---------------------------------------------------------------- Graphics
 
+	/** The options of the performance profiles that are kept in the launcher's preferences. */
+	private final PerformanceProfile.Display profileDisplay = new PerformanceProfile.Display() {
+		@Override
+		public int renderScale() {
+			return renderScalePercent();
+		}
+
+		@Override
+		public void setRenderScale(final int percent) {
+			LauncherScreen.this.preferences.edit().putInt(LauncherKeys.KEY_RENDER_SCALE, percent).apply();
+		}
+
+		@Override
+		public int textureSize() {
+			return LauncherScreen.this.textureSize();
+		}
+
+		@Override
+		public void setTextureSize(final int size) {
+			final LauncherStore.Edit edit = LauncherScreen.this.preferences.edit();
+			(size < 0 ? edit.remove(LauncherKeys.KEY_TEXTURE_SIZE) : edit.putInt(LauncherKeys.KEY_TEXTURE_SIZE, size))
+					.apply();
+		}
+
+		@Override
+		public int defaultTextureSize() {
+			return GpuMemory.desktopDefaultTextureSize();
+		}
+
+		@Override
+		public int textureCap() {
+			return 0;
+		}
+	};
+
+	private OptionCells.Group profileGroup(final OptionCells oc, final EngineSettings engine) {
+		final PerformanceProfile[] profiles = PerformanceProfile.values();
+		final PerformanceProfile current = PerformanceProfile.current(engine, this.profileDisplay);
+		// Custom is only told, never chosen.
+		final String[] names = new String[profiles.length - (current == PerformanceProfile.CUSTOM ? 0 : 1)];
+		for (int i = 0; i < names.length; i++) {
+			names[i] = s(profiles[i].label);
+		}
+		return group(oc, "options_profile", "options_profile_tip").add(oc.radio("profile", names, null,
+				current.ordinal(), choice -> profiles[choice].apply(engine, this.profileDisplay), null));
+	}
+
 	private void graphicsGroups(final OptionCells oc, final List<OptionCells.Group> groups, final EngineSettings engine) {
+		groups.add(profileGroup(oc, engine));
 		final GraphicsSet[] sets = GraphicsSet.values();
 		final String[] setNames = new String[sets.length];
 		final String[] setTips = new String[sets.length];
 		final boolean[] setsHere = new boolean[sets.length];
 		for (int i = 0; i < sets.length; i++) {
-			setsHere[i] = (this.data != null) && sets[i].isAvailable(this.data);
+			setsHere[i] = dataFacts().has(sets[i]);
 			setNames[i] = s(LauncherOptions.GRAPHICS_SETS[i][setsHere[i] ? 0 : 1]);
 			setTips[i] = setsHere[i] ? null : NamedPlaces.needsHdGraphics();
 		}
 		final int setChoice = graphicsSet().ordinal();
 		groups.add(new OptionCells.Group(s("options_ingame_graphics"), appliesTip(LauncherOptions.Applies.NEXT_GAME),
 				oc.main).add(oc.radio("set", setNames, setsHere, setsHere[setChoice] ? setChoice : 0, choice -> {
+					final PerformanceProfile profile = PerformanceProfile.current(engine, this.profileDisplay);
 					this.preferences.edit().putString(LauncherKeys.KEY_GRAPHICS, sets[choice].getIniName()).apply();
+					engine.setGraphicsSet(sets[choice]);
+					profile.graphicsChanged(engine, this.profileDisplay);
 				}, setTips)));
 
 		final GraphicsSet set = graphicsSet();
@@ -4209,8 +4593,15 @@ public final class LauncherScreen implements Screen, InputProcessor {
 						+ appliesTip(LauncherOptions.Applies.LIVE) + "\n" + s("options_hdr") + ": "
 						+ (hdrOpen ? appliesTip(LauncherOptions.Applies.NEXT_GAME) : s("options_hdr_locked"))
 						+ (renderScalePercent() < 100 ? "\n" + s("options_sharpening_tip") : ""));
-		display.add(oc.radio("window", new String[] { s("options_window"), s("options_fullscreen") }, null,
-				Gdx.graphics.isFullscreen() ? 1 : 0, choice -> setFullscreen(choice == 1), null));
+		display.add(oc.radio("window", 
+				new String[] { s(WindowMode.WINDOW.label), s(WindowMode.FULLSCREEN.label), s(WindowMode.BORDERLESS.label) },
+				null, LauncherWindow.mode().ordinal(), choice -> setWindowMode(WindowMode.at(choice)), null));
+		readGraphicsCard();
+		if (this.fastCard != null) {
+			display.add(oc.choice("graphicsCard", s("options_gpu"),
+					new String[] { s("options_gpu_auto"), s("options_gpu_fast") }, this.fastCard ? 1 : 0,
+					choice -> chooseGraphicsCard(choice == 1), s("options_gpu_tip")));
+		}
 		final String[] scaleNames = new String[LauncherOptions.RENDER_SCALES.length];
 		for (int i = 0; i < scaleNames.length; i++) {
 			scaleNames[i] = s(LauncherOptions.RENDER_SCALES[i]);
@@ -4276,6 +4667,45 @@ public final class LauncherScreen implements Screen, InputProcessor {
 						texts(LauncherOptions.SHADOW_QUALITY.choices), LauncherOptions.SHADOW_QUALITY.value(engine),
 						choice -> LauncherOptions.SHADOW_QUALITY.set(engine, choice),
 						appliesTip(LauncherOptions.Applies.NEXT_GAME) + "\n" + s("options_shadow_quality_tip"))));
+	}
+
+	/** The graphics card Windows is asked to run the program on; null where there is no such choice. */
+	private WindowsGraphicsChoice graphicsCard;
+	private boolean graphicsCardRead;
+	/** Whether that is the fast one; null until it is read. */
+	private Boolean fastCard;
+
+	private void readGraphicsCard() {
+		if (!this.graphicsCardRead) {
+			this.graphicsCardRead = true;
+			this.graphicsCard = WindowsGraphicsChoice.open(this.preferences);
+			if (this.graphicsCard != null) {
+				this.disk.run(this::fastCardAsked, fast -> this.fastCard = fast);
+			}
+		}
+	}
+
+	private void chooseGraphicsCard(final boolean fast) {
+		this.fastCard = fast;
+		this.disk.run(() -> {
+			try {
+				this.graphicsCard.setFast(fast);
+			}
+			catch (final IOException e) {
+				LauncherLog.w("Windows did not take the choice of the graphics card", e);
+			}
+			return fastCardAsked();
+		}, asked -> this.fastCard = asked);
+	}
+
+	private Boolean fastCardAsked() {
+		try {
+			return this.graphicsCard.isFast();
+		}
+		catch (final IOException e) {
+			LauncherLog.w("The graphics card asked of Windows is not known", e);
+			return null;
+		}
 	}
 
 	// ---------------------------------------------------------------- Sounds
@@ -4357,7 +4787,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 					}, new String[] { s("controls_classic_tip"), s("controls_grid_tip") }));
 			hotkeys.add(oc.button("resetKeys", s("controls_reset"), editor.anyChanged() ? Gui.TONE_NORMAL : Gui.TONE_OFF, () -> {
 				this.capturing = null;
-				editor.resetAll();
+				hotkeysKept(editor.resetAll());
 			}, null, this.board.tablet ? 520 : 330));
 			groups.add(hotkeys.blockUnder(height, (bx, by, bw, bh) -> hotkeyEditor(bx, by, bw, bh)));
 		}
@@ -4494,7 +4924,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				this.readingMarks = false;
 			});
 		}
-		final boolean logs = DesktopSessionLog.enabled();
+		if (this.sessionLogs == null) {
+			this.sessionLogs = DesktopSessionLog.enabled();
+		}
+		final boolean logs = this.sessionLogs;
 		final OptionCells.Group debugging = group(oc, "options_debugging", "options_session_logs_tip")
 				.add(oc.check("sessionLogs", s("options_session_logs"), logs, true, on -> {
 					if (on) {
@@ -4522,6 +4955,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 						router.setTouchLayout(engine.touchLayout());
 					}
 				}, null)));
+		groups.add(group(oc, "options_delete_imported", null).add(oc.button("deleteImported",
+				s("options_delete_imported_button"), Gui.TONE_NORMAL, this::askDeleteImported, null)));
 		unlockGroup(oc, groups);
 		gameDataGroup(oc, groups);
 		customContentGroup(oc, groups);
@@ -4578,13 +5013,14 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		facts.add(new String[] { s("options_folder"), folder == null ? "" : folder.getAbsolutePath() });
 		facts.add(new String[] { s("options_version"),
 				(this.dataVersion == null) || this.dataVersion.isEmpty() ? s("launcher_data_version_unknown") : this.dataVersion });
-		if (DataFolderCheck.playableLanguages(this.ini).size() <= 1) {
-			final String played = DataFolderCheck.playedLanguage(this.ini);
+		final DataFacts found = dataFacts();
+		if (found.languages.size() <= 1) {
+			final String played = found.played;
 			facts.add(new String[] { s("options_locale"), played.isEmpty() ? s("options_not_stated") : played });
 		}
 		if (!casc && (folder != null)) {
 			facts.add(new String[] { s("options_files"), filesText(kind, folder) });
-			final String packer = DataFolderCheck.packerTool(folder);
+			final String packer = found.packer;
 			facts.add(new String[] { s("options_packer"), packer.isEmpty() ? s("options_not_stated") : packer });
 		}
 		final List<DataContentCheck.Problem> content = this.dataContent;
@@ -4605,9 +5041,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			s(this.reforgedData ? "options_found" : "options_missing") });
 		final GraphicsSet[] sets = GraphicsSet.values();
 		facts.add(new String[] { s("options_hd_graphics"),
-			s(sets[1].isAvailable(this.data) ? "options_found" : "options_missing_classic") });
+			s(found.has(sets[1]) ? "options_found" : "options_missing_classic") });
 		facts.add(new String[] { s("options_de_graphics"),
-			s(sets[2].isAvailable(this.data) ? "options_found" : "options_missing_classic") });
+			s(found.has(sets[2]) ? "options_found" : "options_missing_classic") });
 		final int recordings = recordings();
 		facts.add(new String[] { s("options_backgrounds"),
 			recordings == 0 ? s("options_live_scenes")
@@ -4648,6 +5084,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	}
 
 	private void setSessionLogs(final boolean on) {
+		this.sessionLogs = null;
 		try {
 			DesktopSessionLog.setEnabled(on);
 		}
@@ -4657,8 +5094,31 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	}
 
 	/** Where Report a Bug writes its zip: Reports beside the saves. */
-	private File reportFolder() {
-		return new File(this.saves.getAbsoluteFile().getParentFile(), "Reports");
+	static File reportFolder() {
+		return new File("Reports").getAbsoluteFile();
+	}
+
+	/** The part of a problem report that is known without a window: the build, the computer and the logs. */
+	static ProblemReport.Request reportRequest() {
+		final ProblemReport.Request request = new ProblemReport.Request();
+		request.time = System.currentTimeMillis();
+		final BuildInfo build = BuildInfo.current();
+		request.facts.put("App version", build.getVersionName());
+		request.facts.put("Commit", build.getBuildId());
+		request.facts.put("Device", System.getProperty("os.name") + " " + System.getProperty("os.version") + " ("
+				+ System.getProperty("os.arch") + "), Java " + System.getProperty("java.version"));
+		final String simulationThread = System.getProperty("warsmash.simthread");
+		if (simulationThread != null) {
+			request.facts.put("Simulation thread", simulationThread);
+		}
+		request.sessionLogs.addAll(DesktopSessionLog.sessions());
+		request.slowness = com.etheller.warsmash.launcher.SessionLog.slowness(DesktopSessionLog.folder());
+		request.crashLogs.addAll(CrashReport.logs(DesktopCrashLogs.folder()));
+		request.scriptLogs.addAll(com.etheller.interpreter.ast.util.JassLog.logs(
+				com.etheller.interpreter.ast.util.JassLog.getFolder()));
+		request.gameStates.addAll(com.etheller.warsmash.lan.LanStateDumps.kept(
+				new java.io.File(com.etheller.warsmash.lan.LanStateDumps.FOLDER)));
+		return request;
 	}
 
 	/**
@@ -4667,28 +5127,15 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	 */
 	private void makeReport(final File importLog) {
 		this.makingReport = true;
-		final ProblemReport.Request request = new ProblemReport.Request();
-		request.time = System.currentTimeMillis();
-		final BuildInfo build = BuildInfo.current();
-		request.facts.put("App version", build.getVersionName());
-		request.facts.put("Commit", build.getBuildId());
-		request.facts.put("Device", System.getProperty("os.name") + " " + System.getProperty("os.version") + " ("
-				+ System.getProperty("os.arch") + "), Java " + System.getProperty("java.version"));
+		final ProblemReport.Request request = reportRequest();
 		request.facts.put("GPU", Gdx.gl.glGetString(GL20.GL_RENDERER) + " (" + Gdx.gl.glGetString(GL20.GL_VENDOR)
 				+ ", " + Gdx.gl.glGetString(GL20.GL_VERSION) + ")");
 		request.facts.put("Graphics", "set=" + graphicsSet() + ", textureSize=" + shownTextureSize()
 				+ ", renderScale=" + renderScalePercent() + ", skin=" + (this.art.reforged ? "Reforged" : "Classic"));
-		final String simulationThread = System.getProperty("warsmash.simthread");
-		if (simulationThread != null) {
-			request.facts.put("Simulation thread", simulationThread);
-		}
 		if (importLog != null) {
-			request.sessionLogs.add(importLog);
+			request.sessionLogs.add(0, importLog);
 		}
-		request.sessionLogs.addAll(DesktopSessionLog.sessions());
-		request.scriptLogs.addAll(com.etheller.interpreter.ast.util.JassLog.logs(
-				com.etheller.interpreter.ast.util.JassLog.getFolder()));
-		this.catalog.problemReport(request, reportFolder(), java.time.ZoneId.systemDefault(), result -> {
+		final java.util.function.Consumer<ProblemReport.Result> made = result -> {
 			this.makingReport = false;
 			this.reportMade = result;
 			this.markedMoments = null;
@@ -4701,11 +5148,25 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				LauncherLog.i("Problem report written to " + ProblemReport.shownPath(result.file));
 				this.dialog = Dialog.REPORT_MADE;
 			}
-		});
+		};
+		if (this.catalog != null) {
+			this.catalog.problemReport(request, reportFolder(), java.time.ZoneId.systemDefault(), made);
+			return;
+		}
+		// Without the game data there is no catalog, and that may be what the report is about.
+		this.disk.run(() -> {
+			try {
+				return ProblemReport.write(request, reportFolder(), java.time.ZoneId.systemDefault());
+			}
+			catch (final IOException e) {
+				LauncherLog.w("The problem report could not be written", e);
+				return null;
+			}
+		}, made);
 	}
 
 	/** The report's folder with the report chosen in it, where the platform can do that. */
-	private static void revealReport(final File report) {
+	static void revealReport(final File report) {
 		try {
 			if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
 				new ProcessBuilder("explorer.exe", "/select," + report.getAbsolutePath()).start();
@@ -4917,7 +5378,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			final float badgeW = shown.length() > 1 ? cell * 0.7f : badge;
 			g.fill((px + cell) - badgeW, (py + cell) - badge, badgeW, badge, 0xC0000000);
 			g.text(shown, (px + cell) - badgeW, (py + cell) - badge, badgeW, badge, badge * 0.75f,
-					conflicts.contains(command.id()) ? 0xFFFF6A5A : 0xFFFFFFFF, Align.center);
+					conflicts.contains(command.id()) ? SkinArt.Palette.ERROR : 0xFFFFFFFF, Align.center);
 			if ((state & Gui.CLICK) != 0) {
 				playClick();
 				this.keysCommand = command.id();
@@ -4978,7 +5439,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 					&& editor.changed(command)) {
 				playClick();
 				this.capturing = null;
-				editor.restore(command);
+				hotkeysKept(editor.restore(command));
 			}
 			final int keyState = g.hit("key" + command.id(), keyX, ry + (rowH * 0.1f), keyW, rowH * 0.8f);
 			g.edit(keyX, ry + (rowH * 0.1f), keyW, rowH * 0.8f, t ? 12 : 8, waiting ? 0xE63C2D05 : 0xD9000000);
@@ -4988,7 +5449,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			}
 			g.text(waiting ? s("controls_press") : CustomKeys.shown(keyOf(command)), keyX, ry + (rowH * 0.1f), keyW,
 					rowH * 0.8f, waiting ? small * 0.8f : big,
-					bad ? 0xFFFF6A5A : waiting ? 0xFFFFFFFF : g.palette.gold, Align.center);
+					bad ? SkinArt.Palette.ERROR : waiting ? 0xFFFFFFFF : g.palette.gold, Align.center);
 			if ((keyState & Gui.CLICK) != 0) {
 				playClick();
 				this.keysCommand = command.id();
@@ -5019,6 +5480,12 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	}
 
 	/** The key pressed while a command waits for its new one: a letter or a digit sets it, Escape keeps the old. */
+	private void hotkeysKept(final boolean kept) {
+		if (!kept) {
+			message(s("controls_hotkeys"), s("controls_unsaved"));
+		}
+	}
+
 	private void captureKey(final int keycode) {
 		final String command = this.capturing;
 		this.capturing = null;
@@ -5045,7 +5512,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				for (final HotkeyCatalog.Card card : unit.cards) {
 					for (final HotkeyCatalog.Command found : card.commands) {
 						if (found.id().equals(command)) {
-							editor.bind(found, key);
+							hotkeysKept(editor.bind(found, key));
 							return;
 						}
 					}
@@ -5061,9 +5528,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		Arrays.fill(this.sceneKeys, null);
 	}
 
-	private void setFullscreen(final boolean fullscreen) {
-		this.preferences.edit().putBoolean(KEY_FULLSCREEN, fullscreen).apply();
-		LauncherWindow.setFullscreen(this.launcherPreferences, this.preferences::write, fullscreen);
+	private void setWindowMode(final WindowMode mode) {
+		LauncherWindow.setMode(this.launcherPreferences, this.preferences::write, mode);
 	}
 
 	private GraphicsSet graphicsSet() {
@@ -5160,7 +5626,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		return dataFolder(this.ini);
 	}
 
-	private static File dataFolder(final DataTable ini) {
+	static File dataFolder(final DataTable ini) {
 		final com.etheller.warsmash.units.Element sources = ini.get("DataSources");
 		if (sources == null) {
 			return null;
@@ -5200,10 +5666,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	}
 
 	File customFolder() {
-		return new EngineSettings(this.saves, this.profiles.current(), this.iniFile).customFolder();
+		return settings().customFolder();
 	}
 
-	private void chooseCustomFolder() {
+	void chooseCustomFolder() {
 		GameDataFolders.chooseFolder(customFolder(), chosen -> Gdx.app.postRunnable(() -> {
 			if (chosen != null) {
 				useCustomFolder(chosen);
@@ -5219,14 +5685,13 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			this.dialog = Dialog.MESSAGE;
 			return;
 		}
-		new EngineSettings(this.saves, this.profiles.current(), this.iniFile)
-				.setCustomFolder(folder == null ? null : folder.getAbsoluteFile());
+		settings().setCustomFolder(folder == null ? null : folder.getAbsoluteFile());
 		reopen(com.etheller.warsmash.desktop.DesktopLauncher.loadWarsmashIni(this.iniFile.getPath()), this.iniFile);
 	}
 
 	/** Names the game language in the engine configuration and reads the game data again in it. */
 	private void useLanguage(final String locale) {
-		new EngineSettings(this.saves, this.profiles.current(), this.iniFile).setLanguage(locale);
+		settings().setLanguage(locale);
 		reopen(com.etheller.warsmash.desktop.DesktopLauncher.loadWarsmashIni(this.iniFile.getPath()), this.iniFile);
 	}
 
@@ -5240,7 +5705,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				this.iniFile, "desktop");
 	}
 
-	private void chooseBackupTarget() {
+	void chooseBackupTarget() {
 		GameDataFolders.chooseBackupTarget(PlayerBackup.fileName(LocalDate.now()),
 				file -> {
 					if (file != null) {
@@ -5273,7 +5738,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		return may;
 	}
 
-	private void chooseBackup() {
+	void chooseBackup() {
 		if (mayRestoreBackup()) {
 			GameDataFolders.chooseBackup(file -> {
 				if (file != null) {
@@ -5337,7 +5802,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	}
 
 	/** Asks for a map file and copies it into the custom maps, away from the window's thread. */
-	private void importMap() {
+	void importMap() {
 		final String last = this.preferences.getString(KEY_IMPORT_FOLDER, null);
 		GameDataFolders.chooseMap(last == null ? null : new File(last), file -> {
 			if (file != null) {
@@ -5526,6 +5991,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		final File found = GameDataFolders.findInstalled();
 		if (found == null) {
 			// The same window as the first start's: nothing found, with a way back to the launcher.
+			this.dataProblem = null;
 			this.setupSearched = true;
 			this.dialog = Dialog.GAME_SETUP;
 			return;
@@ -5533,7 +5999,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		useDataFolder(found);
 	}
 
-	private void chooseFolder() {
+	void chooseFolder() {
 		if (this.packageImport != null) {
 			return;
 		}
@@ -5558,7 +6024,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			}
 			return files;
 		}
-		return known.unreadable == 0 ? files : this.strings.get("options_files_unreadable", files, known.unreadable);
+		return known.unreadable == 0 ? files : this.strings.get("options_files_unreadable", files,
+				LauncherNumbers.whole(known.unreadable));
 	}
 
 	/**
@@ -5566,6 +6033,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	 * a folder with one and no data, is unpacked first.
 	 */
 	private void useDataFolder(final File chosen) {
+		this.dataChecking = null;
 		if (chosen.isFile() && chosen.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) {
 			importPackage(chosen);
 			return;
@@ -5589,21 +6057,59 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				startSetup(chosen);
 				return;
 			}
-			this.dataStatus = readability.unreadable == 0 ? s("data_folder_missing")
-					: this.strings.get(readability.partial ? "data_folder_unreadable_files_more"
-							: LauncherText.counted("data_folder_unreadable_files", readability.unreadable), readability.unreadable) + ": "
-							+ readability.firstNames();
+			tellDataProblem("setup_unreadable_title", s("setup_unreadable_line") + " "
+					+ this.strings.get(LauncherText.counted(readability.partial ? "data_folder_unreadable_files_more"
+							: "data_folder_unreadable_files", readability.unreadable), LauncherNumbers.whole(readability.unreadable)) + ": "
+					+ readability.firstNames());
 			return;
 		}
 		if ((kind == DataFolderCheck.Kind.CASC) && DataFolderCheck.isUnsupportedCasc(folder)) {
-			this.dataStatus = s("data_content_old_version") + " (" + DataFolderCheck.describe(kind, folder) + ")";
+			tellDataProblem("setup_blocked_title",
+					s("data_content_old_version") + " (" + DataFolderCheck.describe(kind, folder) + ")");
 			return;
 		}
 		if (kind == DataFolderCheck.Kind.CASC) {
 			startSetup(folder);
 			return;
 		}
-		writeEngineConfiguration(kind, folder);
+		checkDataFolder(kind, folder);
+	}
+
+	/** Extracted data is taken once it has the files no game starts without; listing it may take long on a slow disk. */
+	private void checkDataFolder(final DataFolderCheck.Kind kind, final File folder) {
+		this.gameSetup.reset();
+		this.dataProblem = null;
+		this.dataStatus = "";
+		this.dataChecking = folder;
+		this.importState.clock.reset();
+		if (this.art != null) {
+			this.dialog = Dialog.GAME_SETUP;
+		}
+		final Thread check = new Thread(() -> {
+			final String lacking = DataContentCheck.missingRequiredFile(kind, folder);
+			Gdx.app.postRunnable(() -> {
+				if (this.dataChecking != folder) {
+					return;
+				}
+				this.dataChecking = null;
+				if (lacking == null) {
+					writeEngineConfiguration(kind, folder);
+				}
+				else {
+					tellDataProblem("setup_blocked_title", s((lacking.startsWith("Scripts\\") ? DataContentCheck.Problem.SCRIPTS
+							: DataContentCheck.Problem.REQUIRED_FILES).message) + ": " + lacking);
+				}
+			});
+		}, "DataFolderCheck");
+		check.setDaemon(true);
+		check.start();
+	}
+
+	/** Why the chosen game data is not used: in the first window or the one over the launcher, else in Options. */
+	private void tellDataProblem(final String title, final String text) {
+		this.gameSetup.reset();
+		this.dataProblem = s(title);
+		this.dataStatus = text;
 	}
 
 	private void writeEngineConfiguration(final DataFolderCheck.Kind kind, final File folder) {
@@ -5615,10 +6121,16 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		}
 		catch (final IOException e) {
 			LauncherLog.w("Unable to write the engine configuration", e);
-			this.dataStatus = s("data_folder_write_failed");
+			tellDataProblem("import_failed_title",
+					s("data_folder_write_failed") + " " + s("data_folder_write_failed_detail"));
 			return;
 		}
 		this.dataStatus = "";
+		this.dataProblem = null;
+		this.gameSetup.reset();
+		if (this.dialog == Dialog.GAME_SETUP) {
+			this.dialog = Dialog.NONE;
+		}
 		reopen(com.etheller.warsmash.desktop.DesktopLauncher.loadWarsmashIni(USER_INI), new File(USER_INI));
 	}
 
@@ -5671,7 +6183,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private String importStatus(final GameImport flow) {
 		final GameImport.Progress progress = flow.progress();
 		final int percent = progress == null ? 0 : (int) Math.round(progress.fraction * 100);
-		return s("import_title") + " · " + percent + "%";
+		return s("import_title") + " · " + LauncherNumbers.percent(percent);
 	}
 
 	// ---------------------------------------------------------------- The first window
@@ -5680,6 +6192,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	private void startSetup(final File chosen) {
 		final File old = GameImport.findOldGame(chosen);
 		final File located = old != null ? old : DataFolderCheck.locate(chosen);
+		this.dataProblem = null;
 		this.setupMoved = false;
 		this.setupBroken = false;
 		this.setupSearched = true;
@@ -5791,6 +6304,21 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			importOriginals(building);
 			return SetupWindows.importing(flow, this.importState, texts);
 		}
+		final PackageImport unpacking = this.packageImport;
+		if (unpacking != null) {
+			return unpacking.window(texts);
+		}
+		if (this.dataChecking != null) {
+			return SetupWindows.searching(texts, installed, this.importState.clock.fraction("search", -1, 0.9, 5));
+		}
+		if (this.dataProblem != null) {
+			final SetupWindow window = new SetupWindow(this.dataProblem, SetupWindow.Art.INSTALLED).icon()
+					.line(SetupWindow.Row.TEXT, this.dataStatus);
+			if (installed) {
+				window.left(SetupWindow.Act.CANCEL, s("data_folder_import_cancel"));
+			}
+			return window.right(SetupWindow.Act.CHOOSE_FOLDER, s("setup_choose_other"));
+		}
 		final GameSetup.Phase phase = this.gameSetup.phase();
 		if (phase == GameSetup.Phase.READY) {
 			finishSetup();
@@ -5824,7 +6352,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		if (this.dataFailed || this.setupSearched) {
 			return this.setupSearching
 					? SetupWindows.searching(texts, installed, this.importState.clock.fraction("search", -1, 0.9, 5))
-					: SetupWindows.absent(texts, installed);
+					: this.dataGone ? SetupWindows.moved(texts, false) : SetupWindows.absent(texts, installed);
 		}
 		return null;
 	}
@@ -6000,6 +6528,13 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	 * window's start otherwise.
 	 */
 	private void setupCancel(final GameImportRunner runner, final boolean importing) {
+		final PackageImport unpacking = this.packageImport;
+		if ((unpacking != null) && !importing) {
+			unpacking.cancelled = true;
+			return;
+		}
+		this.dataProblem = null;
+		this.dataChecking = null;
 		final GameImport.Phase phase = importing ? runner.flow.phase() : GameImport.Phase.IDLE;
 		if ((phase == GameImport.Phase.PLANNING) || (phase == GameImport.Phase.RUNNING)
 				|| (phase == GameImport.Phase.PAUSED)) {
@@ -6099,8 +6634,17 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			}
 			final long percent = this.totalBytes > 0 ? (this.bytes * 100) / this.totalBytes : 0;
 			return LauncherScreen.this.strings.get("data_folder_importing_detail", percent,
-					LauncherStrings.size(this.bytes), LauncherStrings.size(this.totalBytes), this.files,
-					this.totalFiles);
+					LauncherStrings.size(this.bytes), LauncherStrings.size(this.totalBytes),
+					LauncherNumbers.whole(this.files), LauncherNumbers.whole(this.totalFiles));
+		}
+
+		/** The same in the first window, which has no Options page behind it. */
+		SetupWindow window(final GameSetupText.Texts texts) {
+			final double done = this.totalBytes > 0 ? (double) this.bytes / this.totalBytes : 0;
+			return new SetupWindow(s("setup_title"), SetupWindow.Art.INSTALLED).game(this.name)
+					.step(s("import_notification_title"), done, SetupWindows.percent(done, texts))
+					.line(SetupWindow.Row.DETAIL, text())
+					.end(SetupWindow.Act.CANCEL, s("data_folder_import_cancel"));
 		}
 	}
 
@@ -6124,8 +6668,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		final PackageImport job = new PackageImport(zip.getName());
 		this.packageImport = job;
 		this.dataStatus = "";
+		this.dataProblem = null;
 		this.importInterrupted = null;
 		final Thread thread = new Thread(() -> {
+			String title = "data_folder_import_failed";
 			String problem = null;
 			try (DataPackage dataPackage = DataPackage.open(zip)) {
 				if (dataPackage.addsToClassic() && (current != null)) {
@@ -6144,14 +6690,20 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				LauncherLog.w("Game data import from " + zip + " failed", e);
 				problem = this.strings.get("data_folder_import_not_zip", job.name);
 			}
+			catch (final OutOfMemoryError e) {
+				LauncherLog.w("Game data import from " + zip + " stopped", e);
+				title = "out_of_memory_title";
+				problem = s("data_memory_detail");
+			}
 			finally {
 				DataPackage.forgetImport(into[0]);
 			}
+			final String failedTitle = title;
 			final String failed = problem;
 			Gdx.app.postRunnable(() -> {
 				this.packageImport = null;
 				if (failed != null) {
-					this.dataStatus = failed;
+					tellDataProblem(failedTitle, failed);
 				}
 				else {
 					useDataFolder(into[0]);
@@ -6166,6 +6718,8 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		switch (failure.problem) {
 		case NO_MARKER:
 			return this.strings.get("data_folder_import_no_marker", name);
+		case ZIP_IN_ZIP:
+			return this.strings.get("data_folder_import_zip_in_zip", name, failure.file);
 		case INCOMPLETE:
 			return this.strings.get("data_folder_import_incomplete", name, failure.file);
 		case UNSAFE_PATH:
@@ -6193,6 +6747,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			return this.strings.get("data_folder_import_not_writable", name);
 		case CANCELLED:
 			return s("data_folder_import_cancelled");
+		case SOURCE_LOST:
+			return this.strings.get("data_folder_import_source_lost", name);
+		case BUSY:
+			return s("import_fail_busy");
 		case IO:
 			return this.strings.get("data_folder_import_io", name, failure.file.isEmpty() ? name : failure.file);
 		default:
@@ -6303,6 +6861,15 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			question(this.messageTitle, this.messageLine, new String[] { s("game_ok") }, choice -> {
 			}, 0);
 			break;
+		case BIG_MAP: {
+			final Runnable start = this.bigLaunch;
+			question(this.messageTitle, this.messageLine, new String[] { s("game_no"), s("game_yes") }, choice -> {
+				if (choice == 1) {
+					start.run();
+				}
+			}, 0);
+			break;
+		}
 		case NOT_STARTED:
 			question(this.messageTitle, this.messageLine, new String[] { s("game_ok"), s("options_report") }, choice -> {
 				if (choice == 1) {
@@ -6321,9 +6888,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			final ProblemReport.Result made = this.reportMade;
 			String line = made == null ? ""
 					: s("options_report_done").replace("%1$s", ProblemReport.shownPath(made.file)).replace("%2$s",
-							LauncherNumbers.decimals(made.size / (double) (1 << 20), 1) + " MB");
-			if ((made != null) && !made.leftOut.isEmpty()) {
-				line += "\n" + s("options_report_left_out").replace("%1$s", String.join("; ", made.leftOut));
+							LauncherStrings.size(made.size));
+			if ((made != null) && !made.leftOutShown.isEmpty()) {
+				line += "\n" + s("options_report_left_out").replace("%1$s", String.join("; ", made.leftOutShown));
 			}
 			question(s("options_report"), line,
 					new String[] { s("options_report_ok"), s("options_report_copy"), s("options_report_show") },
@@ -6408,7 +6975,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 					new String[] { s("game_no"), s("game_yes") }, choice -> {
 						if ((choice == 1) && (entry != null)) {
 							this.replayList.remove(entry);
-							deleteFile(entry.file, this::readReplays);
+							delete(entry.file, () -> GameCatalog.deleteReplay(entry), this::readReplays);
 						}
 					}, 0);
 			break;
@@ -6423,6 +6990,14 @@ public final class LauncherScreen implements Screen, InputProcessor {
 					}, 0);
 			break;
 		}
+		case DELETE_IMPORTED:
+			question(this.strings.get(LauncherText.counted("game_delete_imported_question", this.importedCount),
+					this.importedCount), "", new String[] { s("game_no"), s("game_yes") }, choice -> {
+						if (choice == 1) {
+							deleteImported();
+						}
+					}, 0);
+			break;
 		case DELETE_CAMPAIGN: {
 			final CampaignCatalog.Entry entry = this.deletedCampaign;
 			final String name = entry.getData().getName();
@@ -6748,6 +7323,18 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		this.page = next;
 	}
 
+	/** Esc in the first window; a running import is stopped with its own button only, never by a slip of the key. */
+	private void backInSetup() {
+		if (((this.gameImport != null) && this.gameImport.flow.busy()) || (this.packageImport != null)) {
+			return;
+		}
+		final SetupWindow window = setupWindow();
+		final SetupWindow.Act act = window == null ? null : window.backAct();
+		if (act != null) {
+			setupAct(act);
+		}
+	}
+
 	/** Esc: closes a menu or dialog, else goes back a page; Home asks to exit. */
 	private void back() {
 		if (this.gui.menuOpen()) {
@@ -6758,6 +7345,14 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			// The home page stays out of reach until the game data is made.
 			if ((this.dialog == Dialog.GAME_IMPORT) && (this.gameImport != null) && this.gameImport.flow.busy()) {
 				return;
+			}
+			if ((this.dialog == Dialog.GAME_IMPORT) && (this.gameImport != null)
+					&& (this.gameImport.flow.phase() != GameImport.Phase.IDLE)) {
+				final SetupWindow window = setupWindow();
+				if ((window != null) && (window.backAct() != null)) {
+					setupAct(window.backAct());
+					return;
+				}
 			}
 			if (this.dialog == Dialog.BACKUP_BUSY) {
 				return;
@@ -6790,9 +7385,12 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			showPage(Page.CUSTOM);
 			break;
 		case LAN:
-			// A lobby is left with its own button, never by a slip of the key.
+			// A lobby is left with its own button, never by a slip of the key. Until there is one no button leaves.
 			if (!this.lan.model.inSession()) {
 				showPage(Page.HOME);
+			}
+			else if (this.lan.model.lobby() == null) {
+				this.lan.model.leave();
 			}
 			break;
 		default:
@@ -6869,7 +7467,17 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				}
 			}
 			else if (check.ready()) {
-				beginLaunch(request, returnPage);
+				final MapMemory.Shortage shortage = shortage(check.memory);
+				if (shortage == null) {
+					beginLaunch(request, returnPage);
+				}
+				else {
+					this.messageTitle = s("memory_question");
+					this.messageLine = s("memory_line", LauncherStrings.size(shortage.needed),
+							LauncherStrings.size(shortage.available));
+					this.bigLaunch = () -> beginLaunch(request, returnPage);
+					this.dialog = Dialog.BIG_MAP;
+				}
 			}
 			else if (request.lan) {
 				this.lan.model.launchRefused(check.issue);
@@ -6881,6 +7489,19 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				message(s("game_not_started"), s(check.issue.message));
 			}
 		});
+	}
+
+	/** The start of the game whose map may not fit in the memory, which the player is asked about. */
+	private Runnable bigLaunch;
+
+	private MapMemory.Shortage shortage(final MapMemory memory) {
+		if (memory == null) {
+			return null;
+		}
+		final int sizeLimit = textureSize() >= 0 ? textureSize()
+				: graphicsSet() == GraphicsSet.CLASSIC ? 0 : GpuMemory.desktopDefaultTextureSize();
+		return memory.shortage(Runtime.getRuntime().maxMemory(), FreeMemory.bytes(), sizeLimit,
+				GraphicsSettings.memoryTier());
 	}
 
 	/**
@@ -6897,7 +7518,7 @@ public final class LauncherScreen implements Screen, InputProcessor {
 				}
 				final GameCatalog.SaveEntry entry = GameCatalog.saveNamed(found, request.saveFile);
 				if (entry == null) {
-					message(s("game_cannot_load"), request.saveFile);
+					message(s("game_cannot_load"), this.strings.get("map_file_gone", request.saveFile));
 				}
 				else if (!entry.loadable()) {
 					message(s("game_cannot_load"), entry.reasonText(this::s));
@@ -6979,11 +7600,31 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			}
 		}
 		edit.commit();
-		this.disk.then(() -> startGame(request));
+		this.disk.then(() -> startWithItsData(request));
+	}
+
+	/** Data whose files were moved or removed after it was chosen would end the game while its map is read. */
+	private void startWithItsData(final LaunchRequest request) {
+		final String missing = DataFolderCheck.missingGameFile(this.ini.get("DataSources"));
+		if (missing == null) {
+			startGame(request);
+			return;
+		}
+		LauncherLog.w("The configured game data lacks " + missing);
+		this.launching = false;
+		this.preferences.edit().remove(LauncherKeys.KEY_LAUNCHED).apply();
+		if (request.lan) {
+			this.lan.model.launchFailed();
+		}
+		final GameResult failed = new GameResult();
+		failed.result = "error";
+		failed.map = request.mapFile;
+		failed.reason = "FileNotFoundException: " + missing + " (not in the game data)";
+		tellNotStarted(failed);
 	}
 
 	/** Leaves the launcher for the game, once what was pressed before is on the disk, which the game reads. */
-	private void startGame(final LaunchRequest request) {
+	void startGame(final LaunchRequest request) {
 		stopMusic();
 		stopRenderer();
 		disposeCursor();
@@ -7064,6 +7705,10 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			edit.putInt(LauncherKeys.KEY_CAMPAIGN, returned.campaign).remove(LauncherKeys.KEY_MISSION);
 		}
 		if (CampaignResult.returnsToCampaign(returned) && (returned.customCampaign != null)) {
+			if (!returned.customCampaign.equals(
+					this.preferences.getString(LauncherKeys.KEY_CUSTOM_CAMPAIGN, null))) {
+				edit.remove(LauncherKeys.KEY_MISSION);
+			}
 			edit.putString(LauncherKeys.KEY_CUSTOM_CAMPAIGN, returned.customCampaign);
 		}
 		record(returned, () -> {
@@ -7097,19 +7742,28 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			}
 			this.dialog = Dialog.MESSAGE;
 		}
-		else if (returned.failed()) {
-			this.messageTitle = s("game_not_started");
-			final String plain = NamedPlaces.failedStart(returned, glue("KEY_OPTIONS"));
-			this.messageLine = plain != null ? plain : s(returned.issue.message);
-			this.dialog = plain != null ? Dialog.NOT_STARTED : Dialog.MESSAGE;
+		else if (returned.notice != null) {
+			this.messageTitle = s("out_of_memory_title");
+			this.messageLine = returned.notice;
+			this.dialog = Dialog.MESSAGE;
 		}
+		else if (returned.failed()) {
+			tellNotStarted(returned);
+		}
+	}
+
+	private void tellNotStarted(final GameResult failed) {
+		this.messageTitle = s("game_not_started");
+		final String plain = NamedPlaces.failedStart(failed, glue("KEY_OPTIONS"));
+		this.messageLine = plain != null ? plain : s(failed.issue.message);
+		this.dialog = plain != null ? Dialog.NOT_STARTED : Dialog.MESSAGE;
 	}
 
 	private void record(final GameResult returned, final Runnable recorded) {
 		final int lobbyRace = this.preferences.getInt(LauncherKeys.KEY_LAUNCH_RACE, 0);
 		final CampaignCatalog campaigns = catalogOfCampaigns();
 		this.disk.run(() -> {
-			this.profiles.recordGame(returned, lobbyRace, campaigns);
+			this.profiles.recordGames(returned, lobbyRace, campaigns, new UnloggedGames(this.saves));
 			this.profiles.look();
 			return null;
 		}, nothing -> recorded.run());
@@ -7117,8 +7771,12 @@ public final class LauncherScreen implements Screen, InputProcessor {
 
 	/** Deletes a file of a list, which is read again after it: a file that would not go is back in it then. */
 	private void deleteFile(final File file, final Runnable gone) {
+		delete(file, file::delete, gone);
+	}
+
+	private void delete(final File file, final BooleanSupplier deletion, final Runnable gone) {
 		this.disk.run(() -> {
-			if (!file.delete()) {
+			if (!deletion.getAsBoolean()) {
 				LauncherLog.w("Unable to delete " + file);
 			}
 			return null;
@@ -7200,14 +7858,19 @@ public final class LauncherScreen implements Screen, InputProcessor {
 	public boolean keyDown(final int keycode) {
 		final boolean alt = Gdx.input.isKeyPressed(Input.Keys.ALT_LEFT) || Gdx.input.isKeyPressed(Input.Keys.ALT_RIGHT);
 		if ((keycode == Input.Keys.F11) || ((keycode == Input.Keys.ENTER) && alt)) {
-			setFullscreen(!Gdx.graphics.isFullscreen());
+			setWindowMode(LauncherWindow.toggled(this.launcherPreferences));
 			return true;
 		}
 		final boolean shift = Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
 				|| Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT);
 		if (this.art == null) {
 			// The window that looks for the game or asks for its folder has buttons only.
-			widgetKey(keycode, shift);
+			if (keycode == Input.Keys.ESCAPE) {
+				backInSetup();
+			}
+			else {
+				widgetKey(keycode, shift);
+			}
 			return true;
 		}
 		if (this.capturing != null) {
@@ -7225,6 +7888,9 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		final boolean control = Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT)
 				|| Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT);
 		if (this.gui.focus != null) {
+			if (this.gui.keysBesideField() && widgetKey(keycode, shift)) {
+				return true;
+			}
 			if (fieldKey(keycode, control)) {
 				return true;
 			}
@@ -7244,6 +7910,11 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			return true;
 		}
 		this.gui.keys.add(keycode);
+		if ((keycode == Input.Keys.PAGE_UP) || (keycode == Input.Keys.PAGE_DOWN) || (keycode == Input.Keys.HOME)
+				|| (keycode == Input.Keys.END)) {
+			this.gui.hideKeyFocus();
+			return true;
+		}
 		if ((this.dialog != Dialog.NONE) || this.gui.menuOpen()) {
 			return true;
 		}
@@ -7273,6 +7944,11 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		}
 		if (((keycode == Input.Keys.ENTER) || (keycode == Input.Keys.SPACE)) && this.gui.keyFocusShown()) {
 			this.gui.keyPress();
+			return true;
+		}
+		if (((keycode == Input.Keys.MENU) || ((keycode == Input.Keys.F10) && shift)) && this.gui.keyFocusShown()
+				&& !this.gui.menuOpen()) {
+			this.gui.keyMenu();
 			return true;
 		}
 		return false;
@@ -7313,7 +7989,11 @@ public final class LauncherScreen implements Screen, InputProcessor {
 			if (control) {
 				final String pasted = Gdx.app.getClipboard().getContents();
 				if (pasted != null) {
-					this.gui.typed.append(pasted.replace('\n', ' ').replace('\r', ' '));
+					// The edits of the field are control characters too, which a text must not bring with it.
+					for (int i = 0; i < Math.min(pasted.length(), PASTED_MOST); i++) {
+						final char c = pasted.charAt(i);
+						this.gui.typed.append((c < ' ') || (c == 127) ? ' ' : c);
+					}
 				}
 				return true;
 			}
@@ -7379,9 +8059,19 @@ public final class LauncherScreen implements Screen, InputProcessor {
 		return true;
 	}
 
+	/** More than any field takes. */
+	private static final int PASTED_MOST = 4096;
+	private float wheelTurned;
+
 	@Override
 	public boolean scrolled(final float amountX, final float amountY) {
-		this.gui.wheel += Math.round(Math.signum(amountY));
+		// A fine wheel and a touchpad turn by parts of a step, which add up.
+		this.wheelTurned += amountY;
+		final int steps = (int) this.wheelTurned;
+		this.wheelTurned -= steps;
+		this.gui.wheel += steps;
+		// A list goes back to the row the keyboard is on.
+		this.gui.hideKeyFocus();
 		return true;
 	}
 

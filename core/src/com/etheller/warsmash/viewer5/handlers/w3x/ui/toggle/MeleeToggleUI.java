@@ -15,6 +15,7 @@ import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitRace;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -89,6 +90,12 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public void heroDied(final CUnit hero) {
 		this.meleeUI.heroDied(hero);
+	}
+
+	@Override
+	public void goldMineWarning(final int playerIndex, final CUnitRace minerRace, final float x, final float y,
+			final boolean collapsed) {
+		this.meleeUI.goldMineWarning(playerIndex, minerRace, x, y, collapsed);
 	}
 
 	@Override
@@ -324,8 +331,18 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void setThematicMusicVolume(final int volume) {
+		this.meleeUI.setThematicMusicVolume(volume);
+	}
+
+	@Override
 	public void setMusicPlayPosition(int millisecs) {
 		this.meleeUI.setMusicPlayPosition(millisecs);
+	}
+
+	@Override
+	public void setThematicMusicPlayPosition(final int millisecs) {
+		this.meleeUI.setThematicMusicPlayPosition(millisecs);
 	}
 
 	@Override
@@ -519,6 +536,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void touchZoomEnd() {
+		this.meleeUI.touchZoomEnd();
+	}
+
+	@Override
 	public void touchStick(final float right, final float up, final boolean held) {
 		this.meleeUI.touchStick(right, up, held);
 	}
@@ -631,6 +653,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
+	public void originFramesHidden() {
+		this.meleeUI.originFramesHidden();
+	}
+
+	@Override
 	public void originFramesShown() {
 		this.meleeUI.originFramesShown();
 	}
@@ -642,8 +669,8 @@ public class MeleeToggleUI implements WarsmashUI {
 	}
 
 	@Override
-	public void dialogueSoundStarted(final String soundPath) {
-		this.meleeUI.dialogueSoundStarted(soundPath);
+	public void dialogueSoundStarted(final String soundPath, final String facialLabel, final String facialSetPath) {
+		this.meleeUI.dialogueSoundStarted(soundPath, facialLabel, facialSetPath);
 	}
 
 	@Override
@@ -654,6 +681,11 @@ public class MeleeToggleUI implements WarsmashUI {
 	@Override
 	public boolean skipCinematic() {
 		return this.meleeUI.skipCinematic();
+	}
+
+	@Override
+	public void originFrameShownAgain() {
+		this.meleeUI.originFrameShownAgain();
 	}
 
 	@Override

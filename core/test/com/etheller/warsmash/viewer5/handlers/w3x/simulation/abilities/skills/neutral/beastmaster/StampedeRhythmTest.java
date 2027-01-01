@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.beastmaster;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -12,6 +13,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.AreaSpellGame.Channel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.AreaSpellGame;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityCollisionProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
@@ -72,6 +74,13 @@ class StampedeRhythmTest {
 	@Test
 	void anotherRateKeepsItsMean() {
 		assertEquals(210, starts(7, 30, 100).size());
+	}
+
+	/** A rate of millions would make them all in one step, or never come to the end of it. */
+	@Test
+	void noMoreLizardsComeInASecondThanOneCastMayMake() {
+		final int lizards = starts(20000, 1, 100).size();
+		assertTrue((lizards > 400) && (lizards <= AbilityFields.MOST_AT_ONCE), "lizards: " + lizards);
 	}
 
 	@Test

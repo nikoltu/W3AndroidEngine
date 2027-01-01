@@ -4,6 +4,7 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3iFlags;
 import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CPlayerFogOfWar;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
@@ -18,7 +19,8 @@ final class MapViewerVision {
 	/**
 	 * The shade a fog state is drawn with. Measured: fog takes 170 of 255. On a map with "masked areas are partially
 	 * visible", as melee maps have it, the black mask takes 230 and leaves a tenth of the brightness; on every other map
-	 * the mask is black. FogEnable and FogMaskEnable have no part in that choice.
+	 * the mask is black. FogEnable and FogMaskEnable have no part in that choice. Hide Terrain of the game setup makes it
+	 * black on every map.
 	 */
 	static byte getFogShade(final War3MapViewer viewer, final byte fogState) {
 		if (fogState == CFogState.FOGGED.getMask()) {
@@ -44,7 +46,9 @@ final class MapViewerVision {
 
 	static boolean isMaskedAreasPartiallyVisible(final War3MapViewer viewer) {
 		return (viewer.lastLoadedMapInformation != null)
-				&& viewer.lastLoadedMapInformation.hasFlag(War3MapW3iFlags.MASKED_AREAS_ARE_PARTIALLY_VISIBLE);
+				&& viewer.lastLoadedMapInformation.hasFlag(War3MapW3iFlags.MASKED_AREAS_ARE_PARTIALLY_VISIBLE)
+				&& ((viewer.getMapConfig() == null)
+						|| !viewer.getMapConfig().isMapFlagSet(CMapFlag.MAP_FOG_HIDE_TERRAIN));
 	}
 
 	/**

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
@@ -31,6 +32,7 @@ import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
+import com.etheller.interpreter.ast.value.RealJassValue;
 import com.etheller.interpreter.ast.value.StringJassValue;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
@@ -44,6 +46,7 @@ import com.etheller.warsmash.parsers.fdf.frames.ScrollBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleCheckBoxFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
+import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextAreaFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
@@ -241,6 +244,7 @@ class FrameReadCacheTest {
 			TestObjects.set(this.gameUI, "nameStamps", new ConcurrentHashMap<>());
 			TestObjects.set(this.gameUI, "glyphLayout", new GlyphLayout());
 			TestObjects.set(this.gameUI, "childFrames", new ArrayList<>());
+			TestObjects.set(this.gameUI, "renderBounds", new Rectangle());
 			TestObjects.set(this.gameUI, "templates", new FrameTemplateEnvironment());
 			this.link = LocalUiLink.queued(this, new LocalUiLink.RenderCaller() {
 				@Override
@@ -259,6 +263,9 @@ class FrameReadCacheTest {
 			TestObjects.set(viewer, "gameUI", this.gameUI);
 			final WarsmashUI ui = (WarsmashUI) Proxy.newProxyInstance(WarsmashUI.class.getClassLoader(),
 					new Class<?>[] { WarsmashUI.class }, (proxy, method, arguments) -> {
+						if (method.getName().equals("mayNameFrame")) {
+							return arguments[0].equals("MadeOnDemand");
+						}
 						if (!method.getName().equals("getOriginFrame")) {
 							return null;
 						}
@@ -383,6 +390,76 @@ class FrameReadCacheTest {
 		assertEquals(1, latest.size());
 		assertEquals(1, byContext.size());
 		assertEquals(1, stamps.size());
+	}
+
+	private static Object byName(final QueuedGame game, final String name) {
+		return ((HandleJassValue) game.call("BlzGetFrameByName", new StringJassValue(name), IntegerJassValue.of(0)))
+				.getJavaValue();
+	}
+
+	@Test
+	void aNameIsFoundWithoutWaitingWhileCommandsThatLeaveTheNamesAreQueued() throws Exception {
+		final QueuedGame game = new QueuedGame();
+		final SimpleFrame window = named(game, "Window");
+		assertSame(window, byName(game, "Window"));
+		assertEquals(1, game.crossings);
+		game.call("BlzFrameSetVisible", game.handle(window), BooleanJassValue.FALSE);
+		game.call("BlzFrameSetEnable", game.handle(window), BooleanJassValue.FALSE);
+		game.call("BlzFrameSetTooltip", game.handle(window), game.handle(null));
+		game.call("BlzFrameSetValue", game.handle(TestObjects.allocate(SimpleStatusBarFrame.class)), RealJassValue.ZERO);
+		assertTrue(game.link.commands().hasPendingStructure());
+		assertSame(window, byName(game, "Window"));
+		assertEquals(1, game.crossings);
+		assertEquals(4, game.events.size(), "still queued");
+	}
+
+	@Test
+	void theParentOfAFrameIsReadAgainAfterACommandThatLeavesTheNames() throws Exception {
+		final QueuedGame game = new QueuedGame();
+		final SimpleFrame window = named(game, "Window");
+		game.call("BlzFrameGetParent", game.handle(window));
+		game.call("BlzFrameSetTooltip", game.handle(window), game.handle(null));
+		game.call("BlzFrameGetParent", game.handle(window));
+		assertEquals(2, game.crossings);
+	}
+
+	@Test
+	void aNameTheInterfaceMaySoonGiveIsAskedForEachTime() throws Exception {
+		final QueuedGame game = new QueuedGame();
+		assertNull(byName(game, "MadeOnDemand"));
+		assertNull(byName(game, "MadeOnDemand"));
+		assertEquals(2, game.crossings);
+	}
+
+	@Test
+	void aNameIsAskedForAgainWhileItsFrameIsBeingDestroyedOrMoved() throws Exception {
+		final QueuedGame game = new QueuedGame();
+		final SimpleFrame window = named(game, "Window");
+		final SimpleFrame inside = named(game, "Inside");
+		assertSame(window, byName(game, "Window"));
+		assertSame(inside, byName(game, "Inside"));
+		// a frame taken from the top of the interface loses its name
+		game.call("BlzFrameSetParent", game.handle(inside), game.handle(window));
+		assertNull(byName(game, "Inside"));
+		assertEquals(3, game.crossings);
+		game.call("BlzDestroyFrame", game.handle(window));
+		assertNull(byName(game, "Window"));
+		assertEquals(4, game.crossings);
+		game.playAll();
+		assertFalse(game.link.commands().hasPendingNames());
+		assertNull(byName(game, "Window"));
+		assertEquals(4, game.crossings);
+	}
+
+	@Test
+	void aFrameThatTakesANameIsFoundWhileCommandsAreQueued() throws Exception {
+		final QueuedGame game = new QueuedGame();
+		final SimpleFrame first = named(game, "Window");
+		assertSame(first, byName(game, "Window"));
+		game.call("BlzFrameSetEnable", game.handle(first), BooleanJassValue.FALSE);
+		final SimpleFrame second = named(game, "Window");
+		assertSame(second, byName(game, "Window"));
+		assertEquals(2, game.crossings);
 	}
 
 	/** A machine of a LAN game: draws at once, or only when it is told to. */

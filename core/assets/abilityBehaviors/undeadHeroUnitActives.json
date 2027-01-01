@@ -36,6 +36,15 @@
 				}
 		}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 			"type": "checkAbilityEffectReaction",
 			"target": {
 				"type": "getAbilityTargetedUnit"
@@ -201,6 +210,15 @@
 			}
 		},
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 			"type": "createLocationTargetedCollisionProjectile",
 			"source": {
 				"type": "getCastingUnit"
@@ -475,6 +493,15 @@
 				}
 		}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 				"type": "storeValueLocally",
 				"key": {
 					"type": "rawString",
@@ -628,14 +655,6 @@
 					}
 				}],
 				"onHit": [{
-					"type": "raiseSpellHitEvents",
-					"source": {
-						"type": "getCastingUnit"
-					},
-					"target": {
-						"type": "getProjectileHitUnit"
-					}
-				}, {
 						"type": "createTimedTickingBuff",
 						"buffId": {
 							"type": "getFirstBuffId"
@@ -936,6 +955,26 @@
 											}
 									}]
 								}
+							},{
+								"type": "createTimer",
+								"timeout": {
+									"type": "rawFloat",
+									"value": 2
+								},
+								"exact": {
+									"type": "rawBoolean",
+									"value": "true"
+								},
+								"actions": [{
+									"type": "raiseSpellHitEvents",
+									"source": {
+										"type": "getBuffCastingUnit"
+									},
+									"target": {
+										"type": "getBuffedUnit"
+									},
+									"count": 2
+								}]
 						}]
 					},{
 						"type": "addBuff",

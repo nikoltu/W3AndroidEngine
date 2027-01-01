@@ -1,7 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -14,10 +16,15 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget.UnitAnimationListenerImpl;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedUnitLook;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttack;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxSequence;
 
 /** A game saved in the middle of a scene goes on with its units as they were: their poses, what follows and their gaze. */
@@ -132,6 +139,55 @@ class UnitsOfASceneSavedTest {
 		}
 	}
 
+	private static UnitAnimationListenerImpl listener(final RenderUnit unit) {
+		return (UnitAnimationListenerImpl) TestObjects.get(unit, "unitAnimationListenerImpl");
+	}
+
+	@Test
+	void whatTheGameGaveTheAnimationsOfAUnitIsKept() {
+		final String[] names = { "Stand", "Stand Gold", "Walk", "Walk Gold" };
+		final CUnit unit = unit();
+		final RenderUnit saved = peerOf(unit, names);
+		listener(saved).addSecondaryTag(SecondaryTag.GOLD);
+		final RenderUnit standing = peerOf(unit, names);
+		standing.restoreLook(this.viewer, saved.captureLook());
+		assertEquals(1, standing.instance.sequence);
+		saved.playAnimation("walk");
+		final RenderUnit walking = peerOf(unit, names);
+		walking.restoreLook(this.viewer, saved.captureLook());
+		assertEquals(3, walking.instance.sequence);
+	}
+
+	@Test
+	void theLastAnimationAskedForIsShownOnceTheModelIsRead() {
+		final RenderUnit named = peerOf(unit(), NAMES);
+		TestObjects.set(named.instance, "waiting", true);
+		named.playAnimation("Cinematic Agree One");
+		named.playAnimation("walk");
+		read(named);
+		assertEquals("Walk", NAMES[named.instance.sequence]);
+
+		final RenderUnit changed = peerOf(unit(), NAMES);
+		TestObjects.set(changed.instance, "waiting", true);
+		listener(changed).playAnimationWithDuration(true, PrimaryTag.ATTACK, SequenceUtils.EMPTY, 0.45f, true);
+		listener(changed).addSecondaryTag(SecondaryTag.GOLD);
+		listener(changed).forceResetCurrentAnimation();
+		read(changed);
+		assertEquals("Attack 0 x2.0", shown(changed));
+
+		final RenderUnit cinematic = peerOf(unit(), NAMES);
+		TestObjects.set(cinematic.instance, "waiting", true);
+		cinematic.playAnimation("Cinematic Agree One");
+		cinematic.addAnimationProperties("gold", true);
+		read(cinematic);
+		assertEquals("Cinematic Agree One", NAMES[cinematic.instance.sequence]);
+	}
+
+	private static void read(final RenderUnit unit) {
+		TestObjects.set(unit.instance, "waiting", false);
+		listener(unit).modelLoaded();
+	}
+
 	@Test
 	void anAnimationAskedForByItsNumberAndItsSpeedAreKept() {
 		final CUnit unit = unit();
@@ -193,5 +249,38 @@ class UnitsOfASceneSavedTest {
 
 	private static float gazeHeight(final RenderUnit unit, final String lock) {
 		return ((LockTarget) TestObjects.get(TestObjects.get(unit, "unitAnimationListenerImpl"), lock)).getZ();
+	}
+
+	@Test
+	void theTurretOfAnAttackingTowerIsTurnedToItsTarget() {
+		final CUnit tower = unit();
+		final CBehaviorAttack attack = TestObjects.allocate(CBehaviorAttack.class);
+		TestObjects.set(tower, "attackBehavior", attack);
+		TestObjects.set(attack, "target", new AbilityPointTarget(300, 400));
+		final RenderUnit loaded = peerOf(tower, NAMES);
+		loaded.aimTurretAgain();
+		assertNull(TestObjects.get(listener(loaded), "turretFacingLock"), "it does not attack");
+		TestObjects.set(attack, "turretAimed", true);
+		loaded.aimTurretAgain();
+		assertEquals(400, ((LockTarget) TestObjects.get(listener(loaded), "turretFacingLock")).getY());
+	}
+
+	@Test
+	void aScriptTurnsTheHeadAndTheChestByTheNamesOfTheirBones() {
+		final CUnit unit = unit();
+		final CUnit target = unit();
+		peerOf(target, NAMES);
+		final RenderUnit saved = peerOf(unit, NAMES);
+		saved.lockTargetFacing("bone_head", this.peers.get(target), 0, 0, 90);
+		saved.lockTargetFacing("Bone_Chest", this.peers.get(target), 0, 0, 60);
+		assertFalse(listener(saved).isAtRest());
+		final RenderUnit loaded = peerOf(unit, NAMES);
+		loaded.restoreLook(this.viewer, saved.captureLook());
+		assertEquals(90, gazeHeight(loaded, "headFacingLock"));
+		assertEquals(60, gazeHeight(loaded, "chestFacingLock"));
+		loaded.resetLookAt();
+		assertNull(TestObjects.get(listener(loaded), "headFacingLock"));
+		assertNull(TestObjects.get(listener(loaded), "chestFacingLock"));
+		assertTrue(listener(loaded).isAtRest());
 	}
 }

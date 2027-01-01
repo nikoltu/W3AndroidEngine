@@ -13,7 +13,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 final class UnitGroupRuns {
 	/** The unit is in the group already. */
 	static final int HELD = -1;
-	private static final int FIRST_CAPACITY = 8;
+	private static final int FIRST_CAPACITY = 2;
 
 	private int heroes;
 	private int count;

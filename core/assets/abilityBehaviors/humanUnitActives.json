@@ -726,6 +726,15 @@
 				}
 		}],
 "onEndCasting": [{
+	"type": "createTemporarySpellEffectOnUnit",
+	"target": {
+		"type": "getCastingUnit"
+	},
+	"id": {
+		"type": "getAlias"
+	},
+	"effectType": "CASTER"
+},{
 			"type": "checkAbilityEffectReaction",
 			"target": {
 				"type": "getAbilityTargetedUnit"
@@ -887,6 +896,15 @@
 			}
 		}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 			"type": "checkAbilityEffectReaction",
 			"target": {
 				"type": "getAbilityTargetedUnit"

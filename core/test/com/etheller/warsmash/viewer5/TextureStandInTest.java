@@ -125,6 +125,23 @@ class TextureStandInTest {
 		assertFalse(texture.isPending());
 	}
 
+	/** The model of a unit type that died out is let go: what nothing else draws goes with it. */
+	@Test
+	void texturesOfAModelThatIsLetGoGoWhenNothingElseDrawsThem() {
+		this.viewer.setTextureStandIns(true);
+		final TestTexture own = texture(256, 256);
+		final TestTexture shared = texture(256, 256);
+		final long both = this.viewer.getTextureBytes();
+		this.viewer.frame = 2000;
+		shared.markDrawn();
+		this.viewer.frame = 2300;
+		this.viewer.evictUndrawnTextures(java.util.Arrays.asList(own, null, shared));
+		assertTrue(own.isEvicted());
+		assertFalse(own.isPending());
+		assertFalse(shared.isEvicted());
+		assertTrue(this.viewer.getTextureBytes() < ((both / 2) + 5000), "of " + both + " " + this.viewer.getTextureBytes());
+	}
+
 	@Test
 	void whereTexturesStayNothingIsKept() {
 		final TestTexture texture = texture(64, 64);

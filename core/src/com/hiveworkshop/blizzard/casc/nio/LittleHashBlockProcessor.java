@@ -54,7 +54,7 @@ public class LittleHashBlockProcessor {
 			throw new MalformedCASCStructureException("little hash block header out of bounds");
 		}
 
-		if (workingBuffer.remaining() < length) {
+		if ((length < 0) || (workingBuffer.remaining() < length)) {
 			throw new MalformedCASCStructureException("little hash block out of bounds");
 		}
 

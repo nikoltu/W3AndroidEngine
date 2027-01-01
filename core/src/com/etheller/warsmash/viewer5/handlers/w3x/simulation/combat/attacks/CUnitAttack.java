@@ -1,21 +1,26 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks;
 
+import java.util.Collections;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.Random;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item.CAbilityCastOnEvent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CListenerWalk;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitBonuses;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CDamageFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CWeaponType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.listeners.CUnitAttackEffectListenerStacking;
@@ -66,6 +71,12 @@ public abstract class CUnitAttack {
 	private int range;
 	private float rangeMotionBuffer;
 	private boolean showUI;
+	/** Whether a script has switched the attack on or off, null while the unit's type and its upgrades decide. */
+	@SavedDefault("null")
+	private Boolean scriptEnabled;
+	/** The numbers with a fraction a script set of what counts in whole numbers here, for the script to read back. */
+	@SavedDefault("null")
+	private TreeMap<String, Float> scriptValues;
 	private EnumSet<CTargetType> targetsAllowed;
 	private String weaponSound;
 	private CWeaponType weaponType;
@@ -80,8 +91,9 @@ public abstract class CUnitAttack {
 
 	private float attackSpeedModifier;
 
-	private Map<String, List<NonStackingStatBuff>> nonStackingFlatBuffs = new HashMap<>();
-	private Map<String, List<NonStackingStatBuff>> nonStackingPctBuffs = new HashMap<>();
+	/** Those of the unit, null on the attacks of a unit type. */
+	private Map<String, List<NonStackingStatBuff>> nonStackingFlatBuffs;
+	private Map<String, List<NonStackingStatBuff>> nonStackingPctBuffs;
 
 	protected CUnitAttackSettings attackModifier = null;
 
@@ -143,6 +155,24 @@ public abstract class CUnitAttack {
 
 	public abstract CUnitAttack copy();
 
+	public void keepScriptValue(final String name, final float value) {
+		if (this.scriptValues == null) {
+			this.scriptValues = new TreeMap<>();
+		}
+		this.scriptValues.put(name, value);
+	}
+
+	/** The value now, with the fraction a script gave it as long as nothing else has changed it. */
+	public float asSetByScript(final String name, final int now) {
+		final Float set = this.scriptValues == null ? null : this.scriptValues.get(name);
+		return (set != null) && (set.intValue() == now) ? set : now;
+	}
+
+	private static Set<Map.Entry<String, List<NonStackingStatBuff>>> entries(
+			final Map<String, List<NonStackingStatBuff>> buffs) {
+		return buffs == null ? Collections.emptySet() : buffs.entrySet();
+	}
+
 	public void computeDerivedFields() {
 		this.totalBaseDamage = this.damageBase + this.primaryAttributePermanentDamageBonus + this.permanentDamageBonus;
 		this.totalDamageDice = this.damageDice;
@@ -150,13 +180,13 @@ public abstract class CUnitAttack {
 		this.maxDamageDisplay = this.totalBaseDamage + (this.totalDamageDice * this.damageSidesPerDie);
 
 		int totalNSAtkBuff = 0;
-		for (final Map.Entry<String, List<NonStackingStatBuff>> entry : this.nonStackingFlatBuffs.entrySet()) {
+		for (final Map.Entry<String, List<NonStackingStatBuff>> entry : entries(this.nonStackingFlatBuffs)) {
 			if (!entry.getValue().isEmpty()) {
 				totalNSAtkBuff += NonStackingStatBuffs.valueForKey(entry.getKey(), entry.getValue());
 			}
 		}
 		int totalNSAtkPctBuff = 0;
-		for (final Map.Entry<String, List<NonStackingStatBuff>> entry : this.nonStackingPctBuffs.entrySet()) {
+		for (final Map.Entry<String, List<NonStackingStatBuff>> entry : entries(this.nonStackingPctBuffs)) {
 			if (entry.getValue().isEmpty()) {
 				continue;
 			}
@@ -308,8 +338,24 @@ public abstract class CUnitAttack {
 		this.range = range;
 	}
 
+	public Boolean getScriptEnabled() {
+		return this.scriptEnabled;
+	}
+
+	public void setScriptEnabled(final Boolean scriptEnabled) {
+		this.scriptEnabled = scriptEnabled;
+	}
+
 	public void setShowUI(final boolean showUI) {
 		this.showUI = showUI;
+	}
+
+	/** Whom the attack also hurts beside its target, null for one that hurts nobody else. */
+	public EnumSet<CTargetType> getAreaOfEffectTargets() {
+		return null;
+	}
+
+	public void setAreaOfEffectTargets(final EnumSet<CTargetType> areaOfEffectTargets) {
 	}
 
 	public void setTargetsAllowed(final EnumSet<CTargetType> targetsAllowed) {
@@ -432,6 +478,11 @@ public abstract class CUnitAttack {
 							simulation, attacker, target, attackImpactLocation, settings, result);
 				}
 			}
+			if ((priority == CUnitAttackPreDamageListenerPriority.ACCURACY) && result.isMiss() && (settings != null)
+					&& !settings.isApplyEffectsOnMiss()) {
+				// Whatever made it miss: the check for evasion and height comes after a curse and allows all again.
+				allowContinue.setAllowStacking(false);
+			}
 			allowContinue.setAllowSamePriorityStacking(true);
 		}
 		if (result.isMiss()) {
@@ -455,6 +506,7 @@ public abstract class CUnitAttack {
 
 		CUnitBonuses.rollCriticalAttack(simulation, attacker, result);
 		result.setCritical(!result.isMiss() && (result.getDamageMultiplier() > 1));
+		final boolean multiplied = result.getDamageMultiplier() != 1;
 
 		// Measured on 1.29: the dealt factor scales an illusion's attacks only, not damage scripts make it deal.
 		if (attacker.isIllusion()) {
@@ -462,7 +514,7 @@ public abstract class CUnitAttack {
 			result.setBonusDamage(result.getBonusDamage() * attacker.getIllusionDamageDealtFactor());
 		}
 
-		if (!result.isMiss() && (result.getDamageMultiplier() != 1) && (result.getDamageMultiplier() != 0)) {
+		if (!result.isMiss() && multiplied && (result.getDamageMultiplier() != 0)) {
 			simulation.spawnTextTag(attacker, attacker.getPlayerIndex(), TextTagConfigType.CRITICAL_STRIKE,
 					Math.round(result.computeFinalDamage()));
 		}
@@ -488,6 +540,17 @@ public abstract class CUnitAttack {
 			walk.finish(first);
 		}
 		return stacking;
+	}
+
+	/** Deals the damage of a hit, of which the picture learns whether it was critical. */
+	protected static float strike(final CSimulation simulation, final CUnit attacker, final CWidget widget,
+			final CDamageFlags flags, final CUnitAttack attack, final String weaponSound, final float damage,
+			final float bonusDamage, final boolean critical) {
+		simulation.setHitCritical(critical);
+		final float dealt = widget.damage(simulation, attacker, flags, attack.getAttackType(),
+				attack.getWeaponType().getDamageType(), weaponSound, damage, bonusDamage);
+		simulation.setHitCritical(false);
+		return dealt;
 	}
 
 	/** After the damage of a hit, which the result tells about. */
@@ -553,6 +616,10 @@ public abstract class CUnitAttack {
 			walk.finish(first);
 		}
 		return maxPriority;
+	}
+
+	public boolean hasSettings() {
+		return this.attackModifier != null;
 	}
 
 	public CUnitAttackSettings initialSettings() {

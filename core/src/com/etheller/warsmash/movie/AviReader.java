@@ -179,7 +179,8 @@ public final class AviReader implements Closeable {
 	}
 
 	/**
-	 * Writes the MP3 sound that lies between the frames, in one piece. The frame read next stays the same.
+	 * Writes the MP3 sound that lies between the frames, in one piece, as far as the file goes. The frame read next stays
+	 * the same.
 	 *
 	 * @return the bytes written, 0 when the movie has no MP3 stream
 	 */
@@ -195,7 +196,9 @@ public final class AviReader implements Closeable {
 			while (done < size) {
 				final long moved = this.channel.transferTo(this.chunkData + done, size - done, into);
 				if (moved <= 0) {
-					throw new IOException("The movie ends inside its sound");
+					// a file cut short: its picture plays up to there too
+					mark.restore();
+					return written + done;
 				}
 				done += moved;
 			}
@@ -250,6 +253,14 @@ public final class AviReader implements Closeable {
 		return this.frameCount;
 	}
 
+	/**
+	 * Once the last frame is read: whether the file ends more than a second before the movie does. Its sound, a file of
+	 * its own, would go on beside a picture that stands still.
+	 */
+	public boolean isCutShort() {
+		return frameTimeMicros(this.frameCount - this.frame) > 1_000_000L;
+	}
+
 	public long getDurationMicros() {
 		return frameTimeMicros(this.frameCount);
 	}
@@ -300,16 +311,46 @@ public final class AviReader implements Closeable {
 
 	/** {@link #seekKeyFrame} for an MPEG-4 movie, whose frames say their kind behind their start code. */
 	public long seekMpeg4KeyFrame(final long frame) throws IOException {
-		return seek(frame, (data, size) -> {
-			final ByteBuffer start = readStart(data, Math.min(size, 256));
-			for (int i = 0; (i + 5) <= start.limit(); i++) {
-				if (start.getInt(i) == VOP_START) {
-					// The two top bits of the byte after it are the coding type, 0 for a picture of its own.
-					return (start.get(i + 4) & 0xC0) == 0;
-				}
-			}
+		return seek(frame, this::isMpeg4KeyFrame);
+	}
+
+	/**
+	 * For a device that decodes slower than the movie runs: moves on to the last key frame up to the given frame. The
+	 * frame read next stays the same when none lies between.
+	 *
+	 * @return whether frames were passed over
+	 */
+	public boolean skipToKeyFrame(final long frame) throws IOException {
+		final Mark start = new Mark();
+		final Mark key = lastKeyFrame(frame, isMpeg4() ? this::isMpeg4KeyFrame
+				: (data, size) -> isVp9KeyFrame(readByte(data)), start);
+		key.restore();
+		return key.frame > start.frame;
+	}
+
+	/**
+	 * Whether a VP9 frame starts with a key frame, from the first byte of its header: the frame marker, the profile,
+	 * show_existing_frame and frame_type (0 for a key frame).
+	 */
+	public static boolean isVp9KeyFrame(final int firstByte) {
+		if ((firstByte >>> 6) != 2) {
 			return false;
-		});
+		}
+		final int profile = ((firstByte >>> 5) & 1) | (((firstByte >>> 4) & 1) << 1);
+		final int shift = profile == 3 ? 1 : 0;
+		final boolean showExisting = ((firstByte >>> (3 - shift)) & 1) != 0;
+		return !showExisting && (((firstByte >>> (2 - shift)) & 1) == 0);
+	}
+
+	private boolean isMpeg4KeyFrame(final long data, final long size) throws IOException {
+		final ByteBuffer start = readStart(data, Math.min(size, 256));
+		for (int i = 0; (i + 5) <= start.limit(); i++) {
+			if (start.getInt(i) == VOP_START) {
+				// The two top bits of the byte after it are the coding type, 0 for a picture of its own.
+				return (start.get(i + 4) & 0xC0) == 0;
+			}
+		}
+		return false;
 	}
 
 	private interface KeyTest {
@@ -318,7 +359,13 @@ public final class AviReader implements Closeable {
 
 	private long seek(final long frame, final KeyTest keyFrame) throws IOException {
 		rewind();
-		Mark key = new Mark();
+		lastKeyFrame(frame, keyFrame, new Mark()).restore();
+		return this.frame;
+	}
+
+	/** @return the last key frame from the frame read next up to the given one, else the mark given */
+	private Mark lastKeyFrame(final long frame, final KeyTest keyFrame, final Mark none) throws IOException {
+		Mark key = none;
 		while (this.frame <= frame) {
 			final Mark here = new Mark();
 			final long size = nextFrameChunk();
@@ -330,8 +377,7 @@ public final class AviReader implements Closeable {
 			}
 			this.frame++;
 		}
-		key.restore();
-		return this.frame;
+		return key;
 	}
 
 	/** Moves past the next frame chunk of the video: its size, with its data at chunkData, or -1 at the end. */

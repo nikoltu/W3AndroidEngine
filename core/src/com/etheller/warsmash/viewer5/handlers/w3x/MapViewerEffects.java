@@ -24,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderAttackInstant;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderLightningEffect;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderSpellEffect;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -290,6 +291,27 @@ final class MapViewerEffects {
 		return specialEffect;
 	}
 
+	/**
+	 * How many entries of an art, from the first on, a unit shows at once. The caster and target art of an ability has a
+	 * model for every attachment point its data names, such as both hands; of the other arts it is the first.
+	 */
+	static int pointsOfArt(final List<EffectAttachmentUI> art, final CEffectType effectType) {
+		if ((art == null) || art.isEmpty()) {
+			return 0;
+		}
+		int count = 1;
+		if ((effectType == CEffectType.CASTER) || (effectType == CEffectType.TARGET)) {
+			while ((count < art.size()) && namesPoint(art.get(count).getAttachmentPoint())) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	private static boolean namesPoint(final List<String> attachmentPoint) {
+		return !attachmentPoint.isEmpty() && !attachmentPoint.get(0).isEmpty();
+	}
+
 	static List<EffectAttachmentUI> getEffectAttachmentUIList(final War3MapViewer viewer, final War3ID alias, final CEffectType effectType) {
 		final AbilityUI abilityUI = viewer.abilityDataUI.getUI(alias);
 		List<EffectAttachmentUI> effectAttachmentUI = null;
@@ -333,7 +355,7 @@ final class MapViewerEffects {
 					effectAttachmentUI = new ArrayList<>(buffUI.getMissileArt());
 					break;
 				default:
-					throw new IllegalArgumentException("Unsupported effect type: " + effectType);
+					break;
 				}
 			} else {
 				return null;
@@ -438,6 +460,32 @@ final class MapViewerEffects {
 		}
 	}
 
+	/** Puts the effects on a unit that takes the model of another form on the points of that one, once it is built. */
+	static void moveEffectsToForm(final War3MapViewer viewer, final RenderUnit unit, final MdxComplexInstance form) {
+		if (!form.isWaiting()) {
+			moveEffects(viewer, unit, form);
+			return;
+		}
+		final Runnable before = form.modelLoadedObserver;
+		form.modelLoadedObserver = () -> {
+			if (before != null) {
+				before.run();
+			}
+			if (unit.instance == form) {
+				moveEffects(viewer, unit, form);
+			}
+		};
+	}
+
+	private static void moveEffects(final War3MapViewer viewer, final RenderUnit unit, final MdxComplexInstance form) {
+		for (int i = 0; i < viewer.projectiles.size(); i++) {
+			final RenderEffect effect = viewer.projectiles.get(i);
+			if (effect instanceof RenderSpellEffect) {
+				((RenderSpellEffect) effect).moveToForm(unit, form, viewer.worldScene);
+			}
+		}
+	}
+
 	/** Takes an effect that has no point to sit on off the scene; once its own model is built when it is still being read. */
 	private static void drawNothing(final RenderSpellEffect effect, final MdxComplexInstance modelInstance) {
 		if (modelInstance.isWaiting()) {
@@ -458,7 +506,7 @@ final class MapViewerEffects {
 			final String attachPointName) {
 		// A script that never assigned the attachment point passes null, which names none, as the empty text does.
 		return addSpecialEffectTarget(viewer, modelName, targetWidget,
-				attachPointName == null ? Collections.<String>emptyList() : Arrays.asList(attachPointName.split("\\s+")));
+				attachPointName == null ? Collections.<String>emptyList() : Collections.singletonList(attachPointName));
 	}
 
 	static RenderSpellEffect addSpecialEffectTarget(final War3MapViewer viewer, final String modelName, final CWidget targetWidget,
@@ -468,11 +516,9 @@ final class MapViewerEffects {
 
 	/** @param everyName see {@link AttachmentPoints#best} */
 	static RenderSpellEffect addSpecialEffectTarget(final War3MapViewer viewer, final String modelName, final CWidget targetWidget,
-			List<String> attachPointNames, final boolean everyName) {
+			final List<String> askedPointNames, final boolean everyName) {
+		final List<String> attachPointNames = AttachmentPoints.names(askedPointNames);
 		if (targetWidget instanceof CUnit) {
-			if (attachPointNames.isEmpty() || ((attachPointNames.size() == 1) && attachPointNames.get(0).isEmpty())) {
-				attachPointNames = War3MapViewer.ORIGIN_STRING_LIST;
-			}
 			final RenderUnit renderUnit = viewer.unitToRenderPeer.get(targetWidget);
 			if ((renderUnit == null) && ((CUnit) targetWidget).isRemovedFromGame()) {
 				// A unit that left the game has no model to put an effect on.
@@ -505,7 +551,7 @@ final class MapViewerEffects {
 				renderAttackInstant.setOrigin(modelName, targetWidget, attachPointNames, 0, 0, 0)
 						.setEveryAttachPoint(everyName);
 				if (renderUnit != null) {
-					renderAttackInstant.setHostUnit(renderUnit);
+					renderAttackInstant.setHostUnit(renderUnit, attachPointNames);
 					attachWhenBuilt(renderAttackInstant, modelInstance, renderUnit.instance, attachPointNames,
 							everyName);
 				}
@@ -513,9 +559,6 @@ final class MapViewerEffects {
 				return renderAttackInstant;
 			}
 		} else if (targetWidget instanceof CItem) {
-			if (attachPointNames.isEmpty() || ((attachPointNames.size() == 1) && attachPointNames.get(0).isEmpty())) {
-				attachPointNames = War3MapViewer.ORIGIN_STRING_LIST;
-			}
 			final RenderItem renderItem = viewer.itemToRenderPeer.get(targetWidget);
 			if (renderItem == null) {
 				// An item that left the game has no model to put an effect on.
@@ -538,9 +581,6 @@ final class MapViewerEffects {
 			viewer.projectiles.add(renderAttackInstant);
 			return renderAttackInstant;
 		} else if (targetWidget instanceof CDestructable) {
-			if (attachPointNames.isEmpty() || ((attachPointNames.size() == 1) && attachPointNames.get(0).isEmpty())) {
-				attachPointNames = War3MapViewer.ORIGIN_STRING_LIST;
-			}
 			final RenderDestructable renderDest = viewer.destructableToRenderPeer.get(targetWidget);
 
 			if ((renderDest == null) && ((CDestructable) targetWidget).isRemovedFromGame()) {

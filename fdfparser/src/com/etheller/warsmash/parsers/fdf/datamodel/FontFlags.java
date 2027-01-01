@@ -10,7 +10,7 @@ public enum FontFlags {
 		final EnumSet<FontFlags> set = EnumSet.noneOf(FontFlags.class);
 		for (final String flag : cornerFlags.split("\\|")) {
 			if (!"".equals(flag)) {
-				set.add(FontFlags.valueOf(flag));
+				FlagNames.add(set, FontFlags.class, flag);
 			}
 		}
 		return set;

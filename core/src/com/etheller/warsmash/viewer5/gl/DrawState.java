@@ -282,6 +282,11 @@ public final class DrawState {
 		}
 	}
 
+	/** Whether what is drawn may leave its depth, as far as it is known. */
+	public static boolean mayWriteDepth() {
+		return depthMask != 0;
+	}
+
 	public static void depthMask(final GL20 gl, final boolean on) {
 		final int value = on ? 1 : 0;
 		if (tracking) {

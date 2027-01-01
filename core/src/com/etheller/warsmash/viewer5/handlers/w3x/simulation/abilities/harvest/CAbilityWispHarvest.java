@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
@@ -16,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.harvest.CBehaviorWispHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
@@ -56,6 +58,16 @@ public class CAbilityWispHarvest extends AbstractGenericSingleIconActiveAbility 
 		this.lost = true;
 	}
 
+	public void setRally(final COrder order, final CWidget tree) {
+		this.behaviorWispHarvest.setRally(order, tree);
+	}
+
+	/** The id scripts read for the smart order of the unit. */
+	public int getReportedOrderId(final COrder order) {
+		// made only once the ability is first switched on
+		return this.behaviorWispHarvest == null ? order.getOrderId() : this.behaviorWispHarvest.getReportedOrderId(order);
+	}
+
 	public boolean isLost() {
 		return this.lost;
 	}
@@ -70,6 +82,7 @@ public class CAbilityWispHarvest extends AbstractGenericSingleIconActiveAbility 
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 

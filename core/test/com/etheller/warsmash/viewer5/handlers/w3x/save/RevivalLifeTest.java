@@ -100,6 +100,10 @@ class RevivalLifeTest extends LifeWorld {
 					|| code.equals("Amel") || code.equals("Acan")) {
 				text.append("targs1=ground,air,dead,friend,enemy,self,organic,mechanical,nonhero\n");
 			}
+			if (code.equals("AHre")) {
+				// A second value of 1 makes those it raises invulnerable, which the unit that never died is not.
+				text.append("DataB1=0\nDataB2=0\n");
+			}
 			if (code.equals("Arai")) {
 				text.append("DataA1=1\nDataB1=1\nDataC1=x004\nDataD1=x004\n");
 			}

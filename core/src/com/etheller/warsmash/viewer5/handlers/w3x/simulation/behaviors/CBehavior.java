@@ -45,6 +45,11 @@ public interface CBehavior {
 		return false;
 	}
 
+	/** The cast is over and the same spell, queued behind it, begins next in this behavior. */
+	default void endBeforeRecast(final CSimulation game) {
+		end(game, false);
+	}
+
 	/** Whether the unit took this order up by itself (autocast) rather than by an order it was given. */
 	default boolean isAutoOrder() {
 		return false;

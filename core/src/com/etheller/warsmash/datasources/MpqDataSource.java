@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.channels.Channels;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
@@ -37,6 +38,13 @@ public class MpqDataSource implements DataSource {
 
 	/** The files an archive has beside the listed ones. */
 	private static final String[] LISTS = { "(listfile)", "(attributes)", "(signature)" };
+
+	/** A file is a bomb when it unpacks to more than this, and to more than so many times its stored bytes. */
+	private static final int LARGE_FILE = 64 << 20;
+	private static final int LARGEST_RATIO = 64;
+	/** The names of a hundred thousand files take less. */
+	private static final int LARGEST_LISTFILE = 16 << 20;
+	private static final long EXTRACTED_KEPT_MILLIS = 24 * 3600 * 1000L;
 
 	private final MPQArchive archive;
 	private final SeekableByteChannel inputChannel;
@@ -95,8 +103,7 @@ public class MpqDataSource implements DataSource {
 
 		private Content(final ArchivedFileStream stream, final ArchivedFile file) throws IOException {
 			super(Channels.newInputStream(stream));
-			final long stored = Math.min(file.compressedSize, MpqDataSource.this.inputChannel.size() - file.fileOffset);
-			this.trusted = Math.max(TRUSTED, stored * USUAL_RATIO);
+			this.trusted = Math.max(TRUSTED, storedSize(file) * USUAL_RATIO);
 		}
 
 		@Override
@@ -110,8 +117,15 @@ public class MpqDataSource implements DataSource {
 	 * its own: threads read streams of this data source at the same time. A {@link FileReadChannel} keeps its position
 	 * per thread, and a held archive is given to each stream as another channel over the same bytes.
 	 */
-	private ArchivedFileStream stream(final ArchivedFile file) {
+	private ArchivedFileStream stream(final ArchivedFile file) throws IOException {
+		if ((file.fileSize > LARGE_FILE) && (file.fileSize > (Math.max(0, storedSize(file)) * LARGEST_RATIO))) {
+			throw new IOException("A file of " + storedSize(file) + " bytes claims to hold " + file.fileSize);
+		}
 		return new ArchivedFileStream(channel(), new ArchivedFileExtractor(), file);
+	}
+
+	private long storedSize(final ArchivedFile file) throws IOException {
+		return Math.min(file.compressedSize, this.inputChannel.size() - file.fileOffset);
 	}
 
 	private SeekableByteChannel channel() {
@@ -203,6 +217,7 @@ public class MpqDataSource implements DataSource {
 		if (!tempProduct.getCanonicalPath().startsWith(tempDir.getCanonicalPath() + File.separator)) {
 			throw new IOException("Archive path outside the extraction folder: " + filepath);
 		}
+		clearOld(tempDir, System.currentTimeMillis());
 		tempProduct.delete();
 		tempProduct.getParentFile().mkdirs();
 		try (InputStream newInputStream = Channels
@@ -211,6 +226,22 @@ public class MpqDataSource implements DataSource {
 		}
 		tempProduct.deleteOnExit();
 		return tempProduct;
+	}
+
+	/** Android ends the app without deleting what it was to delete at its exit; another program's files are recent. */
+	private static void clearOld(final File folder, final long now) {
+		final File[] children = folder.listFiles();
+		if (children == null) {
+			return;
+		}
+		for (final File child : children) {
+			if (child.isDirectory()) {
+				clearOld(child, now);
+			}
+			else if (Math.abs(now - child.lastModified()) > EXTRACTED_KEPT_MILLIS) {
+				child.delete();
+			}
+		}
 	}
 
 	@Override
@@ -273,6 +304,31 @@ public class MpqDataSource implements DataSource {
 		}
 	}
 
+	/** Takes the size of a file and its first bytes, little endian. */
+	public interface FileStart {
+		void file(int size, ByteBuffer start);
+	}
+
+	/**
+	 * Reads the first bytes of every file that reads without its name, which protected maps do not tell; those of an
+	 * encrypted file do not.
+	 */
+	public void readStarts(final int length, final FileStart reader) {
+		for (final ArchivedFile file : this.archive.filesWithoutNames()) {
+			final ByteBuffer start = ByteBuffer.allocate(Math.min(length, file.fileSize)).order(ByteOrder.LITTLE_ENDIAN);
+			try (ArchivedFileStream stream = stream(file)) {
+				while (start.hasRemaining() && (stream.read(start) >= 0)) {
+				}
+			}
+			catch (final IOException | RuntimeException e) {
+				// A protector's decoy, which the game never asks for.
+				continue;
+			}
+			start.flip();
+			reader.file(file.fileSize, start);
+		}
+	}
+
 	/** Empty when the archive has no listfile, as protected maps do not. */
 	@Override
 	public Collection<String> getListfile() {
@@ -285,8 +341,12 @@ public class MpqDataSource implements DataSource {
 			return Collections.emptySet();
 		}
 		final Set<String> listfile = new HashSet<>();
-		final InputStream newInputStream = Channels.newInputStream(stream(listfileContents));
-		try (BufferedReader reader = new BufferedReader(new InputStreamReader(newInputStream))) {
+		if (listfileContents.fileSize > LARGEST_LISTFILE) {
+			return listfile;
+		}
+		try (InputStream newInputStream = Channels.newInputStream(stream(listfileContents));
+				BufferedReader reader = new BufferedReader(
+						new InputStreamReader(newInputStream, StandardCharsets.UTF_8))) {
 			String line;
 			while ((line = reader.readLine()) != null) {
 				listfile.add(line);

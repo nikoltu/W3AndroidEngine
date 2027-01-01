@@ -46,7 +46,7 @@ class ArenaConsolePlacesTest {
 				console.layout();
 				final float[] after = places(console);
 				assertFalse(Arrays.equals(before, after), change.getKey());
-				TestObjects.set(console, "laidOutFrom", new float[19]);
+				TestObjects.set(console, "laidOutFrom", new float[20]);
 				console.layout();
 				assertArrayEquals(places(console), after, change.getKey());
 			}
@@ -64,7 +64,7 @@ class ArenaConsolePlacesTest {
 			console.layout();
 			final float wide = console.hudLayout().hp[2];
 			unit.itemCapacity = 0;
-			TestObjects.set(console, "laidOutFrom", new float[19]);
+			TestObjects.set(console, "laidOutFrom", new float[20]);
 			console.layout();
 			assertTrue(console.hudLayout().hp[2] < wide);
 		}

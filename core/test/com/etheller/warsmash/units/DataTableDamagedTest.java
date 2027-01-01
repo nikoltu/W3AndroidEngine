@@ -41,6 +41,26 @@ class DataTableDamagedTest {
 		}
 	}
 
+	/** A cell under no column name is passed over, inside the table's width or past it. */
+	@Test
+	void aCellPastTheWidthOfTheTableIsPassedOver() throws Exception {
+		final DataTable table = new DataTable(StringBundle.EMPTY);
+		table.readSLK(stream("ID;PWXL;N;E\r\nB;X2;Y3;D0\r\nC;Y1;X1;K\"id\"\r\nC;X2;K\"hp\"\r\n"
+				+ "C;Y2;X1;K\"hfoo\"\r\nC;X2;K420\r\nC;X3;K\"stray\"\r\nC;Y3;X1;K\"hkni\"\r\nC;X2;K885\r\nE\r\n"));
+		assertEquals("420", table.get("hfoo").getField("hp"));
+		assertEquals("885", table.get("hkni").getField("hp"));
+	}
+
+	@Test
+	void aSizeRecordThatEndsWithTheSizeIsRead() throws Exception {
+		for (final String size : new String[] { "B;X2;Y2", "B;Y2;X2" }) {
+			final DataTable table = new DataTable(StringBundle.EMPTY);
+			table.readSLK(stream("ID;PWXL;N;E\r\n" + size + "\r\nC;Y1;X1;K\"id\"\r\nC;X2;K\"hp\"\r\n"
+					+ "C;Y2;X1;K\"hfoo\"\r\nC;X2;K420\r\nE\r\n"));
+			assertEquals("420", table.get("hfoo").getField("hp"), size);
+		}
+	}
+
 	@Test
 	void anImpossibleNumberOfColumnsIsNotTakenAtItsWord() throws Exception {
 		final DataTable table = new DataTable(StringBundle.EMPTY);

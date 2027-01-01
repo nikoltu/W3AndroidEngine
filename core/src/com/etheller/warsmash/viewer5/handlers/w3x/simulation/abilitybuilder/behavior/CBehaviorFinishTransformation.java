@@ -1,24 +1,29 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior;
 
 import java.util.Map;
+import java.util.Set;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.autocast.CAutocastAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.AbilityBuilderActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.core.ABLocalStoreKeys;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.handler.TransformationHandler;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.handler.TransformationHandler.OnTransformationActions;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.parser.AbilityBuilderSpecialDisplayFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 
-public class CBehaviorFinishTransformation implements CBehavior {
+public class CBehaviorFinishTransformation implements CBehavior, SavedAddedFields {
 	private CUnit sourceUnit;
 	private Map<String, Object> localStore;
 	private OnTransformationActions actions;
@@ -51,6 +56,9 @@ public class CBehaviorFinishTransformation implements CBehavior {
 	/** False in games saved before a morph went on through a pause; one under way there is known by its start tick. */
 	private boolean begunUnpaused = false;
 	private boolean transformed = false;
+	/** The autocast that was on before the change. */
+	@SavedDefault("null")
+	private CAutocastAbility autocastBefore;
 
 	public CBehaviorFinishTransformation(CUnit sourceUnit, Map<String, Object> localStore, final CUnit unit,
 			AbilityBuilderAbility ability, CUnitType newType, final boolean keepRatios, OnTransformationActions actions,
@@ -92,6 +100,14 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		}
 	}
 
+	/** The unit has the abilities of the form it leaves until the change is done. */
+	@Override
+	public void initAddedFields(final Set<String> fieldNames) {
+		if (fieldNames.contains("autocastBefore") && (this.castStartTick != 0) && !this.transformed) {
+			this.autocastBefore = TransformationHandler.getAutocastThatIsOn(this.unit);
+		}
+	}
+
 	@Override
 	public CBehavior update(CSimulation game) {
 		if (this.transformed) {
@@ -109,6 +125,13 @@ public class CBehaviorFinishTransformation implements CBehavior {
 		}
 		if (this.castStartTick == 0) {
 			this.castStartTick = game.getGameTurnTick();
+			if (!this.addAlternateTagAfter && this.actions.isKeepsType()
+					&& (this.ability instanceof AbilityBuilderActiveAbility)
+					&& ((AbilityBuilderActiveAbility) this.ability).isToggleOn()) {
+				// The order switched it on, but the unit takes no form.
+				((AbilityBuilderActiveAbility) this.ability).deactivate(game, this.unit);
+			}
+			this.autocastBefore = TransformationHandler.getAutocastThatIsOn(this.unit);
 			TransformationHandler.startSlowTransformation(game, localStore, unit, newType, keepRatios, actions, ability,
 					addAlternateTagAfter, takingOff, landing, immediateTakeoff, immediateLanding,
 					altitudeAdjustmentDelay, landingDelay, altitudeAdjustmentDuration);
@@ -123,7 +146,11 @@ public class CBehaviorFinishTransformation implements CBehavior {
 
 			// It is done, whatever the events below do to the unit: a stun in them comes back to this behavior.
 			this.transformed = true;
-			if (!Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.QUIET_TRANSFORM_EVENTS))) {
+			if (this.addAlternateTagAfter) {
+				TransformationHandler.fireOrderEventsOfFormAutocast(game, this.unit, this.autocastBefore);
+			}
+			if (!Boolean.TRUE.equals(localStore.get(ABLocalStoreKeys.QUIET_TRANSFORM_EVENTS))
+					&& !isIntoFormWithoutFinishEvent(game)) {
 				this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_FINISH, this.ability, null);
 			}
 			this.unit.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_ENDCAST, this.ability, null);
@@ -149,6 +176,15 @@ public class CBehaviorFinishTransformation implements CBehavior {
 			return this.unit.pollNextOrderBehavior(game);
 		}
 		return this;
+	}
+
+	private boolean isIntoFormWithoutFinishEvent(final CSimulation game) {
+		if (!this.addAlternateTagAfter && !this.actions.isKeepsType()) {
+			return false;
+		}
+		final AbilityBuilderSpecialDisplayFields fields = this.ability.getConfig().getDisplayFields();
+		return (fields != null) && (fields.getNoFinishEvent() != null)
+				&& fields.getNoFinishEvent().callback(game, this.unit, this.localStore, this.actions.getCastId());
 	}
 
 	/** On the way back a unit that lost the ability, but not the form, still has to get its own type. */

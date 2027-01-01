@@ -273,6 +273,31 @@ final class FieldMap {
 		this.sorted = true;
 	}
 
+	/** The names of a packed table in their order, null for one that never had a field; not to be changed. */
+	StringKey[] packedKeys() {
+		if (!this.sorted && (this.keys != null)) {
+			throw new IllegalStateException("The fields are not packed");
+		}
+		return this.keys;
+	}
+
+	/** The values of {@link #packedKeys()}. */
+	FieldList[] packedValues() {
+		return this.values;
+	}
+
+	/** A table packed before; the arrays may be of several ones. */
+	static FieldMap packed(final StringKey[] keys, final FieldList[] values) {
+		final FieldMap map = new FieldMap();
+		map.keys = keys;
+		map.values = values;
+		map.size = keys.length;
+		map.sorted = true;
+		map.keysShared = true;
+		map.valuesShared = true;
+		return map;
+	}
+
 	/**
 	 * Goes on with the arrays of an object packed before that has the same names, and the same values: the rows of a
 	 * table nearly all have its columns, and an object made from another one repeats the rows it does not change.
@@ -281,7 +306,8 @@ final class FieldMap {
 		if (!this.sorted || (this.size == 0)) {
 			return;
 		}
-		// a few of the names and values tell most rows apart, the comparison looks at all of them
+		// A few of the names tell the kinds of rows apart. Of the values all count: thousands of rows are the same in a
+		// few of them, and each of those would be compared with all the ones before.
 		final int step = 1 + (this.size >> 3);
 		int hash = this.size;
 		for (int i = 0; i < this.size; i += step) {
@@ -293,7 +319,7 @@ final class FieldMap {
 			this.keys = (StringKey[]) knownNames.array;
 		}
 		this.keysShared = true;
-		for (int i = 0; i < this.size; i += step) {
+		for (int i = 0; i < this.size; i++) {
 			hash = (31 * hash) + System.identityHashCode(this.values[i]);
 		}
 		final SameElements row = new SameElements(this.values, hash);
@@ -302,6 +328,17 @@ final class FieldMap {
 			this.values = (FieldList[]) knownRow.array;
 		}
 		this.valuesShared = true;
+	}
+
+	/** The names, or the array of the very same ones that was met before. */
+	static StringKey[] shared(final StringKey[] names, final Map<SameElements, SameElements> known) {
+		int hash = names.length;
+		for (final StringKey name : names) {
+			hash = (31 * hash) + name.hashCode();
+		}
+		final SameElements own = new SameElements(names, hash);
+		final SameElements knownNames = known.putIfAbsent(own, own);
+		return knownNames == null ? names : (StringKey[]) knownNames.array;
 	}
 
 	/** An array as a key: equal to one that holds the very same objects. */

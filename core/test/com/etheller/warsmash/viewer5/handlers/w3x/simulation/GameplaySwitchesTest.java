@@ -24,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.NoRenderController;
 
 /** Constants that switch a rule on or off, each at 0, at 1 and missing from the data. */
 class GameplaySwitchesTest {
@@ -50,6 +51,7 @@ class GameplaySwitchesTest {
 			throw new IllegalStateException(e);
 		}
 		final CSimulation game = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(game, "simulationRenderController", new NoRenderController(null));
 		TestObjects.set(game, "gameplayConstants", new CGameplayConstants(table));
 		TestObjects.set(game, "handleIdAllocator", new HandleIdAllocator());
 		return game;

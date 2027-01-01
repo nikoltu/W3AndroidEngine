@@ -63,6 +63,14 @@ class SpellStage extends BehaviorSpells {
 		return this;
 	}
 
+	/** Goes on in another game that has loaded this one. */
+	void reload() throws IOException {
+		final ContinuedGame before = this.game;
+		this.game = before.savedAndLoaded();
+		this.game.listener = this::hear;
+		before.close();
+	}
+
 	private void hear(final String what) {
 		if (what.startsWith("event ")) {
 			this.heard.add((this.step - 1) + " " + what);
@@ -99,7 +107,7 @@ class SpellStage extends BehaviorSpells {
 		final List<Integer> orders = new ArrayList<>();
 		for (final String what : this.heard) {
 			final String[] words = what.split(" ");
-			if (words[2].equals(String.valueOf(event)) && words[4].equals(String.valueOf(unit.getHandleId()))) {
+			if (words[2].equals(String.valueOf(event)) && words[4].equals(String.valueOf(unit.getScriptHandleId()))) {
 				orders.add(Integer.parseInt(words[6]));
 			}
 		}
@@ -111,7 +119,7 @@ class SpellStage extends BehaviorSpells {
 		final List<Integer> steps = new ArrayList<>();
 		for (final String what : this.heard) {
 			final String[] words = what.split(" ");
-			if (words[2].equals(String.valueOf(event)) && words[4].equals(String.valueOf(unit.getHandleId()))) {
+			if (words[2].equals(String.valueOf(event)) && words[4].equals(String.valueOf(unit.getScriptHandleId()))) {
 				steps.add(Integer.parseInt(words[0]));
 			}
 		}

@@ -117,7 +117,7 @@ class RallyPointTargetsTest {
 				}
 				if (this.rally != null) {
 					game.call("IssueTargetOrderById", this.barracks, OrderIds.setrally, this.rally);
-					this.id = this.rally.getHandleId();
+					this.id = this.rally.getScriptHandleId();
 				}
 				else {
 					game.call("IssuePointOrderById", this.barracks, OrderIds.setrally,
@@ -129,10 +129,10 @@ class RallyPointTargetsTest {
 				doom(game);
 			}
 			if ((step == 12) && (this.fate == Fate.REMOVED_AND_ID_REUSED)) {
-				for (int i = 0; (i < 40) && (game.game.getWidget(this.id) == null); i++) {
+				for (int i = 0; (i < 40) && (game.told(this.id) == null); i++) {
 					game.game.createItem(War3ID.fromString("xi01"), 300, 300);
 				}
-				assertNotNull(game.game.getWidget(this.id), "the id is not given again");
+				assertNotNull(game.told(this.id), "the id is not given again");
 			}
 		}
 

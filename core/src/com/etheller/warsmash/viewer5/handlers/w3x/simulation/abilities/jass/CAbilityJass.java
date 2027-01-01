@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.jass;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -79,9 +80,17 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 		this.getAbilityCategoryIdxVtable = type.getMethodTableIndex("getAbilityCategory");
 	}
 
+	/** One that its native made without a struct, or whose struct has no such method, has nothing to run. */
+	private boolean isMethod(final Integer idxVtable) {
+		return (getStructValue() != null) && (idxVtable != null);
+	}
+
 	@Override
 	public void onAdd(final CSimulation game, final CUnit unit) {
 		this.jassAbilityBasicScope = CommonTriggerExecutionScope.jassAbilityBasicScope(this, unit, getAlias());
+		if (!isMethod(this.onAddIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -94,6 +103,9 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 
 	@Override
 	public void onRemove(final CSimulation game, final CUnit unit) {
+		if (!isMethod(this.onRemoveIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -105,6 +117,7 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -338,6 +351,9 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 
 	@Override
 	public CAbilityCategory getAbilityCategory() {
+		if (!isMethod(this.getAbilityCategoryIdxVtable)) {
+			return CAbilityCategory.SPELL;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -353,6 +369,9 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 	}
 
 	public void populate(final GameObject abilityEditorData, final int level) {
+		if (!isMethod(this.populateIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -415,6 +434,9 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 
 	@Override
 	public void onSetUnitType(final CSimulation game, final CUnit unit) {
+		if (!isMethod(this.onSetUnitTypeIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -427,6 +449,9 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 
 	@Override
 	protected void onSetDisabled(final boolean disabled, final boolean wasDisabled, final CAbilityDisableType type) {
+		if (!isMethod(this.setDisabledIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -440,6 +465,9 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 
 	@Override
 	protected void onSetIconShowing(final boolean iconShowing) {
+		if (!isMethod(this.setIconShowingIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);
@@ -451,6 +479,9 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 
 	@Override
 	protected void onSetPermanent(final boolean permanent) {
+		if (!isMethod(this.setPermanentIdxVtable)) {
+			return;
+		}
 		final List<JassValue> arguments = new ArrayList<>();
 		final StructJassValue structValue = getStructValue();
 		arguments.add(structValue);

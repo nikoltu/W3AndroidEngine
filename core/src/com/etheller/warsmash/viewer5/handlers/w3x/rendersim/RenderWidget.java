@@ -8,6 +8,7 @@ import java.util.Queue;
 
 import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxNode;
@@ -60,6 +61,17 @@ public interface RenderWidget {
 	boolean isShowSelectionCircleAboveWater();
 
 	public static final class UnitAnimationListenerImpl implements CUnitAnimationListener {
+		/** The way of a step is rounded: a change of the speed by no more than this part of it does not show. */
+		private static final float SAME_WALK_RATIO = 0.02f;
+		/**
+		 * How long a unit whose way is blocked keeps the step it is in before it stands: one that walks at 270 needs
+		 * that long to clear the way, twice the size of a Footman. The next one goes on in its step then, where it
+		 * would change between standing and walking several times a second in a crowd.
+		 */
+		static final float BLOCKED_STEP_SECONDS = 0.25f;
+		/** A unit whose walk has ended stands once its picture, which is behind the game by this much, has arrived. */
+		private static final float ARRIVAL_SECONDS = (float) (StepTrack.DELAY_STEPS
+				* WarsmashConstants.SIMULATION_STEP_TIME);
 		private final MdxComplexInstance instance;
 		protected final EnumSet<AnimationTokens.SecondaryTag> secondaryAnimationTags = EnumSet
 				.noneOf(AnimationTokens.SecondaryTag.class);
@@ -76,8 +88,14 @@ public interface RenderWidget {
 		private float currentSpeedRatio = 1;
 		/** The speed a script gave the unit: it goes on top of the speed of every animation. */
 		private float scriptTimeScale = 1;
-		/** Whether the current animation is the walk of a moving unit, whose legs keep to the ground it covers. */
+		/** Whether it is the walk of a moving unit: its legs keep to the ground it covers, unless a script's speed is on top. */
 		private boolean walking;
+		/** Whether the walking unit was told to stand and has not been shown so yet, and for how long. */
+		private boolean aboutToStand;
+		private float aboutToStandFor;
+		private boolean standsWithRarities;
+		/** The ground the current walk covers in a second at the animation's own speed, 0 when the model tells none. */
+		private float walkedGround;
 		private boolean currentlyAllowingRarityVariations;
 		private int currentSequenceIndex = -1;
 		/** The duration asked for the current animation while the model was not built yet, 0 for none. */
@@ -94,10 +112,13 @@ public interface RenderWidget {
 		private LockTarget turretFacingLock;
 		private MdxNode headBone;
 		private LockTarget headFacingLock;
+		private MdxNode chestBone;
+		private LockTarget chestFacingLock;
 		// The bones are looked up when a lock first turns one: the lookup makes the instance's nodes, and most units on a
 		// big map are never seen. Until then no bone is turned, so none has to be put back either.
 		private boolean turretBoneToFind;
 		private boolean headBoneToFind;
+		private boolean chestBoneToFind;
 		private Runnable activityObserver;
 		private War3MapViewer map;
 
@@ -108,6 +129,7 @@ public interface RenderWidget {
 			this.animationRunSpeed = animationRunSpeed;
 			this.turretBoneToFind = this.instance.hasNodes();
 			this.headBoneToFind = this.turretBoneToFind;
+			this.chestBoneToFind = this.turretBoneToFind;
 			if (isWaiting()) {
 				instance.modelLoadedObserver = this::modelLoaded;
 			}
@@ -125,6 +147,7 @@ public interface RenderWidget {
 				final int sequenceIndex, final float speedRatio, final float duration,
 				final boolean allowRarityVariations) {
 			this.waitingLook = null;
+			this.waitingName = null;
 			this.currentAnimation = animationName;
 			this.currentAnimationSecondaryTags = secondaryAnimationTags;
 			this.currentSequenceIndex = sequenceIndex;
@@ -134,11 +157,23 @@ public interface RenderWidget {
 			this.currentlyAllowingRarityVariations = allowRarityVariations;
 		}
 
+		/** Takes over what another instance of the same model waits to play, to play it once that is built. */
+		void takeWantedAnimation(final UnitAnimationListenerImpl other) {
+			this.secondaryAnimationTags.addAll(other.secondaryAnimationTags);
+			this.currentAnimation = other.currentAnimation == null ? PrimaryTag.STAND : other.currentAnimation;
+			this.currentAnimationSecondaryTags = other.currentAnimationSecondaryTags;
+			this.currentSequenceIndex = other.currentSequenceIndex;
+			this.waitingName = other.waitingName;
+			this.currentlyAllowingRarityVariations = false;
+		}
+
 		void modelLoaded() {
 			this.turretBone = null;
 			this.headBone = null;
+			this.chestBone = null;
 			this.turretBoneToFind = this.instance.hasNodes();
 			this.headBoneToFind = this.turretBoneToFind;
+			this.chestBoneToFind = this.turretBoneToFind;
 			final List<QueuedAnimation> queued = new ArrayList<>(this.animationQueue);
 			final float duration = this.waitingDuration;
 			this.waitingDuration = 0;
@@ -196,7 +231,62 @@ public interface RenderWidget {
 			// A model without a walk speed, or a unit that hardly moves, walks at the animation's own speed.
 			final float speedRatio = (animationMoveSpeed == 0) || (currentMovementSpeed < 1) ? 1
 					: currentMovementSpeed / animationMoveSpeed;
+			this.walkedGround = animationMoveSpeed;
+			if (force && this.walking && !isWaiting() && !this.instance.sequenceEnded
+					&& secondaryWalkTags.equals(this.currentAnimationSecondaryTags)) {
+				// only its speed is another one: the legs go on from where they are
+				this.aboutToStand = false;
+				this.currentSpeedRatio = speedRatio;
+				showAnimationSpeed();
+				return;
+			}
 			play(force, PrimaryTag.WALK, secondaryWalkTags, speedRatio, allowRarityVariations, true);
+		}
+
+		/** Whether the unit is under construction or upgrading: how far its birth is shown follows the work. */
+		boolean isRising() {
+			return (this.currentAnimation == PrimaryTag.BIRTH) && (this.currentSpeedRatio == 0);
+		}
+
+		public boolean isWalking() {
+			return this.walking;
+		}
+
+		boolean isAboutToStand() {
+			return this.aboutToStand;
+		}
+
+		/** Shows the unit standing once it has waited long enough for its way, or has arrived. */
+		void waitToStand(final float seconds, final boolean underWay, final boolean moved) {
+			if (this.aboutToStand) {
+				this.aboutToStandFor += seconds;
+				if ((!underWay && !moved)
+						|| (this.aboutToStandFor >= (underWay ? BLOCKED_STEP_SECONDS : ARRIVAL_SECONDS))) {
+					standNow();
+				}
+			}
+		}
+
+		private void standNow() {
+			if (this.aboutToStand) {
+				play(true, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, this.standsWithRarities, false);
+			}
+		}
+
+		/**
+		 * The legs of a walking unit go as fast as it walks over the ground, also when something holds it back.
+		 *
+		 * @param walkedSpeed negative when it is not known
+		 */
+		public void keepToGround(final float walkedSpeed) {
+			if ((this.walkedGround <= 0) || (walkedSpeed < 0) || isWaiting()) {
+				return;
+			}
+			final float speedRatio = walkedSpeed / this.walkedGround;
+			if (Math.abs(speedRatio - this.currentSpeedRatio) > (SAME_WALK_RATIO * speedRatio)) {
+				this.currentSpeedRatio = speedRatio;
+				showAnimationSpeed();
+			}
 		}
 
 		@Override
@@ -211,6 +301,15 @@ public interface RenderWidget {
 
 		@Override
 		public void forceResetCurrentAnimation() {
+			if (this.aboutToStand) {
+				standNow();
+				return;
+			}
+			if (isWaiting() && ((this.currentAnimation != null) || (this.currentSequenceIndex != -1)
+					|| (this.waitingName != null))) {
+				// What was asked for is chosen by the tags of the moment the model is built.
+				return;
+			}
 			if (!this.animationQueue.isEmpty()) {
 				playQueued(this.animationQueue.poll());
 			}
@@ -279,17 +378,18 @@ public interface RenderWidget {
 		public void playAnimation(final boolean force, final int sequenceIndex, final float speedRatio,
 				final boolean allowRarityVariations) {
 			wake();
+			this.aboutToStand = false;
 			this.animationQueue.clear();
 			if (isWaiting()) {
 				keepWhileWaiting(null, SequenceUtils.EMPTY, sequenceIndex, speedRatio, 0, allowRarityVariations);
 				return;
 			}
 			if (force || this.instance.sequenceEnded) {
-				this.currentSpeedRatio = speedRatio;
-				this.walking = false;
-				showAnimationSpeed();
 				final MdxModel model = (MdxModel) this.instance.model;
 				if ((sequenceIndex >= 0) && (sequenceIndex < model.sequences.size())) {
+					this.currentSpeedRatio = speedRatio;
+					this.walking = false;
+					showAnimationSpeed();
 					final Sequence sequence = model.sequences.get(sequenceIndex);
 					final boolean isWalk = sequence.getPrimaryTags().contains(PrimaryTag.WALK);
 					if (!isWalk && (this.currentAnimation == PrimaryTag.WALK)) {
@@ -297,7 +397,7 @@ public interface RenderWidget {
 					}
 					this.instance.setSequence(sequenceIndex);
 					if ((this.lastWalkFrame != -1) && (isWalk) && (this.currentAnimation != PrimaryTag.WALK)) {
-						this.instance.setFrame(this.instance.clampFrame(this.lastWalkFrame));
+						this.instance.goOnAt(this.instance.clampFrame(this.lastWalkFrame));
 					}
 					this.currentAnimation = Sequence.any(sequence.getPrimaryTags());
 					this.currentAnimationSecondaryTags = sequence.getSecondaryTags();
@@ -311,6 +411,17 @@ public interface RenderWidget {
 		public void playAnimation(final boolean force, final PrimaryTag animationName,
 				final EnumSet<SecondaryTag> secondaryAnimationTags, final float speedRatio,
 				final boolean allowRarityVariations) {
+			if (!force && this.walking && (animationName == PrimaryTag.STAND) && secondaryAnimationTags.isEmpty()
+					&& !isWaiting()) {
+				wake();
+				this.animationQueue.clear();
+				if (!this.aboutToStand) {
+					this.aboutToStand = true;
+					this.aboutToStandFor = 0;
+				}
+				this.standsWithRarities = allowRarityVariations;
+				return;
+			}
 			play(force, animationName, secondaryAnimationTags, speedRatio, allowRarityVariations, false);
 		}
 
@@ -318,6 +429,7 @@ public interface RenderWidget {
 				final EnumSet<SecondaryTag> secondaryAnimationTags, final float speedRatio,
 				final boolean allowRarityVariations, final boolean walking) {
 			wake();
+			this.aboutToStand = false;
 			this.animationQueue.clear();
 			if (isWaiting()) {
 				keepWhileWaiting(animationName, secondaryAnimationTags, -1, speedRatio, 0, allowRarityVariations);
@@ -327,20 +439,20 @@ public interface RenderWidget {
 			if (force || (animationName != this.currentAnimation)
 					|| !secondaryAnimationTags.equals(this.currentAnimationSecondaryTags)
 					|| this.instance.sequenceEnded) {
-				this.currentSpeedRatio = speedRatio;
-				this.walking = walking;
 				this.recycleSet.clear();
 				this.recycleSet.addAll(this.secondaryAnimationTags);
 				this.recycleSet.addAll(secondaryAnimationTags);
-				showAnimationSpeed();
 				if ((animationName != PrimaryTag.WALK) && (this.currentAnimation == PrimaryTag.WALK)) {
 					this.lastWalkFrame = this.instance.frame;
 				}
 				if (SequenceUtils.randomSequence(this.instance, animationName, this.recycleSet,
 						allowRarityVariations) != null) {
+					this.currentSpeedRatio = speedRatio;
+					this.walking = walking;
+					showAnimationSpeed();
 					if ((this.lastWalkFrame != -1) && (animationName == PrimaryTag.WALK)
 							&& (this.currentAnimation != PrimaryTag.WALK)) {
-						this.instance.setFrame(this.instance.clampFrame(this.lastWalkFrame));
+						this.instance.goOnAt(this.instance.clampFrame(this.lastWalkFrame));
 					}
 					this.currentAnimation = animationName;
 					this.currentAnimationSecondaryTags = secondaryAnimationTags;
@@ -350,6 +462,10 @@ public interface RenderWidget {
 				else if ((animationName == PrimaryTag.STAND) && (this.instance.sequence == -1)) {
 					// A new unit drawn with the model of an effect, which has no way to stand: it shows its birth once.
 					playAnimation(true, PrimaryTag.BIRTH, SequenceUtils.EMPTY, speedRatio, allowRarityVariations);
+				}
+				else if ((animationName == PrimaryTag.WALK) || (animationName == PrimaryTag.ATTACK)) {
+					// A model that has no such animation stands meanwhile, whatever it did before.
+					play(false, PrimaryTag.STAND, SequenceUtils.EMPTY, 1.0f, allowRarityVariations, false);
 				}
 			}
 			else if (walking && !this.walking) {
@@ -364,6 +480,7 @@ public interface RenderWidget {
 				final EnumSet<SecondaryTag> secondaryAnimationTags, final float duration,
 				final boolean allowRarityVariations) {
 			wake();
+			this.aboutToStand = false;
 			this.animationQueue.clear();
 			if (isWaiting()) {
 				keepWhileWaiting(animationName, secondaryAnimationTags, -1, 1.0f, duration, allowRarityVariations);
@@ -382,7 +499,7 @@ public interface RenderWidget {
 				if (sequence != null) {
 					if ((this.lastWalkFrame != -1) && (animationName == PrimaryTag.WALK)
 							&& (this.currentAnimation != PrimaryTag.WALK)) {
-						this.instance.setFrame(this.instance.clampFrame(this.lastWalkFrame));
+						this.instance.goOnAt(this.instance.clampFrame(this.lastWalkFrame));
 					}
 					this.currentAnimation = animationName;
 					this.currentAnimationSecondaryTags = secondaryAnimationTags;
@@ -406,6 +523,7 @@ public interface RenderWidget {
 		@Override
 		public void queueAnimation(final PrimaryTag animationName, final EnumSet<SecondaryTag> secondaryAnimationTags,
 				final boolean allowRarityVariations) {
+			standNow();
 			wake();
 			this.animationQueue.add(new QueuedAnimation(animationName, secondaryAnimationTags, allowRarityVariations,
 					null));
@@ -414,6 +532,7 @@ public interface RenderWidget {
 		/** Queues an animation a script named by a sequence's own name, with the tags it falls back to. */
 		public void queueAnimationNamed(final String name, final PrimaryTag animationName,
 				final EnumSet<SecondaryTag> secondaryAnimationTags, final boolean allowRarityVariations) {
+			standNow();
 			wake();
 			this.animationQueue.add(new QueuedAnimation(animationName, secondaryAnimationTags, allowRarityVariations,
 					name));
@@ -454,8 +573,7 @@ public interface RenderWidget {
 		}
 
 		private void showAnimationSpeed() {
-			this.instance.setAnimationSpeed(
-					this.walking ? this.currentSpeedRatio : this.currentSpeedRatio * this.scriptTimeScale);
+			this.instance.setAnimationSpeed(this.currentSpeedRatio * this.scriptTimeScale);
 		}
 
 		/** Notes by which tags the shown animation was asked for and those of the queued ones. */
@@ -567,8 +685,13 @@ public interface RenderWidget {
 				this.headBoneToFind = false;
 				this.headBone = this.instance.inefficientlyGetNodeByNameSearch("bone_head");
 			}
+			if (this.chestBoneToFind && (this.chestFacingLock != null)) {
+				this.chestBoneToFind = false;
+				this.chestBone = this.instance.inefficientlyGetNodeByNameSearch("bone_chest");
+			}
 			applyLock(this.turretBone, this.turretFacingLock);
 			applyLock(this.headBone, this.headFacingLock);
+			applyLock(this.chestBone, this.chestFacingLock);
 			// The instance may give a node nothing turns to another one while it is out of view.
 			if ((this.turretFacingLock == null) && (this.turretBone != null)) {
 				this.turretBone = null;
@@ -577,6 +700,10 @@ public interface RenderWidget {
 			if ((this.headFacingLock == null) && (this.headBone != null)) {
 				this.headBone = null;
 				this.headBoneToFind = true;
+			}
+			if ((this.chestFacingLock == null) && (this.chestBone != null)) {
+				this.chestBone = null;
+				this.chestBoneToFind = true;
 			}
 		}
 
@@ -599,7 +726,8 @@ public interface RenderWidget {
 		/** Whether {@link #update()} does nothing until {@link #wake()} is called or the sequence ends. */
 		boolean isAtRest() {
 			return !this.walking && (this.turretFacingLock == null) && (this.turretBone == null)
-					&& (this.headFacingLock == null) && (this.headBone == null) && !this.instance.sequenceEnded
+					&& (this.headFacingLock == null) && (this.headBone == null) && (this.chestFacingLock == null)
+					&& (this.chestBone == null) && !this.instance.sequenceEnded
 					&& ((this.instance.sequence != -1) || this.animationQueue.isEmpty());
 		}
 
@@ -635,18 +763,29 @@ public interface RenderWidget {
 			this.headFacingLock = null;
 		}
 
+		public void lockChestFacing(final RenderUnit target, final Vector3 offset) {
+			wake();
+			this.chestFacingLock = new LockTargetRenderGeometry(target, offset);
+		}
+
+		public void clearChestFacing() {
+			this.chestFacingLock = null;
+		}
+
 		/** @return the look for a saved game, null for a unit that only stands, as every unit of a loaded game does */
 		SavedUnitLook captureUnitLook() {
+			standNow();
 			final SavedUnitLook look = new SavedUnitLook();
 			look.head = gazeOf(this.headFacingLock);
 			look.turret = gazeOf(this.turretFacingLock);
+			look.chest = gazeOf(this.chestFacingLock);
 			final boolean onlyStands = (this.currentAnimation == PrimaryTag.STAND)
 					&& this.currentAnimationSecondaryTags.isEmpty() && (this.currentSequenceIndex == -1)
 					&& (this.waitingName == null) && this.animationQueue.isEmpty() && (this.waitingLook == null);
 			if (!onlyStands) {
 				captureAnimation(look);
 			}
-			return onlyStands && (look.head == null) && (look.turret == null) ? null : look;
+			return onlyStands && (look.head == null) && (look.turret == null) && (look.chest == null) ? null : look;
 		}
 
 		private void captureAnimation(final SavedUnitLook look) {
@@ -679,6 +818,14 @@ public interface RenderWidget {
 				look.queuedNames[i] = queued.sequenceName;
 				look.queuedAnimations[i++] = tagsOf(queued.animationName, queued.secondaryAnimationTags);
 			}
+		}
+
+		void restoreSecondaryTags(final String[] names) {
+			this.secondaryAnimationTags.clear();
+			for (final String name : names) {
+				this.secondaryAnimationTags.add(SecondaryTag.valueOf(name));
+			}
+			forceResetCurrentAnimation();
 		}
 
 		/** The counterpart of {@link #captureUnitLook}, without the gazes. */

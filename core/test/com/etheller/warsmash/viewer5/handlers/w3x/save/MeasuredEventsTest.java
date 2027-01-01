@@ -17,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.CBuff;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffHit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util.CBuffStun;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
@@ -27,6 +28,7 @@ class MeasuredEventsTest {
 	private static final int POINT_ORDER = 39;
 	private static final int TARGET_ORDER = 40;
 	private static final int PICKUP = 49;
+	private static final int DEATH = 20;
 
 	private static final String HERO = BehaviorSpells.type("Xh02", "STR=22", "AGI=13", "INT=17", "Primary=STR",
 			"Propernames=First", "nameCount=1", "abilList=AInv");
@@ -89,7 +91,7 @@ class MeasuredEventsTest {
 		final List<Integer> events = new ArrayList<>();
 		for (final String line : game.said) {
 			final String[] words = line.split(" ");
-			if (words[1].equals("event") && words[4].equals(String.valueOf(unit.getHandleId()))) {
+			if (words[1].equals("event") && words[4].equals(String.valueOf(unit.getScriptHandleId()))) {
 				events.add(Integer.parseInt(words[2]));
 			}
 		}
@@ -143,11 +145,11 @@ class MeasuredEventsTest {
 	}
 
 	@Test
-	void aPointSpellAtAUnitIsAPointOrderAndABreathATargetOrder() throws IOException {
+	void aBlizzardAtAUnitIsAPointOrderAndABreathOrAWaveATargetOrder() throws IOException {
 		final Heard story = new Heard(BehaviorSpells.type("x0a1", "abilList=ANbf") + BehaviorSpells.type("x0a2", "abilList=AHbz")
 				+ BehaviorSpells.type("x0a3", "abilList=ACbf"), at("ANbf", "") + at("AHbz", "") + at("ACbf", ""), "AOsh");
 		final Object[][] spells = { { "x0a1", OrderIds.breathoffire, TARGET_ORDER }, { "x0a3", OrderIds.breathoffrost, TARGET_ORDER },
-				{ "x0a2", OrderIds.blizzard, POINT_ORDER }, { BehaviorSpells.caster("AOsh"), OrderIds.shockwave, POINT_ORDER } };
+				{ "x0a2", OrderIds.blizzard, POINT_ORDER }, { BehaviorSpells.caster("AOsh"), OrderIds.shockwave, TARGET_ORDER } };
 		for (final Object[] spell : spells) {
 			final ContinuedGame game = begun(story);
 			final CUnit unit = game.place((String) spell[0], 0, 1000, 1000);
@@ -180,7 +182,7 @@ class MeasuredEventsTest {
 		assertTrue(flag(game.call("IssueImmediateOrderById", ship, OrderIds.load)));
 		game.playTo(8);
 		assertEquals(worker.getStopBehavior(), worker.getCurrentBehavior());
-		assertEquals(List.of(), events(game, worker));
+		assertEquals(List.of(ORDER, ORDER, ORDER), events(game, worker));
 		game.close();
 	}
 
@@ -212,7 +214,7 @@ class MeasuredEventsTest {
 	}
 
 	@Test
-	void aUnitThatCannotMoveHasNoSpeed() throws IOException {
+	void aStunnedUnitKeepsItsSpeedAndABurrowedOneHasNone() throws IOException {
 		final Heard story = new Heard(BehaviorSpells.type("x0a1", "spd=0"), "", "AHds");
 		final ContinuedGame game = begun(story);
 		final CUnit burrowed = game.place("x0a1", 0, 1000, 1000);
@@ -220,9 +222,26 @@ class MeasuredEventsTest {
 		assertEquals(0, number(game.call("GetUnitMoveSpeed", burrowed)));
 		assertEquals(270, number(game.call("GetUnitMoveSpeed", unit)));
 		unit.add(game.game, new CBuffStun(game.game.getHandleIdAllocator().createId(), War3ID.fromString("BPSE"), 1));
-		assertEquals(0, number(game.call("GetUnitMoveSpeed", unit)));
+		assertEquals(270, number(game.call("GetUnitMoveSpeed", unit)));
 		game.playTo(40);
 		assertEquals(270, number(game.call("GetUnitMoveSpeed", unit)));
+		game.close();
+	}
+
+	@Test
+	void theMarkOfAWaveIsGoneAfterHalfASecondAlsoOnAPausedUnit() throws IOException {
+		final ContinuedGame game = begun(new Heard("", "", "AHds"));
+		final CUnit unit = game.place(BehaviorSpells.PLAIN, 0, 1000, 1000);
+		final CUnit paused = game.place(BehaviorSpells.PLAIN, 0, 1300, 1000);
+		paused.pauseByScript(true, game.game);
+		final War3ID mark = War3ID.fromString("BUcs");
+		final int hit = game.game.getGameTurnTick();
+		CBuffHit.addTo(game.game, unit, mark);
+		CBuffHit.addTo(game.game, paused, mark);
+		game.playTo(hit + 8);
+		assertTrue((unit.getAbilityByRawcode(mark) != null) && (paused.getAbilityByRawcode(mark) != null));
+		game.playTo(hit + 12);
+		assertTrue((unit.getAbilityByRawcode(mark) == null) && (paused.getAbilityByRawcode(mark) == null));
 		game.close();
 	}
 
@@ -246,12 +265,23 @@ class MeasuredEventsTest {
 	}
 
 	@Test
-	void aUnitWithoutAWeaponHasTheAcquireRangeOfItsData() throws IOException {
+	void aUnitWithoutAWeaponHasTheAcquireRangeOfItsDataOnlyAsItsDefault() throws IOException {
 		final Heard story = new Heard(BehaviorSpells.type("x0a1", "weapsOn=0", "acquire=450"), "", "AHds");
 		final ContinuedGame game = begun(story);
 		final CUnit unit = game.place("x0a1", 0, 1000, 1000);
-		assertEquals(450, number(game.call("GetUnitAcquireRange", unit)));
+		assertEquals(0, number(game.call("GetUnitAcquireRange", unit)));
 		assertEquals(450, number(game.call("GetUnitDefaultAcquireRange", unit)));
+		game.close();
+	}
+
+	@Test
+	void aUnitWithoutAWeaponAndWithoutAnAcquireRangeAnswersItsSightByDay() throws IOException {
+		final ContinuedGame game = begun(new Heard(BehaviorSpells.type("x0a1", "weapsOn=0", "acquire=0", "sight=1400"), "",
+				"AHds"));
+		final CUnit unit = game.place("x0a1", 0, 1000, 1000);
+		assertEquals(0, number(game.call("GetUnitAcquireRange", unit)));
+		assertEquals(1400, number(game.call("GetUnitDefaultAcquireRange", unit)));
+		assertEquals(0, number(game.call("GetUnitDefaultAcquireRange", game.place(BehaviorSpells.PLAIN, 0, 1300, 1000))));
 		game.close();
 	}
 
@@ -296,7 +326,7 @@ class MeasuredEventsTest {
 			final CUnit owner = game.place(BehaviorSpells.caster(aura), 0, 1000, 1000);
 			assertTrue(hasBuff(owner), aura);
 			assertEquals(false, hasBuff(friend), aura);
-			game.playTo(game.game.getGameTurnTick() + 11);
+			game.playTo(game.game.getGameTurnTick() + 9);
 			assertEquals(false, hasBuff(friend), aura);
 			game.playTo(game.game.getGameTurnTick() + 2);
 			assertTrue(hasBuff(friend), aura);
@@ -325,11 +355,61 @@ class MeasuredEventsTest {
 			game.playTo(200);
 			assertTrue(foe.isHidden() || (foe.getPlayerIndex() == 0), code);
 			final List<String> orders = new ArrayList<>(game.said);
-			orders.removeIf(line -> !line.contains("event " + ORDER + " ") || !line.contains(" " + foe.getHandleId()));
+			orders.removeIf(line -> !line.contains("event " + ORDER + " ") || !line.contains(" " + foe.getScriptHandleId()));
 			assertEquals(1, orders.size(), code + orders);
 			assertTrue(orders.get(0).contains("" + OrderIds.stop), code + orders);
 			game.close();
 		}
+	}
+
+	@Test
+	void aTakenUnitWithDefendAlsoTellsOfUndefendAndABansheeOfAStun() throws IOException {
+		for (final String code : new String[] { "ANch", "Apos" }) {
+			final Heard story = new Heard(
+					BehaviorSpells.type("x0a1", "abilList=" + code) + BehaviorSpells.type("x0f1", "abilList=Adef"),
+					at(code, "DataA1=9"), "Adef");
+			final ContinuedGame game = begun(story);
+			final CUnit caster = game.place("x0a1", 0, 1000, 1000);
+			final CUnit foe = game.place("x0f1", 1, 1100, 1000);
+			game.playTo(4);
+			events(game, foe);
+			assertTrue(flag(game.call("IssueTargetOrderById", caster,
+					code.equals("ANch") ? OrderIds.charm : OrderIds.possession, foe)), code);
+			game.playTo(200);
+			assertEquals(0, foe.getPlayerIndex(), code);
+			assertEquals(List.of(OrderIds.stop, OrderIds.undefend), immediateOrders(game, foe), code);
+			final List<Integer> ofCaster = immediateOrders(game, caster);
+			assertEquals(code.equals("ANch") ? List.of() : List.of(OrderIds.stunned), ofCaster, code);
+			if (code.equals("Apos")) {
+				final int told = lineOf(game, ORDER, caster);
+				final int died = lineOf(game, DEATH, caster);
+				assertTrue((told >= 0) && (told < died), game.said.toString());
+			}
+			game.close();
+		}
+	}
+
+	private static List<Integer> immediateOrders(final ContinuedGame game, final CUnit unit) {
+		final List<Integer> orders = new ArrayList<>();
+		for (final String line : game.said) {
+			final String[] words = line.split(" ");
+			if (words[1].equals("event") && words[2].equals(String.valueOf(ORDER))
+					&& words[4].equals(String.valueOf(unit.getScriptHandleId()))) {
+				orders.add(Integer.parseInt(words[6]));
+			}
+		}
+		return orders;
+	}
+
+	private static int lineOf(final ContinuedGame game, final int event, final CUnit unit) {
+		for (int i = 0; i < game.said.size(); i++) {
+			final String[] words = game.said.get(i).split(" ");
+			if (words[1].equals("event") && words[2].equals(String.valueOf(event))
+					&& words[4].equals(String.valueOf(unit.getScriptHandleId()))) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	@Test
@@ -431,7 +511,7 @@ class MeasuredEventsTest {
 		final StringBuilder hurts = new StringBuilder();
 		for (final String line : game.said) {
 			final String[] words = line.split(" ");
-			if (words[1].equals("hurt") && words[2].equals(String.valueOf(unit.getHandleId()))) {
+			if (words[1].equals("hurt") && words[2].equals(String.valueOf(unit.getScriptHandleId()))) {
 				hurts.append(words[3]).append(' ');
 			}
 		}
@@ -440,7 +520,7 @@ class MeasuredEventsTest {
 	}
 
 	@Test
-	void aSpellThatOnlyPutsABuffOnThoseItReachesTellsOfADamageOfNone() throws IOException {
+	void onlySomeSpellsThatJustPutABuffTellOfADamageOfNone() throws IOException {
 		final Object[][] spells = { { "ANsi", OrderIds.silence }, { "ANht", OrderIds.howlofterror },
 				{ "AUim", OrderIds.impale }, { "AOeq", OrderIds.earthquake }, { "Aclf", OrderIds.cloudoffog },
 				{ "ANdh", OrderIds.drunkenhaze } };
@@ -460,7 +540,7 @@ class MeasuredEventsTest {
 				game.playTo(step);
 			}
 			assertTrue(hasBuff(beside), code);
-			assertEquals("0.000 7.000", hurts(game, beside), code);
+			assertEquals(code.equals("Aclf") || code.equals("ANdh") ? "0.000 7.000" : "", hurts(game, beside), code);
 			assertEquals(false, friend.isDead(), code);
 			game.close();
 		}

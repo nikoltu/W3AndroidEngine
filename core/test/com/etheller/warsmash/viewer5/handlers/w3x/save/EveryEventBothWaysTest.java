@@ -308,10 +308,10 @@ class EveryEventBothWaysTest {
 				game.command(0, player -> player.saveGame("own"));
 				break;
 			case 390:
-				game.command(0, player -> player.trackableEvent(game.game.getTrackables().get(0).getHandleId(), true));
+				game.command(0, player -> player.trackableEvent(game.game.getTrackables().get(0).getCommandNumber(), true));
 				break;
 			case 392:
-				game.command(0, player -> player.trackableEvent(game.game.getTrackables().get(0).getHandleId(), false));
+				game.command(0, player -> player.trackableEvent(game.game.getTrackables().get(0).getCommandNumber(), false));
 				break;
 			case 440:
 				game.unit("Xh01", 0, 0).kill(game.game);

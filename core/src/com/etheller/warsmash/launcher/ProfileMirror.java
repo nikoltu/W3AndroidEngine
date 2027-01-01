@@ -239,6 +239,7 @@ public final class ProfileMirror {
 	 * @return how many profiles were added
 	 */
 	public static int restore(final Profiles profiles, final File folder) {
+		profiles.finishRename();
 		final Entries entries = read(folder);
 		final List<String> live = foldersOf(folder);
 		final List<String> found = new ArrayList<>();

@@ -59,11 +59,17 @@ public class CAbilityFingerOfDeath extends CAbilityTargetSpellBase implements Sa
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		if ((this.lightningName != null) && !this.lightningName.isEmpty()) {
 			simulation.createLightning(caster, this.lightningName, targetUnit, this.graphicDuration);
 		}

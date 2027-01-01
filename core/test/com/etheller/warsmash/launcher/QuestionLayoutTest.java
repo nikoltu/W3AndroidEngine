@@ -92,9 +92,13 @@ class QuestionLayoutTest {
 		final String confirm = s.get("glue_replay_confirm");
 		questions.add(new String[] { confirm, s.get("replay_other_version"), no, yes });
 		questions.add(new String[] { confirm,
-			s.get("replay_unplayable", map + " – " + s.get("map_issue_missing")), no, yes });
+			s.get("replay_unplayable", s.get("replay_map_missing", map)), no, yes });
 		questions.add(new String[] { confirm, s.get("replay_unplayable",
 				"the map Maps\\Downloads\\" + map + ".w3x is not the one the game was played on"), no, yes });
+		for (final String why : new String[] { s.get("replay_map_changed", map), s.get("replay_map_unreadable", map),
+			s.get("replay_data_unreadable"), s.get("replay_other_data") }) {
+			questions.add(new String[] { confirm, s.get("replay_unplayable", why), no, yes });
+		}
 		questions.add(new String[] { s.get("replay_delete", map), "", no, yes });
 		questions.add(new String[] { s.get("game_delete_save", map), "", no, yes });
 		questions.add(new String[] { s.get("replay_overwrite"), "", no, yes });

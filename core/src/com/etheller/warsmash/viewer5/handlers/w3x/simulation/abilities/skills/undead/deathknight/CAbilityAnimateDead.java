@@ -103,12 +103,6 @@ public class CAbilityAnimateDead extends CAbilityNoTargetSpellBase implements CC
 		return creep.order(game, this.orderId, null, true);
 	}
 
-	/** Measured on 1.29: the dead stand up at the touch of the rune. */
-	@Override
-	public boolean isActingAtTouch() {
-		return true;
-	}
-
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final List<CUnit> corpses = findCorpses(simulation, caster);

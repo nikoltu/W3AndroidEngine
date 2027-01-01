@@ -15,11 +15,14 @@ import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.scope.trigger.TriggerBooleanExpression;
 import com.etheller.interpreter.ast.scope.variableevent.CLimitOp;
+import com.etheller.interpreter.ast.value.HandleJassType;
+import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.jass.scope.CDamageEvent;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedAddedFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CPlayerStateListener;
@@ -116,6 +119,8 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 	private final CPlayerFogOfWar fogOfWar;
 	private CPlayerSelection selection;
 	private JassAIEnvironment aiScript;
+	@SavedTransient
+	private transient HandleJassValue scriptValue;
 
 	public CPlayer(final CRace race, final float[] startLocation, final CBasePlayer configPlayer,
 			final CPlayerFogOfWar fogOfWar) {
@@ -526,9 +531,9 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 		return techtreeUnlocked;
 	}
 
-	/** Whether a requirement of this level is met; synergy lifts every requirement. */
+	/** Whether a requirement of this level is met, "HERO" by the living heroes; synergy lifts every requirement. */
 	public boolean isRequirementMet(final War3ID rawcode, final int requiredLevel) {
-		return hasCheat(CReleaseCheats.NO_TECH_REQUIREMENTS) || (getTechtreeUnlocked(rawcode) >= requiredLevel);
+		return hasCheat(CReleaseCheats.NO_TECH_REQUIREMENTS) || (getTechCount(rawcode) >= requiredLevel);
 	}
 
 	public int getTechtreeInProgress(final War3ID rawcode) {
@@ -716,6 +721,16 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 		setFoodCap(this.foodCap + unit.setFoodMade(foodMade));
 	}
 
+	/** The player as scripts have it, of this type: functions give it out thousands of times a step. */
+	public HandleJassValue asScriptValue(final HandleJassType type) {
+		HandleJassValue value = this.scriptValue;
+		if ((value == null) || (value.getType() != type)) {
+			value = new HandleJassValue(type, this);
+			this.scriptValue = value;
+		}
+		return value;
+	}
+
 	public void onHeroDeath(final CUnit hero) {
 		this.stateNotifier.heroDeath();
 	}
@@ -764,6 +779,22 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 				}
 			}
 		}
+	}
+
+	/** Whether a trigger waits for this key with these meta keys, pressed or released. */
+	public boolean hasKeyEvent(final int key, final int metaKey) {
+		for (final JassGameEventsWar3 type : new JassGameEventsWar3[] { JassGameEventsWar3.EVENT_PLAYER_KEY_DOWN,
+				JassGameEventsWar3.EVENT_PLAYER_KEY_UP }) {
+			final List<CPlayerEvent> eventList = getEventList(type);
+			if (eventList != null) {
+				for (final CPlayerEvent event : eventList) {
+					if ((event instanceof CPlayerKeyEvent) && ((CPlayerKeyEvent) event).isFor(key, metaKey)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	public void fireKeyEvents(final int key, final int metaKey, final boolean down) {
@@ -895,9 +926,16 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 	public void fireUnitDamageEvents(final CDamageEvent damageEvent, final JassGameEventsWar3 type) {
 		final List<CPlayerEvent> eventList = getEventList(type);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(damageEvent.getTarget(),
-						CommonTriggerExecutionScope.unitDamageScope(type, event.getTrigger(), damageEvent, this));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitDamageScope(type, event.getTrigger(), damageEvent, this);
+				}
+				event.fire(damageEvent.getTarget(), scope);
 			}
 		}
 	}
@@ -905,9 +943,17 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 	public void fireUnitAttackedEvents(final CUnit attackedUnit, final CUnit attacker) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ATTACKED);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(attackedUnit, CommonTriggerExecutionScope.unitAttackedScope(
-						JassGameEventsWar3.EVENT_PLAYER_UNIT_ATTACKED, event.getTrigger(), attackedUnit, attacker, this));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitAttackedScope(JassGameEventsWar3.EVENT_PLAYER_UNIT_ATTACKED,
+							event.getTrigger(), attackedUnit, attacker, this);
+				}
+				event.fire(attackedUnit, scope);
 			}
 		}
 	}
@@ -924,10 +970,18 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 	public void fireOrderEvents(final CUnit unit, final CSimulation game, final COrderNoTarget orderNoTarget) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(unit,
-						CommonTriggerExecutionScope.unitOrderScope(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER,
-								event.getTrigger(), unit, unit.reportedOrderId(orderNoTarget.getOrderId())));
+				if (!event.isListening()) {
+					continue;
+				}
+				final int orderId = unit.reportedOrderId(orderNoTarget.getOrderId());
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger(), orderId);
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitOrderScope(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_ORDER,
+							event.getTrigger(), unit, orderId);
+				}
+				event.fire(unit, scope);
 			}
 		}
 	}
@@ -936,11 +990,19 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER);
 		if (eventList != null) {
 			final AbilityPointTarget target = order.getTarget(game);
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(unit,
-						CommonTriggerExecutionScope.unitOrderPointScope(
-								JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER, event.getTrigger(), unit,
-								unit.reportedOrderId(order.getOrderId()), target.x, target.y));
+				if (!event.isListening()) {
+					continue;
+				}
+				final int orderId = unit.reportedOrderId(order.getOrderId());
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger(), orderId);
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitOrderPointScope(
+							JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_POINT_ORDER, event.getTrigger(), unit,
+							orderId, target.x, target.y);
+				}
+				event.fire(unit, scope);
 			}
 		}
 	}
@@ -949,11 +1011,19 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_TARGET_ORDER);
 		if (eventList != null) {
 			final CWidget target = order.getTarget(game);
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(unit,
-						CommonTriggerExecutionScope.unitOrderTargetScope(
-								JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_TARGET_ORDER, event.getTrigger(), unit,
-								unit.reportedOrderId(order.getOrderId()), target));
+				if (!event.isListening()) {
+					continue;
+				}
+				final int orderId = unit.reportedOrderId(order.getOrderId());
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger(), orderId);
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitOrderTargetScope(
+							JassGameEventsWar3.EVENT_PLAYER_UNIT_ISSUED_TARGET_ORDER, event.getTrigger(), unit,
+							orderId, target);
+				}
+				event.fire(unit, scope);
 			}
 		}
 	}
@@ -1323,11 +1393,18 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 			final CUnit spellTargetUnit, final War3ID alias) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit,
-						CommonTriggerExecutionScope.unitSpellTargetUnitScope(
-								JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT, event.getTrigger(), spellAbility,
-								spellAbilityUnit, spellTargetUnit, alias));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetUnitScope(
+							JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT, event.getTrigger(), spellAbility,
+							spellAbilityUnit, spellTargetUnit, alias);
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -1336,11 +1413,18 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 			final AbilityPointTarget abilityPointTarget, final War3ID alias) {
 		final List<CPlayerEvent> eventList = getEventList(JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit,
-						CommonTriggerExecutionScope.unitSpellPointScope(
-								JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT, event.getTrigger(), spellAbility,
-								spellAbilityUnit, abilityPointTarget, alias));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellPointScope(
+							JassGameEventsWar3.EVENT_PLAYER_UNIT_SPELL_EFFECT, event.getTrigger(), spellAbility,
+							spellAbilityUnit, abilityPointTarget, alias);
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -1349,9 +1433,17 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 			final CUnit spellAbilityUnit) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellNoTargetScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellNoTargetScope(
+							eventId, event.getTrigger(), spellAbility, spellAbilityUnit, spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -1360,10 +1452,18 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 			final CUnit spellAbilityUnit, final AbilityPointTarget abilityPointTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit,
-						CommonTriggerExecutionScope.unitSpellPointScope(eventId, event.getTrigger(), spellAbility,
-								spellAbilityUnit, abilityPointTarget, spellAbility.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellPointScope(
+							eventId, event.getTrigger(), spellAbility, spellAbilityUnit, abilityPointTarget,
+							spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -1372,9 +1472,18 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 			final CUnit spellAbilityUnit, final CUnit unitTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetUnitScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, unitTarget, spellAbility.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetUnitScope(
+							eventId, event.getTrigger(), spellAbility, spellAbilityUnit, unitTarget,
+							spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -1383,9 +1492,18 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 			final CUnit spellAbilityUnit, final CItem itemTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetItemScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, itemTarget, spellAbility.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetItemScope(
+							eventId, event.getTrigger(), spellAbility, spellAbilityUnit, itemTarget,
+							spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -1394,9 +1512,18 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 			final CUnit spellAbilityUnit, final CDestructable destTarget) {
 		final List<CPlayerEvent> eventList = getEventList(eventId);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CPlayerEvent event : CEventLists.firing(eventList)) {
-				event.fire(spellAbilityUnit, CommonTriggerExecutionScope.unitSpellTargetDestructableScope(eventId,
-						event.getTrigger(), spellAbility, spellAbilityUnit, destTarget, spellAbility.getAlias()));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitSpellTargetDestructableScope(
+							eventId, event.getTrigger(), spellAbility, spellAbilityUnit, destTarget,
+							spellAbility.getAlias());
+				}
+				event.fire(spellAbilityUnit, scope);
 			}
 		}
 	}
@@ -1525,6 +1652,7 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 					}
 					if (upgradeType.isAppliesToAllUnits()
 							|| unit.getUnitType().getUpgradesUsed().contains(techIdRawcodeId)) {
+						final boolean change = unit.beginUpgradeChange();
 						if (previousLevel != 0) {
 							upgradeType.unapply(simulation, unit, previousLevel);
 						}
@@ -1533,6 +1661,9 @@ public class CPlayer extends CBasePlayer implements SavedAddedFields {
 						}
 						else {
 							unit.notifyUpgradesChanged();
+						}
+						if (change) {
+							unit.endUpgradeChange(simulation);
 						}
 					}
 				}

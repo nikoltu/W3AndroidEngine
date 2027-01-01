@@ -161,6 +161,10 @@ public interface TouchTarget {
 	default void touchScroll(final float right, final float up) {
 	}
 
+	/** One of two fingers that zoomed has lifted. */
+	default void touchZoomEnd() {
+	}
+
 	/**
 	 * The ring under the left thumb that the Hero Arena scheme shows, in screen pixels with y down.
 	 *

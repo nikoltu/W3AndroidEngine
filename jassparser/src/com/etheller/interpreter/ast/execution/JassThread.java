@@ -134,7 +134,31 @@ public class JassThread {
 	 * ForGroup and the like nothing resumes it, so the rest of the function never runs.
 	 */
 	public void logWaitStop() {
-		logStop(ThreadStopLog.WAIT, 0);
+		if (this.continuation == null) {
+			logStop(ThreadStopLog.WAIT, 0);
+			return;
+		}
+		final String place = describePlace();
+		final int total = this.globalScope.getThreadStopLog().countFailure("wait " + place);
+		if (total != 0) {
+			Log.error("Script thread stopped: " + stopReason(ThreadStopLog.WAIT, 0) + " in " + place
+					+ ThreadStopLog.suffix(total));
+		}
+	}
+
+	/** The function that runs and its line, for a message about it; built only when there is one. */
+	public String describePlace() {
+		return this.continuation == null ? describeCallStack() + " at line " + getRunningLine()
+				: String.valueOf(this.continuation.describePlace());
+	}
+
+	/** A stopped thread lets go of the code of another language that it ran: nothing resumes it. */
+	public void dropContinuation() {
+		final ThreadContinuation stopped = this.continuation;
+		if (stopped != null) {
+			this.continuation = null;
+			stopped.abandon();
+		}
 	}
 
 	/** Logs that the running function reads a local that was never set, which ends the thread. */

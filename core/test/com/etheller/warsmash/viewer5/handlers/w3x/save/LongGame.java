@@ -31,6 +31,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.BufferingRenderController;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEvent;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEventPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderEventSink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
@@ -175,6 +176,7 @@ final class LongGame {
 				.allocate(Class.forName("com.etheller.warsmash.viewer5.handlers.w3x.MapViewerSimThread"));
 		sendToRenderSide(sink);
 		TestObjects.set(thread, "localUi", link);
+		TestObjects.set(thread, "player", new RenderEventPlayer(null, null, null, null));
 		TestObjects.set(this.world.viewer, "simThread", thread);
 	}
 }

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.input.touch;
 
+import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
 
 /**
@@ -43,7 +44,17 @@ public final class VirtualCursor {
 	 *         where the last pointer was, pen included
 	 */
 	public static boolean isCursorHidden() {
-		return fingerInput || (touchDevice && !mouseCaptured);
+		return fingerInput || (touchDevice && !mouseCaptured) || !isPointerSeen();
+	}
+
+	/**
+	 * On a tablet set to mouse and keyboard nothing may have pointed yet; the position libGDX starts with is the corner
+	 * of the screen, where a real mouse also tells {@link #mouseAt}.
+	 */
+	private static boolean isPointerSeen() {
+		return active || mouseOver || mouseCaptured || (Gdx.app == null)
+				|| (Gdx.app.getType() != Application.ApplicationType.Android) || (Gdx.input.getX() != 0)
+				|| (Gdx.input.getY() != 0);
 	}
 
 	/** A captured mouse has no system pointer, so the cursor is drawn for it even on a touch device. */

@@ -92,12 +92,12 @@ final class SoundNatives extends CommonNatives {
 					}
 					return null;
 				});
-		// Fading out is not supported yet; the sound stops right away.
 		jassProgramVisitor.getJassNativeManager().createNative("StopSound",
 				(arguments, globalScope, triggerScope) -> {
 					final CSound soundHandle = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					if (soundHandle != null) {
-						this.voices.apply(soundHandle, CSound::stop);
+						final boolean fadeOut = arguments.get(2).visit(BooleanJassValueVisitor.getInstance());
+						this.voices.apply(soundHandle, sound -> sound.stop(fadeOut));
 						if (arguments.get(1).visit(BooleanJassValueVisitor.getInstance())) {
 							this.voices.apply(soundHandle, CSound::killWhenDone);
 						}
@@ -178,7 +178,7 @@ final class SoundNatives extends CommonNatives {
 		jassProgramVisitor.getJassNativeManager().createNative("SetThematicMusicPlayPosition",
 				(arguments, globalScope, triggerScope) -> {
 					final int millisecs = arguments.get(0).visit(IntegerJassValueVisitor.getInstance());
-					this.link.send(RenderEvent.FRAME_COMMAND, () -> meleeUI.setMusicPlayPosition(millisecs));
+					this.link.send(RenderEvent.FRAME_COMMAND, () -> meleeUI.setThematicMusicPlayPosition(millisecs));
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("GetSoundDuration",

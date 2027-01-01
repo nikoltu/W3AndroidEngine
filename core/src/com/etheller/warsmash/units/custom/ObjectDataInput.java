@@ -1,7 +1,9 @@
 package com.etheller.warsmash.units.custom;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -54,6 +56,15 @@ final class ObjectDataInput {
 			throw damaged("the file ends here");
 		}
 		return this.block[this.next++] & 0xFF;
+	}
+
+	boolean isAtEnd() throws IOException {
+		return (this.next == this.end) && !fill();
+	}
+
+	/** What was not read yet; nothing else is read of this input after it. */
+	InputStream rest() {
+		return new SequenceInputStream(new ByteArrayInputStream(this.block, this.next, this.end - this.next), this.stream);
 	}
 
 	int readInt() throws IOException {

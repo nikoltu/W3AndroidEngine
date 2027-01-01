@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.tinker;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -40,7 +41,7 @@ public class CAbilityFactory extends CAbilityPassiveSpellBase {
 				+ CTimer.ceilSteps(this.spawnInterval))) {
 
 			final float facing = factory.getFacing();
-			final float facingRad = (float) StrictMath.toRadians(facing);
+			final float facingRad = (float) Angles.toRadians(facing);
 			final float x = factory.getX() + ((float) StrictMath.cos(facingRad) * getAreaOfEffect());
 			final float y = factory.getY() + ((float) StrictMath.sin(facingRad) * getAreaOfEffect());
 
@@ -51,7 +52,6 @@ public class CAbilityFactory extends CAbilityPassiveSpellBase {
 				return;
 			}
 			spawnedUnit.addClassification(CUnitClassification.SUMMONED);
-			game.unitSummoned(factory, spawnedUnit);
 			spawnedUnit.add(game,
 					new CBuffTimedLife(game.getHandleIdAllocator().createId(), this.buffId, getDuration(), false));
 			final AbilityTarget rallyTarget = factory.getRallyTarget(game, spawnedUnit);

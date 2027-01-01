@@ -67,6 +67,8 @@ public final class PerfStats {
 	// The scene update's worker threads count too.
 	private static final AtomicLongArray MICROS = new AtomicLongArray(Micro.values().length);
 	private static final AtomicLongArray COUNTS = new AtomicLongArray(Count.values().length);
+	/** What every game keeps for the bug report, also while nothing is logged. */
+	private static final SlowRecord RECORD = new SlowRecord();
 	private static long stepStart;
 	private static long frameStart;
 	private static long sectionStart;
@@ -155,6 +157,8 @@ public final class PerfStats {
 	 */
 	public static void showDone(final long start, final long[] steps, final int frames, final long longestFrame) {
 		checkSwitchFile();
+		RECORD.begin(System.nanoTime());
+		RECORD.pictureSkipped = true;
 		if (ENABLED) {
 			final long end = System.nanoTime();
 			long total = 0;
@@ -315,7 +319,7 @@ public final class PerfStats {
 	 */
 	public static void beginFrame() {
 		frameStart();
-		frameBegun = ENABLED;
+		frameBegun = true;
 	}
 
 	/**
@@ -339,9 +343,6 @@ public final class PerfStats {
 
 	public static void frameStart() {
 		checkSwitchFile();
-		if (!ENABLED) {
-			return;
-		}
 		if (frameBegun) {
 			frameBegun = false;
 			return;
@@ -350,6 +351,20 @@ public final class PerfStats {
 		if (lastRenderEnd != 0) {
 			addSection(Section.SWAP, now - lastRenderEnd);
 			lastRenderEnd = 0;
+		}
+		if ((frameStart != 0) && !RECORD.pictureSkipped) {
+			RECORD.picture(now, now - frameStart, FRAME_SECTIONS, (int) frameDrawCalls);
+		}
+		else {
+			RECORD.skip();
+		}
+		RECORD.pictureSkipped = false;
+		if (!ENABLED) {
+			Arrays.fill(FRAME_SECTIONS, 0);
+			frameDrawCalls = 0;
+			frameStart = now;
+			sectionStart = now;
+			return;
 		}
 		final long cpu = cpuNanos();
 		final long gcCount = runtimeStat("art.gc.gc-count");
@@ -402,18 +417,17 @@ public final class PerfStats {
 	}
 
 	public static void mark() {
-		if (ENABLED) {
-			sectionStart = System.nanoTime();
-		}
+		sectionStart = System.nanoTime();
 	}
 
 	public static void end(final Section section) {
+		final long now = System.nanoTime();
+		FRAME_SECTIONS[section.ordinal()] += now - sectionStart;
 		if (!ENABLED) {
+			sectionStart = now;
 			return;
 		}
-		final long now = System.nanoTime();
 		TOTALS[section.ordinal()] += now - sectionStart;
-		FRAME_SECTIONS[section.ordinal()] += now - sectionStart;
 		sectionStart = now;
 		if (section == Section.WIDGETS) {
 			simCpuStart = cpuNanos();
@@ -425,15 +439,15 @@ public final class PerfStats {
 	}
 
 	private static void addSection(final Section section, final long nanos) {
-		TOTALS[section.ordinal()] += nanos;
+		if (ENABLED) {
+			TOTALS[section.ordinal()] += nanos;
+		}
 		FRAME_SECTIONS[section.ordinal()] += nanos;
 	}
 
 	/** The end of the screen's render, before the swap of the buffers that follows; the wait for it is a section. */
 	public static void renderEnd() {
-		if (ENABLED) {
-			lastRenderEnd = System.nanoTime();
-		}
+		lastRenderEnd = System.nanoTime();
 	}
 
 	/** Waits for the GPU when asked to (warsmash.perf.finish, or "finish" in the warsmash.perf file). */
@@ -443,9 +457,7 @@ public final class PerfStats {
 
 	/** One draw call of the world's scenes; the interface's are counted by its batch. */
 	public static void draw() {
-		if (ENABLED) {
-			frameDrawCalls++;
-		}
+		frameDrawCalls++;
 	}
 
 	/** The time to measure a part with {@link #micro}; 0 while the statistics are off. */
@@ -479,7 +491,7 @@ public final class PerfStats {
 		}
 	}
 
-	private static boolean probe() {
+	private static synchronized boolean probe() {
 		if (!probedRuntime) {
 			probedRuntime = true;
 			try {
@@ -492,6 +504,10 @@ public final class PerfStats {
 					final Class<?> factory = Class.forName("java.lang.management.ManagementFactory");
 					cpuTarget = factory.getMethod("getThreadMXBean").invoke(null);
 					cpuMethod = Class.forName("java.lang.management.ThreadMXBean").getMethod("getCurrentThreadCpuTime");
+					final Class<?> collector = Class.forName("java.lang.management.GarbageCollectorMXBean");
+					RECORD.collectionCount = collector.getMethod("getCollectionCount");
+					RECORD.collectionTime = collector.getMethod("getCollectionTime");
+					RECORD.collectors = (java.util.List<?>) factory.getMethod("getGarbageCollectorMXBeans").invoke(null);
 				}
 				catch (final ReflectiveOperationException | LinkageError | RuntimeException e2) {
 					cpuMethod = null;
@@ -524,27 +540,109 @@ public final class PerfStats {
 	}
 
 	public static void stepMark() {
-		if (ENABLED) {
-			stepStart = System.nanoTime();
-		}
+		stepStart = System.nanoTime();
 	}
 
 	public static void stepEnd(final Step step) {
+		final long now = System.nanoTime();
+		RECORD.stepParts[step.ordinal()] += now - stepStart;
 		if (ENABLED) {
-			final long now = System.nanoTime();
 			STEP_TOTALS[step.ordinal()] += now - stepStart;
 			FRAME_SECTIONS[SECTION_COUNT + step.ordinal()] += now - stepStart;
-			stepStart = now;
+		}
+		stepStart = now;
+	}
+
+	/** A step of the game begins, on the thread that makes them. */
+	public static void stepBegins() {
+		Arrays.fill(RECORD.stepParts, 0);
+		RECORD.stepBegan = System.nanoTime();
+	}
+
+	public static void stepEnded() {
+		final long now = System.nanoTime();
+		RECORD.step(now, now - RECORD.stepBegan, RECORD.stepParts);
+	}
+
+	/** The time up to the next picture is none the game took: it was away, or drew no world. */
+	public static void skipPicture() {
+		RECORD.pictureSkipped = true;
+	}
+
+	/** The map of the game that begins to load. */
+	public static void gameNamed(final String map) {
+		RECORD.next(map);
+	}
+
+	/**
+	 * The game changed how it draws because of the device's heat, for the bug report.
+	 *
+	 * @param percent the size the world is drawn at now, 0 when the player's own choice is back
+	 */
+	public static void relieved(final int percent, final int mostPictures) {
+		RECORD.note(System.nanoTime(), percent == 0 ? "the device has cooled: drawn as the player chose"
+				: "the device is hot: the world is drawn at " + percent + "%, at most " + mostPictures
+						+ " pictures a second");
+	}
+
+	/** From the watching thread: the garbage collections since it asked last. */
+	public static void lookAtCollections(final long now) {
+		probe();
+		long count = 0;
+		long millis = 0;
+		if (statMethod != null) {
+			count = runtimeStat("art.gc.gc-count");
+			millis = runtimeStat("art.gc.blocking-gc-time");
+		}
+		else {
+			for (final Object collector : RECORD.collectors) {
+				count += collectorStat(RECORD.collectionCount, collector);
+				millis += collectorStat(RECORD.collectionTime, collector);
+			}
+		}
+		if (count > RECORD.gcCountAtLook) {
+			RECORD.collected(now, count - RECORD.gcCountAtLook, millis - RECORD.gcTimeAtLook);
+		}
+		RECORD.gcCountAtLook = count;
+		RECORD.gcTimeAtLook = millis;
+	}
+
+	private static long collectorStat(final Method stat, final Object collector) {
+		try {
+			return Math.max(0, (Long) stat.invoke(collector));
+		}
+		catch (final ReflectiveOperationException | RuntimeException e) {
+			return 0;
 		}
 	}
 
+	public static void heat(final long now, final float temperature, final int thermal, final int clockPercent) {
+		RECORD.heat(now, temperature, thermal, clockPercent);
+	}
+
+	public static long recordedPictures() {
+		return RECORD.pictures();
+	}
+
+	/** What the game now running, or the last one, spent its time on, in at most twenty lines; null before any. */
+	public static String slowness() {
+		return RECORD.text();
+	}
+
 	public static void addStep(final Step step, final long nanos) {
-		STEP_TOTALS[step.ordinal()] += nanos;
-		FRAME_SECTIONS[SECTION_COUNT + step.ordinal()] += nanos;
+		RECORD.stepParts[step.ordinal()] += nanos;
+		if (ENABLED) {
+			STEP_TOTALS[step.ordinal()] += nanos;
+			FRAME_SECTIONS[SECTION_COUNT + step.ordinal()] += nanos;
+		}
 	}
 
 	/** A file the game thread loaded while playing, which a slow frame then names. */
 	public static void loaded(final String path, final long nanos) {
+		RECORD.load(path, nanos);
+		if (!ENABLED) {
+			return;
+		}
 		frameLoads++;
 		final int dot = path.lastIndexOf('.');
 		if ((dot != -1) && (path.regionMatches(true, dot, ".blp", 0, 4) || path.regionMatches(true, dot, ".dds", 0, 4))) {

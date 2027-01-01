@@ -63,7 +63,7 @@ import com.etheller.interpreter.ast.value.StringJassValue;
  * the lobby's. Compiling the same files from an empty program gives the same functions, globals and natives the same
  * numbers, so the instructions are taken as they are; only the handle types in some of them belong to their program
  * and are changed for the new one's. Everything that a program keeps and changes (its globals, natives and types) is
- * made anew.
+ * made anew. Nothing of the program they were compiled in is held: a type only by its name.
  */
 public final class CompiledScripts {
 	/** The instructions that hold nothing of the program they were compiled in. */
@@ -80,9 +80,7 @@ public final class CompiledScripts {
 	/** The definitions of each file in the order they were loaded, without what is in the functions. */
 	private final List<List<JassDefinitionBlock>> files;
 	private final List<JassInstruction> instructions;
-	/** The program the list is of may run more scripts later; those come after these. */
-	private final int instructionCount;
-	/** The instructions that hold a handle type, or an array type, of the program they were compiled in. */
+	/** The instructions that hold a handle type, or an array type, here one of no program. */
 	private final Map<JassInstruction, JassType> typed;
 	private final Map<String, Integer> functionInstructionPtrs;
 	private final boolean numberReadAsHandle;
@@ -93,7 +91,6 @@ public final class CompiledScripts {
 		this.numberReadAsHandle = numberReadAsHandle;
 		this.files = files;
 		this.instructions = instructions;
-		this.instructionCount = instructions.size();
 		this.typed = typed;
 		this.functionInstructionPtrs = functionInstructionPtrs;
 	}
@@ -130,7 +127,12 @@ public final class CompiledScripts {
 	static CompiledScripts of(final List<List<JassDefinitionBlock>> files, final GlobalScope scope,
 			final Map<String, Integer> functionInstructionPtrs) {
 		final Map<JassInstruction, JassType> typed = new IdentityHashMap<>();
-		for (final JassInstruction instruction : scope.getInstructions()) {
+		final Map<JassInstruction, JassInstruction> ofNoProgram = new IdentityHashMap<>();
+		final Map<String, JassType> types = new HashMap<>();
+		// The program runs more scripts later, which come after these in its own list.
+		final List<JassInstruction> instructions = new ArrayList<>(scope.getInstructions());
+		for (int i = 0; i < instructions.size(); i++) {
+			final JassInstruction instruction = instructions.get(i);
 			if (PROGRAM_INDEPENDENT.contains(instruction.getClass())) {
 				continue;
 			}
@@ -163,10 +165,29 @@ public final class CompiledScripts {
 			else {
 				return null;
 			}
-			typed.put(instruction, type);
+			JassInstruction shared = ofNoProgram.get(instruction);
+			if (shared == null) {
+				final JassType ofNone = ofNoProgram(type, types);
+				shared = withType(instruction, ofNone);
+				ofNoProgram.put(instruction, shared);
+				typed.put(shared, ofNone);
+			}
+			instructions.set(i, shared);
 		}
-		return new CompiledScripts(files, scope.getInstructions(), typed, functionInstructionPtrs,
+		return new CompiledScripts(files, instructions, typed, functionInstructionPtrs,
 				scope.isNumberReadAsHandle());
+	}
+
+	/** A type that only says the name: a program's own leads to its natives and, by them, to its game. */
+	private static JassType ofNoProgram(final JassType type, final Map<String, JassType> types) {
+		if (type instanceof HandleJassType) {
+			return types.computeIfAbsent(type.getName(), name -> new HandleJassType(null, name));
+		}
+		if ((type instanceof ArrayJassType) && (((ArrayJassType) type).getPrimitiveType() instanceof HandleJassType)) {
+			return types.computeIfAbsent(type.getName(),
+					name -> new ArrayJassType(ofNoProgram(((ArrayJassType) type).getPrimitiveType(), new HashMap<>())));
+		}
+		return type;
 	}
 
 	private static boolean isProgramIndependent(final JassValue value) {
@@ -205,7 +226,7 @@ public final class CompiledScripts {
 		if (this.numberReadAsHandle) {
 			globalScope.noteNumberReadAsHandle();
 		}
-		globalScope.setCompiled(this.instructions, this.instructionCount, this.functionInstructionPtrs);
+		globalScope.setCompiled(this.instructions, this.instructions.size(), this.functionInstructionPtrs);
 		final List<JassInstruction> ownInstructions = globalScope.getInstructions();
 		if (!own.isEmpty()) {
 			for (int i = 0; i < ownInstructions.size(); i++) {

@@ -1,9 +1,15 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -13,7 +19,9 @@ import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.parsers.w3x.w3e.Corner;
 import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorners;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedObjectGraph;
 
 /** The drawn terrain's corners, kept in arrays, answer and lay out cliffs and ramps as the simulation's objects do. */
 class RenderCornersTest {
@@ -136,6 +144,8 @@ class RenderCornersTest {
 			CCliffLayout.updateWaiting(wrapped, COLUMNS, ROWS, cells, TYPES, expected);
 			CCliffLayout.updateWaiting(arrays, COLUMNS, ROWS, arrayCells, TYPES, actual);
 			assertSame(objects, arrays);
+			// and so an older saved game gives them back
+			assertSame(objects, new RenderCorners(objects, arrays.waterHeights()));
 			assertEquals(expected.pieces, actual.pieces);
 			for (final String piece : expected.pieces) {
 				ramps += piece.startsWith("cliff") ? 0 : 1;
@@ -158,5 +168,87 @@ class RenderCornersTest {
 		assertThrows(ArrayIndexOutOfBoundsException.class, () -> corners.isRamp(COLUMNS, 0));
 		assertThrows(ArrayIndexOutOfBoundsException.class, () -> corners.isRamp(1, -1));
 		assertThrows(ArrayIndexOutOfBoundsException.class, () -> corners.isRamp(0, ROWS));
+	}
+
+	private static final SavedObjectGraph.Rules RULES = new SavedObjectGraph.Rules() {
+		@Override
+		public String externalName(final Object object) {
+			return null;
+		}
+
+		@Override
+		public boolean isInPlace(final Object object) {
+			return false;
+		}
+
+		@Override
+		public boolean isDropped(final Object object) {
+			return false;
+		}
+
+		@Override
+		public Object replace(final Object object) {
+			return object;
+		}
+
+		@Override
+		public Object resolveExternal(final String name) {
+			return null;
+		}
+
+		@Override
+		public void reportDropped(final Class<?> holder, final String field, final Object object) {
+		}
+	};
+
+	/** A map of 480 x 480 had 231,361 objects of its save for them. */
+	@Test
+	void theCornersOfAGameAreSavedWithoutAnObjectForEach() throws IOException {
+		final CTerrainData terrain = new CTerrainData(map(3), 'l');
+		final float x = map(3).getCenterOffset()[0] + 128;
+		final float y = map(3).getCenterOffset()[1] + 256;
+		terrain.setBlighted(x, y, true);
+		final RenderCorners before = (RenderCorners) TestObjects.get(terrain, "cornerArrays");
+		final ByteArrayOutputStream bodies = new ByteArrayOutputStream();
+		final SavedObjectGraph.Writer writer = new SavedObjectGraph.Writer(RULES, new DataOutputStream(bodies));
+		writer.writeRoot(terrain);
+		final int objects = writer.objectCount();
+		assertTrue(objects < 60, objects + " objects");
+		final CTerrainData loaded = (CTerrainData) new SavedObjectGraph.Reader(RULES, writer.finishTable(),
+				new DataInputStream(new ByteArrayInputStream(bodies.toByteArray()))).readRoot();
+		assertSame(objects(before), (RenderCorners) TestObjects.get(loaded, "cornerArrays"));
+		assertFalse(loaded.canChangeBlight(x, y, true));
+	}
+
+	@Test
+	void theCornersOfAnOlderSaveAreTaken() throws IOException {
+		final CTerrainData terrain = new CTerrainData(map(3), 'l');
+		final CTerrainCorner[][] saved = objects((RenderCorners) TestObjects.get(terrain, "cornerArrays"));
+		TestObjects.set(terrain, "cornerArrays", null);
+		TestObjects.set(terrain, "corners", saved);
+		assertFalse(terrain.canChangeBlight(map(3).getCenterOffset()[0] + 128, map(3).getCenterOffset()[1] + 256, false));
+		assertNull(TestObjects.get(terrain, "corners"));
+		assertSame(saved, (RenderCorners) TestObjects.get(terrain, "cornerArrays"));
+	}
+
+	private static CTerrainCorner[][] objects(final RenderCorners arrays) {
+		final CTerrainCorner[][] corners = new CTerrainCorner[COLUMNS][ROWS];
+		for (int x = 0; x < COLUMNS; x++) {
+			for (int y = 0; y < ROWS; y++) {
+				final int edge = arrays.isBoundaryOrEdge(x, y) && !arrays.isBoundary(x, y) ? 1 : 0;
+				final CTerrainCorner corner = new CTerrainCorner(arrays.getGroundHeight(x, y),
+						arrays.getWaterHeight(x, y),
+						edge | (arrays.isRamp(x, y) ? 2 : 0) | (arrays.isBlighted(x, y) ? 4 : 0)
+								| (arrays.hasWater(x, y) ? 8 : 0) | (arrays.isBoundary(x, y) ? 16 : 0),
+						arrays.getGroundTexture(x, y), arrays.getGroundVariation(x, y), arrays.getCliffTexture(x, y),
+						arrays.getCliffVariation(x, y), arrays.getLayerHeight(x, y));
+				corner.cliff = arrays.isCliff(x, y);
+				corner.romp = arrays.isRomp(x, y);
+				corner.hideCliff = arrays.isHideCliff(x, y);
+				corner.openCliff = arrays.isOpenCliff(x, y);
+				corners[x][y] = corner;
+			}
+		}
+		return corners;
 	}
 }

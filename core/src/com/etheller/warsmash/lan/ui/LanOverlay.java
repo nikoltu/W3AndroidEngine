@@ -1,5 +1,6 @@
 package com.etheller.warsmash.lan.ui;
 
+import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.lan.LanPlay;
 import com.etheller.warsmash.launcher.LauncherText;
@@ -7,6 +8,7 @@ import com.etheller.warsmash.launcher.lan.LanText;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.GlueTextButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -36,6 +38,9 @@ public final class LanOverlay {
 
 		/** The player leaves the game (the window of a lost host offers it). */
 		void leave();
+
+		/** The window was made and is to be put in its place among the others. */
+		void placed(UIFrame window);
 	}
 
 
@@ -44,12 +49,16 @@ public final class LanOverlay {
 	private static final float TEXT_SLACK = 0.012f;
 	private static final float BUTTON_PADDING = 0.02f;
 	private static final float MAX_WIDTH = 0.64f;
+	private static final float LINE_HEIGHT = 0.013f;
+	private static final float LINE_SHADOW = 0.001f;
 	private final GameUI rootFrame;
 	private final Viewport viewport;
 	private final LanPlay play;
 	private final Host host;
 	private SimpleFrame frame;
 	private StringFrame text;
+	private StringFrame waitLine;
+	private String shownLine = "";
 	private GlueTextButtonFrame continueButton;
 	private StringFrame continueLabel;
 	private GlueTextButtonFrame claimButton;
@@ -81,11 +90,17 @@ public final class LanOverlay {
 		while ((chat = this.play.pollChat()) != null) {
 			this.host.showChat(chat);
 		}
-		final LanPlay.Window window = this.play.window();
+		final LanPlay.Window window = this.play.shownWindow();
 		if (window == null) {
 			close();
 			return;
 		}
+		if (window.line) {
+			close();
+			showWaitLine(textOf(window));
+			return;
+		}
+		hideWaitLine();
 		final String layout = layoutOf(window);
 		if (!layout.equals(this.shownLayout) || (this.shownWidth != this.viewport.getWorldWidth())) {
 			build(window, layout);
@@ -95,6 +110,11 @@ public final class LanOverlay {
 
 	public boolean isShown() {
 		return this.frame != null;
+	}
+
+	/** The window's frame, null while it is not shown. */
+	public UIFrame getFrame() {
+		return this.frame;
 	}
 
 	/** What decides which frames the window has; the texts change under the same frames. */
@@ -112,6 +132,8 @@ public final class LanOverlay {
 			return LauncherText.inGame("lan_wait_background");
 		case LanProtocol.LAG_RECONNECTING:
 			return LauncherText.inGame("lan_wait_reconnecting");
+		case LanProtocol.LAG_SLOW:
+			return LauncherText.inGame("lan_wait_slow");
 		case LanProtocol.LAG_MIGRATING:
 			return LauncherText.inGame("lan_wait_migrating");
 		default:
@@ -132,7 +154,8 @@ public final class LanOverlay {
 			return LauncherText.inGame("lan_wait_host_migration");
 		}
 		if (window.hostLost) {
-			return LauncherText.inGame("lan_wait_host_left") + "|n" + LauncherText.inGame("lan_wait_cannot_go_on");
+			return LauncherText.inGame(window.ownLinkLost ? "lan_lost_host" : "lan_wait_host_left") + "|n"
+					+ LauncherText.inGame("lan_wait_cannot_go_on");
 		}
 		if (window.loading) {
 			b.append(LauncherText.inGame("lan_wait_players_load"));
@@ -143,6 +166,10 @@ public final class LanOverlay {
 		}
 		if (window.absentOnly) {
 			return LauncherText.inGame("lan_wait_absent");
+		}
+		if (window.line) {
+			final LanPlay.Row row = window.rows.get(0);
+			return LauncherText.inGame("lan_wait_for", nameOf(row), reasonText(row.reason));
 		}
 		b.append(LauncherText.inGame("lan_wait_players"));
 		for (final LanPlay.Row row : window.rows) {
@@ -166,8 +193,33 @@ public final class LanOverlay {
 		return window.canClaim() ? label : LauncherText.inGame("lan_wait_count", label, window.claimInSeconds);
 	}
 
+	private void showWaitLine(final String content) {
+		if (this.waitLine == null) {
+			this.waitLine = this.rootFrame.createStringFrame("SmashLanWaitLine", this.rootFrame, Color.WHITE,
+					TextJustify.CENTER, TextJustify.TOP, LINE_HEIGHT);
+			this.waitLine.setWidth(GameUI.convertX(this.viewport, MAX_WIDTH));
+			this.waitLine.setFontShadowColor(new Color(0f, 0f, 0f, 0.9f));
+			this.waitLine.setFontShadowOffsetX(GameUI.convertX(this.viewport, LINE_SHADOW));
+			this.waitLine.setFontShadowOffsetY(GameUI.convertY(this.viewport, -LINE_SHADOW));
+			this.waitLine.addAnchor(new AnchorDefinition(FramePoint.TOP, 0, GameUI.convertY(this.viewport, -0.05f)));
+		}
+		if (!content.equals(this.shownLine)) {
+			this.shownLine = content;
+			this.rootFrame.setText(this.waitLine, content);
+			this.waitLine.positionBounds(this.rootFrame, this.viewport);
+		}
+		this.waitLine.setVisible(true);
+	}
+
+	private void hideWaitLine() {
+		if (this.waitLine != null) {
+			this.waitLine.setVisible(false);
+		}
+	}
+
 	/** Takes the window off the screen, if it is on it. */
 	public void close() {
+		hideWaitLine();
 		if (this.frame != null) {
 			Log.warn("LAN: the waiting window is closed");
 			this.rootFrame.remove(this.frame);
@@ -189,7 +241,7 @@ public final class LanOverlay {
 		this.shownClaim = "";
 		// Made as a map script makes a dialog, so that the frames are the ones the game's input already takes clicks on.
 		this.frame = (SimpleFrame) this.rootFrame.createFrame("ScriptDialog", this.rootFrame, 0, 0);
-		this.rootFrame.placeOverPlain(this.frame);
+		this.host.placed(this.frame);
 		this.frame.addAnchor(new AnchorDefinition(FramePoint.TOP, 0, GameUI.convertY(this.viewport, -0.05f)));
 		this.text = (StringFrame) this.rootFrame.getFrameByName("ScriptDialogText", 0);
 		this.rootFrame.setText(this.text, textOf(window));

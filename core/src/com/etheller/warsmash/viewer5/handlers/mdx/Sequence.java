@@ -47,7 +47,7 @@ public class Sequence {
 			final EnumSet<AnimationTokens.SecondaryTag> secondaryTags, final String name) {
 		primaryTags.clear();
 		secondaryTags.clear();
-		for (final String token : name.split("\\s+|,")) {
+		for (final String token : name.trim().split("[\\s,]+")) {
 			final String upperCaseToken = token.toUpperCase(Locale.ROOT);
 			final PrimaryTag primaryTag = PRIMARY_TAGS.get(upperCaseToken);
 			if (primaryTag != null) {
@@ -58,6 +58,17 @@ public class Sequence {
 			if (secondaryTag != null) {
 				secondaryTags.add(secondaryTag);
 				continue;
+			}
+			// "Stand-2" is a stand as "Stand - 2" is
+			final int dash = upperCaseToken.indexOf('-');
+			if (dash > 0) {
+				final String beforeDash = upperCaseToken.substring(0, dash);
+				if (PRIMARY_TAGS.containsKey(beforeDash)) {
+					primaryTags.add(PRIMARY_TAGS.get(beforeDash));
+				}
+				else if (SECONDARY_TAGS.containsKey(beforeDash)) {
+					secondaryTags.add(SECONDARY_TAGS.get(beforeDash));
+				}
 			}
 			return false;
 		}

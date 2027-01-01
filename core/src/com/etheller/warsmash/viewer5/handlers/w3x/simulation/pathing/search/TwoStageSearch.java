@@ -37,6 +37,40 @@ public final class TwoStageSearch {
 		return this.squares[index];
 	}
 
+	/** Whether the line comes through nothing but wide open ground, all of it squares of 256 and more. */
+	boolean isOpenInLine(final MovementType movementType, final float collisionRadius, final float fromX,
+			final float fromY, final float toX, final float toY) {
+		final TerrainSquares terrain = getSquares(movementType, PathFootprint.isWide(collisionRadius));
+		final float size = PathSearchConstants.CELL_SIZE * PathSearchConstants.SQUARE_CELLS;
+		final float left = this.grid.getWorldX(0) - (PathSearchConstants.CELL_SIZE / 2);
+		final float bottom = this.grid.getWorldY(0) - (PathSearchConstants.CELL_SIZE / 2);
+		int x = terrain.getSquareX(this.grid.getCellX(fromX));
+		int y = terrain.getSquareY(this.grid.getCellY(fromY));
+		final int endX = terrain.getSquareX(this.grid.getCellX(toX));
+		final int endY = terrain.getSquareY(this.grid.getCellY(toY));
+		final int stepX = Integer.signum(endX - x);
+		final int stepY = Integer.signum(endY - y);
+		final double dx = Math.abs((double) toX - fromX);
+		final double dy = Math.abs((double) toY - fromY);
+		double nextX = Math.abs((left + ((x + ((stepX + 1) / 2)) * size)) - (double) fromX) * dy;
+		double nextY = Math.abs((bottom + ((y + ((stepY + 1) / 2)) * size)) - (double) fromY) * dx;
+		while (terrain.isInside(x, y) && terrain.isOpen(x, y)
+				&& (terrain.getNodeSize(terrain.getNode(x, y)) >= PathSearchConstants.WIDE_OPEN_SQUARES)) {
+			if ((x == endX) && (y == endY)) {
+				return true;
+			}
+			if ((y == endY) || ((x != endX) && (nextX <= nextY))) {
+				x += stepX;
+				nextX += size * dy;
+			}
+			else {
+				y += stepY;
+				nextY += size * dx;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * The first stage. The points between start and goal lie in the squares the nodes were entered through; one that
 	 * ends short ends in the middle of its last node. A way of one point only is that of a unit that stays.
@@ -61,15 +95,8 @@ public final class TwoStageSearch {
 				addSquarePoint(this.longSearch.getPlaceX(i), this.longSearch.getPlaceY(i), offset);
 			}
 		}
-		if (this.longSearch.isReached()) {
-			this.longWay.add(goalX, goalY);
-		}
-		else if (length > 1) {
-			final int node = this.longSearch.getWayNode(length - 1);
-			final int half = terrain.getNodeSize(node) / 2;
-			addSquarePoint((node % terrain.getWidth()) + half, (node / terrain.getWidth()) + half,
-					half > 0 ? offset - 1 : offset);
-		}
+		// where it is not reached, the local search at the end finds the cell nearest to it
+		this.longWay.add(goalX, goalY);
 	}
 
 	/** The point of a square before the gate, inside the area of the gate, that lies nearest to the point before. */
@@ -152,7 +179,7 @@ public final class TwoStageSearch {
 		ahead.getPoints().copyAfterStart(this.longWay);
 		ahead.begin(this.longSearch.isReached(), startX, startY);
 		while (ahead.hasMore()) {
-			ahead.goAhead(this.grid, field);
+			ahead.goAhead();
 			final int before = this.way.size() - 1;
 			addPiece(field, this.way.getX(before), this.way.getY(before), ahead.getAheadX(), ahead.getAheadY());
 			if (this.localSearch.isAtTarget()) {
@@ -166,11 +193,14 @@ public final class TwoStageSearch {
 		this.reached = this.longSearch.isReached() && this.localSearch.isReached();
 	}
 
-	/** One local search and its way, straightened; {@link #getWay} is that way alone then, its start left out. */
-	void findPiece(final UnitField field, final float x, final float y, final float toX, final float toY) {
+	/** One local search; {@link #getWay} is the way it found from cell to cell, its start left out. */
+	void findCells(final UnitField field, final float x, final float y, final float toX, final float toY) {
 		this.way.clear();
-		this.localNodes = 0;
-		addPiece(field, x, y, toX, toY);
+		findLocalWay(field, x, y, toX, toY);
+		this.localNodes = this.localSearch.getNodesTaken();
+		for (int i = 1; i < this.localWay.size(); i++) {
+			this.way.add(this.localWay.getX(i), this.localWay.getY(i));
+		}
 	}
 
 	private void addPiece(final UnitField field, final float fromX, final float fromY, final float toX,

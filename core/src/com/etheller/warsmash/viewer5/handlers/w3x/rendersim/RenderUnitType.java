@@ -9,6 +9,7 @@ import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.UnitLoopSounds;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSoundset;
 
 public class RenderUnitType implements RenderWidgetType {
@@ -45,6 +46,7 @@ public class RenderUnitType implements RenderWidgetType {
 	private final int orientationInterpolation;
 	private final float blendTime;
 	private War3ID[] fireArts;
+	private UnitLoopSounds loopSounds;
 
 	public RenderUnitType(MdxModel model, Supplier<MdxModel> modelLoader, Supplier<MdxModel> portraitLoader, MdxModel specialArtModel,
 			ArgbImage buildingPathingPixelMap, final float maxPitch, final float maxRoll, final float sampleRadius,
@@ -82,6 +84,15 @@ public class RenderUnitType implements RenderWidgetType {
 		this.selectHeight = selectHeight;
 		this.orientationInterpolation = orientationInterpolation;
 		this.blendTime = blendTime;
+	}
+
+	/** The type's lasting sounds, null when it has none. */
+	UnitLoopSounds getLoopSounds() {
+		return this.loopSounds;
+	}
+
+	void setLoopSounds(final UnitLoopSounds loopSounds) {
+		this.loopSounds = loopSounds;
 	}
 
 	/** The fire of a damaged unit of the type by size (see {@link UnitFire#artsOf}), null when it never burns. */

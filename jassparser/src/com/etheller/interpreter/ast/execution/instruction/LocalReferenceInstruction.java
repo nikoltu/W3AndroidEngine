@@ -1,12 +1,27 @@
 package com.etheller.interpreter.ast.execution.instruction;
 
 import com.etheller.interpreter.ast.execution.JassThread;
+import com.etheller.interpreter.ast.value.JassValue;
 
 public class LocalReferenceInstruction implements JassInstruction {
 	private final int localId;
 
 	public LocalReferenceInstruction(final int localId) {
 		this.localId = localId;
+	}
+
+	/** The local's value; for one without a value null, and the thread is halted. */
+	JassValue read(final JassThread thread) {
+		if (thread.stackFrame.isUninitialized(this.localId)) {
+			thread.logUnsetLocalStop(this.localId);
+			thread.halt();
+			return null;
+		}
+		return thread.stackFrame.contents.get(this.localId);
+	}
+
+	int getLocalId() {
+		return this.localId;
 	}
 
 	@Override

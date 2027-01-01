@@ -9,6 +9,7 @@ import java.lang.reflect.Field;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrameWriter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
@@ -43,6 +44,43 @@ class UnseenUnitRowsTest {
 			rows += write(writer, step).units.count;
 		}
 		assertTrue(writer.getWholeUnitRows() < (rows / 4), writer.getWholeUnitRows() + " of " + rows);
+	}
+
+	/** Units that die and others made in their place leave the order of the rows as it is. */
+	@Test
+	void unitsAreNotSortedAnewInEveryFrame() {
+		final SimFrameWriter writer = new SimFrameWriter(null, 0);
+		final CSimulation game = this.world.game;
+		game.removeUnit(game.getUnits().get(5));
+		for (int step = 0; step < 4; step++) {
+			this.world.game.update();
+		}
+		for (int i = 0; i < 3; i++) {
+			this.world.unit(StepBenchWorld.SOLDIER, 0, 300, 300 + (i * 100));
+		}
+		this.world.game.update();
+		write(writer, 0);
+		write(writer, 1);
+		final long[] order = (long[]) TestObjects.get(writer, "unitOrder");
+		order[0] ^= 1L << 32;
+		final long marked = order[0];
+		final SimFrame frame = write(writer, 0);
+		assertEquals(marked, order[0], "sorted again");
+		for (int row = 1; row < frame.units.count; row++) {
+			assertTrue(frame.units.handle[row - 1] < frame.units.handle[row]);
+		}
+		// one goes and another comes between two frames, so there are as many as before
+		game.removeUnit(game.getUnits().get(7));
+		game.update();
+		final CUnit made = this.world.unit(StepBenchWorld.SOLDIER, 0, 300, 700);
+		game.update();
+		final int count = frame.units.count;
+		final UnitFrameState after = write(writer, 1).units;
+		assertEquals(count, after.count);
+		assertTrue(after.indexOf(made.getHandleId()) >= 0);
+		for (int row = 1; row < after.count; row++) {
+			assertTrue(after.handle[row - 1] < after.handle[row]);
+		}
 	}
 
 	/** Units come out of the fog, go into it, die and are made meanwhile. */

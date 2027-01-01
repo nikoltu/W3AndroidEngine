@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -215,5 +216,84 @@ class LuaHandlesHeldTest {
 		assertEquals(String.join("\n", whole.rows()), String.join("\n", loaded.rows()));
 		loaded.close();
 		whole.close();
+	}
+
+	/** Numbers over the heads of the fighters: a map makes thousands and destroys none of them itself. */
+	@Test
+	void aTextThatFadedAwayIsLetGo() throws IOException {
+		final String script = HandlesUsedAgainTest.declarations() + String.join("\n",
+				"native SetTextTagPermanent takes texttag t, boolean b returns nothing",
+				"native SetTextTagLifespan takes texttag t, real r returns nothing", "globals", "texttag kept = null", "endglobals",
+				"function Show takes nothing returns nothing", "set kept = CreateTextTag()",
+				"call SetTextTagPermanent(kept, false)", "call SetTextTagLifespan(kept, 0.3)",
+				"call Say(I2S(GetHandleId(kept)))", "endfunction", "function main takes nothing returns nothing",
+				"call TimerStart(CreateTimer(), 0.1, true, function Show)", "endfunction", "");
+		final ContinuedGame game = new ContinuedGame(new SameScriptBothWays.Told(script) {
+			@Override
+			boolean inLua() {
+				return true;
+			}
+		});
+		game.playTo(200);
+		final int shown = game.game.getScriptTextTags().size();
+		final int held = new ReachableObjects(game.viewer(), game.game).instances.get("TextTag");
+		game.close();
+		assertEquals(100, game.said.size());
+		assertTrue(shown < 10, shown + " shown");
+		assertTrue(held <= (shown + 1), held + " held, " + shown + " shown");
+		SameScriptBothWays.assertAlike(() -> new SameScriptBothWays.Told(script), 60, 7, 31);
+	}
+
+	/** A caster made for one spell, whose numbers the script sets through the handle of the ability. */
+	@Test
+	void aCasterThatIsGoneIsLetGoWithItsAbility() throws IOException {
+		final String script = HandlesUsedAgainTest.declarations() + String.join("\n", "type ability extends agent",
+				"native BlzGetUnitAbility takes unit u, integer id returns ability",
+				"native UnitAddAbility takes unit u, integer id returns boolean", "globals", "ability kept = null", "endglobals",
+				"function Cast takes nothing returns nothing", "local unit u = CreateUnit(Player(0), 'x001', 900, 900, 0)",
+				"call UnitAddAbility(u, 'AHtb')", "set kept = BlzGetUnitAbility(u, 'AHtb')",
+				"if kept == null or GetHandleId(kept) == 0 then", "call Say(\"none\")", "endif", "call RemoveUnit(u)", "set u = null",
+				"endfunction", "function main takes nothing returns nothing",
+				"call TimerStart(CreateTimer(), 0.1, true, function Cast)", "endfunction", "");
+		for (final boolean lua : new boolean[] { false, true }) {
+			final ContinuedGame game = new ContinuedGame(new SameScriptBothWays.Told(script) {
+				@Override
+				String abilities() {
+					return "[AHtb]\ncode=AHtb\nlevels=1\nRng1=900\ntargs1=ground,enemy\n";
+				}
+
+				@Override
+				boolean inLua() {
+					return lua;
+				}
+			});
+			game.playTo(200);
+			final int held = new ReachableObjects(game.viewer(), game.game).instances.getOrDefault("simulation.CUnit", 0);
+			game.close();
+			assertEquals(new ArrayList<String>(), game.said);
+			assertTrue(held < 5, held + " units held, in Lua " + lua);
+		}
+	}
+
+	@Test
+	void theButtonsOfAnEarlierVoteAreLetGo() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new SameScriptBothWays.Told(HandlesUsedAgainTest.declarations()
+				+ String.join("\n", "globals", "dialog question = null", "button yes = null", "integer last = 0", "endglobals",
+						"function Ask takes nothing returns nothing", "call DialogClear(question)",
+						"if last != 0 and GetHandleId(yes) != last then", "call Say(\"another number\")", "endif",
+						"set yes = DialogAddButton(question, \"yes\", 0)", "set last = GetHandleId(yes)", "endfunction",
+						"function main takes nothing returns nothing", "set question = DialogCreate()",
+						"call TimerStart(CreateTimer(), 0.1, true, function Ask)", "endfunction", "")) {
+			@Override
+			boolean inLua() {
+				return true;
+			}
+		});
+		game.playTo(200);
+		final int held = new ReachableObjects(game.viewer(), game.game).instances
+				.getOrDefault("ui.dialog.CScriptDialogButton", 0);
+		game.close();
+		assertEquals(new ArrayList<String>(), game.said);
+		assertTrue(held < 4, held + " buttons held");
 	}
 }

@@ -7,7 +7,9 @@ import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.movie.GdxMoviePlayer;
 import com.etheller.warsmash.movie.Movies;
 import com.etheller.warsmash.util.GraphicsContext;
+import com.etheller.warsmash.util.LastDeeds;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.PerfStats;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadGuard;
 
@@ -30,7 +32,10 @@ public class WarsmashGdxMultiScreenGame extends Game implements CanvasProvider {
 	private WarsmashGdxMenuScreen endedMenuScreen;
 	private GdxMoviePlayer moviePlayer;
 	private boolean closing;
+	private boolean graphicsLost;
 	private volatile boolean deviceAsleep;
+	private GameWatch watch;
+	private SlownessLog slownessLog;
 
 	/**
 	 * Whether the app left the screen because the device went to sleep, not because the player went to another app.
@@ -64,6 +69,10 @@ public class WarsmashGdxMultiScreenGame extends Game implements CanvasProvider {
 	@Override
 	public void setScreen(final Screen screen) {
 		final Screen previous = getScreen();
+		if (previous != screen) {
+			LastDeeds.note(screen instanceof WarsmashGdxMapScreen ? "the game's screen"
+					: screen instanceof WarsmashGdxMenuScreen ? "the menu's screen" : "no screen");
+		}
 		super.setScreen(screen);
 		if ((previous instanceof WarsmashGdxMapScreen) && (previous != screen)) {
 			this.leftMapScreen = (WarsmashGdxMapScreen) previous;
@@ -87,8 +96,36 @@ public class WarsmashGdxMultiScreenGame extends Game implements CanvasProvider {
 		}
 	}
 
+	/** Where the record of a game's slowness is kept for the bug report; before the first picture. */
+	public void keepSlowness(final java.io.File file) {
+		this.slownessLog = new SlownessLog(file);
+	}
+
+	@Override
+	public void pause() {
+		LastDeeds.note("the app left the screen");
+		if (this.watch != null) {
+			this.watch.away();
+		}
+		PerfStats.skipPicture();
+		if (this.slownessLog != null) {
+			this.slownessLog.write();
+		}
+		super.pause();
+	}
+
+	@Override
+	public void resume() {
+		LastDeeds.note("the app is back on the screen");
+		super.resume();
+	}
+
 	@Override
 	public void render() {
+		if (this.watch == null) {
+			this.watch = new GameWatch(Log::warn, this.slownessLog);
+		}
+		this.watch.frame();
 		TouchInputRouter.drainInstalled();
 		if ((this.moviePlayer != null) && this.moviePlayer.render()) {
 			return;
@@ -108,6 +145,14 @@ public class WarsmashGdxMultiScreenGame extends Game implements CanvasProvider {
 	@Override
 	public void dispose() {
 		this.closing = true;
+		LastDeeds.note("the game's screens are closed");
+		if (this.watch != null) {
+			this.watch.end();
+			this.watch = null;
+		}
+		if (this.slownessLog != null) {
+			this.slownessLog.write();
+		}
 		try {
 			disposeScreens();
 		}
@@ -121,6 +166,9 @@ public class WarsmashGdxMultiScreenGame extends Game implements CanvasProvider {
 		final WarsmashGdxMapScreen left = this.leftMapScreen;
 		this.leftMapScreen = null;
 		setMoviePlayer(null);
+		if ((closing instanceof WarsmashGdxMapScreen) && !this.graphicsLost) {
+			((WarsmashGdxMapScreen) closing).programEnds();
+		}
 		super.dispose();
 		if ((left != null) && (left != closing)) {
 			left.dispose();
@@ -159,6 +207,7 @@ public class WarsmashGdxMultiScreenGame extends Game implements CanvasProvider {
 		this.screen = null;
 		if ((Gdx.input != null) && (Gdx.input.getInputProcessor() != null)) {
 			Gdx.input.setInputProcessor(null);
+			TouchInputRouter.screenClosed();
 		}
 		// The thread guard's statics named this game's render thread, which ends with the activity.
 		SimThreadGuard.reset();
@@ -185,10 +234,17 @@ public class WarsmashGdxMultiScreenGame extends Game implements CanvasProvider {
 	 * up new ones.
 	 */
 	public void disposeLostScreens() {
-		GraphicsContext.disposeLost(() -> {
-			GammaOverlay.disposeLost();
-			dispose();
-		});
+		LastDeeds.note("the graphics were lost");
+		this.graphicsLost = true;
+		try {
+			GraphicsContext.disposeLost(() -> {
+				GammaOverlay.disposeLost();
+				dispose();
+			});
+		}
+		finally {
+			this.graphicsLost = false;
+		}
 		this.screen = null;
 	}
 

@@ -71,6 +71,9 @@ final class MapViewerPrewarm {
 	static final ScriptCallPattern SCRIPT_SKY_MODEL = new ScriptCallPattern(
 			"\\bSetSkyModel\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)++)\"",
 			"SetSkyModel");
+	static final ScriptCallPattern SCRIPT_DAY_NIGHT_MODELS = new ScriptCallPattern(
+			"\\bSetDayNightModels\\s*\\(\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"\\s*,\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"",
+			"SetDayNightModels");
 	// The model is the last argument of the BJ forms, so any model path on the line is taken. The string patterns
 	// here are possessive: a repeated alternative is matched recursively, and a long string overflowed the stack.
 	static final ScriptCallPattern SCRIPT_EFFECT_MODEL = new ScriptCallPattern(
@@ -168,13 +171,15 @@ final class MapViewerPrewarm {
 			loader.addLoadTask(loader.modelTask(() -> load(viewer, types, items, typeId)));
 		}
 		loader.addLoadTask(whenScanned(loader, () -> queuePreloads(viewer, w3i, script, scans, loader),
-				scans.preloaders, scans.preloadedFiles, scans.skyModels, scans.effectModels), 10);
+				scans.preloaders, scans.preloadedFiles, scans.skyModels, scans.dayNightModels,
+				scans.effectModels), 10);
 		final Set<War3ID> known = new LinkedHashSet<>(placed);
 		known.addAll(started);
 		loader.addLoadTask(settledWhenScanned(loader,
 				() -> queueScriptCreations(viewer, script, scans, known, types, items, loader),
 				scans.units, scans.items, scans.destructables, scans.variations, scans.rawCodes), 8);
 		loader.addLoadTask(loader.modelTask(() -> loadSleepEffect(viewer)));
+		loader.addLoadTask(loader.modelTask(() -> MapViewerSelection.loadCircles(viewer)));
 		loader.addLoadTask(whenScanned(loader, () -> queueSimulationTypes(viewer, scans, known, loader),
 				scans.units, scans.rawCodes), 4);
 		if (viewer.scriptSpeaksLines) {
@@ -902,6 +907,9 @@ final class MapViewerPrewarm {
 			loader.addLoadTask(loader.modelTask(() -> MapViewerEffects.loadModelMdx(viewer.dataSource, viewer, path,
 					viewer.mapPathSolver, viewer.solverParams)));
 		}
+		for (final String path : scans.dayNightModels.join()) {
+			loader.addLoadTask(loader.modelTask(() -> loadEffectModel(viewer, path)));
+		}
 		for (final String path : scans.effectModels.join()) {
 			loader.addLoadTask(loader.modelTask(() -> loadEffectModel(viewer, path)));
 		}
@@ -912,7 +920,7 @@ final class MapViewerPrewarm {
 	}
 
 	/**
-	 * The model of an effect the script makes, which it may do from its first step on. Not when the heap is short: the
+	 * The model of an effect or a time of day the script makes, which it may do from its first step on. Not when the heap is short: the
 	 * effect loads when the script first makes it, and a map that names hundreds of effects may never make most.
 	 */
 	private static void loadEffectModel(final War3MapViewer viewer, final String path) {
@@ -1094,10 +1102,7 @@ final class MapViewerPrewarm {
 			final RenderUnitType type = types.get(typeId);
 			if (type != null) {
 				type.getPortraitModel();
-				// The building's ground texture, which its unit's first frame loaded otherwise.
-				if (type.getUberSplat() != null) {
-					viewer.load(type.getUberSplat(), PathSolver.DEFAULT, null);
-				}
+				MapViewerTypePrewarm.loadGround(viewer, type);
 			}
 			else if (items != null) {
 				items.get(typeId);

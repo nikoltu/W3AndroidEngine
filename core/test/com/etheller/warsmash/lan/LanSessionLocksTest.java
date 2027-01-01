@@ -15,6 +15,12 @@ class LanSessionLocksTest {
 	private static final class CountingNetwork implements LanNetwork {
 		int sessionAcquired;
 		int sessionReleased;
+		final List<InetAddress> tiedFor = Collections.synchronizedList(new java.util.ArrayList<InetAddress>());
+
+		@Override
+		public void bind(final java.nio.channels.SocketChannel channel, final InetAddress peer) {
+			this.tiedFor.add(peer);
+		}
 
 		@Override
 		public boolean isNetworkAvailable() {
@@ -73,6 +79,21 @@ class LanSessionLocksTest {
 		session.close();
 		session.close();
 		assertEquals(1, network.sessionReleased);
+	}
+
+	@Test
+	void theLinkToAHostIsTiedToTheNetworkItIsOn() throws Exception {
+		final CountingNetwork network = new CountingNetwork();
+		final LanSession session = new LanSession(new LanTimings(), network);
+		final net.warsmash.lan.client.LanClient.Config config = new net.warsmash.lan.client.LanClient.Config();
+		config.events = Runnable::run;
+		final InetAddress here = InetAddress.getLoopbackAddress();
+		session.connect(config, new java.net.InetSocketAddress(here, 1));
+		for (int i = 0; (i < 500) && network.tiedFor.isEmpty(); i++) {
+			Thread.sleep(10);
+		}
+		assertEquals(Collections.singletonList(here), network.tiedFor);
+		session.close();
 	}
 
 	@Test

@@ -7,13 +7,14 @@ import java.util.List;
 
 import com.etheller.warsmash.parsers.w3x.MapFileInput;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
-import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.ParseUtils;
 import com.etheller.warsmash.util.War3ID;
 import com.google.common.io.LittleEndianDataOutputStream;
 
 public class War3MapUnitsDoo {
 	private static final War3ID MAGIC_NUMBER = War3ID.fromString("W3do");
+	private static final int NEWEST_VERSION = 13;
 	private int version = 8;
 	private long unknown = 11;
 	private final List<Unit> units = new ArrayList<>();
@@ -34,11 +35,13 @@ public class War3MapUnitsDoo {
 	private void load(final MapFileInput stream, final War3MapW3i mapInformation) throws IOException {
 		final War3ID firstId = stream.readId();
 		if (!MAGIC_NUMBER.equals(firstId)) {
-			Log.warn("war3mapUnits.doo does not start as such a file does, no unit is placed");
+			// read twice as a map loads: for its models, and to place the units
+			DataErrors.report(DataErrors.BAD_ENTRY, "war3mapUnits.doo",
+					"war3mapUnits.doo does not start as such a file does, no unit is placed");
 			return;
 		}
 
-		this.version = stream.readVersion();
+		this.version = stream.readVersion(NEWEST_VERSION);
 		this.unknown = stream.readUInt32();
 		final int count = stream.readInt();
 		final int body = stream.position();

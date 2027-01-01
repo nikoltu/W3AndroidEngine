@@ -1,6 +1,8 @@
 package com.etheller.warsmash.android;
 
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_ANIMATED;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_INTROS;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_INTROS_SEEN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MUSIC;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_SKIN;
 
@@ -23,7 +25,6 @@ import android.graphics.Point;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
-import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -56,7 +57,10 @@ import com.etheller.warsmash.launcher.DataManifest;
 import com.etheller.warsmash.launcher.GameCatalog;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.LauncherLanguage;
+import com.etheller.warsmash.launcher.LauncherNumbers;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.launcher.LauncherStrings;
+import com.etheller.warsmash.launcher.PerformanceProfile;
 import com.etheller.warsmash.launcher.NamedPlaces;
 import com.etheller.warsmash.launcher.ProblemReport;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -81,7 +85,8 @@ final class OptionsPage extends LauncherViews {
 	private ScrollView scroll;
 
 	private final AtomicBoolean readabilityWalking = new AtomicBoolean();
-	private volatile TextView readabilityRow;
+	private volatile OptionRow readabilityRow;
+	private volatile TextView readabilityValue;
 	private volatile File readabilityFolder;
 	private volatile String readabilityFiles;
 
@@ -219,7 +224,7 @@ final class OptionsPage extends LauncherViews {
 		}
 		final IntConsumer changed = choice -> {
 			setting.set(engine, choice);
-			if (setting.governs()) {
+			if (setting.governs() || ((tab == TAB_GRAPHICS) && profileChanged(engine))) {
 				showOptions(tab);
 			}
 		};
@@ -257,7 +262,7 @@ final class OptionsPage extends LauncherViews {
 		final boolean[] offered = new boolean[skins.length];
 		Arrays.fill(offered, true);
 		offered[1] = reforgedHere;
-		group(rows, R.string.options_interface)
+		group(rows, R.string.options_interface, getString(R.string.options_intros) + ": " + getString(R.string.options_intros_tip))
 				.radio(names.toArray(new String[0]), offered,
 						Math.max(0, Arrays.asList(skins).indexOf(this.activity.cache.skin())),
 						choice -> chooseSkin(skins[choice]), NamedPlaces.needsReforged(), null)
@@ -266,6 +271,10 @@ final class OptionsPage extends LauncherViews {
 							this.activity.preferences.edit().putBoolean(KEY_ANIMATED, on).apply();
 							return true;
 						})
+				.check(getString(R.string.options_intros), this.activity.preferences.getBoolean(KEY_INTROS, true), on -> {
+					this.activity.preferences.edit().putBoolean(KEY_INTROS, on).remove(KEY_INTROS_SEEN).apply();
+					return true;
+				})
 				.done();
 		languageRow(rows, engine);
 		profileStorageRow(rows);
@@ -361,9 +370,7 @@ final class OptionsPage extends LauncherViews {
 				: getString(R.string.options_profiles_restart, where), shared != null);
 		row.done();
 		if ("noaccess".equals(state) && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)) {
-			onTap(shown, false, v -> this.activity.startActivity(
-					new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-							Uri.parse("package:" + this.activity.getPackageName()))));
+			onTap(shown, false, v -> SystemScreens.allFilesAccess(this.activity));
 			shown.setContentDescription(shown.getText());
 		}
 	}
@@ -381,12 +388,16 @@ final class OptionsPage extends LauncherViews {
 				}, true);
 		for (final LauncherOptions.Row row : new LauncherOptions.Row[] { LauncherOptions.FORMATION,
 			LauncherOptions.TOOLTIPS, LauncherOptions.HERO_BARS, LauncherOptions.HEALTH_BARS,
-			LauncherOptions.TEAM_HEALTH_BARS, LauncherOptions.GOLDMINE_COUNTER,
-			LauncherOptions.COOLDOWN_NUMBERS }) {
+			LauncherOptions.GOLDMINE_COUNTER, LauncherOptions.COOLDOWN_NUMBERS, LauncherOptions.DAMAGE_NUMBERS,
+			LauncherOptions.SMOOTH_ZOOM }) {
 			engineCell(list, row, engine, TAB_GAMEPLAY);
 			list.alone();
 		}
 		list.done();
+		final OptionRow barColors = group(rows, R.string.options_health_bar_colors,
+				getString(R.string.options_health_bar_colors_tip));
+		engineChoice(barColors, LauncherOptions.HEALTH_BAR_COLORS, engine, TAB_GAMEPLAY, false);
+		barColors.done();
 		final OptionRow heroColors = group(rows, R.string.options_hero_dots, getString(R.string.options_hero_dots_tip));
 		engineChoice(heroColors, LauncherOptions.HERO_MINIMAP_COLORS, engine, TAB_GAMEPLAY, false);
 		heroColors.done();
@@ -394,7 +405,79 @@ final class OptionsPage extends LauncherViews {
 
 	// ---------------------------------------------------------------- Graphics
 
+	/** The options of the performance profiles that are kept in the configuration. */
+	private final class ProfileDisplay implements PerformanceProfile.Display {
+		private final EngineSettings engine;
+
+		ProfileDisplay(final EngineSettings engine) {
+			this.engine = engine;
+		}
+
+		@Override
+		public int renderScale() {
+			return storedRenderScale(this.engine);
+		}
+
+		@Override
+		public void setRenderScale(final int percent) {
+			this.engine.setGraphics(GraphicsSettings.KEY_RENDER_SCALE, Integer.toString(percent));
+		}
+
+		@Override
+		public int textureSize() {
+			return storedTextureSize(this.engine);
+		}
+
+		@Override
+		public void setTextureSize(final int size) {
+			this.engine.setGraphics(GraphicsSettings.KEY_TEXTURE_SIZE, size < 0 ? "" : Integer.toString(size));
+		}
+
+		@Override
+		public int defaultTextureSize() {
+			return AndroidLauncher.defaultTextureSize(OptionsPage.this.activity);
+		}
+
+		@Override
+		public int textureCap() {
+			return OptionsPage.this.textureCap(this.engine);
+		}
+	}
+
+	private PerformanceProfile shownProfile;
+
+	private void profileRow(final LinearLayout rows, final EngineSettings engine) {
+		final PerformanceProfile[] profiles = PerformanceProfile.values();
+		final PerformanceProfile.Display display = new ProfileDisplay(engine);
+		this.shownProfile = PerformanceProfile.current(engine, display);
+		// Custom is only told, never chosen.
+		final String[] names = new String[profiles.length - (this.shownProfile == PerformanceProfile.CUSTOM ? 0 : 1)];
+		for (int i = 0; i < names.length; i++) {
+			names[i] = getString(stringId(profiles[i].label));
+		}
+		group(rows, R.string.options_profile, getString(R.string.options_profile_tip))
+				.radio(names, this.shownProfile.ordinal(), choice -> {
+					profiles[choice].apply(engine, display);
+					showOptions(TAB_GRAPHICS);
+				}).done();
+	}
+
+	/** After an option was changed by hand: whether the page still shows the profile the options make up. */
+	private boolean profileChanged(final EngineSettings engine) {
+		return PerformanceProfile.current(engine, new ProfileDisplay(engine)) != this.shownProfile;
+	}
+
+	private static int storedRenderScale(final EngineSettings engine) {
+		try {
+			return Integer.parseInt(engine.graphics(GraphicsSettings.KEY_RENDER_SCALE, "100").replace("%", "").trim());
+		}
+		catch (final NumberFormatException e) {
+			return 100;
+		}
+	}
+
 	private void graphicsRows(final LinearLayout rows, final EngineSettings engine) {
+		profileRow(rows, engine);
 		final LauncherBoard b = this.activity.board;
 		final GraphicsSet[] sets = GraphicsSet.values();
 		final String[] setNames = new String[sets.length];
@@ -409,10 +492,13 @@ final class OptionsPage extends LauncherViews {
 		group(rows, R.string.options_ingame_graphics, appliesTip(LauncherOptions.Applies.NEXT_GAME))
 				.radio(setNames, setsHere, setsHere[setChoice] ? setChoice : 0, choice -> {
 					engine.setGraphics(GraphicsSettings.KEY_SET, sets[choice].getIniName());
+					engine.setGraphicsSet(sets[choice]);
+					this.shownProfile.graphicsChanged(engine, new ProfileDisplay(engine));
 					// The shadows row shows what the graphics set decides until the player chooses a mode, and the
 					// HDR box is only open to the sets that have it.
 					if ((engine.number("unitShadowMode", -1) < 0)
-							|| ((sets[choice] == GraphicsSet.CLASSIC) != (shownSet == GraphicsSet.CLASSIC))) {
+							|| ((sets[choice] == GraphicsSet.CLASSIC) != (shownSet == GraphicsSet.CLASSIC))
+							|| profileChanged(engine)) {
 						showOptions(TAB_GRAPHICS);
 					}
 				}, NamedPlaces.needsHdGraphics(), null)
@@ -422,14 +508,7 @@ final class OptionsPage extends LauncherViews {
 		for (int i = 0; i < scaleNames.length; i++) {
 			scaleNames[i] = getString(stringId(LauncherOptions.RENDER_SCALES[i]));
 		}
-		int scalePercent;
-		try {
-			scalePercent = Integer
-					.parseInt(engine.graphics(GraphicsSettings.KEY_RENDER_SCALE, "100").replace("%", "").trim());
-		}
-		catch (final NumberFormatException e) {
-			scalePercent = 100;
-		}
+		final int scalePercent = storedRenderScale(engine);
 		// Sharpening is offered only below the full size, so it follows the scale as it changes.
 		final boolean sharpenOpen = scalePercent < 100;
 		final boolean hdrOpen = shownSet != GraphicsSet.CLASSIC;
@@ -449,13 +528,16 @@ final class OptionsPage extends LauncherViews {
 				GraphicsSettings.renderScaleChoice(scalePercent), choice -> {
 					engine.setGraphics(GraphicsSettings.KEY_RENDER_SCALE,
 							Integer.toString(GraphicsSettings.RENDER_SCALES[choice]));
-					if ((GraphicsSettings.RENDER_SCALES[choice] < 100) != sharpenOpen) {
+					if (((GraphicsSettings.RENDER_SCALES[choice] < 100) != sharpenOpen) || profileChanged(engine)) {
 						showOptions(TAB_GRAPHICS);
 					}
 				}, true);
 		display.check(getString(R.string.options_hdr),
 				hdrOpen && GraphicsSettings.hdr(engine.graphics(GraphicsSettings.KEY_HDR, "")), on -> {
 					engine.setGraphics(GraphicsSettings.KEY_HDR, on ? "1" : "0");
+					if (profileChanged(engine)) {
+						showOptions(TAB_GRAPHICS);
+					}
 					return true;
 				}, hdrOpen);
 		// Its number, not Low and High, stands after the track, so that the tracks of the group start and end alike.
@@ -486,7 +568,12 @@ final class OptionsPage extends LauncherViews {
 		}
 		display.stops(getString(R.string.options_frame_cap), capNames,
 				LauncherOptions.frameCapChoice(engine.number(LauncherOptions.KEY_FRAME_CAP, 0)),
-				choice -> engine.setNumber(LauncherOptions.KEY_FRAME_CAP, LauncherOptions.FRAME_CAPS[choice]), true);
+				choice -> {
+					engine.setNumber(LauncherOptions.KEY_FRAME_CAP, LauncherOptions.FRAME_CAPS[choice]);
+					if (profileChanged(engine)) {
+						showOptions(TAB_GRAPHICS);
+					}
+				}, true);
 		if (heatHere) {
 			engineCell(display, LauncherOptions.HEAT_RELIEF, engine, TAB_GRAPHICS);
 		}
@@ -502,15 +589,9 @@ final class OptionsPage extends LauncherViews {
 		display.done();
 
 		// Sizes the device's memory cannot hold are left out; one already stored is lowered while playing.
-		int textureSize;
-		try {
-			textureSize = Integer.parseInt(engine.graphics(GraphicsSettings.KEY_TEXTURE_SIZE, ""));
-		}
-		catch (final NumberFormatException e) {
-			textureSize = AndroidLauncher.defaultTextureSize(this.activity);
-		}
-		final int cap = GraphicsSettings.textureCap(AndroidLauncher.totalMemoryMb(this.activity), GraphicsSettings
-				.compressionWanted(engine.graphics(GraphicsSettings.KEY_TEXTURE_COMPRESSION, ""), true));
+		final int storedSize = storedTextureSize(engine);
+		final int textureSize = storedSize >= 0 ? storedSize : AndroidLauncher.defaultTextureSize(this.activity);
+		final int cap = textureCap(engine);
 		final List<Integer> sizeChoices = new java.util.ArrayList<>();
 		final List<String> sizeNames = new java.util.ArrayList<>();
 		for (int i = 0; i < GraphicsSettings.TEXTURE_SIZES.length; i++) {
@@ -534,12 +615,42 @@ final class OptionsPage extends LauncherViews {
 						+ ": " + getString(R.string.options_fire_quality_tip));
 		detail.line(getString(R.string.options_cell_textures), sizeNames.toArray(new String[0]),
 				Math.max(0, sizeChoices.indexOf(sizeIndex)),
-				choice -> engine.setGraphics(GraphicsSettings.KEY_TEXTURE_SIZE,
-						Integer.toString(GraphicsSettings.TEXTURE_SIZES[sizeChoices.get(choice)])));
+				choice -> {
+					engine.setGraphics(GraphicsSettings.KEY_TEXTURE_SIZE,
+							Integer.toString(GraphicsSettings.TEXTURE_SIZES[sizeChoices.get(choice)]));
+					if (profileChanged(engine)) {
+						showOptions(TAB_GRAPHICS);
+					}
+				});
 		engineCell(detail, LauncherOptions.PARTICLES, engine, TAB_GRAPHICS);
 		engineCell(detail, LauncherOptions.FIRE_QUALITY, engine, TAB_GRAPHICS);
 		engineCell(detail, LauncherOptions.SHADOW_QUALITY, engine, TAB_GRAPHICS);
 		detail.done();
+	}
+
+	/** The texture size limit the player chose, -1 while they have not. */
+	private static int storedTextureSize(final EngineSettings engine) {
+		try {
+			return Integer.parseInt(engine.graphics(GraphicsSettings.KEY_TEXTURE_SIZE, ""));
+		}
+		catch (final NumberFormatException e) {
+			return -1;
+		}
+	}
+
+	private int textureCap(final EngineSettings engine) {
+		return GraphicsSettings.textureCap(AndroidLauncher.totalMemoryMb(this.activity), GraphicsSettings
+				.compressionWanted(engine.graphics(GraphicsSettings.KEY_TEXTURE_COMPRESSION, ""), true));
+	}
+
+	/** The texture size limit a game started now has, 0 for none, see {@link GraphicsSettings#textureSize}. */
+	int textureLimit(final EngineSettings engine) {
+		final int stored = storedTextureSize(engine);
+		if (GraphicsSet.fromIniName(engine.graphics(GraphicsSettings.KEY_SET, "")) == GraphicsSet.CLASSIC) {
+			return Math.max(0, stored);
+		}
+		return GraphicsSettings.limitToCap(stored >= 0 ? stored : AndroidLauncher.defaultTextureSize(this.activity),
+				textureCap(engine));
 	}
 
 	// ---------------------------------------------------------------- Sounds
@@ -973,10 +1084,10 @@ final class OptionsPage extends LauncherViews {
 			final TextView shown = values.get(filesAt);
 			final DataFolderCheck.Readability known = DataFolderCheck.lastReadability(folder);
 			if (known != null) {
-				shown.setText(filesText(files, known));
+				row.setFact(shown, filesText(files, known));
 			}
 			else {
-				walkReadability(shown, folder, files);
+				walkReadability(row, shown, folder, files);
 			}
 		}
 		row.alone();
@@ -1012,7 +1123,6 @@ final class OptionsPage extends LauncherViews {
 			{ getString(R.string.options_art), getString(R.string.options_art_value) } });
 		row.done();
 		final TextView source = values.get(3);
-		source.setContentDescription(getString(R.string.options_source_code));
 		onTap(source, false, v -> {
 			try {
 				this.activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ProjectLink.url())));
@@ -1113,6 +1223,19 @@ final class OptionsPage extends LauncherViews {
 				this.activity.runOnUiThread(() -> reportMade(null, null));
 				return;
 			}
+			if (this.activity.catalog == null) {
+				ProblemReport.Result made = null;
+				try {
+					made = ProblemReport.write(request, CrashLogs.privateFolder(this.activity),
+							java.time.ZoneId.systemDefault());
+				}
+				catch (final IOException e) {
+					android.util.Log.e("Warsmash", "Unable to write the report", e);
+				}
+				final ProblemReport.Result result = made;
+				this.activity.runOnUiThread(() -> reportWritten(result));
+				return;
+			}
 			this.activity.runOnUiThread(() -> this.activity.catalog.problemReport(request,
 					CrashLogs.privateFolder(this.activity), java.time.ZoneId.systemDefault(), this::reportWritten));
 		}, "problem-report").start();
@@ -1149,11 +1272,11 @@ final class OptionsPage extends LauncherViews {
 					getString(R.string.options_report_failed));
 			return;
 		}
-		final String size = com.etheller.warsmash.launcher.LauncherNumbers.decimals(result.size / (double) (1 << 20), 1) + " MB";
+		final String size = LauncherStrings.size(result.size);
 		String line = copy != null ? getString(R.string.options_report_done, copy, size)
 				: getString(R.string.options_report_not_copied, CrashLogs.reportLocation(this.activity));
-		if (!result.leftOut.isEmpty()) {
-			line += "\n" + getString(R.string.options_report_left_out, String.join("; ", result.leftOut));
+		if (!result.leftOutShown.isEmpty()) {
+			line += "\n" + getString(R.string.options_report_left_out, String.join("; ", result.leftOutShown));
 		}
 		final Runnable share = () -> {
 			try {
@@ -1203,8 +1326,10 @@ final class OptionsPage extends LauncherViews {
 	 * Opening the page again while a walk runs must not start another; the row shown last gets the answer. When the
 	 * folder changed meanwhile, the running walk ends and one for the new folder follows.
 	 */
-	private void walkReadability(final TextView row, final File folder, final String files) {
+	private void walkReadability(final OptionRow row, final TextView value, final File folder,
+			final String files) {
 		this.readabilityRow = row;
+		this.readabilityValue = value;
 		this.readabilityFolder = folder;
 		this.readabilityFiles = files;
 		if (!this.readabilityWalking.compareAndSet(false, true)) {
@@ -1227,7 +1352,7 @@ final class OptionsPage extends LauncherViews {
 					final File done = walked;
 					this.activity.runOnUiThread(() -> {
 						if (done.equals(this.readabilityFolder)) {
-							this.readabilityRow.setText(
+							this.readabilityRow.setFact(this.readabilityValue,
 									found == null ? this.readabilityFiles : filesText(this.readabilityFiles, found));
 						}
 					});
@@ -1242,7 +1367,7 @@ final class OptionsPage extends LauncherViews {
 
 	private String filesText(final String files, final DataFolderCheck.Readability readability) {
 		return readability.unreadable == 0 ? files
-				: getString(R.string.options_files_unreadable, files, readability.unreadable);
+				: getString(R.string.options_files_unreadable, files, LauncherNumbers.whole(readability.unreadable));
 	}
 
 	/**

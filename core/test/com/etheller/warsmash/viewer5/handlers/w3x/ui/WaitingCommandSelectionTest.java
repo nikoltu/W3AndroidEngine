@@ -80,24 +80,18 @@ class WaitingCommandSelectionTest {
 		// frames come from the simulation; this one is of no selection yet
 		this.source.present(this.uiFrame);
 
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", this.viewer);
 		TestObjects.set(this.ui, "localPlayer", players.get(LOCAL));
 		TestObjects.set(this.ui, "renderThread", Thread.currentThread());
 		TestObjects.set(this.ui, "selectionSilent", true);
 		TestObjects.set(this.ui, "unitOrderListener", Proxy.newProxyInstance(getClass().getClassLoader(),
 				new Class<?>[] { CPlayerUnitOrderListener.class }, (proxy, method, args) -> null));
-		TestObjects.set(this.ui, "subMenuOrderIdStack", new ArrayList<>());
-		TestObjects.set(this.ui, "controlGroups", new ArrayList<>());
-		TestObjects.set(this.ui, "timerDialogs", new ArrayList<>());
 		TestObjects.set(this.ui, "simulationCalls", new java.util.concurrent.ConcurrentLinkedQueue<>());
 		TestObjects.set(this.ui, "shownStepCalls", new java.util.ArrayDeque<>());
 		TestObjects.set(this.ui, "selectedUnitFrames", new MultiSelectionIcon[12]);
 		TestObjects.set(this.ui, "inventoryIcons", new CommandCardIcon[0][]);
 		TestObjects.set(this.ui, "unitView", new UnitFrameView(this.viewer));
-		TestObjects.set(this.ui, "groups", new MeleeUIControlGroups(this.ui));
-		TestObjects.set(this.ui, "commands", new MeleeUICommands(this.ui));
-		TestObjects.set(this.ui, "infoPanel", new MeleeUIInfoPanel(this.ui));
 		this.input = new MeleeUIInput(this.ui);
 		TestObjects.set(this.ui, "input", this.input);
 		this.ui.selectedUnits = new ArrayList<>();

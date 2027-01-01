@@ -6,8 +6,14 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.IntFunction;
+import java.util.function.LongFunction;
 import java.util.function.Predicate;
+
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedCreepCamp;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
 /**
  * The camps the creeps on the minimap belong to. A creep joins the nearest camp that has room and a member within the
@@ -40,9 +46,9 @@ public final class CreepCamps {
 		private int levels;
 		private final Map<Long, Creep> members = new HashMap<>();
 
-		private Camp(final Creep first) {
-			this.x = first.x;
-			this.y = first.y;
+		private Camp(final float x, final float y) {
+			this.x = x;
+			this.y = y;
 		}
 
 		int getLevels() {
@@ -109,6 +115,40 @@ public final class CreepCamps {
 		}
 	}
 
+	/** @param living the unit of a creep, null when it is dead or gone */
+	List<SavedCreepCamp> capture(final LongFunction<CUnit> living) {
+		final List<SavedCreepCamp> saved = new ArrayList<>();
+		for (final Camp camp : this.camps) {
+			final SavedCreepCamp savedCamp = new SavedCreepCamp();
+			savedCamp.x = camp.x;
+			savedCamp.y = camp.y;
+			savedCamp.levels = camp.levels;
+			savedCamp.creeps = camp.members.keySet().stream().map(living::apply).filter(Objects::nonNull)
+					.mapToInt(CUnit::getHandleId).sorted().toArray();
+			saved.add(savedCamp);
+		}
+		return saved;
+	}
+
+	void restore(final List<SavedCreepCamp> saved, final IntFunction<CUnit> unitOf) {
+		this.camps.clear();
+		this.campOfCreep.clear();
+		for (final SavedCreepCamp savedCamp : saved) {
+			final Camp camp = new Camp(savedCamp.x, savedCamp.y);
+			camp.levels = savedCamp.levels;
+			for (final int handle : savedCamp.creeps) {
+				final CUnit unit = unitOf.apply(handle);
+				if (unit != null) {
+					final Creep creep = new Creep(handle, unit.getCreationSerial(), unit.getX(), unit.getY(),
+							unit.getUnitType().getLevel(), unit.isHidden());
+					camp.members.put(creep.key, creep);
+					this.campOfCreep.put(creep.key, camp);
+				}
+			}
+			this.camps.add(camp);
+		}
+	}
+
 	/** Drops the camps without a living creep whose place is in sight. */
 	void forgetEmpty(final Predicate<Camp> inSight) {
 		this.camps.removeIf((camp) -> camp.members.isEmpty() && inSight.test(camp));
@@ -127,7 +167,7 @@ public final class CreepCamps {
 			}
 		}
 		if (nearest == null) {
-			nearest = new Camp(creep);
+			nearest = new Camp(creep.x, creep.y);
 			this.camps.add(nearest);
 		}
 		nearest.members.put(creep.key, creep);

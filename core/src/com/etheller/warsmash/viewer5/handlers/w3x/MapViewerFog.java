@@ -112,13 +112,11 @@ final class MapViewerFog {
 	}
 
 	private void updateDoodads(final CPlayerFogOfWar fogOfWar) {
-		final List<RenderDoodad> doodads = this.viewer.decals;
-		final int doodadCount = doodads.size();
-		if (doodadCount == 0) {
-			return;
-		}
 		final PathingGrid pathingGrid = this.viewer.simulation.getPathingGrid();
 		final int fogWidth = fogOfWar.getWidth();
+		this.viewer.terrain.updateWavesFog(this.states, fogWidth, pathingGrid, this.stateByCell);
+		final List<RenderDoodad> doodads = this.viewer.decals;
+		final int doodadCount = doodads.size();
 		for (int i = 0; i < doodadCount; i++) {
 			doodads.get(i).updateFog(this.states, fogWidth, pathingGrid, this.stateByCell);
 		}

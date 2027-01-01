@@ -537,22 +537,22 @@ final class AbilityNatives extends CommonNatives {
 					final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final AbilityBuilderActiveAbility ability = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
-					if (ability == null) {
-						return null;
+					if ((ability == null) || (unit == null)) {
+						return BooleanJassValue.FALSE;
 					}
 					ability.activate(this.simulation, unit);
-					return null;
+					return BooleanJassValue.of(ability.isActive());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("AbilityDeactivate",
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit unit = arguments.get(0).visit(ObjectJassValueVisitor.getInstance());
 					final AbilityBuilderActiveAbility ability = arguments.get(1)
 							.visit(ObjectJassValueVisitor.getInstance());
-					if (ability == null) {
-						return null;
+					if ((ability == null) || (unit == null)) {
+						return BooleanJassValue.FALSE;
 					}
 					ability.deactivate(this.simulation, unit);
-					return null;
+					return BooleanJassValue.of(!ability.isActive());
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("IsToggleAbilityActive",
 				(arguments, globalScope, triggerScope) -> {
@@ -586,6 +586,7 @@ final class AbilityNatives extends CommonNatives {
 
 	/** A hero skill taken away is no longer learned either: it neither comes back with a form nor gives its points back. */
 	private void removeAbility(final CUnit unit, final CAbility ability) {
+		unit.endCastWithoutItem(this.simulation, ability);
 		final CAbilityHero hero = unit.getHeroData();
 		if (hero != null) {
 			hero.deleteAbility(this.simulation, unit, ability);
@@ -742,6 +743,10 @@ final class AbilityNatives extends CommonNatives {
 				return RealJassValue.of(theUnit.getCooldownRemainingTicks(this.simulation, itemAbility,
 						CAbilityInventory.cooldownKey(itemAbility.getItem(), itemAbility))
 						* WarsmashConstants.SIMULATION_STEP_TIME);
+			}
+			// Measured on 1.29: a spell of a book that waits for the cooldown of another one of it reads 0.
+			if (theUnit.isWaitingForSpellOfBook(aliasId)) {
+				return RealJassValue.ZERO;
 			}
 			return RealJassValue.of(Math.max(theUnit.getCooldownRemainingTicks(this.simulation, aliasId),
 					theUnit.getCooldownRemainingTicks(this.simulation, cooldownKey(theUnit, aliasId)))

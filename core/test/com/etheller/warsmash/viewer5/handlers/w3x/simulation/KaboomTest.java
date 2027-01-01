@@ -135,6 +135,9 @@ class KaboomTest extends SpellCastWorld {
 					processor.update(this.game);
 				}
 			}
+			if (this.game.getTwoStagePathing() != null) {
+				this.game.getTwoStagePathing().update(this.game);
+			}
 		}
 		assertTrue(this.caster.isDead());
 		assertTrue(lost(near) > 0);

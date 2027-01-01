@@ -22,6 +22,7 @@ import com.etheller.interpreter.ast.definition.JassImplementModuleDefinition;
 import com.etheller.interpreter.ast.definition.JassMethodDefinitionBlock;
 import com.etheller.interpreter.ast.definition.JassModuleDefinitionBlock;
 import com.etheller.interpreter.ast.execution.CapturingThreadPool;
+import com.etheller.interpreter.ast.execution.FailurePlace;
 import com.etheller.interpreter.ast.execution.JassStackFrame;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.execution.ScriptWatch;
@@ -114,6 +115,7 @@ public final class GlobalScope {
 	private final SlowCallbackLog slowCallbackLog = new SlowCallbackLog(System::nanoTime);
 	private boolean yieldedCurrentThread = false;
 	private int lastGlobalsBlockEndInstructionPtr = -1;
+	private long longTextsStored;
 
 	public final HandleJassType handleType;
 
@@ -219,7 +221,7 @@ public final class GlobalScope {
 	}
 
 	/** The report of a deep thread names every thread that waits for it: a chain that fails at its end would write megabytes. */
-	private void reportFailure(final JassException failure) {
+	private void reportFailure(final JassThread thread, final JassException failure) {
 		if (this.nestedThreads > DEEP_NESTING) {
 			final int total = this.threadStopLog.count(null, ThreadStopLog.NESTED_FAILURE, 0, 0);
 			if (total == 0) {
@@ -228,7 +230,24 @@ public final class GlobalScope {
 			Log.warn("Script failed with " + this.nestedThreads + " threads that wait for one another"
 					+ ThreadStopLog.suffix(total));
 		}
-		JassLog.report(failure);
+		final FailurePlace place = FailurePlace.of(thread, failure.getCause());
+		final int total = this.threadStopLog.countFailure(place.getKey());
+		if (total != 0) {
+			Log.error("Script thread stopped: " + place + ThreadStopLog.suffix(total));
+		}
+		if (total == 1) {
+			JassLog.report(failure);
+		}
+	}
+
+	/** ExecuteFunc with a name the script has no function for does nothing; told as the stopped threads are. */
+	public void logUnknownFunction(final String name) {
+		final int total = this.threadStopLog.countFailure("ExecuteFunc " + name);
+		if (total != 0) {
+			Log.info("ExecuteFunc (\"" + name + "\"): no such function"
+					+ (this.currentThread == null ? "" : ", in " + this.currentThread.describePlace())
+					+ ThreadStopLog.suffix(total));
+		}
 	}
 
 	/** The boolexpr Condition or Filter made for the function at this instruction, or null. */
@@ -469,6 +488,16 @@ public final class GlobalScope {
 		this.functionNameToDefinition.put(name, function);
 		this.functionNameToInstructionPtr.put(name, this.instructions.size());
 		writeFunctionInstructions(lineNo, sourceFile, name, function, scope);
+	}
+
+	/**
+	 * Before a text is stored where a script can keep many; fails when those it keeps are too long together.
+	 *
+	 * @param holder where it is stored if that may be out of reach of the variables, or null
+	 */
+	public void storeText(final JassValue value, final LongTexts.Holder holder) {
+		this.longTextsStored = LongTexts.store(value, this.longTextsStored, this.indexedGlobals, this.threads,
+				this.currentThread, holder);
 	}
 
 	/** Makes a function known whose instructions come with {@link #setCompiled}. */
@@ -863,8 +892,11 @@ public final class GlobalScope {
 	 */
 	public void runThreadUntilCompletion(final JassThread thread) {
 		runThreadUntilCompletionOrHalt(thread);
-		if (thread.isSleeping() && !thread.isHalted()) {
-			thread.logWaitStop();
+		if (thread.isSleeping()) {
+			if (!thread.isHalted()) {
+				thread.logWaitStop();
+			}
+			thread.dropContinuation();
 		}
 	}
 
@@ -924,7 +956,7 @@ public final class GlobalScope {
 		catch (final Exception exc) {
 			failed = true;
 			final JassException jassException = new JassException(this, "runThreads() encountered exception", exc);
-			reportFailure(jassException);
+			reportFailure(thread, jassException);
 			throw jassException;
 		}
 		catch (final StackOverflowError error) {
@@ -1004,6 +1036,7 @@ public final class GlobalScope {
 			queueThread(thread);
 			return true;
 		}
+		thread.dropContinuation();
 		return false;
 	}
 
@@ -1019,6 +1052,7 @@ public final class GlobalScope {
 				if (thread.isSleeping() && !thread.isHalted()) {
 					thread.logWaitStop();
 				}
+				thread.dropContinuation();
 				if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
 					throw new IllegalStateException("The " + contextNameForError
 							+ " created a thread that did not immediately return; did you call TriggerSleepAction where it is unsupported??");
@@ -1034,7 +1068,9 @@ public final class GlobalScope {
 				throw jassException;
 			}
 			// As in the original game, a failing condition ends alone and reads as its default; the game goes on.
-			reportFailure(jassException);
+			if (!(e instanceof JassException)) {
+				reportFailure(thread, jassException);
+			}
 			return defaultValue;
 		}
 		catch (final StackOverflowError error) {
@@ -1087,6 +1123,8 @@ public final class GlobalScope {
 	private void runOneThreadLooop() {
 		for (int threadIndex = this.threads.size() - 1; threadIndex >= 0; threadIndex--) {
 			final JassThread thread = this.threads.get(threadIndex);
+			// The thread that started it before it waited may be done and used again, now for one that this one starts.
+			thread.parent = null;
 			this.currentThread = thread;
 			if (!thread.isSleeping() && isTimingCallbacks()) {
 				final CodeJassValue action = thread.getRunningAction();
@@ -1114,6 +1152,7 @@ public final class GlobalScope {
 					}
 				}
 				if (thread.isHalted()) {
+					thread.dropContinuation();
 					this.threads.remove(threadIndex);
 				}
 				if (JassProfiler.ENABLED) {
@@ -1125,7 +1164,7 @@ public final class GlobalScope {
 					JassProfiler.sliceEnd(thread, true);
 				}
 				final JassException jassException = new JassException(this, "runThreads() encountered exception", exc);
-				JassLog.report(jassException);
+				reportFailure(thread, jassException);
 				if (!JassSettings.CONTINUE_EXECUTING_ON_ERROR) {
 					throw jassException;
 				}

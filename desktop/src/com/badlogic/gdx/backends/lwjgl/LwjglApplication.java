@@ -20,6 +20,7 @@ import java.awt.Canvas;
 import java.io.File;
 
 import org.lwjgl.LWJGLException;
+import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.Display;
 
 import com.badlogic.gdx.Application;
@@ -40,13 +41,21 @@ import com.badlogic.gdx.utils.ObjectMap;
 import com.badlogic.gdx.utils.SnapshotArray;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.audio.OpenALAudio;
+import com.etheller.warsmash.desktop.DesktopScreens;
 import com.etheller.warsmash.desktop.HeldPointer;
 import com.etheller.warsmash.desktop.KeptPreferences;
+import com.etheller.warsmash.desktop.WheelSteps;
+import com.etheller.warsmash.desktop.WindowFrameRate;
 import com.etheller.warsmash.desktop.WindowsPointerWindow;
+import com.etheller.warsmash.desktop.launcher.LauncherScreen;
+import com.etheller.warsmash.desktop.launcher.LauncherWindow;
+import com.etheller.warsmash.input.FullscreenSwitch;
 import com.etheller.warsmash.input.PointerHolder;
+import com.etheller.warsmash.input.WindowMode;
 import com.etheller.warsmash.input.touch.ControlScheme;
 import com.etheller.warsmash.input.touch.MouseTouchBridge;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
+import com.etheller.warsmash.util.FrameLimiter;
 import com.etheller.warsmash.viewer5.gl.DesktopShaderAdapter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadRunner;
 
@@ -56,7 +65,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimThreadRunner;
  * listed at the top of the file. It uses a replacement for the OpenALAudio class
  * that supports 3D sound and installs the macOS-only shader compatibility hook.
  */
-public class LwjglApplication implements Application, PointerHolder {
+public class LwjglApplication implements Application, PointerHolder, FullscreenSwitch {
 	protected final LwjglGraphics graphics;
 	protected OpenALAudio audio;
 	protected final LwjglFiles files;
@@ -64,6 +73,9 @@ public class LwjglApplication implements Application, PointerHolder {
 	private HeldPointer pointer;
 	private boolean pointerOpened;
 	private final MouseTouchBridge touchBridge = new MouseTouchBridge(TimeUtils::millis);
+	private final WheelSteps wheel = new WheelSteps();
+	private final Runnable giveBack = this::giveBackProcessor;
+	private InputProcessor givenProcessor;
 	protected final LwjglNet net;
 	protected final ApplicationListener listener;
 	protected Thread mainLoopThread;
@@ -155,21 +167,55 @@ public class LwjglApplication implements Application, PointerHolder {
 		return this.pointer != null ? this.pointer.isHeld() : this.input.isCursorCatched();
 	}
 
+	@Override
+	public void toggleFullscreen() {
+		final Preferences preferences = getPreferences(LauncherScreen.PREFERENCES);
+		LauncherWindow.setMode(preferences, preferences::flush, LauncherWindow.toggled(preferences));
+	}
+
+	@Override
+	public WindowMode windowMode() {
+		return LauncherWindow.mode();
+	}
+
+	@Override
+	public void setWindowMode(final WindowMode mode) {
+		postRunnable(() -> {
+			final Preferences preferences = getPreferences(LauncherScreen.PREFERENCES);
+			LauncherWindow.setMode(preferences, preferences::flush, mode);
+		});
+	}
+
 	/** With the touch scheme chosen, mouse button events of the window go through the bridge to the touch router. */
 	private void processInputEvents() {
 		final TouchInputRouter router = TouchInputRouter.installedRouter();
 		final InputProcessor processor = this.input.getInputProcessor();
-		if ((router == null) || (router.scheme() != ControlScheme.TOUCH) || (processor == null)) {
+		final int turned = Mouse.isCreated() ? Mouse.getDWheel() : 0;
+		if (processor == null) {
 			this.input.processEvents();
 			return;
 		}
-		this.touchBridge.setTarget(processor);
-		this.input.setInputProcessor(this.touchBridge);
-		this.input.processEvents();
-		// A handler may have moved input to another screen meanwhile, which stays.
-		if (this.input.getInputProcessor() == this.touchBridge) {
-			this.input.setInputProcessor(processor);
+		InputProcessor target = processor;
+		if ((router != null) && (router.scheme() == ControlScheme.TOUCH)) {
+			this.touchBridge.setTarget(processor);
+			target = this.touchBridge;
 		}
+		this.givenProcessor = processor;
+		this.wheel.begin(target, turned, this.giveBack);
+		this.input.setInputProcessor(this.wheel);
+		this.input.processEvents();
+		giveBackProcessor();
+	}
+
+	/**
+	 * Before any event is handled, as a handler may remember the processor to put it back later, or move input to another
+	 * screen, which stays. The events of the turn go to the one they began with.
+	 */
+	private void giveBackProcessor() {
+		if (this.input.getInputProcessor() == this.wheel) {
+			this.input.setInputProcessor(this.givenProcessor);
+		}
+		this.givenProcessor = null;
 	}
 
 	private static LwjglApplicationConfiguration createConfig(final String title, final int width, final int height) {
@@ -206,11 +252,19 @@ public class LwjglApplication implements Application, PointerHolder {
 		this.mainLoopThread.start();
 	}
 
+	/** The thread whose end ends the program, or null while it is not started. */
+	public Thread getMainLoopThread() {
+		return this.mainLoopThread;
+	}
+
 	void mainLoop() {
 		final SnapshotArray<LifecycleListener> lifecycleListeners = this.lifecycleListeners;
 
 		try {
 			this.graphics.setupDisplay();
+			if (this.graphics.config.undecorated) {
+				Display.setResizable(false);
+			}
 		}
 		catch (final LWJGLException e) {
 			throw new GdxRuntimeException(e);
@@ -271,10 +325,10 @@ public class LwjglApplication implements Application, PointerHolder {
 			else {
 				this.graphics.config.x = Display.getX();
 				this.graphics.config.y = Display.getY();
-				if (this.graphics.resize || Display.wasResized()
-						|| ((int) (Display.getWidth() * Display.getPixelScaleFactor()) != this.graphics.config.width)
-						|| ((int) (Display.getHeight()
-								* Display.getPixelScaleFactor()) != this.graphics.config.height)) {
+				if (DesktopScreens.isResized(this.graphics.resize || Display.wasResized(),
+						(int) (Display.getWidth() * Display.getPixelScaleFactor()),
+						(int) (Display.getHeight() * Display.getPixelScaleFactor()), this.graphics.config.width,
+						this.graphics.config.height)) {
 					this.graphics.resize = false;
 					this.graphics.config.width = (int) (Display.getWidth() * Display.getPixelScaleFactor());
 					this.graphics.config.height = (int) (Display.getHeight() * Display.getPixelScaleFactor());
@@ -308,7 +362,10 @@ public class LwjglApplication implements Application, PointerHolder {
 			if (!isActive && (this.graphics.config.backgroundFPS == -1)) {
 				shouldRender = false;
 			}
-			int frameRate = isActive ? this.graphics.config.foregroundFPS : this.graphics.config.backgroundFPS;
+			int frameRate = isActive
+					? WindowFrameRate.of(this.graphics.config.foregroundFPS, true, this.graphics.vsync,
+							Display.getDesktopDisplayMode().getFrequency(), FrameLimiter.getMaxFps())
+					: WindowFrameRate.of(this.graphics.config.backgroundFPS, Display.isVisible(), false, 0, 0);
 			if (shouldRender) {
 				this.graphics.updateTime();
 				this.graphics.frameId++;

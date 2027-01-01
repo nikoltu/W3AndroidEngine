@@ -26,9 +26,20 @@ public final class CompressedMips {
 	/** A level that is a view of {@link #owner}'s bytes has its blocks here and none in {@link #blocks}. */
 	private final List<ByteBuffer> views = new ArrayList<>();
 	private OffHeapBlock owner;
+	private EmptyParts emptyParts;
 
 	public CompressedMips(final int format) {
 		this.format = format;
+	}
+
+	/** Looks which parts of them are transparent, for {@link #getEmptyParts}; it takes a while. */
+	public void findEmptyParts() {
+		this.emptyParts = EmptyParts.of(this);
+	}
+
+	/** Null when that was not looked for, or there are none. */
+	public EmptyParts getEmptyParts() {
+		return this.emptyParts;
 	}
 
 	/** Bytes of one 4x4 block of a format. */

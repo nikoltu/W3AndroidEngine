@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.blp;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -227,6 +228,24 @@ public final class Etc2Encoder {
 		for (int i = 0; i < 8; i++) {
 			out[offset + i] = (byte) (value >>> (56 - (8 * i)));
 		}
+	}
+
+	/** One bit for each pixel of an ETC2 RGBA8 block whose alpha is 0, the rows one after another. */
+	static int findTransparent(final ByteBuffer blocks, final int at) {
+		final int base = blocks.get(at) & 0xFF;
+		final int multiplier = (blocks.get(at + 1) >> 4) & 0xF;
+		final int[] modifiers = ALPHA_MODIFIERS[blocks.get(at + 1) & 0xF];
+		long indices = 0;
+		for (int i = 2; i < 8; i++) {
+			indices = (indices << 8) | (blocks.get(at + i) & 0xFF);
+		}
+		int transparent = 0;
+		for (int p = 0; p < 16; p++) {
+			if ((base + (modifiers[(int) (indices >>> (45 - (3 * p))) & 7] * multiplier)) <= 0) {
+				transparent |= 1 << (((p & 3) * 4) + (p >> 2));
+			}
+		}
+		return transparent;
 	}
 
 	private static int clamp(final int value) {

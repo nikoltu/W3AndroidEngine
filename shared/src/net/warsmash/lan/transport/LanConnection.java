@@ -44,14 +44,35 @@ public final class LanConnection implements LanLoop.Handler {
 		}
 	}
 
+	private static final class Spare {
+		final long due;
+		final int number;
+		final byte[] frame;
+
+		Spare(final long due, final int number, final byte[] frame) {
+			this.due = due;
+			this.number = number;
+			this.frame = frame;
+		}
+	}
+
+	/** How many times longer a link may be silent whose peer is heard on another way. */
+	private static final int BESIDE_FACTOR = 4;
+
 	private final LanLoop loop;
 	private final SocketChannel channel;
 	private final InetSocketAddress remote;
+	private final InetSocketAddress own;
 	private final LanCodec.FrameDecoder decoder = new LanCodec.FrameDecoder();
 	private final byte[] readArray = new byte[16 * 1024];
 	private final ArrayDeque<ByteBuffer> outQueue = new ArrayDeque<ByteBuffer>();
 	private final ArrayDeque<Delayed> inDelayed = new ArrayDeque<Delayed>();
 	private final ArrayDeque<Delayed> outDelayed = new ArrayDeque<Delayed>();
+	/** Frames the peer most likely has already, on another way; see {@link #sendLater}. */
+	private final ArrayDeque<Spare> spares = new ArrayDeque<Spare>();
+	private LanLoop.Timer spareTimer;
+	private boolean flushDue;
+	private long lastBeside;
 	private SelectionKey key;
 	private Listener listener;
 	private long queuedBytes;
@@ -77,6 +98,9 @@ public final class LanConnection implements LanLoop.Handler {
 	private static final float RTT_WEIGHT = 0.25f;
 	private float smoothedRtt = -1;
 	private volatile int rttMs = -1;
+	/** The last round trips as they were measured; loop thread. */
+	private final int[] roundTrips = new int[4];
+	private int roundTripsMeasured;
 	/** Every ping has a later stamp than the one before it: an answer is one to all pings up to its own. */
 	private long lastPingStamp;
 	/** What runs once the peer has handled everything sent before it, by the stamp of the ping that asks. */
@@ -92,14 +116,24 @@ public final class LanConnection implements LanLoop.Handler {
 		channel.setOption(StandardSocketOptions.TCP_NODELAY, Boolean.TRUE);
 		channel.setOption(StandardSocketOptions.SO_KEEPALIVE, Boolean.TRUE);
 		InetSocketAddress addr = null;
+		InetSocketAddress here = null;
 		try {
 			addr = (InetSocketAddress) channel.getRemoteAddress();
+			here = (InetSocketAddress) channel.getLocalAddress();
 		}
 		catch (final IOException e) {
 			// closed already; reported through the first read
 		}
 		this.remote = addr;
+		this.own = here;
 		loop.register(this);
+	}
+
+	/** Whether the address this end of the link has is not one of the machine's any more. */
+	public boolean lostItsAddress() {
+		final LanNetwork network = this.loop.network();
+		return network != null && this.own != null && !this.own.getAddress().isLoopbackAddress()
+				&& !network.isThisMachine(this.own.getAddress());
 	}
 
 	/** Of these, oldest first, the oldest of the address that has the most of them; null when there is none. */
@@ -136,6 +170,32 @@ public final class LanConnection implements LanLoop.Handler {
 	/** Round trip time of the answered PINGs, smoothed, -1 before the first. */
 	public int rttMs() {
 		return this.rttMs;
+	}
+
+	/** How long nothing has been heard of the peer on any way. */
+	public long silentMs() {
+		return this.loop.now() - Math.max(this.lastRecv, this.lastBeside);
+	}
+
+	/** The same for the players to see: a peer that is not heard any more has at least the delay it is silent for. */
+	public int delayMs() {
+		final long silent = silentMs() - this.loop.timings().keepaliveMs;
+		return this.rttMs < 0 ? this.rttMs : (int) Math.max(this.rttMs, silent);
+	}
+
+	/**
+	 * The shortest of the last round trips, 0 before there are as many: what the way itself takes, without the one
+	 * answer that came late because the other device stood still. Loop thread.
+	 */
+	public int leastRttMs() {
+		if (this.roundTripsMeasured < this.roundTrips.length) {
+			return 0;
+		}
+		int least = Integer.MAX_VALUE;
+		for (final int trip : this.roundTrips) {
+			least = Math.min(least, trip);
+		}
+		return least;
 	}
 
 	public boolean isOpen() {
@@ -177,12 +237,12 @@ public final class LanConnection implements LanLoop.Handler {
 		else {
 			this.key = this.channel.register(this.loop.selector(), SelectionKey.OP_READ, this);
 		}
-		this.lastRecv = LanLoop.nowMs();
+		this.lastRecv = this.loop.now();
 		scheduleKeepalive();
 	}
 
 	private void scheduleKeepalive() {
-		this.keepaliveDue = LanLoop.nowMs() + this.loop.timings().keepaliveMs;
+		this.keepaliveDue = this.loop.now() + this.loop.timings().keepaliveMs;
 		this.keepalive = this.loop.schedule(this.loop.timings().keepaliveMs, new Runnable() {
 			@Override
 			public void run() {
@@ -195,13 +255,15 @@ public final class LanConnection implements LanLoop.Handler {
 		if (this.closed) {
 			return;
 		}
-		final long now = LanLoop.nowMs();
+		final long now = this.loop.now();
 		final long late = now - this.keepaliveDue;
 		if (late > this.loop.timings().keepaliveMs) {
 			// This machine stood still (its app was frozen): what came meanwhile is still to be read.
 			this.lastRecv = Math.min(now, this.lastRecv + late);
 		}
-		if (now - this.lastRecv > this.loop.timings().silenceMs) {
+		final int silence = this.loop.timings().silenceMs;
+		if (now - this.lastRecv > (this.lastBeside != 0 && now - this.lastBeside < silence ? silence * BESIDE_FACTOR
+				: silence)) {
 			close("timeout");
 			return;
 		}
@@ -212,8 +274,8 @@ public final class LanConnection implements LanLoop.Handler {
 	}
 
 	private void ping() {
-		this.lastPingStamp = Math.max(LanLoop.nowMs(), this.lastPingStamp + 1);
-		send(new LanMessages.Ping(this.lastPingStamp));
+		this.lastPingStamp = Math.max(this.loop.now(), this.lastPingStamp + 1);
+		sendBeforeSpares(encode(new LanMessages.Ping(this.lastPingStamp)));
 	}
 
 	/**
@@ -221,6 +283,7 @@ public final class LanConnection implements LanLoop.Handler {
 	 * the peer answers a ping in its turn. Loop thread only; it never runs on a link that breaks before.
 	 */
 	public void whenHandled(final Runnable task) {
+		sendSpares();
 		ping();
 		this.whenHandled.put(this.lastPingStamp, task);
 	}
@@ -249,9 +312,92 @@ public final class LanConnection implements LanLoop.Handler {
 		this.loop.execute(new Runnable() {
 			@Override
 			public void run() {
+				writeSpares();
 				enqueueOut(frame);
 			}
 		});
+	}
+
+	/** A frame of the link itself, whose place among the others does not matter. */
+	private void sendBeforeSpares(final byte[] frame) {
+		this.loop.execute(new Runnable() {
+			@Override
+			public void run() {
+				enqueueOut(frame);
+			}
+		});
+	}
+
+	/**
+	 * As {@link #sendFrame} for a frame the peer gets on another way too: it is sent so much later, before the next
+	 * other frame at the latest, and not at all if {@link #has} is told meanwhile. The numbers grow.
+	 */
+	public void sendLater(final int number, final byte[] frame, final int delayMs) {
+		if (this.closedFlag) {
+			return;
+		}
+		this.loop.execute(new Runnable() {
+			@Override
+			public void run() {
+				if (LanConnection.this.closed || LanConnection.this.lingering) {
+					return;
+				}
+				LanConnection.this.spares.add(new Spare(LanConnection.this.loop.now() + delayMs, number, frame));
+				if (LanConnection.this.spareTimer == null) {
+					watchSpares(delayMs);
+				}
+			}
+		});
+	}
+
+	/** The peer has the frames given to {@link #sendLater} up to this number. Loop thread only. */
+	public void has(final int number) {
+		while (!this.spares.isEmpty() && this.spares.peek().number <= number) {
+			this.spares.poll();
+		}
+	}
+
+	/** Sends what {@link #sendLater} keeps back. */
+	public void sendSpares() {
+		this.loop.execute(new Runnable() {
+			@Override
+			public void run() {
+				writeSpares();
+			}
+		});
+	}
+
+	/**
+	 * The peer was heard on another way: the link is given longer before its silence ends it, as TCP sends again ever
+	 * more seldom what a network that stood still has lost. Loop thread only.
+	 */
+	public void heardBeside() {
+		this.lastBeside = this.loop.now();
+	}
+
+	private void watchSpares(final long delay) {
+		this.spareTimer = this.loop.schedule(delay, new Runnable() {
+			@Override
+			public void run() {
+				LanConnection.this.spareTimer = null;
+				if (LanConnection.this.spares.isEmpty()) {
+					return;
+				}
+				final long left = LanConnection.this.spares.peek().due - LanConnection.this.loop.now();
+				if (left > 0) {
+					watchSpares(left);
+				}
+				else {
+					writeSpares();
+				}
+			}
+		});
+	}
+
+	private void writeSpares() {
+		while (!this.spares.isEmpty() && !this.closed) {
+			enqueueOut(this.spares.poll().frame);
+		}
 	}
 
 	private void enqueueOut(final byte[] frame) {
@@ -260,7 +406,7 @@ public final class LanConnection implements LanLoop.Handler {
 		}
 		final LanFaultInjector f = this.loop.faultInjector();
 		if ((f != null && f.isActive()) || !this.outDelayed.isEmpty()) {
-			final long now = LanLoop.nowMs();
+			final long now = this.loop.now();
 			this.lastOutRelease = f != null && f.isActive() ? f.releaseTime(now, this.lastOutRelease)
 					: Math.max(now, this.lastOutRelease);
 			this.outDelayed.add(new Delayed(this.lastOutRelease, null, frame));
@@ -276,7 +422,7 @@ public final class LanConnection implements LanLoop.Handler {
 		final LanFaultInjector f = this.loop.faultInjector();
 		while (!this.outDelayed.isEmpty() && !this.closed) {
 			final Delayed d = this.outDelayed.peek();
-			final long now = LanLoop.nowMs();
+			final long now = this.loop.now();
 			final long release = f != null ? Math.max(d.release, f.frozenUntil()) : d.release;
 			if (release > now) {
 				if (this.outTimer == null) {
@@ -307,14 +453,39 @@ public final class LanConnection implements LanLoop.Handler {
 			close("send queue overflow");
 			return;
 		}
-		flush();
+		if (!this.flushDue) {
+			// what else this round of the loop sends goes with it in one packet
+			this.flushDue = true;
+			this.loop.flushAfterRound(this);
+		}
 	}
 
-	private void flush() {
+	private static final int MOST_AT_ONCE = 64;
+
+	private void write() throws IOException {
+		if (this.outQueue.size() == 1) {
+			this.channel.write(this.outQueue.peek());
+			return;
+		}
+		final ByteBuffer[] together = new ByteBuffer[Math.min(MOST_AT_ONCE, this.outQueue.size())];
+		final java.util.Iterator<ByteBuffer> waiting = this.outQueue.iterator();
+		for (int i = 0; i < together.length; i++) {
+			together[i] = waiting.next();
+		}
+		this.channel.write(together);
+	}
+
+	void flush() {
+		this.flushDue = false;
+		if (this.closed) {
+			return;
+		}
 		try {
 			while (!this.outQueue.isEmpty()) {
+				if (this.outQueue.peek().hasRemaining()) {
+					write();
+				}
 				final ByteBuffer b = this.outQueue.peek();
-				this.channel.write(b);
 				if (b.hasRemaining()) {
 					this.key.interestOps(SelectionKey.OP_READ | SelectionKey.OP_WRITE);
 					notifyDrain();
@@ -406,7 +577,7 @@ public final class LanConnection implements LanLoop.Handler {
 		}
 		final LanFaultInjector f = this.loop.faultInjector();
 		if ((f != null && f.isActive()) || !this.inDelayed.isEmpty()) {
-			final long now = LanLoop.nowMs();
+			final long now = this.loop.now();
 			this.lastInRelease = f != null && f.isActive() ? f.releaseTime(now, this.lastInRelease)
 					: Math.max(now, this.lastInRelease);
 			this.inDelayed.add(new Delayed(this.lastInRelease, m, null));
@@ -421,7 +592,7 @@ public final class LanConnection implements LanLoop.Handler {
 		final LanFaultInjector f = this.loop.faultInjector();
 		while (!this.inDelayed.isEmpty() && !this.closed) {
 			final Delayed d = this.inDelayed.peek();
-			final long now = LanLoop.nowMs();
+			final long now = this.loop.now();
 			final long release = f != null ? Math.max(d.release, f.frozenUntil()) : d.release;
 			if (release > now) {
 				if (this.inTimer == null) {
@@ -442,11 +613,11 @@ public final class LanConnection implements LanLoop.Handler {
 
 	private void answer(final long stamp) {
 		this.pong = encode(new LanMessages.Pong(stamp));
-		sendFrame(this.pong);
+		sendBeforeSpares(this.pong);
 	}
 
 	private void deliver(final LanMessage m) {
-		this.lastRecv = LanLoop.nowMs();
+		this.lastRecv = this.loop.now();
 		if (m instanceof LanMessages.Ping) {
 			// A peer that asks without reading is owed one more answer, to the last it asked, however often it asks.
 			if (this.pong == null) {
@@ -463,6 +634,7 @@ public final class LanConnection implements LanLoop.Handler {
 			final float rtt = Math.max(0, this.lastRecv - stamp);
 			this.smoothedRtt = this.smoothedRtt < 0 ? rtt : this.smoothedRtt + ((rtt - this.smoothedRtt) * RTT_WEIGHT);
 			this.rttMs = Math.round(this.smoothedRtt);
+			this.roundTrips[this.roundTripsMeasured++ % this.roundTrips.length] = Math.round(rtt);
 			while (!this.whenHandled.isEmpty() && this.whenHandled.firstKey() <= stamp) {
 				this.whenHandled.pollFirstEntry().getValue().run();
 			}
@@ -509,6 +681,7 @@ public final class LanConnection implements LanLoop.Handler {
 						doClose(reason);
 					}
 				});
+				writeSpares();
 				maybeFinishClose();
 			}
 		});
@@ -522,6 +695,8 @@ public final class LanConnection implements LanLoop.Handler {
 		if (this.closeAfterFlushReason == null) {
 			this.closeAfterFlushReason = reason;
 		}
+		writeSpares();
+		flush();
 		maybeFinishClose();
 	}
 
@@ -544,6 +719,15 @@ public final class LanConnection implements LanLoop.Handler {
 		if (this.closed) {
 			return;
 		}
+		if (this.flushDue && !this.outQueue.isEmpty()) {
+			// sent just before, in this round of the loop
+			try {
+				write();
+			}
+			catch (final IOException e) {
+				// the peer is gone already
+			}
+		}
 		this.closed = true;
 		this.closedFlag = true;
 		if (this.keepalive != null) {
@@ -565,6 +749,10 @@ public final class LanConnection implements LanLoop.Handler {
 			LanLog.warn("closing channel", e);
 		}
 		this.loop.unregister(this);
+		if (this.spareTimer != null) {
+			this.spareTimer.cancel();
+		}
+		this.spares.clear();
 		this.outQueue.clear();
 		this.inDelayed.clear();
 		this.outDelayed.clear();

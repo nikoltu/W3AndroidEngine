@@ -10,6 +10,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CPrimaryAttribute;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 
 /**
@@ -207,7 +208,7 @@ final class HeroNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					return IntegerJassValue.of((scriptHeroData(whichUnit) == null) ? 0
-							: primaryStatNumber(whichUnit.getUnitType()));
+							: primaryStatNumber(whichUnit));
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("BlzGetHeroPrimaryStatById",
 				(arguments, globalScope, triggerScope) -> {
@@ -220,7 +221,7 @@ final class HeroNatives extends CommonNatives {
 					final CUnit whichUnit = nullable(arguments, 0, ObjectJassValueVisitor.getInstance());
 					final int value = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					if (scriptHeroData(whichUnit) != null) {
-						writeStat(whichUnit, scriptHeroData(whichUnit), primaryStatNumber(whichUnit.getUnitType()),
+						writeStat(whichUnit, scriptHeroData(whichUnit), primaryStatNumber(whichUnit),
 								value);
 					}
 					return null;
@@ -272,10 +273,18 @@ final class HeroNatives extends CommonNatives {
 	}
 
 	private static int primaryStatNumber(final CUnitType unitType) {
-		if ((unitType == null) || !unitType.isHero() || (unitType.getPrimaryAttribute() == null)) {
+		return (unitType == null) || !unitType.isHero() ? 0 : primaryStatNumber(unitType.getPrimaryAttribute());
+	}
+
+	private static int primaryStatNumber(final CUnit unit) {
+		return unit.getUnitType().isHero() ? primaryStatNumber(unit.getPrimaryAttribute()) : 0;
+	}
+
+	private static int primaryStatNumber(final CPrimaryAttribute attribute) {
+		if (attribute == null) {
 			return 0;
 		}
-		switch (unitType.getPrimaryAttribute()) {
+		switch (attribute) {
 		case STRENGTH:
 			return 1;
 		case INTELLIGENCE:

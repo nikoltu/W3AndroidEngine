@@ -3,10 +3,10 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.util.SteadyClock;
 
 /**
  * The seconds on the buttons of the command card and the inventory that cool down. The clocks on the buttons are
@@ -30,7 +30,7 @@ final class CooldownNumberLayer extends AbstractRenderableFrame {
 		if (!GameOptions.get().isCooldownNumbers()) {
 			return;
 		}
-		final long now = TimeUtils.millis();
+		final long now = SteadyClock.millis();
 		// The card's buttons are held by this frame without being its children, so they do not know when it is hidden.
 		if (this.ui.smashCommandButtons.isVisible()) {
 			render(this.ui.commandCard, batch, baseFont, glyphLayout, now);

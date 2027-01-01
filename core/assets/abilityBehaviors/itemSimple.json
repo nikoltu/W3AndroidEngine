@@ -78,14 +78,6 @@
 					}
 				},
 				"iterationActions": [{
-					"type": "raiseSpellHitEvents",
-					"source": {
-						"type": "getCastingUnit"
-					},
-					"target": {
-						"type": "getEnumUnit"
-					}
-				}, {
 						"type": "createTimedBuff",
 						"buffId": {
 							"type": "getFirstBuffId"
@@ -680,6 +672,15 @@
 			}
 		}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 			"type": "if",
 			"condition": {
 				"type": "isFlexAbilityTargeted"

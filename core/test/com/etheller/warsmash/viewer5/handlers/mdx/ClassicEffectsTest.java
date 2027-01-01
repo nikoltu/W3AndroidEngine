@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Collections;
+
 import org.junit.jupiter.api.Test;
 
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
@@ -27,7 +29,7 @@ public class ClassicEffectsTest {
 		classic.particleEmitters2.add(emitter);
 		classic.pivotPoints.add(new float[] { -29, -3, 117 });
 
-		assertTrue(ClassicEffects.graft(model, classic));
+		assertTrue(ClassicEffects.graft(model, classic, Collections.emptySet()));
 
 		final MdlxParticleEmitter2 grafted = model.particleEmitters2.get(0);
 		assertEquals(0, grafted.parentId);

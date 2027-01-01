@@ -118,7 +118,7 @@ class ComputerBuysInItsEventsTest {
 			final boolean now = said[0].equals("event")
 					? this.moment.startsWith("EVENT_")
 							&& (Integer.parseInt(said[1]) == JassGameEventsWar3.valueOf(this.moment).getHandleId())
-							&& (Integer.parseInt(said[2]) == this.shop.getHandleId())
+							&& (Integer.parseInt(said[2]) == this.shop.getScriptHandleId())
 					: said[0].equals(this.moment) && (game.game.getGameTurnTick() > 1);
 			if (now && first && !this.acted) {
 				act(game);

@@ -1,10 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound;
 
+import com.badlogic.gdx.audio.Sound;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.AudioBufferSource;
 import com.etheller.warsmash.viewer5.gl.Extensions;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 
 /**
  * What scripts see of a sound is kept in game steps: it plays from the step it was started for its script length, the
@@ -19,6 +21,11 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 	private boolean started;
 	private boolean stopped;
 	private boolean killWhenDone;
+	@SavedTransient
+	private VoiceFade fade;
+	// The start to be heard next fades in; its sound may still be being made.
+	@SavedTransient
+	private boolean fadesIn;
 
 	protected AbstractCSound(final float fileDuration) {
 		this.fileDuration = fileDuration;
@@ -32,9 +39,51 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 	/** Makes the sound silent; the script state is already updated. */
 	protected abstract void silence();
 
+	/** The voice fades out and ends by itself: the sound forgets it. */
+	protected void letVoiceGo() {
+	}
+
+	/** What a start made heard, for its fade in and a stop that fades out; see {@link VoiceFade#heard}. */
+	final void heard(final int fadeInRate, final int fadeOutRate, final Sound sound, final long id, final float volume, final int channel,
+			final float loudness) {
+		final boolean fadeIn = this.fadesIn && (fadeInRate > 0);
+		this.fadesIn = false;
+		if ((fadeOutRate <= 0) && !fadeIn) {
+			return;
+		}
+		if (this.fade == null) {
+			this.fade = new VoiceFade(fadeInRate, fadeOutRate);
+		}
+		this.fade.heard(sound, id, volume, channel, loudness);
+		if (fadeIn) {
+			this.fade.beginIn();
+		}
+	}
+
+	/** Whether the start being made heard is to fade in. */
+	final boolean fadesIn() {
+		return this.fadesIn;
+	}
+
+	final boolean isFading() {
+		return (this.fade != null) && this.fade.isFading();
+	}
+
+	private void endFade() {
+		if (this.fade != null) {
+			this.fade.end();
+		}
+	}
+
 	@Override
 	public final void start(final int gameTurnTick) {
+		start(gameTurnTick, false);
+	}
+
+	@Override
+	public final void start(final int gameTurnTick, final boolean fadeIn) {
 		if (begin(gameTurnTick)) {
+			this.fadesIn = fadeIn;
 			play();
 		}
 	}
@@ -48,6 +97,8 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 		if (isKilled(gameTurnTick)) {
 			return false;
 		}
+		endFade();
+		this.fadesIn = false;
 		this.startTick = gameTurnTick;
 		this.started = true;
 		this.stopped = false;
@@ -67,7 +118,18 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 	@Override
 	public final void stop() {
 		this.stopped = true;
+		endFade();
 		silence();
+	}
+
+	@Override
+	public final void stop(final boolean fadeOut) {
+		if (fadeOut && (this.fade != null) && (this.fade.isFadingOut() || this.fade.begin())) {
+			this.stopped = true;
+			letVoiceGo();
+			return;
+		}
+		stop();
 	}
 
 	@Override
@@ -164,7 +226,9 @@ public abstract class AbstractCSound extends AllocatedHandle implements CSound {
 		this.playPosition = from.playPosition;
 		this.started = from.started;
 		this.stopped = from.stopped;
-		this.killWhenDone = from.killWhenDone;
+		if (from.killWhenDone) {
+			killWhenDone();
+		}
 	}
 
 	@Override

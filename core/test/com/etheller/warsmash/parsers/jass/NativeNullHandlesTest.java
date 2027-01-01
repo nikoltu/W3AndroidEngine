@@ -301,7 +301,7 @@ class NativeNullHandlesTest {
 	}
 
 	static final java.util.regex.Pattern CAST = java.util.regex.Pattern
-			.compile("class ([\\w.$]+) cannot be cast to class ([\\w.$]+)");
+			.compile("(?:class |Cannot cast )([\\w.$]+) (?:cannot be cast to class|to) ([\\w.$]+)");
 
 	/**
 	 * Calls a native with every combination of "the object a handle holds" and null for the handles it reads, and

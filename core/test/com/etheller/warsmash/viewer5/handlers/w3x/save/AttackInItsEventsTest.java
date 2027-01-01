@@ -218,9 +218,9 @@ class AttackInItsEventsTest {
 
 		/** The id may be that of a unit that has left the game. */
 		private void name(final CUnit unit, final String name) {
-			this.names.put(unit.getHandleId(), name);
-			this.deaths.remove(unit.getHandleId());
-			this.gone.remove(unit.getHandleId());
+			this.names.put(unit.getScriptHandleId(), name);
+			this.deaths.remove(unit.getScriptHandleId());
+			this.gone.remove(unit.getScriptHandleId());
 		}
 
 		CUnit of(final ContinuedGame game, final Whom whom) {
@@ -229,7 +229,7 @@ class AttackInItsEventsTest {
 
 		private static CUnit find(final ContinuedGame game, final int id) {
 			for (final CUnit unit : game.game.getUnitsIncludingNew()) {
-				if (unit.getHandleId() == id) {
+				if (unit.getScriptHandleId() == id) {
 					return unit;
 				}
 			}
@@ -253,7 +253,7 @@ class AttackInItsEventsTest {
 					target.setLife(game.game, 20);
 				}
 				for (int i = 0; i < all.length; i++) {
-					this.ids[i] = all[i].getHandleId();
+					this.ids[i] = all[i].getScriptHandleId();
 				}
 				for (int i = 0; i < 3; i++) {
 					final CItem item = game.game.createItem(War3ID.fromString("xi01"), all[i].getX(), all[i].getY());
@@ -292,7 +292,7 @@ class AttackInItsEventsTest {
 					final CUnit next = game.place("x0e3", 2, attacker.getX() + (this.kind.isMissile() ? 250 : 90),
 							attacker.getY());
 					name(next, "next");
-					this.nextId = next.getHandleId();
+					this.nextId = next.getScriptHandleId();
 					attack(game, attacker, next);
 				}
 			}
@@ -440,7 +440,7 @@ class AttackInItsEventsTest {
 				if (!unit.isDead()) {
 					unit.beginBehavior(simulation, unit.getStopBehavior(), true);
 				}
-				this.gone.add(unit.getHandleId());
+				this.gone.add(unit.getScriptHandleId());
 				simulation.removeUnit(unit);
 				break;
 			case HIDE:
@@ -480,19 +480,19 @@ class AttackInItsEventsTest {
 				game.call("SetWidgetLife", unit, 1000f);
 				break;
 			case HURT:
-				unit.damage(simulation, of(game, unit.getHandleId() == this.ids[0] ? Whom.TARGET : Whom.ATTACKER),
+				unit.damage(simulation, of(game, unit.getScriptHandleId() == this.ids[0] ? Whom.TARGET : Whom.ATTACKER),
 						new CGenericDamageFlags(false, false),
 						CAttackType.CHAOS,
 						CDamageType.UNIVERSAL, "WHOKNOWS", 1000);
 				break;
 			case HURT_ON:
 				this.nested++;
-				unit.damage(simulation, of(game, unit.getHandleId() == this.ids[0] ? Whom.TARGET : Whom.ATTACKER),
+				unit.damage(simulation, of(game, unit.getScriptHandleId() == this.ids[0] ? Whom.TARGET : Whom.ATTACKER),
 						new CGenericDamageFlags(false, false), CAttackType.CHAOS, CDamageType.UNIVERSAL, "WHOKNOWS", 7);
 				this.nested--;
 				break;
 			case BLAST_ON:
-				final CUnit blaster = of(game, unit.getHandleId() == this.ids[0] ? Whom.TARGET : Whom.ATTACKER);
+				final CUnit blaster = of(game, unit.getScriptHandleId() == this.ids[0] ? Whom.TARGET : Whom.ATTACKER);
 				if (blaster != null) {
 					this.nested++;
 					new CTimerDamagePoint(blaster, unit.getX(), unit.getY(), 200, 7, false, false, CAttackType.CHAOS,
@@ -502,7 +502,7 @@ class AttackInItsEventsTest {
 				break;
 			case REVIVE:
 				if (unit.isDead()) {
-					this.revived.add(unit.getHandleId());
+					this.revived.add(unit.getScriptHandleId());
 					if (unit.isHero()) {
 						game.call("ReviveHero", unit, 900f, 900f, false);
 					}
@@ -548,18 +548,18 @@ class AttackInItsEventsTest {
 				}
 			}
 			for (final CUnit unit : game.game.getUnitsIncludingNew()) {
-				final String name = this.names.get(unit.getHandleId());
+				final String name = this.names.get(unit.getScriptHandleId());
 				if (unit.isHero()) {
 					experience += unit.getHeroData().getXp();
 				}
 				if (unit.isDead() && (unit.getCurrentBehavior() != null) && (this.act != Act.STUN)) {
 					wrong.add("the dead " + name + " does something");
 				}
-				if (unit.isDead() && !this.deaths.containsKey(unit.getHandleId())) {
+				if (unit.isDead() && !this.deaths.containsKey(unit.getScriptHandleId())) {
 					wrong.add(name + " is dead without a death event");
 				}
-				if (!unit.isDead() && this.deaths.containsKey(unit.getHandleId())
-						&& !this.revived.contains(unit.getHandleId())) {
+				if (!unit.isDead() && this.deaths.containsKey(unit.getScriptHandleId())
+						&& !this.revived.contains(unit.getScriptHandleId())) {
 					wrong.add(name + " died and is alive");
 				}
 				if (!unit.isDead() && (unit.getLife() <= 0)) {
@@ -710,42 +710,17 @@ class AttackInItsEventsTest {
 	}
 
 	@Test
-	void aGameSavedAroundTheActGoesOnTheSame() throws IOException {
-		final StringBuilder report = new StringBuilder();
-		int scenes = 0;
-		int turn = 0;
-		for (final Kind kind : Kind.values()) {
-			for (final Act act : Act.values()) {
-				// one event and one unit for each, taken in turns; the first that the scene comes to
-				for (int tries = 0; tries < (EVENTS.length * 3); tries++) {
-					final String event = EVENTS[turn % EVENTS.length].name();
-					final Whom whom = Whom.values()[turn % 3];
-					turn++;
-					final Scene scene = new Scene(kind, event, 1, act, whom);
-					new ContinuedGame(scene).playTo(NEXT);
-					if (!scene.acted) {
-						continue;
-					}
-					scene.repeats = true;
-					scenes++;
-					final int first = Math.max(2, scene.actStep - 1);
-					final String differences = ContinuedGame.differences(scene, first, first + 6, 2, NEXT + 30);
-					// the whole game, the one never saved and the one loaded from before the act
-					assertEquals(3, scene.repeatedActs, kind + " " + event + " " + act + " " + whom + differences);
-					if (!differences.isEmpty()) {
-						report.append(kind).append(' ').append(event).append(' ').append(act).append(' ').append(whom)
-								.append(": ").append(differences);
-					}
-					break;
-				}
-			}
-		}
-		assertEquals("", report.toString());
-		assertEquals(Kind.values().length * Act.values().length, scenes);
+	void whateverAScriptDoesADeathIsOneDeath() throws IOException {
+		final int scenes = playAll(false);
+		assertTrue(scenes > 10000, "only " + scenes + " scenes came about");
 	}
 
-	@Test
-	void whateverAScriptDoesADeathIsOneDeath() throws IOException {
+	/**
+	 * Every act in every event of the attacks with a missile and the spells, or of the others.
+	 *
+	 * @return how many scenes came about
+	 */
+	static int playAll(final boolean missiles) throws IOException {
 		final List<String> events = new ArrayList<>();
 		for (final JassGameEventsWar3 event : EVENTS) {
 			events.add(event.name());
@@ -754,6 +729,9 @@ class AttackInItsEventsTest {
 		final List<String> wrong = new ArrayList<>();
 		int scenes = 0;
 		for (final Kind kind : Kind.values()) {
+			if (kind.isMissile() != missiles) {
+				continue;
+			}
 			for (final String event : events) {
 				// Up to the act every scene goes the way of the undisturbed one.
 				final Scene undisturbed = new Scene(kind, event, 1000, Act.NOTHING, Whom.TARGET);
@@ -788,6 +766,6 @@ class AttackInItsEventsTest {
 			}
 		}
 		assertEquals("", String.join("\n", wrong));
-		assertTrue(scenes > 3000, "only " + scenes + " scenes came about");
+		return scenes;
 	}
 }

@@ -180,4 +180,42 @@ class RegionsBothWaysTest {
 		final String script = script();
 		SameScriptBothWays.assertAlike(() -> new SameScriptBothWays.Told(script), END, 3, 9, 13, 30, 73, 79, 85, 101);
 	}
+
+	private static final String[] MADE_INSIDE = { "globals", "integer made = 0", "endglobals",
+			"function In takes nothing returns nothing", "call Say(\"enters \" + I2S(GetUnitUserData(GetEnteringUnit())))",
+			"endfunction", "function Make takes nothing returns nothing", "local unit u",
+			"set u = CreateUnit(Player(0), 'x001', 1000, 1000, 0)", "set made = made + 1", "call SetUnitUserData(u, made)",
+			"call Say(\"made \" + I2S(made))", "endfunction", "function main takes nothing returns nothing",
+			"local region r = CreateRegion()", "local trigger t = CreateTrigger()",
+			"call RegionAddRect(r, Rect(900, 900, 1100, 1100))", "call TriggerRegisterEnterRegion(t, r, null)",
+			"call TriggerAddAction(t, function In)", "call Make()", "call TimerStart(CreateTimer(), 0.2, true, function Make)",
+			"endfunction", "" };
+
+	/** Only a map whose own script is in Lua hears of the unit as soon as the script that made it has ended. */
+	@Test
+	void aUnitMadeInARegionEntersItInTheNextStepAlsoWrittenOutAsLua() throws IOException {
+		final String script = String.join("\n", NATIVES) + String.join("\n", MADE_INSIDE);
+		SameScriptBothWays.assertAlike(() -> new SameScriptBothWays.Told(script), 20, 4, 5);
+		final ContinuedGame jass = new ContinuedGame(new SameScriptBothWays.Told(script));
+		jass.playTo(6);
+		assertEquals("0: made 1, 1: enters 1, 4: made 2, 5: enters 2", String.join(", ", jass.said));
+		jass.close();
+		final ContinuedGame lua = new ContinuedGame(new SameScriptBothWays.Told(String.join("\n", NATIVES)) {
+			@Override
+			boolean inLua() {
+				return true;
+			}
+
+			@Override
+			String lua() {
+				return String.join("\n", "function main()", "  local r, t = CreateRegion(), CreateTrigger()",
+						"  RegionAddRect(r, Rect(900, 900, 1100, 1100))", "  TriggerRegisterEnterRegion(t, r, nil)",
+						"  TriggerAddAction(t, function() Say('enters') end)", "  TimerStart(CreateTimer(), 0.2, false, function()",
+						"    CreateUnit(Player(0), FourCC('x001'), 1000, 1000, 0)", "    Say('made')", "  end)", "end");
+			}
+		});
+		lua.playTo(6);
+		assertEquals("4: made, 4: enters", String.join(", ", lua.said));
+		lua.close();
+	}
 }

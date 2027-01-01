@@ -25,6 +25,10 @@ public class CBuffSacredAura extends CBuffAuraBase {
 		this.changes = changes;
 	}
 
+	boolean gives(final float magicResistance, final float healingFactor) {
+		return (this.resistance.magicResistance == magicResistance) && (this.healingFactor == healingFactor);
+	}
+
 	/** A class and not a lambda, so that a saved game keeps the listener the unit holds. */
 	private static final class Resistance implements CUnitAttackDamageTakenModificationListener {
 		private final float magicResistance;

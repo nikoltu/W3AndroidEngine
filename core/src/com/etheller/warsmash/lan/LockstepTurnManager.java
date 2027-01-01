@@ -62,6 +62,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 			return false;
 		}
 
+		/** Whether what is played through is the game from its start, not only what was missed of it. */
+		default boolean playingAgain() {
+			return catchingUp();
+		}
+
 		/** The number of archived turns being played through. */
 		default int catchUpTotal() {
 			return 0;
@@ -162,7 +167,8 @@ public final class LockstepTurnManager implements GameTurnManager {
 	 * How long more than {@link #CATCH_UP_UNTIL_STEPS} steps may wait without a break before the game eases them off
 	 * below {@link #CATCH_UP_ABOVE_STEPS} too: jitter drains by itself, a lasting backlog only delays the commands.
 	 * Longer, and a device that is a tenth too slow is past the fast catch-up's start before; shorter, and a jitter
-	 * of 150 ms loses the steps it needs.
+	 * of 150 ms loses the steps it needs. A network that was seen to need them has them so many times as long as
+	 * {@link #SETTLE_NANOS} tells.
 	 */
 	static final long EASE_OFF_WAITING_NANOS = 600_000_000L;
 	/**
@@ -170,6 +176,32 @@ public final class LockstepTurnManager implements GameTurnManager {
 	 * the presentation clock follows without a jump, and enough for a device whose frames make too few steps.
 	 */
 	static final long EASE_OFF_INTERVAL_NANOS = 250_000_000L;
+	/**
+	 * How long a released step has to lie ready all the time before the game takes it for more than the network needs
+	 * and plays it as an extra one: every hitch of the network leaves such steps behind, and they are pure delay of
+	 * the orders. A game that stands for want of just those steps soon after has a network that needs them, and waits
+	 * twice as long the next time, up to so many times; a time without a stand halves it again.
+	 */
+	static final long SETTLE_NANOS = 4_000_000_000L;
+	static final int SETTLE_LONGEST = 8;
+	/** A stand longer than this would have come with the steps played early, too. */
+	static final long SHORT_STAND_NANOS = 150_000_000L;
+	/**
+	 * A game that stands so often in so short a time, though the host makes its turns at the usual pace, has a network
+	 * that needs more steps in reserve. The last of these stands is then so long: the frames drop the time of it, as
+	 * it is more than the three steps they make up for, and all of it stays as the reserve.
+	 */
+	static final int STANDS_OFTEN = 3;
+	static final long STANDS_OFTEN_NANOS = 5_000_000_000L;
+	/** How long the host's pace is looked at before. */
+	private static final long PACE_NANOS = 2_000_000_000L;
+	/** How much later than its time a step has to be to count as a stand: a frame or two are nothing. */
+	private static final long LEAST_STAND_NANOS = 30_000_000L;
+	private static final int RELEASES_KEPT = 64;
+	/** What has to be left of the time a step lay ready when one is played early: most of a frame. */
+	private static final long LEFT_READY_NANOS = 10_000_000L;
+	static final long RESERVE_NANOS = 200_000_000L;
+	private static final long STEP_NANOS = 50_000_000L;
 	private static final long PACE_LOG_NANOS = 10_000_000_000L;
 
 	private final Turns turns;
@@ -193,6 +225,7 @@ public final class LockstepTurnManager implements GameTurnManager {
 	private boolean wasCatchingUp;
 	private IntConsumer tickListener;
 	private CSimulation simulation;
+	private LanStateDumps stateDumps;
 	private War3MapViewer viewer;
 	private boolean behind;
 	private boolean catchingUpFast;
@@ -200,6 +233,28 @@ public final class LockstepTurnManager implements GameTurnManager {
 	private long waitingSince;
 	private boolean easingOff;
 	private long easedOffAt;
+	private int settleTimes = 1;
+	/**
+	 * Since when it is watched how long the steps lie ready before they are made, and the shortest and the longest of
+	 * these times. Counted in steps, a few milliseconds of jitter look like two whole ones.
+	 */
+	private long watchedSince;
+	private long leastReady = Long.MAX_VALUE;
+	private long longestReady;
+	/** When the last steps were first seen to be released, and the number of the step after them. */
+	private final long[] releasedAt = new long[RELEASES_KEPT];
+	private int released;
+	/** Whether steps were played early that the network has not been seen to need. */
+	private boolean playedEarly;
+	/** Whether the frame had no time for an extra step that was due: the next one makes it. */
+	private boolean leftOut;
+	private boolean standing;
+	private long standingSince;
+	private long steppedAt;
+	private int stands;
+	private long standsSince;
+	private int releasedBefore;
+	private boolean makesReserve;
 	private long stepsWhileBehind;
 	private int mostBacklog;
 	private long commandDelayNanos = -1;
@@ -216,6 +271,8 @@ public final class LockstepTurnManager implements GameTurnManager {
 		this.checksumInterval = checksumInterval;
 		this.nanoClock = nanoClock;
 		this.easedOffAt = nanoClock.getAsLong() - CATCH_UP_INTERVAL_NANOS;
+		this.watchedSince = nanoClock.getAsLong();
+		this.steppedAt = this.watchedSince;
 		final ChecksumSteps own = game.checksumSteps(checksumInterval);
 		this.checksumSteps = own != null ? own : new ChecksumSteps() {
 			@Override
@@ -268,6 +325,13 @@ public final class LockstepTurnManager implements GameTurnManager {
 		if (this.play != null && this.restarter != null && this.play.takeRestart()) {
 			this.restarting = true;
 			this.leaving = true;
+			if (this.stateDumps != null) {
+				this.stateDumps.onDropped(this.simulation);
+			}
+			if (this.recording != null) {
+				// the game that is played again has a replay of its own
+				this.recording.doNotSave();
+			}
 			if (this.viewer != null) {
 				Log.warn("LAN: this game is not the others' game; " + this.viewer.describeOwnValues());
 				// it leaves the game's screen, which the render thread does, outside the step
@@ -279,6 +343,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 			return true;
 		}
 		return false;
+	}
+
+	/** Keeps what the game is made of when the players' games differ; null for none. */
+	public void setStateDumps(final LanStateDumps stateDumps) {
+		this.stateDumps = stateDumps;
 	}
 
 	/** Where the waiting window, the presence of the players and the host's loss are kept; null in a test. */
@@ -356,6 +425,7 @@ public final class LockstepTurnManager implements GameTurnManager {
 	@Override
 	public int extraSteps() {
 		final int backlog = backlogSteps();
+		noteReleased(this.game.tick() + backlog);
 		if (backlog > this.mostBacklog) {
 			this.mostBacklog = backlog;
 		}
@@ -369,12 +439,18 @@ public final class LockstepTurnManager implements GameTurnManager {
 		if ((backlog <= CATCH_UP_UNTIL_STEPS) || this.game.simPaused()) {
 			stopWaiting();
 		}
+		if (this.leftOut) {
+			this.leftOut = false;
+			if (!this.behind && !this.standing && (backlog > 0) && !this.game.simPaused()) {
+				return 1;
+			}
+		}
 		final boolean easedStep = !this.behind && (backlog > CATCH_UP_UNTIL_STEPS) && !this.game.simPaused()
 				&& easedStepDue();
 		if (this.play != null) {
 			logPace(backlog);
 		}
-		if (easedStep) {
+		if (easedStep || spareStep()) {
 			return 1;
 		}
 		if (!this.behind || this.game.simPaused()) {
@@ -391,6 +467,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 		return 1;
 	}
 
+	@Override
+	public void extraStepsLeftOut() {
+		this.leftOut = true;
+	}
+
 	private boolean easedStepDue() {
 		final long now = this.nanoClock.getAsLong();
 		if (!this.waiting) {
@@ -398,7 +479,7 @@ public final class LockstepTurnManager implements GameTurnManager {
 			this.waitingSince = now;
 		}
 		if (!this.easingOff) {
-			this.easingOff = (now - this.waitingSince) >= EASE_OFF_WAITING_NANOS;
+			this.easingOff = (now - this.waitingSince) >= (EASE_OFF_WAITING_NANOS * this.settleTimes);
 			if (!this.easingOff) {
 				return false;
 			}
@@ -407,7 +488,107 @@ public final class LockstepTurnManager implements GameTurnManager {
 			return false;
 		}
 		this.easedOffAt = now;
+		this.playedEarly = true;
+		watchAgain(now);
 		return true;
+	}
+
+	/** Whether to play a step that has lain ready longer than any the network needed (see {@link #SETTLE_NANOS}). */
+	private boolean spareStep() {
+		final long now = this.nanoClock.getAsLong();
+		if (this.behind || this.easingOff || this.standing || this.game.simPaused()) {
+			watchAgain(now);
+			return false;
+		}
+		if ((now - this.watchedSince) < (SETTLE_NANOS * this.settleTimes)) {
+			return false;
+		}
+		// what came and went meanwhile can come once more as large
+		final boolean spare = (this.leastReady != Long.MAX_VALUE)
+				&& (this.leastReady >= (STEP_NANOS + LEFT_READY_NANOS))
+				&& (this.leastReady >= (this.longestReady - this.leastReady));
+		if (this.playedEarly || !spare) {
+			this.settleTimes = Math.max(1, this.settleTimes / 2);
+		}
+		this.playedEarly = spare;
+		watchAgain(now);
+		return spare;
+	}
+
+	private void watchAgain(final long now) {
+		this.watchedSince = now;
+		this.leastReady = Long.MAX_VALUE;
+		this.longestReady = 0;
+	}
+
+	private void noteReleased(final int until) {
+		final long now = this.nanoClock.getAsLong();
+		for (int step = Math.max(this.released, until - RELEASES_KEPT); step < until; step++) {
+			this.releasedAt[step % RELEASES_KEPT] = now;
+		}
+		this.released = until;
+	}
+
+	private void noteReady(final int step) {
+		// one that no frame saw lying ready came in the frame that made it
+		final long ready = (step >= this.released) || (step < (this.released - RELEASES_KEPT)) ? 0
+				: this.steppedAt - this.releasedAt[step % RELEASES_KEPT];
+		this.leastReady = Math.min(this.leastReady, ready);
+		this.longestReady = Math.max(this.longestReady, ready);
+	}
+
+	/** The game wanted a step and has none. */
+	private void stands() {
+		if (!this.standing) {
+			this.standing = true;
+			this.standingSince = this.nanoClock.getAsLong();
+			// a host that makes its turns slower, for a slow device, leaves nothing to put aside
+			this.makesReserve = (this.stands >= STANDS_OFTEN) && ((this.standingSince - this.standsSince) >= PACE_NANOS)
+					&& ((((releasedSteps() - this.releasedBefore) + 1) * STEP_NANOS) >= (this.standingSince
+							- this.standsSince));
+		}
+	}
+
+	private int releasedSteps() {
+		return this.game.tick() + backlogSteps();
+	}
+
+	private boolean makesReserve() {
+		if (!this.makesReserve || !this.standing) {
+			return false;
+		}
+		final long now = this.nanoClock.getAsLong();
+		if ((now - this.standingSince) < RESERVE_NANOS) {
+			return true;
+		}
+		this.makesReserve = false;
+		this.stands = 0;
+		this.settleTimes = Math.min(SETTLE_LONGEST, Math.max(4, this.settleTimes * 2));
+		return false;
+	}
+
+	private void standsNoMore() {
+		if (!this.standing) {
+			return;
+		}
+		this.standing = false;
+		final long now = this.nanoClock.getAsLong();
+		watchAgain(now);
+		// a game that owes the frames a step wants each one long before its time, and is as even as another
+		final long stood = now - this.steppedAt - STEP_NANOS;
+		if (stood < LEAST_STAND_NANOS) {
+			return;
+		}
+		if ((this.stands == 0) || ((now - this.standsSince) > STANDS_OFTEN_NANOS)) {
+			this.stands = 0;
+			this.standsSince = now;
+			this.releasedBefore = releasedSteps();
+		}
+		this.stands++;
+		if (this.playedEarly && (stood <= SHORT_STAND_NANOS)) {
+			this.settleTimes = Math.min(SETTLE_LONGEST, this.settleTimes * 2);
+			this.playedEarly = false;
+		}
 	}
 
 	private void stopWaiting() {
@@ -452,8 +633,12 @@ public final class LockstepTurnManager implements GameTurnManager {
 		}
 		armCatchUp();
 		while (tick > this.allowedUntil) {
+			if (makesReserve()) {
+				return this.allowedUntil;
+			}
 			final TurnData turn = this.turns.poll();
 			if (turn == null) {
+				stands();
 				checkCaughtUp();
 				if (this.play != null) {
 					this.play.starved();
@@ -480,6 +665,7 @@ public final class LockstepTurnManager implements GameTurnManager {
 	public void whilePaused() {
 		// no extra steps are asked for while the game stands still
 		stopWaiting();
+		this.steppedAt = this.nanoClock.getAsLong();
 		if (restartRequested()) {
 			return;
 		}
@@ -531,10 +717,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 		this.wasCatchingUp = true;
 		final int tick = this.game.tick();
 		if (this.play != null && LanRejoin.progressDue(tick)) {
-			this.play.setCatchUp(true, tick, this.turns.catchUpSteps());
+			this.play.setCatchUp(true, this.turns.playingAgain(), tick, this.turns.catchUpSteps());
 		}
+		// A pause keeps the step of its own turn back until it ends, and only a player who is counted in can end it.
 		if (LanRejoin.caughtUp(this.lastTurnNumber, this.turns.catchUpTotal(), this.turns.received(), tick,
-				this.allowedUntil)) {
+				this.game.simPaused() ? tick - 1 : this.allowedUntil)) {
 			if (this.lastTurnNumber >= 0) {
 				this.turns.processed(this.lastTurnNumber);
 			}
@@ -543,6 +730,7 @@ public final class LockstepTurnManager implements GameTurnManager {
 	}
 
 	private void applyTurn(final TurnData turn) {
+		standsNoMore();
 		final long delay = this.turns.commandDelayNanos(turn);
 		if (delay >= 0) {
 			this.commandDelayNanos = delay;
@@ -600,6 +788,8 @@ public final class LockstepTurnManager implements GameTurnManager {
 
 	@Override
 	public void turnCompleted(final int gameTurnTick) {
+		this.steppedAt = this.nanoClock.getAsLong();
+		noteReady(gameTurnTick - 1);
 		checkCaughtUp();
 		if (this.waiting && (backlogSteps() <= CATCH_UP_UNTIL_STEPS)) {
 			// the next turn can be there before the extra steps are asked for, which would hide the break
@@ -611,6 +801,9 @@ public final class LockstepTurnManager implements GameTurnManager {
 		if (this.checksumSteps.afterStep(this.simulation)) {
 			this.turns.checksum(this.checksumSteps.startTick(), this.checksumSteps.value(),
 					this.checksumSteps.parts());
+		}
+		if (this.stateDumps != null) {
+			this.stateDumps.afterStep(this.simulation);
 		}
 		if (gameTurnTick == (this.allowedUntil + 1)) {
 			this.turns.processed(this.lastTurnNumber);
@@ -722,6 +915,11 @@ public final class LockstepTurnManager implements GameTurnManager {
 		@Override
 		public int received() {
 			return this.client.lastTurn();
+		}
+
+		@Override
+		public boolean playingAgain() {
+			return this.client.isPlayingAgain();
 		}
 
 		@Override

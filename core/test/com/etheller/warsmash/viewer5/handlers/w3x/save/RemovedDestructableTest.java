@@ -73,10 +73,10 @@ class RemovedDestructableTest {
 		world.game.removeDestructable(removed);
 		world.step(1);
 		CDestructable later = world.plant(3000, 3000);
-		for (int i = 0; (later.getHandleId() != removed.getHandleId()) && (i < 50); i++) {
+		for (int i = 0; (later.getScriptHandleId() != removed.getScriptHandleId()) && (i < 50); i++) {
 			later = world.plant(3000, 3000 - (i * 10));
 		}
-		assertEquals(removed.getHandleId(), later.getHandleId());
+		assertEquals(removed.getScriptHandleId(), later.getScriptHandleId());
 		hold(world, removed);
 		final byte[] file = world.save();
 
@@ -87,11 +87,11 @@ class RemovedDestructableTest {
 		loaded.load(file, FORMAT);
 		assertEquals(places(world), places(loaded));
 		final CDestructable kept = held(loaded);
-		assertNotSame(loaded.game.getDestructable(removed.getHandleId()), kept);
+		assertNotSame(loaded.game.getDestructable(later.getHandleId()), kept);
 		assertTrue(kept.isRemovedFromGame());
 		assertTrue(kept.isDead());
 		assertEquals(900f, kept.getX());
-		assertFalse(loaded.game.getDestructable(removed.getHandleId()).isRemovedFromGame());
+		assertFalse(loaded.game.getDestructable(later.getHandleId()).isRemovedFromGame());
 		// what a script still does with it does no harm
 		kept.setInvulnerable(true);
 		loaded.game.removeDestructable(kept);

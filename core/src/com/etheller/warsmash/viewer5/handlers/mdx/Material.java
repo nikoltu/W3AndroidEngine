@@ -13,4 +13,10 @@ public class Material {
 		this.layers = layers;
 	}
 
+	/** The material with the maps of one of its HD layers alone; itself when it has no more. */
+	Material hdLayer(final int start, final int count) {
+		return (start == 0) && (count == this.layers.size()) ? this
+				: new Material(this.model, this.shader, this.layers.subList(start, start + count));
+	}
+
 }

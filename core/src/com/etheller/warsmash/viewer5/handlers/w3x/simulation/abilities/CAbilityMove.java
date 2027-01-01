@@ -63,6 +63,11 @@ public class CAbilityMove extends AbstractCAbility {
 				// Measured on 1.29: a smart order on a corpse is refused.
 				break;
 			}
+			if ((orderId == OrderIds.smart) && (target instanceof CUnit) && isShutWayGate((CUnit) target)) {
+				// Measured on 1.29: a smart order on a Way Gate that is not active is refused.
+				receiver.targetCheckFailed(CommandStringErrorKeys.MUST_TARGET_A_UNIT_WITH_THIS_ACTION);
+				break;
+			}
 			if ((target instanceof CUnit) && (target != unit)) {
 				receiver.targetOk(target);
 			}
@@ -97,6 +102,11 @@ public class CAbilityMove extends AbstractCAbility {
 			receiver.orderIdNotAccepted();
 			break;
 		}
+	}
+
+	private static boolean isShutWayGate(final CUnit target) {
+		final CAbilityWayGate wayGate = target.getFirstAbilityOfType(CAbilityWayGate.class);
+		return (wayGate != null) && !wayGate.isGateEnabled();
 	}
 
 	@Override
@@ -198,6 +208,7 @@ public class CAbilityMove extends AbstractCAbility {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 

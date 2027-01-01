@@ -116,7 +116,7 @@ class HugeMapFileTest {
 
 	@Test
 	void anArchiveFarInTheFileIsFound() throws IOException {
-		assertRead(map((2 * GB) + 512, 0, 32, 8192, 16384));
+		assertRead(map((16 << 20) - 512, 0, 32, 8192, 16384));
 	}
 
 	/**

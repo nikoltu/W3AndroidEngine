@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityNoTargetSpellBase;
@@ -18,6 +19,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringE
 public class CAbilityResurrect extends CAbilityNoTargetSpellBase {
 	private float areaOfEffect;
 	private int numberOfCorpsesRaised;
+	@SavedDefault("false")
+	private boolean raisedUnitsInvulnerable;
 
 	public CAbilityResurrect(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -31,6 +34,7 @@ public class CAbilityResurrect extends CAbilityNoTargetSpellBase {
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
 		this.numberOfCorpsesRaised = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_A + level, 0);
+		this.raisedUnitsInvulnerable = worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_B + level, 0) != 0;
 		this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT + level, 0);
 	}
 
@@ -64,12 +68,6 @@ public class CAbilityResurrect extends CAbilityNoTargetSpellBase {
 		super.innerCheckCanUseSpell(game, unit, orderId, receiver);
 	}
 
-	/** Measured on 1.29: the dead stand up at the touch of the rune. */
-	@Override
-	public boolean isActingAtTouch() {
-		return true;
-	}
-
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		for (final CUnit unit : findCorpses(simulation, caster)) {
@@ -78,6 +76,9 @@ public class CAbilityResurrect extends CAbilityNoTargetSpellBase {
 				continue;
 			}
 			unit.resurrect(simulation);
+			if (this.raisedUnitsInvulnerable) {
+				unit.setInvulnerableSource(simulation, CUnit.ANIMATED_INVULNERABLE, true);
+			}
 			simulation.createTemporarySpellEffectOnUnit(unit, getAlias(), CEffectType.TARGET);
 			simulation.unitRaised(caster, unit);
 		}

@@ -84,7 +84,7 @@ class QueuedOrdersTest {
 	private static List<Integer> orders(final ContinuedGame game, final CUnit unit) {
 		final List<Integer> orders = new ArrayList<>();
 		for (final String line : game.said) {
-			if (line.contains("unit " + unit.getHandleId() + " ")) {
+			if (line.contains("unit " + unit.getScriptHandleId() + " ")) {
 				final int event = Integer.parseInt(line.split("event ")[1].split(" ")[0]);
 				if ((event >= UNIT_ISSUED_ORDER) && (event <= UNIT_ISSUED_TARGET_ORDER)) {
 					orders.add(Integer.parseInt(line.split("order ")[1]));

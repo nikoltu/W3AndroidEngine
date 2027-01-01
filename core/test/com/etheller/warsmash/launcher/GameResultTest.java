@@ -114,6 +114,17 @@ class GameResultTest {
 	}
 
 	@Test
+	void aGameThatRanOutOfMemoryIsAGamePlayedWithItsNotice() {
+		final GameResult ended = new GameResult();
+		ended.result = "quit";
+		assertNull(GameResult.fromJson(ended.toJson()).notice);
+		ended.notice = "The game ran out of memory";
+		final GameResult read = GameResult.fromJson(ended.toJson());
+		assertEquals("The game ran out of memory", read.notice);
+		assertFalse(read.failed());
+	}
+
+	@Test
 	void aFailedStartKeepsItsReasonUnderTheMap() {
 		final GameResult failed = new GameResult();
 		failed.result = "error";
@@ -125,6 +136,15 @@ class GameResultTest {
 		assertEquals(failed.map + "\nFileNotFoundException: data.003 (No such file)", read.failureText());
 		assertNull(GameResult.fromJson("{\"result\": \"error\", \"map\": \"a.w3x\"}").reason);
 		assertEquals("a.w3x", GameResult.fromJson("{\"result\": \"error\", \"map\": \"a.w3x\"}").failureText());
+	}
+
+	@Test
+	void aReasonThatNamesTheMapStandsAlone() {
+		final GameResult failed = new GameResult();
+		failed.result = "error";
+		failed.map = "/storage/Maps/Arena.w3x";
+		failed.reason = "Arena.w3x cannot be opened: access to the file was denied.";
+		assertEquals(failed.reason, failed.failureText());
 	}
 
 	@Test

@@ -2,11 +2,10 @@ package com.etheller.warsmash.android;
 
 import static com.etheller.warsmash.launcher.CustomGame.RACES;
 
-import java.text.SimpleDateFormat;
+import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -28,6 +27,7 @@ import com.etheller.warsmash.launcher.CampaignResult;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherDates;
 import com.etheller.warsmash.launcher.PlayerIcons;
 import com.etheller.warsmash.launcher.ProfileLogic;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -151,6 +151,7 @@ final class ProfileAchievementsPage extends ProfileViews {
 		float cy = pitch / 2;
 		for (int c = 0; c < CATEGORIES; c++) {
 			final int number = c;
+			final int from = list.getChildCount();
 			final List<AchievementDefs.Def> entries = of(c);
 			if (c == this.category) {
 				gold(list, 0, cy - (rowH / 2), inner, rowH);
@@ -166,13 +167,14 @@ final class ProfileAchievementsPage extends ProfileViews {
 			label(list, reached(entries) + " / " + entries.size(), d(36, 19), gold, inner - countW - d(12, 4), cy, countW,
 					RIGHT);
 			final View hit = new View(this.activity);
-			hit.setContentDescription(categoryName(c));
 			onTap(hit, false, v -> {
 				this.category = number;
 				this.activity.preferences.edit().putInt(KEY_CATEGORY, number).apply();
 				rebuild.run();
 			});
 			place(list, hit, 0, cy - (rowH / 2), inner, rowH);
+			Spoken.over(list, from, hit, categoryName(c), reached(entries) + " / " + entries.size());
+			Spoken.choice(hit, () -> this.category == number);
 			cy += pitch;
 		}
 		endAt(list, cy + d(10, 4));
@@ -191,7 +193,7 @@ final class ProfileAchievementsPage extends ProfileViews {
 		final float pitchX = w / columns;
 		final float size = Math.min(pitchX * 0.74f, d(200, 104));
 		final float rowPitch = size + d(150, 72);
-		final SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT);
+		final DateFormat dateFormat = LauncherDates.day();
 		float y = d(150, 70) + (size / 2);
 		for (int i = 0; i < entries.size(); i++) {
 			final AchievementDefs.Def def = entries.get(i);
@@ -288,7 +290,7 @@ final class ProfileAchievementsPage extends ProfileViews {
 		facts.append(hard ? glueLabel("HARD") : getString(R.string.profile_ach_any_difficulty));
 		final long time = open ? this.data.progress.unlockTime(def.id) : 0;
 		if (time > 0) {
-			facts.append(" · ").append(new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(time)));
+			facts.append(" · ").append(LauncherDates.day().format(new Date(time)));
 		}
 		label(box, facts, d(40, 20), text2, headX, inset + d(118, 56), w - headX - inset, LEFT);
 

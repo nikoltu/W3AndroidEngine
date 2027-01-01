@@ -18,6 +18,7 @@ import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.protocol.LanProtocol;
 import net.warsmash.lan.protocol.LanTimings;
 import net.warsmash.lan.transport.LanLoop;
+import net.warsmash.lan.transport.LanTime;
 
 /** Hosts and clients on loopback, one loop (network thread) per node, all closed by {@link #close()}. */
 public final class LanTestSupport implements AutoCloseable {
@@ -157,6 +158,76 @@ public final class LanTestSupport implements AutoCloseable {
 
 	private static int counter;
 
+	/** What the nodes go by; null once this is closed or when it is the machine's own time. */
+	private HandClock clock;
+
+	/** The time is a {@link HandClock}'s: nobody waits for it, and a busy machine makes nobody late. */
+	public LanTestSupport() {
+		this(true);
+	}
+
+	/** @param byHand false for a test about what the machine itself does in a time */
+	public LanTestSupport(final boolean byHand) {
+		this.clock = byHand ? HandClock.take() : null;
+	}
+
+	/** Before the first node: this test is about the machine's own time after all, or about its sockets'. */
+	void onTheMachinesTime() {
+		this.clock.giveBack();
+		this.clock = null;
+	}
+
+	HandClock clock() {
+		return this.clock;
+	}
+
+	/** Where the nodes find each other, for the sockets a test opens itself. */
+	HandNetwork network() {
+		return this.clock.network();
+	}
+
+	public static long nanos() {
+		return LanTime.current().nanos();
+	}
+
+	public static void sleep(final long ms) throws InterruptedException {
+		final LanTime time = LanTime.current();
+		if (time instanceof HandClock) {
+			((HandClock) time).sleep(ms);
+		}
+		else {
+			Thread.sleep(ms);
+		}
+	}
+
+	/** As a network thread that has no processor for so long. */
+	public static void standStill(final long ms) {
+		try {
+			sleep(ms);
+		}
+		catch (final InterruptedException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** Starts a thread the time waits for from now on. */
+	public static void start(final Thread thread) {
+		LanTime.current().start(thread);
+	}
+
+	/** As a network thread that is held up until somebody lets it go on. */
+	public static void standStill(final java.util.concurrent.CountDownLatch until) {
+		if (!((HandClock) LanTime.current()).await(() -> until.getCount() == 0, 0)) {
+			throw new IllegalStateException("the clock was given back");
+		}
+	}
+
+	public static void join(final Thread thread) throws InterruptedException {
+		while (thread.isAlive()) {
+			sleep(1);
+		}
+	}
+
 	private final List<LanLoop> loops = new ArrayList<LanLoop>();
 	public LanLoop hostLoop;
 	public LanHost host;
@@ -271,13 +342,13 @@ public final class LanTestSupport implements AutoCloseable {
 	}
 
 	public static void waitFor(final String what, final long ms, final BooleanSupplier condition) {
-		final long end = System.nanoTime() + scaled(ms) * 1000000L;
+		final long end = nanos() + scaled(ms) * 1000000L;
 		while (!condition.getAsBoolean()) {
-			if (System.nanoTime() > end) {
+			if (nanos() > end) {
 				throw new AssertionError("timed out waiting for " + what);
 			}
 			try {
-				Thread.sleep(2);
+				sleep(2);
 			}
 			catch (final InterruptedException e) {
 				Thread.currentThread().interrupt();
@@ -378,6 +449,10 @@ public final class LanTestSupport implements AutoCloseable {
 			this.host.archive().close();
 		}
 		this.loops.clear();
+		if (this.clock != null) {
+			this.clock.giveBack();
+			this.clock = null;
+		}
 	}
 
 	public static List<String> liveLanThreads() {

@@ -125,7 +125,7 @@ class LeftOutFilesTest {
 
 	@Test
 	void aDamagedTableOfTheMapsOwnRulesIsNotReplacedInTheSameGame() throws Exception {
-		put(this.folder.toPath(), UNIT_DATA, "ID;PWXL;N;E\r\nB;X2;Y3;D0\r\nC;Y1;X1;K\"unitID\"\r\nC;X2;K\"race\"\r\nC;Y2;X1;K\"hxxx\"\r\nC;X900;K\"cut\"\r\nE\r\n"
+		put(this.folder.toPath(), UNIT_DATA, "ID;PWXL;N;E\r\nB;X2;Y3;D0\r\nC;Y1;X1;K\"unitID\"\r\nC;X2;K\"race\"\r\nC;Y2;X1;K\"hxxx\"\r\nC;X0;K\"cut\"\r\nE\r\n"
 				.getBytes(StandardCharsets.US_ASCII));
 		final War3Map alone = map(false);
 		final DataTable table = new DataTable(StringBundle.EMPTY);
@@ -138,6 +138,20 @@ class LeftOutFilesTest {
 				Arrays.asList(same.getCompoundDataSource(), same.getMapContentsDataSource()));
 		same.setDataSource(running);
 		assertRefused(UNIT_DATA, () -> new DataTable(StringBundle.EMPTY).readSLK(running.graphicsIndependent(), UNIT_DATA));
+	}
+
+	/** Optimized maps have such tables, and a LAN game has to start with them as one player's does. */
+	@Test
+	void aMapsTableWithACellPastItsWidthIsReadInTheSameGame() throws Exception {
+		put(this.folder.toPath(), UNIT_DATA, "ID;PWXL;N;E\r\nB;X2;Y2;D0\r\nC;Y1;X1;K\"unitID\"\r\nC;X2;K\"race\"\r\nC;Y2;X1;K\"hfoo\"\r\nC;X2;K\"orc\"\r\nC;X3;K\"stray\"\r\nE\r\n"
+				.getBytes(StandardCharsets.US_ASCII));
+		for (final boolean sameGame : new boolean[] { false, true }) {
+			final War3Map map = map(sameGame);
+			final DataTable table = new DataTable(StringBundle.EMPTY);
+			assertTrue(table.readSLK(map, UNIT_DATA));
+			assertEquals("orc", table.get("hfoo").getField("race"));
+			assertEquals(Collections.emptyList(), map.getLeftOutFiles().getFiles());
+		}
 	}
 
 	@Test

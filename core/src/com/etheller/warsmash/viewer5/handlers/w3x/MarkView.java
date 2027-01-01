@@ -76,7 +76,7 @@ public final class MarkView {
 		}
 	}
 	/** Whether anything in the box may be seen. */
-	boolean mayShow(final float x0, final float y0, final float x1, final float y1, final float z0, final float z1) {
+	public boolean mayShow(final float x0, final float y0, final float x1, final float y1, final float z0, final float z1) {
 		return hidingPlane(x0, y0, x1, y1, z0, z1, -1) < 0;
 	}
 
@@ -107,11 +107,11 @@ public final class MarkView {
 		return ((plane.x * x) + (plane.y * y) + (plane.z * z) + plane.w) < -MARGIN;
 	}
 
-	float getLowest() {
+	public float getLowest() {
 		return this.lowest;
 	}
 
-	float getHighest() {
+	public float getHighest() {
 		return this.highest;
 	}
 }

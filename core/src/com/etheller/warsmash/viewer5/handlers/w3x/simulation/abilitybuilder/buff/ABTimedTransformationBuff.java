@@ -129,6 +129,24 @@ public class ABTimedTransformationBuff extends ABGenericTimedBuff {
 		return (this.formBefore != null) && this.formBefore.over ? this.formBefore.getTypeAfterForm() : this.targetType;
 	}
 
+	/** Whether the unit was in the given form when it took this one, or in one that was taken in it. */
+	public boolean isTakenIn(final ABTimedTransformationBuff form) {
+		return (this.formBefore != null) && ((this.formBefore == form) || this.formBefore.isTakenIn(form));
+	}
+
+	/** Puts a unit that died in the form back in its own: the forms below this one ended with the death as well. */
+	public void leaveFormsOfDeath(final CSimulation game, final CUnit unit) {
+		final ABTimedTransformationBuff below = (this.formBefore != null) && !this.formBefore.over ? this.formBefore
+				: null;
+		if (below != null) {
+			below.over = true;
+		}
+		leaveForm(game, unit, false);
+		if (below != null) {
+			below.leaveFormsOfDeath(game, unit);
+		}
+	}
+
 	/** Puts the unit back in its own form at once. */
 	public void leaveForm(final CSimulation game, final CUnit unit, final boolean playMorph) {
 		this.formReleased = true;

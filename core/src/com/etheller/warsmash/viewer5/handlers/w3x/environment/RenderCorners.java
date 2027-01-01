@@ -2,13 +2,15 @@ package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
 import com.etheller.warsmash.parsers.w3x.w3e.Corner;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CCliffLayout;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CTerrainCorner;
 
 /**
- * The corners of the drawn terrain. A big map has more than two hundred thousand of them, so their values are kept in
+ * The corners of the drawn terrain, and those the simulation has. A big map has more than two hundred thousand of them, so their values are kept in
  * arrays and not in an object each: the water row by row, as it is drawn, the rest column by column, as the cliffs are
- * laid out.
+ * laid out. The simulation's are in the saved games.
  */
 public final class RenderCorners implements CCliffLayout.Corners {
+	// the first five are the bits of Corner
 	private static final int MAP_EDGE = 1;
 	private static final int RAMP = 2;
 	private static final int BLIGHT = 4;
@@ -64,6 +66,40 @@ public final class RenderCorners implements CCliffLayout.Corners {
 		}
 	}
 
+	/**
+	 * @param corners      the corners of an older saved game, a column at a time
+	 * @param waterHeights the water height of each of them, row by row; the array is kept
+	 */
+	public RenderCorners(final CTerrainCorner[][] corners, final float[] waterHeights) {
+		this.columns = corners.length;
+		this.rows = corners[0].length;
+		final int count = this.columns * this.rows;
+		this.groundHeights = new float[count];
+		this.waterHeights = waterHeights;
+		this.flags = new short[count];
+		this.groundTextures = new byte[count];
+		this.groundVariations = new byte[count];
+		this.cliffTextures = new byte[count];
+		this.cliffVariations = new byte[count];
+		this.layerHeights = new byte[count];
+		for (int x = 0; x < this.columns; x++) {
+			for (int y = 0; y < this.rows; y++) {
+				final CTerrainCorner corner = corners[x][y];
+				final int index = index(x, y);
+				this.groundHeights[index] = corner.getGroundHeight();
+				this.flags[index] = (short) (corner.getMapEdge() | corner.getRamp() | corner.getBlight()
+						| corner.getWater() | corner.getBoundary() | (corner.cliff ? CLIFF : 0)
+						| (corner.romp ? ROMP : 0) | (corner.hideCliff ? HIDE_CLIFF : 0)
+						| (corner.openCliff ? OPEN_CLIFF : 0));
+				this.groundTextures[index] = (byte) corner.getGroundTexture();
+				this.groundVariations[index] = (byte) corner.getGroundVariation();
+				this.cliffTextures[index] = (byte) corner.getCliffTexture();
+				this.cliffVariations[index] = (byte) corner.getCliffVariation();
+				this.layerHeights[index] = (byte) corner.getLayerHeight();
+			}
+		}
+	}
+
 	private int index(final int x, final int y) {
 		if ((y < 0) || (y >= this.rows)) {
 			// it would be a corner of another column
@@ -82,7 +118,7 @@ public final class RenderCorners implements CCliffLayout.Corners {
 	}
 
 	/** The water heights of all corners, row by row; nothing changes them. */
-	float[] waterHeights() {
+	public float[] waterHeights() {
 		return this.waterHeights;
 	}
 

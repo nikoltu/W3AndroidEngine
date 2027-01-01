@@ -15,7 +15,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWorldCollision;
  * a walk of the trees for each of the thousands of points of a search. Valid for one search in one tick (units do
  * not move within it); anything that changed the units since, or a different kind of footprint, starts it afresh.
  */
-final class FootprintUnits {
+public final class FootprintUnits {
 	private static final int BUCKET_CELL_BITS = 3;
 	private static final int BUCKET_CELLS = 1 << BUCKET_CELL_BITS;
 	private static final float CELL = 32f;
@@ -44,6 +44,9 @@ final class FootprintUnits {
 	/** The squares filled for the current search, whose units are let go when the next one starts afresh. */
 	private int[] filled = new int[16];
 	private int filledCount;
+	/** Those of earlier searches, for the next squares reached: a square keeps nothing from one search to the next. */
+	private Bucket[] spare = new Bucket[16];
+	private int spareCount;
 	private int columns;
 	private int rows;
 	private float originX;
@@ -58,7 +61,7 @@ final class FootprintUnits {
 	private int unitChanges;
 	private float reach;
 
-	void prepare(final PathingGrid pathingGrid, final CWorldCollision worldCollision, final int searchEpoch,
+	public void prepare(final PathingGrid pathingGrid, final CWorldCollision worldCollision, final int searchEpoch,
 			final int gameTurnTick, final int cells, final MovementType type) {
 		final int changes = worldCollision.getUnitChanges();
 		if ((pathingGrid == this.grid) && (worldCollision == this.collision) && (searchEpoch == this.epoch)
@@ -93,16 +96,22 @@ final class FootprintUnits {
 	private void release() {
 		for (int i = 0; i < this.filledCount; i++) {
 			final Bucket bucket = this.buckets[this.filled[i]];
+			this.buckets[this.filled[i]] = null;
 			if (bucket.count > 0) {
 				java.util.Arrays.fill(bucket.units, 0, bucket.count, null);
 				bucket.count = 0;
 			}
+			bucket.stamp = 0;
+			if (this.spareCount == this.spare.length) {
+				this.spare = java.util.Arrays.copyOf(this.spare, this.spareCount * 2);
+			}
+			this.spare[this.spareCount++] = bucket;
 		}
 		this.filledCount = 0;
 	}
 
 	/** Whether a unit other than the two given stands where a footprint at the point would be blocked by it. */
-	boolean intersects(final float x, final float y, final CUnit firstToIgnore, final CUnit secondToIgnore) {
+	public boolean intersects(final float x, final float y, final CUnit firstToIgnore, final CUnit secondToIgnore) {
 		final boolean answer = lookUp(x, y, firstToIgnore, secondToIgnore);
 		if (CHECK) {
 			final boolean expected = this.collision.intersectsFootprintOtherThan(this.grid, x, y, this.footprintCells,
@@ -129,7 +138,13 @@ final class FootprintUnits {
 		final int slot = (bucketY * this.columns) + bucketX;
 		Bucket bucket = this.buckets[slot];
 		if (bucket == null) {
-			bucket = new Bucket();
+			if (this.spareCount > 0) {
+				bucket = this.spare[--this.spareCount];
+				this.spare[this.spareCount] = null;
+			}
+			else {
+				bucket = new Bucket();
+			}
 			this.buckets[slot] = bucket;
 		}
 		if (bucket.stamp != this.stamp) {

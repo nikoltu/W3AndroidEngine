@@ -202,6 +202,7 @@ final class ProfileToasts extends ProfileViews {
 		final TextView line = text(name, h * 0.29f, Color.WHITE);
 		fitWidth(line, 0.6f);
 		place(view, line, textX, h * 0.44f, textW, h * 0.4f);
+		final String spoken = Spoken.words(header, name);
 		if (more > 0) {
 			final TextView chip = chip("+" + more, h * 0.2f, true);
 			place(view, chip, w - chipW - (h * 0.16f), (h - (h * 0.36f)) / 2, chipW, h * 0.36f);
@@ -258,6 +259,9 @@ final class ProfileToasts extends ProfileViews {
 		view.setTranslationY(away);
 		hold[0] = () -> leave(view, data, away);
 		this.activity.root.addView(view, params);
+		view.announceForAccessibility(spoken);
+		// It is gone before a finger finds it.
+		Spoken.silent(view);
 		view.animate().translationY(0).setDuration(SLIDE_MILLIS).withEndAction(() -> view.postDelayed(hold[0], HOLD_MILLIS));
 	}
 

@@ -94,10 +94,12 @@ public class CBehaviorMoveThroughWayGate extends CBehaviorMoveIntoRangeFor imple
 		if (gate != null) {
 			final CAbilityWayGate wayGate = CAbilityWayGate.getWayGateAbility(simulation, this.unit, gate, true,
 					false);
-			if (this.direct) {
+			if (this.direct || (!this.returning && (wayGate != null)
+					&& wayGate.isDestinationBlockedFor(simulation, this.unit))) {
 				return arriveAtGate(simulation, gate, wayGate);
 			}
-			if ((wayGate != null) && wayGate.teleport(simulation, gate, this.unit)) {
+			if ((wayGate != null) && !wayGate.isDestinationBlockedFor(simulation, this.unit)
+					&& wayGate.teleport(simulation, gate, this.unit)) {
 				if (isOrderedAnew()) {
 					return this.unit.getCurrentBehavior();
 				}
@@ -163,7 +165,8 @@ public class CBehaviorMoveThroughWayGate extends CBehaviorMoveIntoRangeFor imple
 
 	private boolean leadsBackToGate(final CSimulation simulation, final CUnit gate) {
 		final CAbilityWayGate wayGate = CAbilityWayGate.getWayGateAbility(simulation, this.unit, gate, true, false);
-		if ((wayGate == null) || (wayGate.getDestination() == null) || this.unit.isMovementDisabled()) {
+		if ((wayGate == null) || (wayGate.getDestination() == null) || this.unit.isMovementDisabled()
+				|| wayGate.isDestinationBlockedFor(simulation, this.unit)) {
 			return false;
 		}
 		if (isFlyer()) {
@@ -183,7 +186,8 @@ public class CBehaviorMoveThroughWayGate extends CBehaviorMoveIntoRangeFor imple
 			}
 			final CAbilityWayGate returnWayGate = CAbilityWayGate.getWayGateAbility(simulation, this.unit, candidate,
 					true, false);
-			if ((returnWayGate == null) || (returnWayGate.getDestination() == null)) {
+			if ((returnWayGate == null) || (returnWayGate.getDestination() == null)
+					|| returnWayGate.isDestinationBlockedFor(simulation, this.unit)) {
 				continue;
 			}
 			final AbilityPointTarget back = returnWayGate.getDestination();
@@ -267,7 +271,7 @@ public class CBehaviorMoveThroughWayGate extends CBehaviorMoveIntoRangeFor imple
 				continue;
 			}
 			final AbilityPointTarget destination = wayGate.getDestination();
-			if (destination == null) {
+			if ((destination == null) || wayGate.isDestinationBlockedFor(simulation, this.unit)) {
 				continue;
 			}
 			final double viaGate = distance(this.unit.getX(), this.unit.getY(), candidate.getX(), candidate.getY())

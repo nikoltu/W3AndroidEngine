@@ -32,6 +32,7 @@ import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.launcher.LauncherLog;
 import com.etheller.warsmash.launcher.MenuScene;
+import com.etheller.warsmash.util.TemporaryCopy;
 
 /**
  * The game's recorded change from one main menu picture to another, drawn over the launcher. The transparency of the
@@ -183,7 +184,7 @@ final class DesktopTransition implements Runnable {
 		File file = this.data.getFile(this.path);
 		File copy = null;
 		if ((file == null) || !file.isFile()) {
-			copy = File.createTempFile("transition", ".webm");
+			copy = TemporaryCopy.make(null, "warsmash-transition", ".webm");
 			copy.deleteOnExit();
 			try (InputStream in = this.data.getResourceAsStream(this.path)) {
 				if (in == null) {

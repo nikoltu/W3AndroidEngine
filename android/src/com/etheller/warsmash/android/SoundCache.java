@@ -109,7 +109,7 @@ final class SoundCache {
 			}
 			if (file.getName().endsWith(".part")) {
 				if (!IN_USE.contains(file.getName().substring(0, file.getName().length() - 5))
-						&& ((now - file.lastModified()) > STALE_PART_MILLIS)) {
+						&& (Math.abs(now - file.lastModified()) > STALE_PART_MILLIS)) {
 					file.delete();
 				}
 				continue;
@@ -133,7 +133,8 @@ final class SoundCache {
 			if (total <= limit) {
 				break;
 			}
-			if (IN_USE.contains(file.getName()) || ((now - file.lastModified()) < RECENT_MILLIS)) {
+			// Copies made before the clock was set back have a time to come, and are not recent for that.
+			if (IN_USE.contains(file.getName()) || (Math.abs(now - file.lastModified()) < RECENT_MILLIS)) {
 				continue;
 			}
 			final long length = file.length();

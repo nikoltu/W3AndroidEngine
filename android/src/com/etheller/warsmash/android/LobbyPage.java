@@ -28,6 +28,7 @@ import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.SkinArt;
 import com.etheller.warsmash.launcher.lan.LanDelayMark;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
+import com.etheller.warsmash.launcher.lan.LanLobbyTeams;
 import com.etheller.warsmash.launcher.lan.LanLobbyView;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.lan.LanText;
@@ -55,11 +56,15 @@ final class LobbyPage extends LauncherViews {
 	private LauncherKit.GlueButton ready;
 	private LauncherKit.GlueButton primary;
 	private int shownVersion = -1;
+	/** The lobby's lines are counted from its first one: the first and the end of those that have a view. */
+	private int firstChat;
 	private int shownChat;
 	/** The map the minimap was asked for, and the picture that came for {@link #minimapPath}. */
 	private String minimapAsked;
 	private String minimapPath;
 	private Bitmap minimapBitmap;
+	/** What the map file of {@link #minimapPath} says of itself; null when it cannot be read. */
+	private GameCatalog.MapDetails mapDetails;
 	private TextView tooltip;
 	private boolean shown;
 	/** The tablet's name column of a slot row; the column heads stand over the choices after it. */
@@ -154,6 +159,7 @@ final class LobbyPage extends LauncherViews {
 		final float[] corner = b.actionSlot(2);
 		this.ready = action(view, 1, corner[0], corner[1], LauncherText.get("lan_ready"), v -> readyOrCancel());
 		this.shownVersion = -1;
+		this.firstChat = 0;
 		this.shownChat = 0;
 		this.activity.setPage(view, LauncherActivity.PAGE_LAN);
 		refresh();
@@ -291,6 +297,7 @@ final class LobbyPage extends LauncherViews {
 					return;
 				}
 				this.minimapPath = path;
+				this.mapDetails = details;
 				this.minimapBitmap = (details == null) || (details.minimap == null) ? null
 						: GameCatalog.bitmap(details.minimap);
 				if (this.shown) {
@@ -301,15 +308,30 @@ final class LobbyPage extends LauncherViews {
 		return null;
 	}
 
+	/** What the lobby's map says of itself, known when its minimap is; null until then. */
+	private GameCatalog.MapDetails lobbyMap() {
+		lobbyMinimap();
+		final java.io.File file = this.activity.lan().lobbyMapFile();
+		return (file != null) && file.getPath().equals(this.minimapPath) ? this.mapDetails : null;
+	}
+
 	private void fillChat(final LanLauncherModel model) {
 		final boolean t = this.activity.board.tablet;
 		final List<LanLauncherModel.ChatLine> lines = model.chat();
-		if (lines.size() < this.shownChat) {
+		final int gone = model.chatGone();
+		final int end = gone + lines.size();
+		if (end < this.shownChat) {
 			this.chatLines.removeAllViews();
+			this.firstChat = 0;
 			this.shownChat = 0;
 		}
-		for (int i = this.shownChat; i < lines.size(); i++) {
-			final LanLauncherModel.ChatLine line = lines.get(i);
+		final int old = Math.min(gone - this.firstChat, this.chatLines.getChildCount());
+		if (old > 0) {
+			this.chatLines.removeViews(0, old);
+		}
+		this.firstChat = gone;
+		for (int i = Math.max(gone, this.shownChat); i < end; i++) {
+			final LanLauncherModel.ChatLine line = lines.get(i - gone);
 			final TextView text;
 			if (line.system) {
 				text = lines(line.text, t ? 26 : 15, this.activity.art.text2(), 3);
@@ -322,8 +344,8 @@ final class LobbyPage extends LauncherViews {
 			}
 			this.chatLines.addView(text, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
 		}
-		if (this.shownChat != lines.size()) {
-			this.shownChat = lines.size();
+		if (this.shownChat != end) {
+			this.shownChat = end;
 			this.chatScroll.post(() -> this.chatScroll.fullScroll(View.FOCUS_DOWN));
 		}
 	}
@@ -362,8 +384,16 @@ final class LobbyPage extends LauncherViews {
 		final float rowH = t ? 104 : 92;
 		final float leftW = b.contentW - (t ? 760 : 470) - (t ? 36 : 10);
 		final float rowW = leftW - (2 * b.pageInset);
-		for (final LanLobbyView.Row row : view.rows) {
-			this.slotRows.addView(slotRow(view, row, rowW, rowH), new LinearLayout.LayoutParams(MATCH, px(rowH)));
+		for (final LanLobbyTeams.Group group : LanLobbyTeams.of(view.rows, lobbyMap())) {
+			if (group.heading != null) {
+				final TextView name = text(group.heading, t ? 34 : 21, this.activity.art.gold());
+				name.setGravity(Gravity.CENTER_VERTICAL);
+				name.setPadding(px(8), 0, px(8), 0);
+				this.slotRows.addView(name, new LinearLayout.LayoutParams(MATCH, px(t ? 60 : 40)));
+			}
+			for (final LanLobbyView.Row row : group.rows) {
+				this.slotRows.addView(slotRow(view, row, rowW, rowH), new LinearLayout.LayoutParams(MATCH, px(rowH)));
+			}
 		}
 		final int watching = view.watchers.size();
 		if (watching > 0 || view.canWatch) {
@@ -572,6 +602,7 @@ final class LobbyPage extends LauncherViews {
 			place(cell, block, x1, 0, nameW - 8, rowH);
 			if (row.kickable) {
 				askToKick(portrait, row);
+				Spoken.silent(portrait);
 				askToKick(block, row);
 			}
 		}
@@ -593,7 +624,7 @@ final class LobbyPage extends LauncherViews {
 			return cell;
 		}
 		final String[] races = glueList(CustomGame.RACES, 0);
-		final int teamCount = Math.max(1, view.rows.size());
+		final int teamCount = view.teams;
 		final String[] teams = new String[teamCount];
 		for (int i = 0; i < teamCount; i++) {
 			teams[i] = Integer.toString(i + 1);
@@ -603,20 +634,20 @@ final class LobbyPage extends LauncherViews {
 			colors[i] = glue(CustomGame.COLOR_NAMES[i][0]);
 		}
 		final boolean edit = row.editable;
-		place(cell, dropdown(races, Math.min(row.race, races.length - 1), edit && !row.raceFixed, ph, size,
-				c -> send(row, c, row.team, row.color, row.handicap)), xr, py, raceW, ph);
-		place(cell, dropdown(teams, Math.min(row.team, teams.length - 1), edit && !row.teamFixed, ph, size,
-				c -> send(row, row.race, c, row.color, row.handicap)), xr + raceW + gp, py, teamW, ph);
-		place(cell, dropdown(colors, Math.floorMod(row.color, CustomGame.PLAYER_COLORS.length), edit, ph, size,
+		place(cell, captioned(glue("RACE"), dropdown(races, Math.min(row.race, races.length - 1), edit && !row.raceFixed, ph, size,
+				c -> send(row, c, row.team, row.color, row.handicap))), xr, py, raceW, ph);
+		place(cell, captioned(glue("TEAM"), dropdown(teams, Math.min(row.team, teams.length - 1), edit && !row.teamFixed, ph, size,
+				c -> send(row, row.race, c, row.color, row.handicap))), xr + raceW + gp, py, teamW, ph);
+		place(cell, captioned(glue("COLOR"), dropdown(colors, Math.floorMod(row.color, CustomGame.PLAYER_COLORS.length), edit, ph, size,
 				c -> send(row, row.race, row.team, c, row.handicap), CustomGame.PLAYER_COLORS, () -> {
 					final LanLobbyView now = this.activity.lan().lobby();
 					return now == null ? null : now.takenColors(row.slot);
-				}),
+				})),
 				xr + raceW + teamW + (2 * gp), py, colW, ph);
 		if (t) {
 			final String[] handicaps = { "100%", "90%", "80%", "70%", "60%", "50%" };
-			place(cell, dropdown(handicaps, Math.max(0, Math.min(5, (100 - row.handicap) / 10)), edit, ph, size,
-					c -> send(row, row.race, row.team, row.color, 100 - (c * 10))), xr + raceW + teamW + colW + (3 * gp), py,
+			place(cell, captioned(LauncherText.get("lan_handicap"), dropdown(handicaps, Math.max(0, Math.min(5, (100 - row.handicap) / 10)), edit, ph, size,
+					c -> send(row, row.race, row.team, row.color, 100 - (c * 10)))), xr + raceW + teamW + colW + (3 * gp), py,
 					hcW, ph);
 		}
 		if (human) {
@@ -680,11 +711,6 @@ final class LobbyPage extends LauncherViews {
 			return false;
 		});
 		return box;
-	}
-
-	private float markTouch(final float drawn, final float rowH) {
-		return LauncherBoard.markTouch(drawn, rowH, this.activity.getResources().getDisplayMetrics().density,
-				this.activity.scale);
 	}
 
 	private static float kbmGap(final float size) {

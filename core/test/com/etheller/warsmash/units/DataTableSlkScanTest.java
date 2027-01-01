@@ -54,7 +54,7 @@ class DataTableSlkScanTest {
 		return -1;
 	}
 
-	private static boolean readLineRowsStartingAfterTheKey(final String text) throws IOException {
+	private static boolean readLineCellsOutOfOrder(final String text) throws IOException {
 		final int[] position = { 1, 1 };
 		int row = 1;
 		boolean rowStartedOffKey = false;
@@ -66,6 +66,9 @@ class DataTableSlkScanTest {
 			}
 			if ((record.startsWith("C;") || record.startsWith("F;")) && splitPosition(record, position)) {
 				if (position[1] != row) {
+					if (position[1] == 1) {
+						return true;
+					}
 					row = position[1];
 					rowStartedOffKey = (row > 1) && (position[0] != 1);
 				}
@@ -124,7 +127,7 @@ class DataTableSlkScanTest {
 				text.setLength(text.length() - 1);
 			}
 			final String table = text.toString();
-			assertEquals(readLineRowsStartingAfterTheKey(table), DataTable.hasRowsStartingAfterTheKey(table), table);
+			assertEquals(readLineCellsOutOfOrder(table), DataTable.hasCellsOutOfOrder(table), table);
 		}
 	}
 }

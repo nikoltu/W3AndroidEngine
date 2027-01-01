@@ -147,7 +147,7 @@ public enum MapIssue {
 		}
 		final War3Map map;
 		try {
-			map = War3MapViewer.beginLoadingMap(data, path);
+			map = War3MapViewer.openMapToLook(data, path);
 		}
 		catch (final IOException | RuntimeException e) {
 			return missingCounts && (e instanceof IllegalArgumentException) ? MISSING : NONE;

@@ -91,13 +91,13 @@ class CGroupMoveSpeedTest {
 		this.world.order(this.knight, new AbilityPointTarget(1500f, 1500f));
 		CGroupMove.linkMoving(Arrays.asList(fighter, this.footman, this.knight), false);
 		final CGroupMove group = this.knight.getMoveBehavior().getGroup();
-		assertEquals(SLOW, group.limitSpeed(this.knight, FAST));
+		assertEquals(SLOW, group.limitSpeed(this.world.simulation, this.knight, FAST));
 		final CBehaviorAttackMove attackMove = new CBehaviorAttackMove(fighter);
 		attackMove.joinGroup(group, 0f, 0f);
 		fighter.setAttackMoveBehavior(attackMove);
 		TestObjects.set(TestObjects.get(fighter, "orders"), "currentBehavior",
 				TestObjects.allocate(CBehaviorAttack.class));
-		assertEquals(FAST, group.limitSpeed(this.knight, FAST));
+		assertEquals(FAST, group.limitSpeed(this.world.simulation, this.knight, FAST));
 	}
 
 	@Test

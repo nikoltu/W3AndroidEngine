@@ -109,6 +109,7 @@ public final class UnitDetailsModel {
 	public boolean inventoryEnabled;
 	public int inventoryCapacity;
 	public final int[] itemTypeIds = new int[INVENTORY_SLOTS];
+	public final int[] itemHandles = new int[INVENTORY_SLOTS];
 	public final int[] itemCharges = new int[INVENTORY_SLOTS];
 	public final float[] itemCooldown = new float[INVENTORY_SLOTS];
 	public final float[] itemCooldownMax = new float[INVENTORY_SLOTS];
@@ -211,6 +212,7 @@ public final class UnitDetailsModel {
 		inventoryCapacity = 0;
 		for (int i = 0; i < INVENTORY_SLOTS; i++) {
 			itemTypeIds[i] = 0;
+			itemHandles[i] = 0;
 			itemCharges[i] = 0;
 			itemCooldown[i] = 0;
 			itemCooldownMax[i] = 0;
@@ -317,6 +319,7 @@ public final class UnitDetailsModel {
 		inventoryEnabled = other.inventoryEnabled;
 		inventoryCapacity = other.inventoryCapacity;
 		System.arraycopy(other.itemTypeIds, 0, itemTypeIds, 0, INVENTORY_SLOTS);
+		System.arraycopy(other.itemHandles, 0, itemHandles, 0, INVENTORY_SLOTS);
 		System.arraycopy(other.itemCharges, 0, itemCharges, 0, INVENTORY_SLOTS);
 		System.arraycopy(other.itemCooldown, 0, itemCooldown, 0, INVENTORY_SLOTS);
 		System.arraycopy(other.itemCooldownMax, 0, itemCooldownMax, 0, INVENTORY_SLOTS);

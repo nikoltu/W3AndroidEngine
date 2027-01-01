@@ -13,6 +13,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.NoSurvivedErrors;
 import com.etheller.warsmash.lan.LanCommandSender;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CMapDifficulty;
 import com.etheller.warsmash.lan.LanCommandValidator;
@@ -522,35 +523,109 @@ class SentDataTest {
 		replays(TALK, CHAIN);
 	}
 
+	/** A map written in Lua: each player sends 100 texts of 255 bytes of any kind in one step, from a coroutine. */
+	private static final String LUA = String.join("\n", "local Sender = {}", "Sender.__index = Sender",
+			"Sender.__call = function(self, text) self.sent = self.sent + 1 return BlzSendSyncData(self.prefix, text) end",
+			"local function sum(text) local n = 0 for i = 1, #text do n = (n * 31 + text:byte(i)) % 1000003 end return n end",
+			"local heard, round = {}, 0", "local function listen(prefix, heardIt)", "  local t = CreateTrigger()",
+			"  for i = 0, 1 do BlzTriggerRegisterPlayerSyncEvent(t, Player(i), prefix, false) end",
+			"  TriggerAddAction(t, heardIt)", "end",
+			"local function pack(from, i) return string.pack('>I2I2', from, i) .. string.rep(string.char(i, 0, 255 - i), 83) .. 'zz' end",
+			"local function long()", "  local from = GetPlayerId(GetTriggerPlayer())", "  local data = BlzGetTriggerSyncData()",
+			"  local ok, sender, i = pcall(string.unpack, '>I2I2', data)",
+			"  if not ok then Say('broken') return end", "  heard[from] = (heard[from] or 0) + 1",
+			"  if #data ~= 255 or sum(data) ~= sum(pack(from, i)) then goto wrong end",
+			"  if sender ~= from or i ~= (heard[from] - 1) % 100 + 1 then goto wrong end",
+			"  if i % 50 == 0 then Say('long ' .. from .. ' ' .. heard[from]) end", "  do return end",
+			"  ::wrong:: Say('wrong ' .. from .. ' ' .. i)", "end", "local function short()",
+			"  Say('short ' .. GetPlayerId(GetTriggerPlayer()) .. ' ' .. BlzGetTriggerSyncPrefix() .. '=' .. BlzGetTriggerSyncData())",
+			"  if BlzGetTriggerSyncData() == 'fail' then error({}) end", "end", "local function send()",
+			"  round = round + 1", "  local me = GetPlayerId(GetLocalPlayer())",
+			"  local to = setmetatable({prefix = 'long', sent = 0}, Sender)",
+			"  local next = coroutine.wrap(function() for i = 1, 100 do coroutine.yield(pack(me, i)) end end)",
+			"  for text in next do assert(to(text)) end",
+			// taken or not, by the sender alone
+			"  local taken = {}", "  for _, sent in ipairs({{'', 'a'}, {string.rep('q', 256), 'a'}, {'s', string.rep('x', 256)},",
+			"      {'s', string.rep('\\195\\164', 128)}, {'S', 'other case'}, {'s ', 'space'}, {'s', 'fail'}, {'s', 'after'},",
+			"      {string.rep('q', 255), ''}, {'s\\0t', 'zero'}}) do",
+			"    taken[#taken + 1] = BlzSendSyncData(sent[1], sent[2]) and 'y' or 'n'", "  end",
+			"  Say('taken ' .. table.concat(taken) .. ' ' .. to.sent)", "end", "function main()", "  listen('long', long)",
+			"  for _, prefix in ipairs({'s', 'S', string.rep('q', 255), '', 's\\0t'}) do listen(prefix, short) end",
+			"  Say('outside [' .. BlzGetTriggerSyncPrefix() .. BlzGetTriggerSyncData() .. ']')",
+			"  TimerStart(CreateTimer(), 0.5, true, function() if round < 2 then send() end end)", "end");
+
+	private static Talk luaTalk() {
+		return new Talk() {
+			@Override
+			boolean inLua() {
+				return true;
+			}
+
+			@Override
+			String lua() {
+				return LUA;
+			}
+		};
+	}
+
+	@Test
+	@NoSurvivedErrors.Expected("One handler fails on purpose")
+	void manyLongTextsOfAMapInLuaComeWholeAndInOrder() throws IOException {
+		final Machine[] machines = play(luaTalk(), 40, 3, 0);
+		assertEquals(machines[0].game.said, machines[1].game.said);
+		final List<String> expected = new ArrayList<>(Collections.singletonList("outside []"));
+		for (int round = 0; round < 2; round++) {
+			expected.add("taken nnnnyyyyyy 100");
+			for (int player = 0; player < 2; player++) {
+				expected.add("long " + player + " " + ((round * 100) + 50));
+				expected.add("long " + player + " " + ((round * 100) + 100));
+				expected.addAll(Arrays.asList("short " + player + " S=other case", "short " + player + " s=fail",
+						"short " + player + " s=after", "short " + player + " " + "q".repeat(255) + "=",
+						"short " + player + " s\0t=zero"));
+			}
+		}
+		assertEquals(expected, withoutSteps(machines[0].game.said));
+		close(machines);
+	}
+
+	@Test
+	@NoSurvivedErrors.Expected("One handler fails on purpose")
+	void aReplayOfAMapInLuaHearsItAgain() throws IOException {
+		replay(luaTalk());
+	}
+
 	private static void replays(final String[]... scripts) throws IOException {
 		for (final String[] script : scripts) {
-			final Talk story = new Talk(script);
-			final ContinuedGame played = new ContinuedGame(story);
-			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-			final CReplayRecorder recorder = new CReplayRecorder(played.game,
-					new CReplayWriter(bytes, header()), 5, SimulationChecksum::compute);
-			played.stepped = recorder::afterStep;
-			played.playTo(40);
-			recorder.finish();
-			final ContinuedGame again = new ContinuedGame(story);
-			// a replay takes nothing from its viewer, nor from the scripts of the viewer's machine
-			final List<byte[]> ignored = new ArrayList<>();
-			again.sink = new LanCommandSender(ignored::add);
-			final CReplay replay = CReplay.read(new ByteArrayInputStream(bytes.toByteArray()));
-			TestObjects.set(again.viewer(), "replaySession", playbackOf(replay.getHeader()));
-			final CReplayPlayer player = new CReplayPlayer(replay, again.game, SimulationChecksum::compute);
-			again.stepped = player::afterStep;
-			for (int step = 1; step <= 40; step++) {
-				player.beforeStep();
-				again.playTo(step);
-			}
-			assertEquals(-1, player.getDesyncTick(), player.report());
-			// what was given after the last step is in no replay
-			assertEquals(played.said.subList(0, again.said.size()), again.said);
-			assertTrue(played.said.size() - again.said.size() < 8);
-			assertTrue(!ignored.isEmpty());
-			played.close();
-			again.close();
+			replay(new Talk(script));
 		}
+	}
+
+	private static void replay(final Talk story) throws IOException {
+		final ContinuedGame played = new ContinuedGame(story);
+		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		final CReplayRecorder recorder = new CReplayRecorder(played.game,
+				new CReplayWriter(bytes, header()), 5, SimulationChecksum::compute);
+		played.stepped = recorder::afterStep;
+		played.playTo(40);
+		recorder.finish();
+		final ContinuedGame again = new ContinuedGame(story);
+		// a replay takes nothing from its viewer, nor from the scripts of the viewer's machine
+		final List<byte[]> ignored = new ArrayList<>();
+		again.sink = new LanCommandSender(ignored::add);
+		final CReplay replay = CReplay.read(new ByteArrayInputStream(bytes.toByteArray()));
+		TestObjects.set(again.viewer(), "replaySession", playbackOf(replay.getHeader()));
+		final CReplayPlayer player = new CReplayPlayer(replay, again.game, SimulationChecksum::compute);
+		again.stepped = player::afterStep;
+		for (int step = 1; step <= 40; step++) {
+			player.beforeStep();
+			again.playTo(step);
+		}
+		assertEquals(-1, player.getDesyncTick(), player.report());
+		// what was given after the last step is in no replay
+		assertEquals(played.said.subList(0, again.said.size()), again.said);
+		assertTrue(played.said.size() - again.said.size() < 8);
+		assertTrue(!ignored.isEmpty());
+		played.close();
+		again.close();
 	}
 }

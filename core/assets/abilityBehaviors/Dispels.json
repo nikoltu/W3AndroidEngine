@@ -1,8 +1,17 @@
 {
 	"abilityList": [{
-		"ids": [{"id":"Adis", "castId": "dispel"},{"id":"Adch", "castId": "disenchant"},{"id":"AIdi", "castId": "itemdispelaoe"}],
+		"ids": [{"id":"Adis", "castId": "dispel"},{"id":"AIdi", "castId": "itemdispelaoe"}],
 		"type": "NORMAL_POINTTARGET",
 		"reuseActions": {
+			"tellHit": [{
+				"type": "raiseSpellHitEvents",
+				"source": {
+					"type": "getCastingUnit"
+				},
+				"target": {
+					"type": "getEnumUnit"
+				}
+			}],
 			"dispelLoc": [{
 					"type": "createTemporarySpellEffectOnUnit",
 					"target": {
@@ -52,6 +61,12 @@
 								"type": "getAlias"
 							},
 							"effectType": "TARGET"
+						},{
+							"type": "runReuseAction",
+							"name": {
+								"type": "rawString",
+								"value": "tellHit"
+							}
 						},{
 							"type": "if",
 							"condition": {
@@ -158,9 +173,16 @@
 			}
 		}]
 	},{
+		"ids": [{"id":"Adch", "castId": "disenchant"}],
+		"type": "INHERIT",
+		"parentId": "Adis",
+		"reuseActions": {
+			"tellHit": []
+		}
+	},{
 		"ids": [{"id":"Adtn", "castId": "detonate"}],
 		"type": "INHERIT",
-		"parentId": "Adch",
+		"parentId": "Adis",
 		"onEndCasting": [{
 				"type": "runReuseAction",
 				"name": {
@@ -949,6 +971,15 @@
 			"buffType": "SNARED"
 		}],
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 			"type": "if",
 			"condition": {
 				"type": "notNull",
@@ -1125,6 +1156,14 @@
 						}
 					},
 					"thenActions": [{
+							"type": "raiseSpellHitEvents",
+							"source": {
+								"type": "getCastingUnit"
+							},
+							"target": {
+								"type": "getAbilityTargetedUnit"
+							}
+						},{
 							"type": "damageTarget",
 							"source": {
 								"type": "getCastingUnit"
@@ -1257,6 +1296,15 @@
 			}]
 		},
 		"onEndCasting": [{
+			"type": "createTemporarySpellEffectOnUnit",
+			"target": {
+				"type": "getCastingUnit"
+			},
+			"id": {
+				"type": "getAlias"
+			},
+			"effectType": "CASTER"
+		},{
 			"type": "if",
 			"condition": {
 				"type": "notNull",

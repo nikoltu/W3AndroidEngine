@@ -22,6 +22,8 @@ public class BLTEContent {
 	 */
 	private static final int HASH_LENGTH = 16;
 
+	private static final int ENTRY_LENGTH = Integer.BYTES + Integer.BYTES + HASH_LENGTH;
+
 	private final long compressedSize;
 	private final long decompressedSize;
 	private final byte[] hash = new byte[HASH_LENGTH];
@@ -104,6 +106,9 @@ public class BLTEContent {
 			entryCount = be24Buffer.getInt(0);
 			if (entryCount == 0) {
 				throw new MalformedCASCStructureException("explicit zero entry count");
+			}
+			if (blteBuffer.remaining() != ((long) entryCount * ENTRY_LENGTH)) {
+				throw new MalformedCASCStructureException("entry count does not match the header");
 			}
 		} catch (final BufferUnderflowException e) {
 			throw new MalformedCASCStructureException("header goes out of bounds");

@@ -78,6 +78,7 @@ public class DdsTexture extends RawOpenGLTextureResource {
 						this.fileBytes = null;
 						this.prepareError = new RuntimeException("Out of memory reading " + this.fetchUrl, e);
 					}
+					findEmptyParts();
 					return heldBytes();
 				}, this::finishLoad, this::dropPrepared)) {
 					setPending(true);
@@ -109,6 +110,7 @@ public class DdsTexture extends RawOpenGLTextureResource {
 						queuedBytes();
 						prepare(limit, compress);
 					}
+					findEmptyParts();
 					return heldBytes();
 				}, this::finishLoad, this::dropPrepared)) {
 					setPending(true);
@@ -210,6 +212,15 @@ public class DdsTexture extends RawOpenGLTextureResource {
 		return preparedBytes() + (this.fileBytes != null ? this.fileBytes.length : 0);
 	}
 
+	private void findEmptyParts() {
+		if (this.preparedBlocks != null) {
+			this.preparedBlocks.findEmptyParts();
+		}
+		else if (this.preparedLevels != null) {
+			this.preparedLevels.findEmptyParts();
+		}
+	}
+
 	private long preparedBytes() {
 		return this.preparedBlocks != null ? this.preparedBlocks.byteCount()
 				: this.preparedLevels != null ? this.preparedLevels.byteCount() : 0;
@@ -286,6 +297,7 @@ public class DdsTexture extends RawOpenGLTextureResource {
 			final OffHeapBlock block = OffHeapBlock.copyOf(bytes);
 			final CompressedMips blocks = DdsDecoder.blocks(block, limit);
 			if (blocks != null) {
+				blocks.findEmptyParts();
 				update(blocks);
 				return;
 			}
@@ -295,11 +307,15 @@ public class DdsTexture extends RawOpenGLTextureResource {
 			final CompressedMips blocks = TextureTranscoder.transcode(this.fetchUrl, bytes, limit,
 					() -> DdsDecoder.decode(file, limit, true).getLevels(), DdsDecoder.isNormalMap(file));
 			if (blocks != null) {
+				blocks.findEmptyParts();
 				update(blocks);
 				return;
 			}
 		}
 		final DdsDecoder image = DdsDecoder.decode(file, limit, true);
+		if (!shadow) {
+			image.getLevels().findEmptyParts();
+		}
 		update(image.getLevels(), false);
 	}
 

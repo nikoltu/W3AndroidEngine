@@ -16,6 +16,7 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.lua.LuaState;
 import com.etheller.warsmash.parsers.jass.BlizzardSupplement;
 import com.etheller.warsmash.parsers.jass.CommonSupplement;
+import com.etheller.warsmash.util.KeptBetweenGames;
 import com.etheller.warsmash.util.Log;
 
 /**
@@ -38,6 +39,7 @@ public final class LuaMapScript {
 			"local arithmetic = {__ra, __rs, __rm, __rd, __req, __i2r, __href, __hkeep, __stop, __heq,"
 					+ " __wc_variable}",
 			"local function run(name, chunk, ...)",
+			"  if __renew then __renew() end",
 			"  local ok, err = xpcall(chunk, __wc_traceback, ...)",
 			"  if not ok then __report(name .. ': ' .. tostring(err)) end",
 			"  return ok",
@@ -126,7 +128,8 @@ public final class LuaMapScript {
 
 	/**
 	 * @param mapInJass whether the map's script is JASS written out as Lua
-	 * @param keep whether a later load will want it again (the lobby's), or it is the last (the game's)
+	 * @param keep whether a later load will want it again (the lobby's), or it is the game's, which leaves it to the
+	 *            next game
 	 */
 	private static synchronized byte[] blizzardAsLua(final DataSource map, final boolean mapInJass, final boolean keep)
 			throws IOException {
@@ -144,6 +147,9 @@ public final class LuaMapScript {
 		digest.update(blizzard);
 		final byte[] sources = digest.digest();
 		WrittenBlizzard written = writtenBlizzard.get();
+		if (written == null) {
+			written = KeptBetweenGames.find("blizzard.j as Lua", sources, WrittenBlizzard.class);
+		}
 		if ((written == null) || (written.mapInJass != mapInJass) || !Arrays.equals(written.sources, sources)) {
 			final String commonFile = new String(common, StandardCharsets.UTF_8);
 			final String commonText = commonFile + "\n" + CommonSupplement.missingFrom(commonFile);
@@ -154,6 +160,9 @@ public final class LuaMapScript {
 			written = new WrittenBlizzard(sources, mapInJass, text.getBytes(StandardCharsets.UTF_8));
 		}
 		writtenBlizzard = new SoftReference<>(keep ? written : null);
+		if (!keep) {
+			KeptBetweenGames.keep("blizzard.j as Lua", sources, written);
+		}
 		return written.lua;
 	}
 
@@ -194,6 +203,9 @@ public final class LuaMapScript {
 			if (mapInJass) {
 				environment.runEngineChunk("__map_written = true");
 				environment.setMapInJass();
+			}
+			else {
+				host.mapIsInLua();
 			}
 			environment.runEngineChunk(DRIVER);
 		}

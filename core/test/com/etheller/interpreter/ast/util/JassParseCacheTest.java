@@ -10,7 +10,11 @@ import java.util.Collections;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.interpreter.ast.debug.DebuggingJassStatement;
+import com.etheller.interpreter.ast.definition.JassFunctionDefinitionBlock;
+import com.etheller.interpreter.ast.expression.ArithmeticJassExpression;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.interpreter.ast.statement.JassReturnStatement;
 import com.etheller.interpreter.ast.value.visitor.IntegerJassValueVisitor;
 
 /**
@@ -67,5 +71,27 @@ class JassParseCacheTest {
 		assertNotSame(lobby.everythingElse.get(0), game.everythingElse.get(0));
 		assertEquals(14, run(lobby));
 		assertEquals(15, run(game));
+	}
+
+	/** The parse of a big script is mostly these, and all of it is held until the last function is compiled. */
+	@Test
+	void whatComesAgainInAScriptIsHeldOnce() throws Exception {
+		final JassProgram program = load("cache-test-again.j", String.join("\n", //
+				"function A takes integer x returns integer", "    return x + 70000", "endfunction", //
+				"function B takes integer x returns integer", "    return x + 70000", "endfunction", ""), false);
+		final JassFunctionDefinitionBlock first = (JassFunctionDefinitionBlock) program.everythingElse.get(0);
+		final JassFunctionDefinitionBlock second = (JassFunctionDefinitionBlock) program.everythingElse.get(1);
+		assertSame(first.getReturnType(), second.getReturnType());
+		assertSame(first.getReturnType(), first.getParameterDefinitions().get(0).getTypeToken());
+		assertSame(first.getQualifiers(), second.getQualifiers());
+		final ArithmeticJassExpression sum = returned(first);
+		final ArithmeticJassExpression other = returned(second);
+		assertSame(sum.getLeftExpression(), other.getLeftExpression());
+		assertSame(sum.getRightExpression(), other.getRightExpression());
+	}
+
+	private static ArithmeticJassExpression returned(final JassFunctionDefinitionBlock function) {
+		final DebuggingJassStatement line = (DebuggingJassStatement) function.getStatements().get(0);
+		return (ArithmeticJassExpression) ((JassReturnStatement) line.getDelegate()).getExpression();
 	}
 }

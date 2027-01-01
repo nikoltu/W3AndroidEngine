@@ -39,6 +39,7 @@ import android.widget.Toast;
 import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.EpicWar;
 import com.etheller.warsmash.launcher.LauncherBoard;
+import com.etheller.warsmash.launcher.LauncherStrings;
 import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.MapDownloads;
 import com.etheller.warsmash.launcher.MapFolders;
@@ -56,8 +57,9 @@ final class MapsPage extends LauncherViews {
 
 	private MapSources source = MapSources.EPICWAR;
 	private String query = "";
-	private int pageNumber = 1;
-	private EpicWar.Page lastPage;
+	private final EpicWar.Listing found = new EpicWar.Listing();
+	/** How far the results were scrolled when the browser took their place. */
+	private int resultScroll;
 	private int searchRun;
 	private LinearLayout resultRows;
 	private TextView resultNote;
@@ -66,14 +68,18 @@ final class MapsPage extends LauncherViews {
 	private TextView statusText;
 	/** The width the status line has beside the progress and the buttons. */
 	private float statusBeside;
+	/** The same beside both Open buttons. */
+	private float statusBesideBoth;
 	private View progressBar;
 	private FrameLayout progressTrack;
 	private LauncherKit.GlueButton openButton;
+	/** Left of the other: the maps, where a campaign was installed with them. */
+	private LauncherKit.GlueButton openMapsButton;
 	private LauncherKit.GlueButton dismissButton;
 	private LauncherKit.GlueButton cancelButton;
 	private volatile boolean cancelRequested;
 	private volatile boolean downloading;
-	private MapDownloads.Installed installed;
+	private boolean campaignInstalled;
 	/** Downloads of every launcher of this process that are not over; the interface thread's. */
 	private static int running;
 
@@ -218,7 +224,7 @@ final class MapsPage extends LauncherViews {
 		field.setText(this.query);
 		place(content, field, 0, top, b.contentW - searchW - 16, fieldH);
 		final LauncherKit.GlueButton go = button(getString(R.string.mapdl_search), fieldH, t ? 34 : 26,
-				v -> search(field.getText().toString(), 1, true));
+				v -> search(field.getText().toString(), true));
 		go.setTone(LauncherKit.GlueButton.TONE_CONFIRM);
 		place(content, go, b.contentW - searchW, top, searchW, fieldH);
 		field.setOnEditorActionListener((v, action, event) -> {
@@ -236,8 +242,11 @@ final class MapsPage extends LauncherViews {
 		this.resultNote.setVisibility(View.GONE);
 		place(panel, this.resultNote, frame + 8, frame + 8, b.contentW - (2 * frame) - 16, -1);
 		this.activity.setPage(view, LauncherActivity.PAGE_MAPS);
-		if (this.lastPage != null) {
-			fillResults(this.lastPage, false);
+		if (!this.found.isEmpty()) {
+			fillResults(this.found.results());
+			final int scrolled = this.resultScroll;
+			final View scroll = (View) this.resultRows.getParent();
+			scroll.post(() -> scroll.scrollTo(0, scrolled));
 		}
 	}
 
@@ -259,20 +268,22 @@ final class MapsPage extends LauncherViews {
 		return field;
 	}
 
-	private void search(final String text, final int page, final boolean fresh) {
+	private void search(final String text, final boolean fresh) {
 		final String off = MapSources.EPICWAR.unavailableText();
 		if (off != null) {
 			unavailable(MapSources.EPICWAR, off);
 			return;
 		}
 		this.query = text.trim();
-		this.pageNumber = page;
 		final int run = ++this.searchRun;
 		final int generation = this.activity.generation;
 		if (fresh) {
+			this.activity.dialogs.hideKeyboard(this.resultRows);
 			this.resultRows.removeAllViews();
-			this.lastPage = null;
+			this.found.clear();
+			this.resultScroll = 0;
 		}
+		final int page = this.found.nextPage();
 		this.resultNote.setText(R.string.mapdl_searching);
 		this.resultNote.setTextColor(this.activity.art.text2());
 		this.resultNote.setVisibility(View.VISIBLE);
@@ -301,39 +312,37 @@ final class MapsPage extends LauncherViews {
 					unavailable(MapSources.EPICWAR, error.why.text);
 					return;
 				}
-				this.lastPage = result;
-				fillResults(result, page > 1);
+				this.found.add(result);
+				fillResults(result.results);
 			});
 		}, "EpicWarSearch").start();
 	}
 
-	private void fillResults(final EpicWar.Page page, final boolean append) {
+	/** Adds the maps that came to the list. */
+	private void fillResults(final List<EpicWar.Result> added) {
 		final LauncherBoard b = this.activity.board;
 		final boolean t = b.tablet;
 		final float rowH = t ? 112 : 96;
 		final float rowW = b.contentW - (2 * b.pageInset);
-		if (!append) {
-			this.resultRows.removeAllViews();
-		}
-		else if (this.resultRows.getChildCount() > 0) {
+		if (this.resultRows.getChildCount() > 0) {
 			// The "More" row of the last page gives way to the maps of the next.
 			final View last = this.resultRows.getChildAt(this.resultRows.getChildCount() - 1);
 			if ("more".equals(last.getTag())) {
 				this.resultRows.removeView(last);
 			}
 		}
-		this.resultNote.setVisibility(page.results.isEmpty() && this.resultRows.getChildCount() == 0 ? View.VISIBLE
+		this.resultNote.setVisibility(added.isEmpty() && this.resultRows.getChildCount() == 0 ? View.VISIBLE
 				: View.GONE);
 		this.resultNote.setText(R.string.mapdl_no_results);
-		for (final EpicWar.Result result : page.results) {
+		for (final EpicWar.Result result : added) {
 			this.resultRows.addView(resultRow(result, rowW, rowH), new LinearLayout.LayoutParams(MATCH, px(rowH)));
 		}
-		if (page.hasNext) {
+		if (this.found.hasNext()) {
 			final TextView more = text(getString(R.string.mapdl_more), rowH * 0.4f, this.activity.art.gold());
 			more.setGravity(Gravity.CENTER_VERTICAL);
 			more.setPadding(px(30), 0, 0, 0);
 			more.setTag("more");
-			onTap(more, false, v -> search(this.query, this.pageNumber + 1, false));
+			onTap(more, false, v -> search(this.query, false));
 			this.resultRows.addView(more, new LinearLayout.LayoutParams(MATCH, px(rowH)));
 		}
 	}
@@ -360,7 +369,7 @@ final class MapsPage extends LauncherViews {
 		texts.addView(title, new LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT));
 		final StringBuilder facts = new StringBuilder();
 		for (final String part : new String[] { result.author.isEmpty() ? "" : result.author, result.size,
-			result.downloads.isEmpty() ? "" : getString(R.string.mapdl_downloads_short, result.downloads),
+			result.downloads.isEmpty() ? "" : getString(result.downloads.equals("1") ? R.string.mapdl_downloads_short_one : R.string.mapdl_downloads_short, result.downloads),
 			t ? result.category : "", t ? result.date : "" }) {
 			if (!part.isEmpty()) {
 				facts.append(facts.length() == 0 ? "" : " \u00b7 ").append(part);
@@ -375,7 +384,10 @@ final class MapsPage extends LauncherViews {
 		row.addView(texts, textParams);
 		final float buttonH = Math.min(rowH * 0.74f, 76);
 		final LauncherKit.GlueButton get = button(getString(R.string.mapdl_get), buttonH, t ? 30 : 24,
-				v -> showBrowser(result.pageUrl()));
+				v -> {
+					this.resultScroll = ((View) this.resultRows.getParent()).getScrollY();
+					showBrowser(result.pageUrl());
+				});
 		get.setTone(LauncherKit.GlueButton.TONE_CONFIRM);
 		final LinearLayout.LayoutParams getParams = new LinearLayout.LayoutParams(px(t ? 220 : 170), px(buttonH));
 		getParams.leftMargin = px(12);
@@ -389,7 +401,6 @@ final class MapsPage extends LauncherViews {
 	private void showBrowser(final String address) {
 		release();
 		this.cancelRequested = false;
-		this.installed = null;
 		final LauncherBoard b = this.activity.board;
 		final boolean t = b.tablet;
 		final FrameLayout view = shellFor();
@@ -531,10 +542,19 @@ final class MapsPage extends LauncherViews {
 		this.progressTrack.addView(this.progressBar, new FrameLayout.LayoutParams(0, MATCH));
 		this.progressTrack.setVisibility(View.GONE);
 		place(bar, this.progressTrack, b.contentW - reserve - pad, (h / 2) - 9, (t ? 380 : 260), 18);
-		this.openButton = button(getString(R.string.mapdl_open_custom), btn, t ? 28 : 22, v -> openInstalled());
+		this.openButton = button(getString(R.string.mapdl_open_custom), btn, t ? 28 : 22,
+				v -> openInstalled(this.campaignInstalled));
 		this.openButton.setTone(LauncherKit.GlueButton.TONE_CONFIRM);
 		this.openButton.setVisibility(View.GONE);
-		place(bar, this.openButton, b.contentW - pad - btn - 12 - (t ? 440 : 330), (h - btn) / 2, t ? 440 : 330, btn);
+		final float openW = t ? 440 : 330;
+		final float openX = b.contentW - pad - btn - 12 - openW;
+		place(bar, this.openButton, openX, (h - btn) / 2, openW, btn);
+		this.openMapsButton = button(getString(R.string.mapdl_open_custom), btn, t ? 28 : 22,
+				v -> openInstalled(false));
+		this.openMapsButton.setTone(LauncherKit.GlueButton.TONE_CONFIRM);
+		this.openMapsButton.setVisibility(View.GONE);
+		place(bar, this.openMapsButton, openX - 12 - openW, (h - btn) / 2, openW, btn);
+		this.statusBesideBoth = openX - 12 - openW - 20 - pad;
 		this.dismissButton = button("", btn, 20, v -> clearStatus());
 		this.dismissButton.setTone(LauncherKit.GlueButton.TONE_PLAIN);
 		this.dismissButton.setGlyph(LauncherKit.GlueButton.GLYPH_CROSS);
@@ -550,12 +570,12 @@ final class MapsPage extends LauncherViews {
 	}
 
 	private void clearStatus() {
-		this.installed = null;
 		final LauncherBoard b = this.activity.board;
 		statusWidth(b.contentW - (2 * (b.pageInset + 10)));
 		this.statusText.setText(R.string.mapdl_browser_hint);
 		this.statusText.setTextColor(this.activity.art.text());
 		this.openButton.setVisibility(View.GONE);
+		this.openMapsButton.setVisibility(View.GONE);
 		this.dismissButton.setVisibility(View.GONE);
 	}
 
@@ -571,6 +591,7 @@ final class MapsPage extends LauncherViews {
 		this.progressTrack.setVisibility(busy ? View.VISIBLE : View.GONE);
 		this.cancelButton.setVisibility(busy ? View.VISIBLE : View.GONE);
 		this.openButton.setVisibility(done ? View.VISIBLE : View.GONE);
+		this.openMapsButton.setVisibility(View.GONE);
 		this.dismissButton.setVisibility(busy ? View.GONE : View.VISIBLE);
 	}
 
@@ -582,13 +603,13 @@ final class MapsPage extends LauncherViews {
 		final int percent = known ? (int) Math.min(100, (done * 100) / total) : 0;
 		this.statusText.setText(known ? getString(R.string.mapdl_downloading, name, percent)
 				: getString(R.string.mapdl_downloading_unknown, name,
-						android.text.format.Formatter.formatShortFileSize(this.activity, done)));
+						LauncherStrings.size(done)));
 		final ViewGroup.LayoutParams params = this.progressBar.getLayoutParams();
 		params.width = known ? (int) ((this.progressTrack.getWidth() * (long) percent) / 100) : this.progressTrack.getWidth() / 3;
 		this.progressBar.setLayoutParams(params);
 	}
 
-	/** The file a page's download goes to; one that is there at the start of the app was cut off with it. */
+	/** The file a page's download goes to; one that was cut off with the app is there for the next download to go on. */
 	static File downloadFile(final Context context) {
 		// Not in the cache folder: a download fills the storage, and Android then empties that folder under it.
 		return new File(com.etheller.warsmash.launcher.KeptFolder.of(context.getNoBackupFilesDir(), context.getCacheDir(),
@@ -604,8 +625,8 @@ final class MapsPage extends LauncherViews {
 		if (this.statusText == null) {
 			return;
 		}
-		if (this.downloading) {
-			// One at a time: the one that runs is named again.
+		if (isDownloading()) {
+			// One at a time, also when a page before this one started it, for there is one file: the one that runs is named again.
 			Toast.makeText(this.activity, this.statusText.getText(), Toast.LENGTH_SHORT).show();
 			return;
 		}
@@ -634,8 +655,10 @@ final class MapsPage extends LauncherViews {
 			headers.put("Referer", referer);
 		}
 		final int generation = this.activity.generation;
+		final String site = this.source.title;
 		new Thread(() -> {
 			String problem = null;
+			boolean fetched = false;
 			List<MapDownloads.Installed> made = null;
 			boolean cancelled = false;
 			try {
@@ -645,12 +668,13 @@ final class MapsPage extends LauncherViews {
 								showProgress(name, done, total > 0 ? total : length);
 							}
 						}), MapDownloads.limitFor(name));
+				fetched = true;
 				final File chosen = this.activity.customContent.folder();
 				final File root = chosen != null ? chosen : new File(EngineResources.appFolder(this.activity), "custom");
 				if (chosen == null) {
 					root.mkdirs();
 				}
-				made = MapDownloads.install(root, temp, name);
+				made = MapDownloads.install(root, temp, name, () -> this.cancelRequested);
 				if (chosen == null) {
 					final File custom = root;
 					this.activity.runOnUiThread(() -> {
@@ -661,6 +685,10 @@ final class MapsPage extends LauncherViews {
 			}
 			catch (final MapDownloads.Cancelled e) {
 				cancelled = true;
+			}
+			catch (final MapSources.Unavailable e) {
+				problem = LauncherText.get(e.why.text, site);
+				Log.w(TAG, "The site did not give the map: " + name, e);
 			}
 			catch (final CustomContent.ImportException e) {
 				problem = e.problem == CustomContent.Problem.NO_SPACE ? noSpaceText(name, e)
@@ -673,7 +701,10 @@ final class MapsPage extends LauncherViews {
 				Log.w(TAG, "The map could not be downloaded: " + name, e);
 			}
 			finally {
-				MapDownloads.discard(temp);
+				// What a lost connection left stays, so that the next try goes on from there.
+				if (fetched) {
+					MapDownloads.discard(temp);
+				}
 			}
 			final String shown = problem;
 			final boolean stopped = cancelled;
@@ -696,20 +727,28 @@ final class MapsPage extends LauncherViews {
 					setBar(getString(R.string.mapdl_failed, name, shown), ERROR, false, false);
 				}
 				else if ((result != null) && !result.isEmpty()) {
-					// An archive of maps and a campaign puts each in its place; the campaign is the one shown and opened.
+					// An archive of maps and a campaign puts each in its place; the campaign is the one shown.
 					MapDownloads.Installed first = result.get(0);
+					boolean maps = false;
 					for (final MapDownloads.Installed each : result) {
 						remember(each);
 						if (each.campaign) {
 							first = each;
 						}
+						else {
+							maps = true;
+						}
 					}
-					this.installed = first;
+					this.campaignInstalled = first.campaign;
 					this.openButton.setText(getString(first.campaign ? R.string.mapdl_open_campaigns
 							: R.string.mapdl_open_custom));
 					setBar(result.size() > 1 ? getString(R.string.mapdl_installed_many, result.size(), name)
 							: getString(first.campaign ? R.string.mapdl_installed_campaign : R.string.mapdl_installed,
 									first.name()), this.activity.art.text(), false, true);
+					if (first.campaign && maps) {
+						statusWidth(this.statusBesideBoth);
+						this.openMapsButton.setVisibility(View.VISIBLE);
+					}
 				}
 			});
 		}, "MapDownload").start();
@@ -718,11 +757,11 @@ final class MapsPage extends LauncherViews {
 	private String noSpaceText(final String name, final CustomContent.ImportException e) {
 		if (e.needed <= 0) {
 			return getString(R.string.game_import_no_space_unknown, name,
-					android.text.format.Formatter.formatShortFileSize(this.activity, e.free));
+					LauncherStrings.size(e.free));
 		}
 		return getString(R.string.game_import_no_space, name,
-				android.text.format.Formatter.formatShortFileSize(this.activity, e.needed),
-				android.text.format.Formatter.formatShortFileSize(this.activity, e.free));
+				LauncherStrings.size(e.needed),
+				LauncherStrings.size(e.free));
 	}
 
 	/** The next visit to Custom Games finds the map: its list is read again with its folder open. */
@@ -740,10 +779,8 @@ final class MapsPage extends LauncherViews {
 		this.activity.customPage.forget();
 	}
 
-	private void openInstalled() {
-		final MapDownloads.Installed made = this.installed;
+	private void openInstalled(final boolean campaigns) {
 		release();
-		this.activity.showPage(made != null && made.campaign ? LauncherActivity.PAGE_CUSTOM_CAMPAIGNS
-				: LauncherActivity.PAGE_CUSTOM);
+		this.activity.showPage(campaigns ? LauncherActivity.PAGE_CUSTOM_CAMPAIGNS : LauncherActivity.PAGE_CUSTOM);
 	}
 }

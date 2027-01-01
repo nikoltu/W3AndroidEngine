@@ -85,34 +85,36 @@ public abstract class Sd<TYPE> {
 	}
 
 	@SuppressWarnings("unchecked")
-	public Sd(final MdxModel model, final MdlxTimeline<TYPE> timeline, final SdArrayDescriptor<TYPE> arrayDescriptor) {
+	public Sd(final MdxModel model, final MdlxTimeline<TYPE> allKeys, final SdArrayDescriptor<TYPE> arrayDescriptor) {
 		final List<Long> globalSequences = model.getGlobalSequences();
-		final int globalSequenceId = timeline.getGlobalSequenceId();
-		final Integer forcedInterp = forcedInterpMap.get(timeline.getName());
+		final int globalSequenceId = allKeys.getGlobalSequenceId();
+		final Integer forcedInterp = forcedInterpMap.get(allKeys.getName());
 
 		this.model = model;
-		this.name = timeline.getName();
-		this.defval = convertDefaultValue(defVals.get(timeline.getName()));
+		this.name = allKeys.getName();
+		this.defval = convertDefaultValue(defVals.get(allKeys.getName()));
 
 		// Allow to force an interpolation type.
 		// The game seems to do this with visibility tracks, where the type is
 		// forced to None.
 		// It came up as a bug report by a user who used the wrong interpolation
 		// type.
-		this.interpolationType = forcedInterp != null ? forcedInterp : timeline.getInterpolationType().ordinal();
+		this.interpolationType = forcedInterp != null ? forcedInterp : allKeys.getInterpolationType().ordinal();
 
-		final SdSequence.SharedKeys shared = SdSequence.sharedKeys(model, timeline);
 		// A track naming a global sequence the model does not have plays on the normal sequences.
 		if ((globalSequenceId >= 0) && (globalSequenceId < globalSequences.size())) {
 			this.global = true;
-			this.sequences = new SdSequence<TYPE>(this, new int[1],
-					new int[] { (int) globalSequences.get(globalSequenceId).longValue() }, timeline, true,
-					arrayDescriptor, shared);
+			final int[] starts = new int[1];
+			final int[] ends = { (int) globalSequences.get(globalSequenceId).longValue() };
+			final MdlxTimeline<TYPE> timeline = SdSequence.neededKeys(allKeys, starts, ends, true);
+			this.sequences = new SdSequence<TYPE>(this, starts, ends, timeline, true, arrayDescriptor,
+					SdSequence.sharedKeys(model, timeline));
 		}
 		else {
 			final int[][] intervals = model.sequenceIntervals();
+			final MdlxTimeline<TYPE> timeline = SdSequence.neededKeys(allKeys, intervals[0], intervals[1], false);
 			this.sequences = new SdSequence<TYPE>(this, intervals[0], intervals[1], timeline, false, arrayDescriptor,
-					shared);
+					SdSequence.sharedKeys(model, timeline));
 		}
 	}
 
@@ -129,6 +131,15 @@ public abstract class Sd<TYPE> {
 
 			return -1;
 		}
+	}
+
+	boolean isGlobal() {
+		return this.global;
+	}
+
+	/** The keys of the sequence, null when they are not floats of this many each or lack the tangents asked for. */
+	SdSequence.Run run(final int sequence, final int stride) {
+		return this.sequences.run(this.global ? 0 : sequence, stride, this.interpolationType);
 	}
 
 	public boolean isVariant(final int sequence) {

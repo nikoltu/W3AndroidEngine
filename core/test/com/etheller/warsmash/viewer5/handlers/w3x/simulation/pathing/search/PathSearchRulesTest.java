@@ -94,7 +94,7 @@ class PathSearchRulesTest {
 	}
 
 	@Test
-	void ofEqualCostsTheNewestIsTakenFirst() {
+	void ofEqualCostsTheNewestRisesToTheTop() {
 		final OpenList list = new OpenList();
 		list.clear(8);
 		for (int i = 0; i < 5; i++) {
@@ -108,9 +108,11 @@ class PathSearchRulesTest {
 		list.put(4, 11);
 		list.put(4, 10);
 		assertEquals(3, list.take());
-		assertEquals(4, list.take());
-		assertEquals(1, list.take());
+		// the order of the others is that of the heap
 		assertEquals(0, list.take());
+		assertEquals(1, list.take());
+		assertEquals(4, list.take());
+		assertEquals(OpenList.OUTDATED, list.take());
 		assertTrue(list.isEmpty());
 	}
 

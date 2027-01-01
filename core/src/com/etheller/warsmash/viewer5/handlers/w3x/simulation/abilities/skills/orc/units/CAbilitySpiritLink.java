@@ -67,6 +67,7 @@ public class CAbilitySpiritLink extends CAbilityTargetSpellBase implements Saved
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final List<CUnit> others = new ArrayList<>();
 		simulation.getWorldCollision().enumUnitsInRange(targetUnit.getX(), targetUnit.getY(), this.areaOfEffect,
 				(enumUnit) -> {

@@ -8,9 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -66,27 +71,29 @@ class UpdateCheckTest {
 	}
 
 	@Test
-	void versionCodeIsMinorTimesHundredPlusPatch() {
-		assertEquals(311, UpdateCheck.versionCode("v0.3.11"));
-		assertEquals(306, UpdateCheck.versionCode("0.3.6-debug"));
-		assertEquals(400, UpdateCheck.versionCode("0.4"));
-		assertEquals(10000, UpdateCheck.versionCode("1.0.0"));
+	void versionCodeIsMinorTimesTenThousandPlusPatch() {
+		assertEquals(30011, UpdateCheck.versionCode("v0.3.11"));
+		assertEquals(30006, UpdateCheck.versionCode("0.3.6-debug"));
+		assertEquals(40000, UpdateCheck.versionCode("0.4"));
+		assertEquals(1000000, UpdateCheck.versionCode("1.0.0"));
 		assertEquals(0, UpdateCheck.versionCode("dev"));
 		assertEquals(0, UpdateCheck.versionCode(null));
 		assertTrue(UpdateCheck.versionCode("0.3.10") > UpdateCheck.versionCode("0.3.9"));
 		assertTrue(UpdateCheck.versionCode("0.4.0") > UpdateCheck.versionCode("0.3.99"));
+		assertEquals(71095, UpdateCheck.versionCode("0.7.1095"));
+		assertTrue(UpdateCheck.versionCode("0.8.0") > UpdateCheck.versionCode("0.7.9999"));
 	}
 
 	@Test
 	void officialBuildIsOfferedOnlyAHigherVersionCode() {
 		final UpdateCheck.Release release = UpdateCheck.parseRelease(RELEASE);
-		assertTrue(UpdateCheck.offers(305, release, null, true));
-		assertFalse(UpdateCheck.offers(306, release, null, true));
-		assertFalse(UpdateCheck.offers(311, release, null, true));
+		assertTrue(UpdateCheck.offers(30005, release, null, true));
+		assertFalse(UpdateCheck.offers(30006, release, null, true));
+		assertFalse(UpdateCheck.offers(30011, release, null, true));
 		assertFalse(UpdateCheck.offers(0, release, null, true));
-		assertFalse(UpdateCheck.offers(305, null, null, true));
-		assertFalse(UpdateCheck.offers(305, release, "v0.3.6", true));
-		assertTrue(UpdateCheck.offers(305, release, "v0.3.5", true));
+		assertFalse(UpdateCheck.offers(30005, null, null, true));
+		assertFalse(UpdateCheck.offers(30005, release, "v0.3.6", true));
+		assertTrue(UpdateCheck.offers(30005, release, "v0.3.5", true));
 		assertTrue(UpdateCheck.offers("0.3.5", release, null, true));
 		assertFalse(UpdateCheck.offers("0.3.6", release, null, true));
 	}
@@ -103,6 +110,10 @@ class UpdateCheckTest {
 		assertTrue(UpdateCheck.compare("0.3.48", "0.3.13") > 0);
 		assertTrue(UpdateCheck.compare("0.3.13", "0.3.9") > 0);
 		assertTrue(UpdateCheck.offers("0.3.9", older, null, true));
+		final UpdateCheck.Release fourDigits = UpdateCheck.parseRelease(RELEASE.replace("v0.3.6", "v0.7.1095"));
+		assertTrue(UpdateCheck.offers("0.7.405", fourDigits, null, true));
+		assertTrue(UpdateCheck.offers(UpdateCheck.versionCode("0.7.405"), fourDigits, null, true));
+		assertFalse(UpdateCheck.offers(UpdateCheck.versionCode("0.7.1095"), fourDigits, null, true));
 	}
 
 	@Test
@@ -111,7 +122,7 @@ class UpdateCheckTest {
 		for (final boolean official : new boolean[] { true, false }) {
 			assertFalse(UpdateCheck.offers("0.3.6", release, null, official));
 			assertFalse(UpdateCheck.offers("0.3.6-debug", release, null, official));
-			assertFalse(UpdateCheck.offers(306, release, "", official));
+			assertFalse(UpdateCheck.offers(30006, release, "", official));
 		}
 	}
 
@@ -119,10 +130,10 @@ class UpdateCheckTest {
 	void unofficialBuildIsOfferedOnlyAHigherReleaseWithAnApk() {
 		final UpdateCheck.Release release = UpdateCheck.parseRelease(RELEASE);
 		assertTrue(UpdateCheck.offers("0.3.5", release, null, false));
-		assertTrue(UpdateCheck.offers(305, release, "", false));
+		assertTrue(UpdateCheck.offers(30005, release, "", false));
 		assertTrue(UpdateCheck.offers(0, release, null, false));
 		assertFalse(UpdateCheck.offers("0.9.0", release, null, false));
-		assertFalse(UpdateCheck.offers(307, release, null, false));
+		assertFalse(UpdateCheck.offers(30007, release, null, false));
 		assertFalse(UpdateCheck.offers("0.3.5", release, "v0.3.6", false));
 		assertFalse(UpdateCheck.offers("0.3.5", null, null, false));
 		assertFalse(UpdateCheck.offers("0.3.5", UpdateCheck.parseRelease(RELEASE.replace(".apk", ".zip")), null, false));
@@ -131,7 +142,7 @@ class UpdateCheckTest {
 	@Test
 	void parsesHotfixSuffix() {
 		assertArrayEquals(new int[] { 0, 3, 72 }, UpdateCheck.parse("v0.3.72-hotfix2"));
-		assertEquals(372, UpdateCheck.versionCode("v0.3.72-hotfix2"));
+		assertEquals(30072, UpdateCheck.versionCode("v0.3.72-hotfix2"));
 		assertEquals(2, UpdateCheck.hotfix("v0.3.72-hotfix2"));
 		assertEquals(1, UpdateCheck.hotfix("0.3.72-hotfix"));
 		assertEquals(1, UpdateCheck.hotfix("0.3.72-hotfix1"));
@@ -167,16 +178,16 @@ class UpdateCheckTest {
 			assertFalse(UpdateCheck.offers("0.3.72-hotfix2", hotfix, null, official));
 			assertFalse(UpdateCheck.offers("0.3.72-hotfix3", hotfix, null, official));
 			assertFalse(UpdateCheck.offers("0.3.73", hotfix, null, official));
-			assertTrue(UpdateCheck.offers("0.3.72", 372, hotfix, null, official));
-			assertFalse(UpdateCheck.offers("0.3.72-hotfix2", 372, hotfix, null, official));
-			assertFalse(UpdateCheck.offers("0.3.72-hotfix2-debug", 372, hotfix, null, official));
+			assertTrue(UpdateCheck.offers("0.3.72", 30072, hotfix, null, official));
+			assertFalse(UpdateCheck.offers("0.3.72-hotfix2", 30072, hotfix, null, official));
+			assertFalse(UpdateCheck.offers("0.3.72-hotfix2-debug", 30072, hotfix, null, official));
 		}
 		assertTrue(UpdateCheck.offers("0.3.72", hotfix, null));
 		assertFalse(UpdateCheck.offers("0.3.72", hotfix, "v0.3.72-hotfix2"));
 		assertTrue(UpdateCheck.offers("0.3.72", hotfix, "v0.3.72"));
-		assertTrue(UpdateCheck.offers("dev", 371, hotfix, null, true));
+		assertTrue(UpdateCheck.offers("dev", 30071, hotfix, null, true));
 		assertFalse(UpdateCheck.offers("dev", 0, hotfix, null, true));
-		assertFalse(UpdateCheck.offers("dev", 372, UpdateCheck.parseRelease(RELEASE.replace("v0.3.6", "v0.3.72")), null,
+		assertFalse(UpdateCheck.offers("dev", 30072, UpdateCheck.parseRelease(RELEASE.replace("v0.3.6", "v0.3.72")), null,
 				true));
 	}
 
@@ -260,11 +271,11 @@ class UpdateCheckTest {
 			assertTrue(UpdateCheck.offers("0.3.11", unknown, null, true));
 			assertTrue(UpdateCheck.offers("0.3.11", unknown, null, false));
 			assertTrue(UpdateCheck.offers("", unknown, "v0.3.11", true));
-			assertTrue(UpdateCheck.offers("0.3.11", 311, unknown, "", true));
+			assertTrue(UpdateCheck.offers("0.3.11", 30011, unknown, "", true));
 			UpdateCheck.dismissUnknown();
 			assertFalse(UpdateCheck.offers("0.3.11", unknown, null, true));
 			assertFalse(UpdateCheck.offers("0.3.11", unknown, null, false));
-			assertFalse(UpdateCheck.offers("0.3.11", 311, unknown, "", false));
+			assertFalse(UpdateCheck.offers("0.3.11", 30011, unknown, "", false));
 		}
 		finally {
 			UpdateCheck.resetSession();
@@ -324,5 +335,98 @@ class UpdateCheckTest {
 				blocked.getParentFile().length(), "00");
 		assertEquals(LauncherText.get("update_error_keep"),
 				UpdateCheck.download(same, new File(folder, "b.apk"), progress));
+	}
+
+	private static final UpdateCheck.Progress QUIET = new UpdateCheck.Progress() {
+		@Override
+		public void update(final long done, final long total) {
+		}
+
+		@Override
+		public boolean cancelled() {
+			return false;
+		}
+	};
+
+	/** A server that has the file but closes the connection after some bytes; it answers a range as asked. */
+	private static HttpURLConnection server(final byte[] file, final int bytes) {
+		return new HttpURLConnection(null) {
+			private int from;
+
+			@Override
+			public void setRequestProperty(final String key, final String value) {
+				if ("Range".equals(key)) {
+					this.from = Integer.parseInt(value.substring("bytes=".length(), value.length() - 1));
+				}
+			}
+
+			@Override
+			public int getResponseCode() {
+				return this.from >= file.length ? 416 : this.from > 0 ? HTTP_PARTIAL : HTTP_OK;
+			}
+
+			@Override
+			public InputStream getInputStream() {
+				return new ByteArrayInputStream(file, this.from, bytes);
+			}
+
+			@Override
+			public void connect() {
+			}
+
+			@Override
+			public void disconnect() {
+			}
+
+			@Override
+			public boolean usingProxy() {
+				return false;
+			}
+		};
+	}
+
+	private static UpdateCheck.Release apk(final long size, final String sha256) {
+		return new UpdateCheck.Release("v9.0.0", "", "a.apk", "https://127.0.0.1/a.apk", size, sha256);
+	}
+
+	@Test
+	void aFileCutOffByTheServerGoesOnAtTheNextTry(@TempDir final File folder) throws IOException {
+		final byte[] file = "0123456789".getBytes(StandardCharsets.US_ASCII);
+		final File target = new File(folder, "a.apk");
+		assertEquals(LauncherText.get("update_error_network"), UpdateCheck.download(apk(10, null), target, QUIET,
+				(address, timeout) -> server(file, 4)));
+		assertFalse(target.exists());
+		assertNull(UpdateCheck.download(apk(10, null), target, QUIET, (address, timeout) -> server(file, 6)));
+		assertArrayEquals(file, Files.readAllBytes(target.toPath()));
+	}
+
+	@Test
+	void aPartTheServerCannotGoOnWithIsLoadedAnew(@TempDir final File folder) throws IOException {
+		final File part = new File(folder, "a.apk.part");
+		Files.write(part.toPath(), new byte[5]);
+		assertEquals(LauncherText.get("update_error_server", 416), UpdateCheck.download(apk(10, null),
+				new File(folder, "a.apk"), QUIET, (address, timeout) -> server(new byte[5], 0)));
+		assertFalse(part.exists());
+	}
+
+	@Test
+	void aFinishedDownloadIsNotLoadedAgain(@TempDir final File folder) throws IOException {
+		final File target = new File(folder, "a.apk");
+		Files.write(target.toPath(), "abc".getBytes(StandardCharsets.US_ASCII));
+		final UpdateCheck.Release release = apk(3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+		final UpdateCheck.Opener none = (address, timeout) -> {
+			throw new IOException("asked the server");
+		};
+		assertNull(UpdateCheck.download(release, target, QUIET, none));
+		Files.write(target.toPath(), "abd".getBytes(StandardCharsets.US_ASCII));
+		assertEquals(LauncherText.get("update_error_network"), UpdateCheck.download(release, target, QUIET, none));
+	}
+
+	@Test
+	void aFullDiskIsNamed(@TempDir final File folder) {
+		// The part cannot be written, and no disk has room for a file of this size.
+		assertTrue(new File(folder, "a.apk.part").mkdirs());
+		assertEquals(LauncherText.get("import_fail_space"), UpdateCheck.download(apk(Long.MAX_VALUE, null),
+				new File(folder, "a.apk"), QUIET, (address, timeout) -> server(new byte[1 << 20], 5)));
 	}
 }

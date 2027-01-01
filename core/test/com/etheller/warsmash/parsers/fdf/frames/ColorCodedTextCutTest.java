@@ -56,6 +56,14 @@ class ColorCodedTextCutTest {
 	}
 
 	@Test
+	void aColorCodeWithASignIsNone() {
+		for (final String broken : new String[] { "|c-1234567", "|c+1234567", "|cff00ff\uFF11\uFF11" }) {
+			assertEquals(Arrays.asList(broken + "ab"), lines(broken + "ab", 30));
+			assertEquals(broken, ColorCodedText.withoutCodes(broken));
+		}
+	}
+
+	@Test
 	void colorOfAPairMovesWithIt() {
 		assertEquals(Arrays.asList("ab", FACE + "/c"), lines("ab|cffff0000" + FACE + "|rc", 3));
 	}

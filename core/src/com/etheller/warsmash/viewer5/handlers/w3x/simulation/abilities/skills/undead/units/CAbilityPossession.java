@@ -8,6 +8,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.darkranger.CAbilityCharm;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetUnitVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
@@ -15,6 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CAbilityProjectileListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrderNoTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
@@ -88,6 +90,11 @@ public class CAbilityPossession extends CAbilityTargetSpellBase implements Saved
 		else {
 			receiver.targetOk(target);
 		}
+	}
+
+	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
 	}
 
 	@Override
@@ -185,9 +192,12 @@ public class CAbilityPossession extends CAbilityTargetSpellBase implements Saved
 							possessed.changeOwner(game, newOwner, true);
 							possessed.markTakenBySpell(game);
 							possessed.fireStopOrderEvents(game);
+							CAbilityCharm.fireOffOrderEvents(game, possessed);
 						}
 					}
 				});
 		caster.setHidden(true);
+		// Measured: her spirit flies about 0.18 s before she dies, and as it leaves she tells of the order of a stun.
+		caster.fireOrderEvents(game, new COrderNoTarget(newOwner, 0, OrderIds.stunned, false));
 	}
 }

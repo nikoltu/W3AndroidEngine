@@ -61,10 +61,43 @@ class LanLauncherModelTest {
 	private LanSession guest;
 	private volatile MapIssue mapIssueAnswer = MapIssue.NONE;
 	private volatile boolean askedAboutNoMap;
+	/** Holds back what the checks of maps found, when it is there. */
+	private volatile List<Runnable> mapIssuesLate;
 	private final List<java.util.function.Consumer<MapSeats>> seatQuestions = new CopyOnWriteArrayList<>();
 	private LanLauncherModel model;
 
-	private final LanNetwork network = new LoopbackLanNetwork();
+	private volatile String playerName = "Thrall";
+	private volatile boolean networkUp = true;
+	private volatile boolean vpn;
+	private volatile boolean dataRead = true;
+	/** Whether what is broadcast reaches anybody, as it does not through a VPN. */
+	private volatile boolean broadcastsPass = true;
+	/** All the addresses this machine has on its network; null for those it really has. */
+	private volatile List<java.net.InetAddress> own;
+
+	private final LanNetwork network = new LoopbackLanNetwork() {
+		@Override
+		public List<java.net.InetAddress> localAddresses() {
+			return LanLauncherModelTest.this.own != null ? LanLauncherModelTest.this.own : super.localAddresses();
+		}
+
+		@Override
+		public boolean isNetworkAvailable() {
+			return LanLauncherModelTest.this.networkUp;
+		}
+
+		@Override
+		public boolean hasVpn() {
+			return LanLauncherModelTest.this.vpn;
+		}
+
+		@Override
+		public List<java.net.InetAddress> broadcastAddresses() {
+			return LanLauncherModelTest.this.broadcastsPass ? super.broadcastAddresses()
+					: java.util.Collections.emptyList();
+		}
+	};
+	private final List<String> hostsKept = new CopyOnWriteArrayList<>();
 
 	private final RejoinStore keys = new RejoinStore() {
 		private final java.util.Map<Long, RejoinKey> held = new java.util.concurrent.ConcurrentHashMap<>();
@@ -82,6 +115,17 @@ class LanLauncherModelTest {
 		@Override
 		public void clear(final long gameId) {
 			this.held.remove(gameId);
+		}
+
+		@Override
+		public List<String> hosts() {
+			return new ArrayList<>(LanLauncherModelTest.this.hostsKept);
+		}
+
+		@Override
+		public void saveHosts(final List<String> hosts) {
+			LanLauncherModelTest.this.hostsKept.clear();
+			LanLauncherModelTest.this.hostsKept.addAll(hosts);
 		}
 	};
 
@@ -103,7 +147,7 @@ class LanLauncherModelTest {
 
 		@Override
 		public String playerName() {
-			return "Thrall";
+			return LanLauncherModelTest.this.playerName;
 		}
 
 		@Override
@@ -133,7 +177,12 @@ class LanLauncherModelTest {
 
 		@Override
 		public long dataChecksum() {
-			return 7;
+			return LanLauncherModelTest.this.dataRead ? 7 : 0;
+		}
+
+		@Override
+		public boolean dataChecksumKnown() {
+			return LanLauncherModelTest.this.dataRead;
 		}
 
 		@Override
@@ -151,6 +200,10 @@ class LanLauncherModelTest {
 			final MapIssue answer = LanLauncherModelTest.this.mapIssueAnswer;
 			if (map == null) {
 				LanLauncherModelTest.this.askedAboutNoMap = true;
+			}
+			if (LanLauncherModelTest.this.mapIssuesLate != null) {
+				LanLauncherModelTest.this.mapIssuesLate.add(() -> done.accept(answer));
+				return;
 			}
 			LanLauncherModelTest.this.posted.add(() -> done.accept(answer));
 		}
@@ -402,6 +455,45 @@ class LanLauncherModelTest {
 	}
 
 	@Test
+	void aFullChatTellsHowManyLinesAreGone() {
+		this.model = new LanLauncherModel(this.env);
+		for (int i = 0; i < 203; i++) {
+			this.model.addChat("Jaina", "line " + i, false);
+		}
+		assertEquals(200, this.model.chat().size());
+		assertEquals(3, this.model.chatGone());
+		assertEquals("line 3", this.model.chat().get(0).text);
+	}
+
+	/** A face or a map's coloured letters take more characters than one sees, and a pasted name can hold a tab. */
+	@Test
+	void namesOfAnyLengthAndKindReachTheGuest() throws Exception {
+		this.playerName = "Thrall of Orcs\uD83D\uDE00";
+		this.model = new LanLauncherModel(this.env);
+		final LanLauncherModel.CreateSettings settings = settings();
+		settings.gameName = "A game\tfor everybody of today \uD83D\uDE00\uD83D\uDE00\uD83D\uDE00";
+		final StringBuilder title = new StringBuilder();
+		for (int i = 0; i < 20; i++) {
+			title.append("|cffff00").append(10 + i).append((char) ('A' + i)).append("|r");
+		}
+		settings.map.title = LanText.mapTitle(title.toString());
+		assertEquals("ABCDEFGHIJKLMNOPQRST", settings.map.title);
+		settings.map.title = LanText.mapTitle(title.toString().replace('|', '\u0001'));
+		assertNull(this.model.create(settings));
+		until("the lobby", () -> this.model.mode() == LanLauncherModel.Mode.LOBBY && this.model.lobby() != null);
+		joinGuest(this.model.session().host().port());
+		until("the guest in the lobby", () -> this.model.lobby().humans == 2);
+		until("the lobby at the guest's", () -> lastGuestLobby() != null);
+		final LanMessages.LobbyState lobby = lastGuestLobby();
+		assertEquals("Thrall of Orcs", lobby.slots.get(0).name);
+		assertEquals("A game for everybody of today ", lobby.options.gameName);
+		assertEquals(LanData.MapInfo.MAX_NAME, lobby.map.title.length());
+		assertEquals("Thrall of Orcs", LanText.defaultGameName(this.playerName).substring(0, 14));
+		final String longName = LanText.defaultGameName("012345678901234567890123456789\uD83D\uDE00");
+		assertFalse(Character.isHighSurrogate(longName.charAt(longName.length() - 1)), longName);
+	}
+
+	@Test
 	void hostsALobbyAndStartsTheGame() throws Exception {
 		this.model = new LanLauncherModel(this.env);
 		this.model.showCreate();
@@ -527,6 +619,11 @@ class LanLauncherModelTest {
 
 		final LanLauncherModel.CreateSettings none = new LanLauncherModel.CreateSettings();
 		assertEquals(LanText.mapChangeFailed(), this.model.changeMap(none));
+
+		final LanLauncherModel.CreateSettings gone = settings();
+		gone.mapFile = new java.io.File("taken away.w3x");
+		assertEquals(LanText.mapIssue(MapIssue.NO_TERRAIN), this.model.changeMap(gone));
+		assertEquals("Six.w3x", this.model.lobby().mapLabel());
 	}
 
 	private boolean unreadable;
@@ -783,6 +880,328 @@ class LanLauncherModelTest {
 		}
 	}
 
+	private LanSession hostOfAnother(final String gameName, final File map) throws Exception {
+		final LanSession other = new LanSession(new LanTimings(), this.network);
+		final net.warsmash.lan.host.LanHost.Config hc = new net.warsmash.lan.host.LanHost.Config();
+		hc.engineVersion = "test";
+		hc.buildCommit = "abc";
+		hc.dataChecksum = 7;
+		hc.options.gameName = gameName;
+		hc.map = this.env.mapIndex().describe(map);
+		hc.mapFile = map;
+		hc.maxSlots = 4;
+		hc.port = 0;
+		hc.countdownMs = 300;
+		hc.commandValidator = new com.etheller.warsmash.lan.LanCommandValidator();
+		other.openHost(hc);
+		other.announce();
+		return other;
+	}
+
+	/** Two players with one name made a game each, and both games have the name the launcher proposes. */
+	@Test
+	void ofTwoGamesWithOneNameTheChosenOneIsJoinedAndTwoPlayersWithOneNameAreTold() throws Exception {
+		final File map = map();
+		final LanSession one = hostOfAnother("Thrall's Game", map);
+		final LanSession other = hostOfAnother("Thrall's Game", map);
+		try {
+			this.model = new LanLauncherModel(this.env);
+			this.model.showJoin();
+			findTheGameOf(one);
+			findTheGameOf(other);
+			for (final LanSession wanted : new LanSession[] { one, other }) {
+				findTheGameOf(wanted);
+				this.model.join(rowOf(wanted));
+				until("its lobby", () -> this.model.lobby() != null);
+				assertEquals(wanted.host().gameId(), this.model.session().client().rejoinKey().gameId);
+				this.playerName = "Jaina";
+				this.guestLobbies.clear();
+				joinGuest(wanted.host().port());
+				until("the other of that name", () -> this.model.lobby().humans == 2);
+				assertEquals(1, this.model.lobby().rows.stream().filter(r -> r == this.model.lobby().mine).count());
+				this.guestClient.chat(LanProtocol.CHAT_ALL, "I am the other one");
+				until("the line", () -> this.model.chat().stream().anyMatch(l -> l.text.equals("I am the other one")));
+				this.guest.close();
+				until("the other gone", () -> this.model.lobby().humans == 1);
+				assertEquals(LanLauncherModel.Mode.LOBBY, this.model.mode());
+				this.model.leave();
+			}
+		}
+		finally {
+			one.close();
+			other.close();
+		}
+	}
+
+	/**
+	 * An evening: this device hosts and joins in turn, always with the same guest and two maps. Each time something of
+	 * the game before comes late: how far a map was sent, and what the check of its map found.
+	 */
+	@Test
+	void tenGamesInARowLeaveNothingOfOneInTheNext() throws Exception {
+		this.model = new LanLauncherModel(this.env);
+		final File second = this.tmp.resolve("maps").resolve("Second.w3x").toFile();
+		final File first = map();
+		final byte[] bytes = Files.readAllBytes(first.toPath());
+		bytes[2000] = 1;
+		Files.write(second.toPath(), bytes);
+		net.warsmash.lan.host.LanHost before = null;
+		List<Runnable> late = new ArrayList<>();
+		int held = 0;
+		for (int game = 0; game < 10; game++) {
+			final boolean hosts = (game % 2) == 0;
+			final File map = (game % 4) < 2 ? first : second;
+			this.mapIssuesLate = new CopyOnWriteArrayList<>();
+			this.mapIssueAnswer = (game % 3) == 2 ? MapIssue.LUA : MapIssue.NONE;
+			this.guestLobbies.clear();
+			this.guestStart = null;
+			this.launched.clear();
+			LanSession other = null;
+			try {
+				if (hosts) {
+					final LanLauncherModel.CreateSettings settings = new LanLauncherModel.CreateSettings();
+					settings.maxSlots = 4;
+					settings.countdownMs = 300;
+					settings.mapFile = map;
+					settings.map = this.env.mapIndex().describe(map);
+					settings.gameName = "Game " + game;
+					assertNull(this.model.create(settings));
+				}
+				else {
+					other = hostOfAnother("Game " + game, map);
+					this.model.showJoin();
+					findTheGameOf(other);
+					this.model.join(rowOf(other));
+				}
+				// what the last game still had to say
+				late.forEach(Runnable::run);
+				assertEquals(MapIssue.NONE, this.model.mapIssue(), "game " + game);
+				until("the lobby", () -> (this.model.lobby() != null) && !this.mapIssuesLate.isEmpty());
+				assertFalse(this.model.canReady(), "nobody has looked at the map of game " + game);
+				assertEquals("Game " + game, this.model.lobby().options.gameName);
+				joinGuest(hosts ? this.model.session().host().port() : other.host().port());
+				until("the guest", () -> this.model.lobby().humans == 2);
+				if (before != null) {
+					final net.warsmash.lan.host.LanHost.MapListener sends = (net.warsmash.lan.host.LanHost.MapListener)
+							com.etheller.warsmash.testing.TestObjects.get(before, "mapListener");
+					sends.onMapSending(2, 50, 100);
+				}
+				until("the posted words", this.posted::isEmpty);
+				for (final LanLobbyView.Row row : this.model.lobby().rows) {
+					assertFalse(row.mapSending, "game " + game + ": a map is sent to " + row.name);
+				}
+				this.guestClient.chat(LanProtocol.CHAT_ALL, "in game " + game);
+				until("the line", () -> this.model.chat().stream().anyMatch(l -> !l.system));
+				assertEquals(List.of("in game " + game), this.model.chat().stream().filter(l -> !l.system).map(l -> l.text)
+						.collect(java.util.stream.Collectors.toList()));
+				if ((game % 3) == 2) {
+					// its check is ready in the next game only
+					late = this.mapIssuesLate;
+				}
+				else {
+					late = new ArrayList<>();
+					this.mapIssuesLate.forEach(Runnable::run);
+					until("the guest's map", () -> this.guestClient.mapState() == LanClient.MAP_READY);
+					this.guestClient.setReady(true);
+					this.model.setReady(true);
+					until("everybody ready", () -> this.model.lobby().readyHumans == 2);
+					if (hosts) {
+						this.model.startGame();
+					}
+					else {
+						// the first who came owns the lobby of a host without a player
+						this.model.session().client().requestStart();
+					}
+					until("the engine call", () -> !this.launched.isEmpty() && (this.guestStart != null));
+					assertEquals(1, this.launched.size());
+				}
+				before = hosts ? this.model.session().host() : before;
+				this.guest.close();
+				if (this.launched.isEmpty()) {
+					this.model.leave();
+				}
+				else {
+					this.model.gameEnded();
+				}
+				assertNull(LanSessions.current());
+			}
+			finally {
+				if (other != null) {
+					other.close();
+				}
+			}
+			int now = 0;
+			for (final java.lang.reflect.Field field : LanLauncherModel.class.getDeclaredFields()) {
+				field.setAccessible(true);
+				final Object value = field.get(this.model);
+				now += value instanceof java.util.Map ? ((java.util.Map<?, ?>) value).size()
+						: value instanceof java.util.Collection ? ((java.util.Collection<?>) value).size() : 0;
+			}
+			if (game == 3) {
+				held = now;
+			}
+			assertTrue((game < 4) || (now <= (held + 2)), "after game " + game + " " + now + " things held, before " + held);
+		}
+	}
+
+	private Object browser() {
+		return com.etheller.warsmash.testing.TestObjects.get(this.model, "browser");
+	}
+
+	private void findTheGameOf(final LanSession other) throws Exception {
+		until("the game in the list", () -> {
+			this.model.update(0);
+			return rowOf(other) != null;
+		});
+	}
+
+	@Test
+	void theSearchStartsOnceANetworkAppears() throws Exception {
+		final LanSession other = hostElsewhere();
+		try {
+			this.networkUp = false;
+			this.model = new LanLauncherModel(this.env);
+			this.model.showJoin();
+			this.model.update(2);
+			assertNull(browser());
+			final int shown = this.model.version();
+			this.networkUp = true;
+			this.model.update(1);
+			assertNull(browser(), "it looks every two seconds only");
+			this.model.update(1);
+			assertNotNull(browser());
+			assertTrue(this.model.version() != shown);
+			findTheGameOf(other);
+		}
+		finally {
+			other.close();
+		}
+	}
+
+	/** Join Game is pressed again while the network is gone: the page says so and has to hear when there is one. */
+	@Test
+	void theSearchStartsAgainAfterTheNetworkWasLost() throws Exception {
+		this.model = new LanLauncherModel(this.env);
+		this.model.showJoin();
+		assertNotNull(browser());
+		this.networkUp = false;
+		this.model.showJoin();
+		assertNull(browser());
+		final int shown = this.model.version();
+		this.networkUp = true;
+		this.model.update(2);
+		assertNotNull(browser());
+		assertTrue(this.model.version() != shown);
+	}
+
+	@Test
+	void aPageNoLongerShownDoesNotStartTheSearch() throws Exception {
+		this.networkUp = false;
+		this.model = new LanLauncherModel(this.env);
+		this.model.showJoin();
+		this.model.pageHidden();
+		this.networkUp = true;
+		this.model.update(5);
+		assertNull(browser());
+
+		this.networkUp = false;
+		this.model.pageShown();
+		this.networkUp = true;
+		this.model.showCreate();
+		this.model.update(5);
+		assertNull(browser());
+
+		this.networkUp = false;
+		this.model.showJoin();
+		this.networkUp = true;
+		assertNull(this.model.create(settings()));
+		this.model.update(5);
+		assertTrue(this.model.inSession());
+		assertNull(browser());
+	}
+
+	@Test
+	void aHostNeverSeenIsAskedAfterAMomentWhereNoBroadcastPasses() throws Exception {
+		this.broadcastsPass = false;
+		this.own = java.util.Collections.singletonList(java.net.InetAddress.getByName("127.0.0.1"));
+		try (java.net.DatagramSocket host = new java.net.DatagramSocket(null)) {
+			host.setReuseAddress(true);
+			host.bind(new InetSocketAddress("127.0.0.200", this.network.discoveryPort()));
+			host.setSoTimeout(50);
+			this.model = new LanLauncherModel(this.env);
+			this.model.showJoin();
+			final java.net.DatagramPacket asked = new java.net.DatagramPacket(new byte[2000], 2000);
+			until("the question", () -> {
+				this.model.update(0);
+				try {
+					host.receive(asked);
+					return true;
+				}
+				catch (final java.io.IOException e) {
+					return false;
+				}
+			});
+			assertTrue(asked.getLength() > 0);
+		}
+	}
+
+	@Test
+	void aHostSeenBeforeIsAskedWhereNoBroadcastPasses() throws Exception {
+		final LanSession other = hostElsewhere();
+		try {
+			this.model = new LanLauncherModel(this.env);
+			this.model.showJoin();
+			findTheGameOf(other);
+			assertEquals(1, this.hostsKept.size());
+			this.model.pageHidden();
+		}
+		finally {
+			other.close();
+		}
+		// Of the sockets of one machine on the port a direct datagram reaches one alone, so this host has an address.
+		this.broadcastsPass = false;
+		this.hostsKept.clear();
+		this.hostsKept.add("127.0.0.2");
+		try (java.net.DatagramSocket host = new java.net.DatagramSocket(null)) {
+			host.setReuseAddress(true);
+			host.bind(new InetSocketAddress("127.0.0.2", this.network.discoveryPort()));
+			host.setSoTimeout(10000);
+			this.model = new LanLauncherModel(this.env);
+			this.model.showJoin();
+			final java.net.DatagramPacket asked = new java.net.DatagramPacket(new byte[2000], 2000);
+			host.receive(asked);
+			assertTrue(asked.getLength() > 0);
+			assertTrue(asked.getPort() == this.network.discoveryPort());
+			// and again while nothing is found
+			com.etheller.warsmash.testing.TestObjects.set(this.model, "lastProbe", 0L);
+			this.model.update(0);
+			host.receive(asked);
+		}
+	}
+
+	@Test
+	void theLatestSixteenHostsAreKept() throws Exception {
+		this.model = new LanLauncherModel(this.env);
+		final List<String> expected = new ArrayList<>();
+		for (int i = 1; i <= 20; i++) {
+			seen("10.0.0." + i);
+			if (i > 4) {
+				expected.add("10.0.0." + i);
+			}
+		}
+		assertEquals(expected, this.hostsKept);
+		// seen again in a later search, it is the latest
+		((java.util.Set<?>) com.etheller.warsmash.testing.TestObjects.get(this.model, "hostsOfThisSearch")).clear();
+		seen("10.0.0.5");
+		expected.add(expected.remove(0));
+		assertEquals(expected, this.hostsKept);
+	}
+
+	private void seen(final String host) throws Exception {
+		com.etheller.warsmash.testing.TestObjects.call(this.model, "hostSeen",
+				new Class<?>[] { java.net.InetAddress.class }, java.net.InetAddress.getByName(host));
+	}
+
 	private LanSession hostElsewhere() throws Exception {
 		final LanSession other = new LanSession(new LanTimings(), this.network);
 		final net.warsmash.lan.host.LanHost.Config hc = new net.warsmash.lan.host.LanHost.Config();
@@ -950,6 +1369,64 @@ class LanLauncherModelTest {
 		});
 	}
 
+	/** Reading them takes seconds on a phone, and meanwhile everybody would be told that the game data differ. */
+	@Test
+	void whoHostsBeforeTheGameDataAreReadWaitsForThem() throws Exception {
+		this.dataRead = false;
+		this.model = new LanLauncherModel(this.env);
+		assertNull(this.model.create(settings()));
+		this.model.update(0);
+		assertTrue(this.model.isConnecting());
+		assertNull(this.model.session().host());
+		this.dataRead = true;
+		until("the lobby", () -> {
+			this.model.update(0);
+			return this.model.lobby() != null;
+		});
+		joinGuest(this.model.session().host().port());
+		until("the guest in it", () -> !this.guestLobbies.isEmpty());
+
+		this.model.leave();
+		this.dataRead = false;
+		assertNull(this.model.create(settings()));
+		this.model.leave();
+		this.dataRead = true;
+		this.model.update(0);
+		assertFalse(this.model.inSession(), "who has gone back hosts nothing");
+	}
+
+	@Test
+	void whoJoinsBeforeTheGameDataAreReadWaitsForThem() throws Exception {
+		final LanSession other = new LanSession(new LanTimings(), this.network);
+		try {
+			final net.warsmash.lan.host.LanHost.Config hc = new net.warsmash.lan.host.LanHost.Config();
+			hc.engineVersion = "test";
+			hc.buildCommit = "abc";
+			hc.dataChecksum = 7;
+			hc.map = this.env.mapIndex().describe(map());
+			hc.mapFile = map();
+			hc.maxSlots = 4;
+			hc.port = 0;
+			other.openHost(hc);
+			this.dataRead = false;
+			this.model = new LanLauncherModel(this.env);
+			this.model.joinByIp("127.0.0.1:" + other.host().port());
+			this.model.update(0);
+			assertTrue(this.model.isConnecting());
+			this.dataRead = true;
+			until("the lobby", () -> {
+				this.model.update(0);
+				assertNull(this.model.ipError());
+				return this.model.lobby() != null;
+			});
+			// the file is read until then, and Windows deletes no file that is open
+			until("the map", () -> this.model.mapReady());
+		}
+		finally {
+			other.close();
+		}
+	}
+
 	@Test
 	void aRefusedJoinFromTheListIsSaidOnThePage() throws Exception {
 		final LanSession other = new LanSession(new LanTimings(), this.network);
@@ -986,6 +1463,121 @@ class LanLauncherModelTest {
 			assertNull(this.model.takeError());
 		}
 		finally {
+			other.close();
+		}
+	}
+
+	/** The model is a guest of a game that has started, and the engine has it. */
+	private LanSession launchedGame() throws Exception {
+		final LanSession other = new LanSession(new LanTimings(), this.network);
+		final LanHost.Config hc = new LanHost.Config();
+		hc.engineVersion = "test";
+		hc.buildCommit = "abc";
+		hc.dataChecksum = 7;
+		hc.map = this.env.mapIndex().describe(map());
+		hc.mapFile = map();
+		hc.maxSlots = 4;
+		hc.port = 0;
+		hc.countdownMs = 0;
+		hc.commandValidator = new com.etheller.warsmash.lan.LanCommandValidator();
+		other.openHost(hc);
+		final LanClient.Config c = new LanClient.Config();
+		c.engineVersion = "test";
+		c.buildCommit = "abc";
+		c.dataChecksum = 7;
+		c.playerName = "Host";
+		c.events = Runnable::run;
+		final LanClient host = other.connect(c, new InetSocketAddress("127.0.0.1", other.host().port()));
+		until("the host's own player", () -> host.mapState() == LanClient.MAP_READY);
+		this.env.mapIndex().addRoot(this.tmp.resolve("maps").toFile());
+		this.model = new LanLauncherModel(this.env);
+		this.model.joinByIp("127.0.0.1:" + other.host().port());
+		until("the lobby", () -> this.model.canReady());
+		this.model.setReady(true);
+		until("ready", () -> this.model.lobby().mine.ready);
+		host.requestStart();
+		until("the engine call", () -> !this.launched.isEmpty());
+		return other;
+	}
+
+	@Test
+	void aLinkThatBreaksWhileTheGameLoadsDoesNotEndTheGame() throws Exception {
+		final LanSession other = launchedGame();
+		try {
+			final int[] starts = new int[1];
+			this.model.session().addListener(new LanClient.Listener() {
+				@Override
+				public void onStart(final LanGameSetup setup) {
+					starts[0]++;
+				}
+			});
+			// the map is looked for again on the new link, and that takes a while
+			synchronized (this.env.mapIndex()) {
+				this.model.session().client().reconnect();
+				until("the start told again", () -> starts[0] == 1);
+			}
+			assertNull(this.model.error());
+			assertTrue(this.model.inSession());
+			until("the map", () -> this.model.mapReady());
+			assertEquals(LanLauncherModel.Mode.LOADING, this.model.mode());
+			assertEquals(1, this.launched.size());
+		}
+		finally {
+			other.close();
+		}
+	}
+
+	@Test
+	void theGameHearsOfItsLostHostAlsoWhenThatRefusesThePlayer() throws Exception {
+		final LanSession other = launchedGame();
+		final LanLoop loop = new LanLoop();
+		loop.start();
+		try {
+			final List<String> told = new ArrayList<>();
+			this.model.session().addListener(new LanClient.Listener() {
+				@Override
+				public void onDisconnected(final String reason) {
+					told.add(reason);
+				}
+
+				@Override
+				public void onCaughtUp() {
+					told.add("back");
+				}
+
+				@Override
+				public void onRejoin(final LanGameSetup setup, final int from, final int total) {
+					told.add("rejoin");
+				}
+			});
+			final LanClient client = this.model.session().client();
+			client.loaded();
+			other.client().loaded();
+			until("the game", client::isInGame);
+			client.reconnect();
+			until("the game again", () -> told.contains("rejoin"));
+			told.clear();
+			// Somebody else hosts where the game was.
+			final LanLoop.ServerHandle server = loop.listen(0, 1, c -> c.setListener(new LanConnection.Listener() {
+				@Override
+				public void onMessage(final LanConnection connection, final LanMessage m) {
+					c.send(new LanMessages.Reject(LanProtocol.REJECT_BAD_HELLO, "No game to rejoin"));
+					c.closeAfterFlush("rejected");
+				}
+
+				@Override
+				public void onClosed(final LanConnection connection, final String reason) {
+				}
+			}));
+			client.reconnect(new InetSocketAddress("127.0.0.1", server.port()));
+			until("the end told to the game", () -> !told.isEmpty());
+			assertTrue(this.model.inSession(), "the session is the game's until that ends");
+			assertNull(this.model.error());
+			this.model.gameEnded();
+			assertFalse(this.model.inSession());
+		}
+		finally {
+			loop.shutdown();
 			other.close();
 		}
 	}
@@ -1211,7 +1803,24 @@ class LanLauncherModelTest {
 	}
 
 	@Test
-	void addressesAreParsed() {
+	void whoFindsNoGameAtAnAddressIsToldOfTheVpn() throws Exception {
+		final int nobody;
+		try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+			nobody = s.getLocalPort();
+		}
+		this.model = new LanLauncherModel(this.env);
+		this.model.showJoin();
+		for (final boolean on : new boolean[] { true, false }) {
+			this.vpn = on;
+			this.model.joinByIp("127.0.0.1:" + nobody);
+			until("the answer", () -> !this.model.inSession() && (this.model.ipError() != null));
+			assertEquals(LanText.connectFailed(on), this.model.ipError());
+			assertEquals(on, this.model.ipError().contains("VPN"));
+		}
+	}
+
+	@Test
+	void addressesAreParsed() throws Exception {
 		assertEquals(new InetSocketAddress("192.168.1.40", 6112), LanLauncherModel.parseAddress("192.168.1.40"));
 		assertEquals(new InetSocketAddress("192.168.1.40", 7000), LanLauncherModel.parseAddress(" 192.168.1.40:7000 "));
 		assertNull(LanLauncherModel.parseAddress("192.168.1"));
@@ -1219,6 +1828,13 @@ class LanLauncherModelTest {
 		assertNull(LanLauncherModel.parseAddress("192.168.1.4:0"));
 		assertNull(LanLauncherModel.parseAddress("192.168.1.4:70000"));
 		assertNull(LanLauncherModel.parseAddress("host.local"));
+		final InetSocketAddress link = new InetSocketAddress(java.net.InetAddress.getByName("fd00::1:2"), 6112);
+		assertEquals(link, LanLauncherModel.parseAddress("fd00::1:2"));
+		assertEquals(link, LanLauncherModel.parseAddress("[fd00::1:2]"));
+		assertEquals(7000, LanLauncherModel.parseAddress("[fd00::1:2]:7000").getPort());
+		assertNull(LanLauncherModel.parseAddress("fd00::1::2"));
+		assertNull(LanLauncherModel.parseAddress("fd00::1%nowhere9"));
+		assertNull(LanLauncherModel.parseAddress("host:6112"));
 		assertNull(LanLauncherModel.parseAddress(null));
 	}
 

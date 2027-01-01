@@ -182,34 +182,48 @@ public final class ColorCodedText {
 
 	/**
 	 * Draws the text with the top of its first line at y. Uncolored parts take the base color; every part takes its
-	 * alpha.
+	 * alpha. By index: an iterator for every floating text in every frame drawn is garbage on Android.
 	 */
 	public void draw(final Batch batch, final float x, final float y, final Color baseColor) {
-		for (final Piece piece : this.pieces) {
+		for (int i = 0; i < this.pieces.size(); i++) {
+			final Piece piece = this.pieces.get(i);
 			final Color color = piece.color == null ? baseColor : piece.color;
 			this.font.setColor(color.r, color.g, color.b, baseColor.a);
-			this.font.draw(batch, piece.text, x + piece.x, y - (piece.line * this.lineHeight));
+			drawPiece(batch, piece, x, y);
 		}
 	}
 
 	/** Draws the whole text in one color, such as its shadow. */
 	public void drawInColor(final Batch batch, final float x, final float y, final Color color) {
 		this.font.setColor(color);
-		for (final Piece piece : this.pieces) {
-			this.font.draw(batch, piece.text, x + piece.x, y - (piece.line * this.lineHeight));
+		for (int i = 0; i < this.pieces.size(); i++) {
+			final Piece piece = this.pieces.get(i);
+			drawPiece(batch, piece, x, y);
 		}
+	}
+
+	/** With the glyphs laid out once: a floating text is drawn twice in every frame, and measuring it is the dear part. */
+	private void drawPiece(final Batch batch, final Piece piece, final float x, final float y) {
+		if (piece.glyphs == null) {
+			piece.glyphs = new GlyphLayout(this.font, piece.text);
+		}
+		else if (piece.glyphs.colors.size > 1) {
+			// after the index of the first glyph, the color the font had then
+			piece.glyphs.colors.set(1, this.font.getColor().toIntBits());
+		}
+		this.font.draw(batch, piece.glyphs, x + piece.x, y - (piece.line * this.lineHeight));
 	}
 
 	/** The color of "|cAARRGGBB" from its eight hex digits, or null if they are not hex. */
 	public static Color parseColor(final String hex) {
-		try {
-			final int argb = (int) Long.parseLong(hex, 16);
-			// The alpha of a color code is not used: the text is always opaque.
-			return new Color((argb << 8) | 0xFF);
+		for (int i = 0; i < hex.length(); i++) {
+			if (!LineBreaks.isHexDigit(hex.charAt(i))) {
+				return null;
+			}
 		}
-		catch (final NumberFormatException exc) {
-			return null;
-		}
+		final int argb = (int) Long.parseLong(hex, 16);
+		// The alpha of a color code is not used: the text is always opaque.
+		return new Color((argb << 8) | 0xFF);
 	}
 
 	/** The length of the color code that starts here, as {@link #withoutCodes} takes them out, or 0. */
@@ -230,6 +244,7 @@ public final class ColorCodedText {
 		private final Color color;
 		private final float x;
 		private final int line;
+		private GlyphLayout glyphs;
 
 		private Piece(final String text, final Color color, final float x, final int line) {
 			this.text = text;

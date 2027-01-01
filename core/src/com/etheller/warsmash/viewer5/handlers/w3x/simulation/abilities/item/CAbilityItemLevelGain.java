@@ -39,7 +39,9 @@ public class CAbilityItemLevelGain extends AbstractCAbilityItemInstantUse {
 		if (heroData == null) {
 			return;
 		}
-		heroData.setHeroLevel(game, caster, heroData.getHeroLevel() + this.levelsToGain, true);
+		if (!heroData.isXpSuspended()) {
+			heroData.setHeroLevel(game, caster, heroData.getHeroLevel() + this.levelsToGain, true);
+		}
 		game.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 	}
 

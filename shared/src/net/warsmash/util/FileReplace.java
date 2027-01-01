@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -32,6 +33,12 @@ public final class FileReplace {
 				File.separatorChar == '\\');
 	}
 
+	/** Gives a finished file another name in its folder; a file that has the name stays, and this throws. */
+	public static void moveNew(final File partial, final File file) throws IOException {
+		moveOver(partial, file, (from, to, options) -> Files.move(from.toPath(), to.toPath()),
+				File.separatorChar == '\\');
+	}
+
 	static void replace(final File partial, final File file, final Move move, final boolean windows)
 			throws IOException {
 		try {
@@ -50,7 +57,7 @@ public final class FileReplace {
 				move.move(partial, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 				return;
 			}
-			catch (final AtomicMoveNotSupportedException | NoSuchFileException e) {
+			catch (final AtomicMoveNotSupportedException | NoSuchFileException | FileAlreadyExistsException e) {
 				throw e;
 			}
 			catch (final FileSystemException e) {

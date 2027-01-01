@@ -13,14 +13,15 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.graphics.Mesh.VertexDataType;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
-import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.utils.Align;
+import com.etheller.warsmash.parsers.fdf.frames.FadingSpriteBatch;
 import com.etheller.warsmash.launcher.FittedLine;
 import com.etheller.warsmash.launcher.GlueText;
 import com.etheller.warsmash.launcher.LauncherBoard;
@@ -52,7 +53,7 @@ final class Gui implements QuestionLayout.Measure {
 
 	private static final float TOOLTIP_SECONDS = 0.5f;
 
-	final SpriteBatch batch = new SpriteBatch();
+	final FadingSpriteBatch batch = new FadingSpriteBatch(VertexDataType.VertexBufferObjectWithVAO);
 	private final Texture white;
 	private final TextureRegion whiteRegion;
 	private Texture glow;
@@ -102,16 +103,35 @@ final class Gui implements QuestionLayout.Measure {
 	private int menuScroll;
 	/** The open menu was opened by the input of this frame. */
 	private boolean menuOpenedNow;
+	/** The button of the open drop-down menu was drawn in this frame. */
+	private boolean menuButtonSeen;
 
 	/** The text field that takes the keys. */
 	Object focus;
 	final StringBuilder typed = new StringBuilder();
 	final List<Integer> keys = new ArrayList<>();
 	private final Map<Object, Float> scrolls = new HashMap<>();
+	private static final int MOST_FITTED = 256;
+	private final Map<String, Fitted> fitted = new HashMap<>();
 	private Object dragged;
+	/** How far a press moves before it drags its list instead of pressing the row under it. */
+	private static final float DRAG_LEAST = 20;
+	/** The list the press lies on, where the mouse was when it began and how far the list was scrolled then. */
+	private Object pressedList;
+	private float pressedY;
+	private float pressedOffset;
+	private boolean listDragged;
+	private boolean knobDragged;
+	/** The list the mouse is over, else the first long one of the page: the page keys are for it. */
+	private Object keyList;
+	private Object nextKeyList;
+	private boolean nextKeyListOver;
 	/** Where the caret of each text field is, and the field whose whole text is selected. */
 	private final Map<Object, Integer> carets = new HashMap<>();
 	private Object selectedAll;
+	/** The field with the keys and how far its text, longer than the field, is moved to the left. */
+	private Object shiftedField;
+	private float fieldShift;
 
 	/** Text field edits in {@link #typed}, besides the characters typed: control characters as on a terminal. */
 	static final char EDIT_BACKSPACE = '\b';
@@ -127,6 +147,14 @@ final class Gui implements QuestionLayout.Measure {
 	/** The widget the keyboard is on (Tab and the arrows move it, Enter and Space press it). */
 	private Object keyFocus;
 	private boolean keyFocusShown;
+	private boolean keyMenu;
+	/** The widget whose menu the keyboard opens in this frame. */
+	private float[] keyMenuAt;
+	/** Where the mouse rested when the keyboard moved in the menu: resting there it does not take the choice back. */
+	private float menuMouseX;
+	private float menuMouseY;
+	/** Where the keyboard was before it went to widgets of a window or page opened since. */
+	private Object keyFocusBefore;
 	private boolean keyPress;
 	private int navigation;
 	private boolean navigationBack;
@@ -152,6 +180,10 @@ final class Gui implements QuestionLayout.Measure {
 	}
 
 	void begin(final LauncherArt art, final LauncherBoard board, final int screenW, final int screenH) {
+		if ((this.b != null) && ((this.b.width != board.width) || (this.b.height != board.height))) {
+			// The button of an open menu stands elsewhere now.
+			closeMenu();
+		}
 		this.art = art;
 		this.b = board;
 		this.palette = SkinArt.Palette.of(art != null && art.reforged, art != null && art.forsaken);
@@ -202,7 +234,13 @@ final class Gui implements QuestionLayout.Measure {
 		}
 		if (this.justReleased) {
 			this.pressedId = null;
+			this.pressedList = null;
+			this.listDragged = false;
+			this.knobDragged = false;
 		}
+		this.keyList = this.nextKeyList;
+		this.nextKeyList = null;
+		this.nextKeyListOver = false;
 		this.justPressed = false;
 		this.justReleased = false;
 		this.rightReleased = false;
@@ -210,6 +248,8 @@ final class Gui implements QuestionLayout.Measure {
 		this.typed.setLength(0);
 		this.keys.clear();
 		this.keyPress = false;
+		this.keyMenu = false;
+		this.keyMenuAt = null;
 		this.navigation = 0;
 		this.keyStepped = null;
 	}
@@ -234,6 +274,12 @@ final class Gui implements QuestionLayout.Measure {
 		return (this.keyFocusShown && this.focusIds.contains(this.keyFocus)) || (this.menuId != null);
 	}
 
+	/** A field has the letters while the ring is on something else, as on a button of a window that asks for a name. */
+	boolean keysBesideField() {
+		return this.keyFocusShown && (this.menuId == null) && this.focusIds.contains(this.keyFocus)
+				&& !Objects.equals(this.keyFocus, this.focus);
+	}
+
 	/** The text field the keyboard is on takes the letters from now on; false when it is on no field. */
 	boolean typeWhereKeysAre() {
 		if ((this.fieldUnderKeys == null) || (this.menuId != null)) {
@@ -247,6 +293,11 @@ final class Gui implements QuestionLayout.Measure {
 	/** Enter or Space on the widget the keyboard is on, or on the open menu's item. */
 	void keyPress() {
 		this.keyPress = true;
+	}
+
+	/** The menu key: the widget the keyboard is on opens what a right click opens. */
+	void keyMenu() {
+		this.keyMenu = true;
 	}
 
 	/** The mouse moved: the ring goes until the keyboard is used again. */
@@ -276,6 +327,10 @@ final class Gui implements QuestionLayout.Measure {
 	}
 
 	private void moveKeyFocus() {
+		if (this.keyFocusShown && (this.menuId == null) && !this.focusIds.contains(this.keyFocus)
+				&& this.focusIds.contains(this.keyFocusBefore)) {
+			this.keyFocus = this.keyFocusBefore;
+		}
 		final int key = this.navigation;
 		if ((key == 0) || (this.menuId != null)) {
 			return;
@@ -287,6 +342,7 @@ final class Gui implements QuestionLayout.Measure {
 		final int at = ids.indexOf(this.keyFocus);
 		if (!this.keyFocusShown || (at < 0)) {
 			if (at < 0) {
+				this.keyFocusBefore = this.keyFocus;
 				this.keyFocus = ids.get(this.navigationBack ? ids.size() - 1 : 0);
 			}
 		}
@@ -372,6 +428,12 @@ final class Gui implements QuestionLayout.Measure {
 		if (button == Input.Buttons.LEFT) {
 			this.justPressed = true;
 			this.mouseDown = true;
+			// The release of the press before this one can have gone to another window.
+			this.pressedId = null;
+			this.pressedList = null;
+			this.dragged = null;
+			this.listDragged = false;
+			this.knobDragged = false;
 		}
 	}
 
@@ -396,12 +458,17 @@ final class Gui implements QuestionLayout.Measure {
 			this.keyPress = false;
 			return HOVER | CLICK;
 		}
+		if (keyed && this.keyMenu && (this.menuId == null)) {
+			this.keyMenu = false;
+			this.keyMenuAt = new float[] { x, y, w, h };
+			return HOVER | RIGHT;
+		}
 		if (!inside(this.mouseX, this.mouseY, x, y, w, h) || !inClip()) {
 			return keyed ? HOVER : 0;
 		}
 		this.hoverId = id;
 		int state = HOVER;
-		if (this.justPressed) {
+		if (this.justPressed && !this.knobDragged) {
 			this.pressedId = id;
 		}
 		if (this.mouseDown && Objects.equals(this.pressedId, id)) {
@@ -451,7 +518,7 @@ final class Gui implements QuestionLayout.Measure {
 	 * While {@link #keysUsed} the others tell the keyboard of their place with {@link #outOfView}.
 	 */
 	boolean inView(final float y, final float h) {
-		if (this.keyPress) {
+		if (this.keyPress || this.keyMenu) {
 			return true;
 		}
 		final float[] clip = this.clips.peek();
@@ -936,11 +1003,15 @@ final class Gui implements QuestionLayout.Measure {
 			drawShadowed(font, plain, x, top, w, align, true, argb);
 			return true;
 		}
-		final List<GlueText.Run> runs = GlueText.runs(value);
 		float left = x;
 		if (align != Align.left) {
 			left = align == Align.center ? x + ((w - this.layout.width) / 2) : (x + w) - this.layout.width;
 		}
+		if (value.indexOf('|') < 0) {
+			drawShadowed(font, plain, left, top, 0, Align.left, false, argb);
+			return false;
+		}
+		final List<GlueText.Run> runs = GlueText.runs(value);
 		if (runs.size() == 1) {
 			drawShadowed(font, plain, left, top, 0, Align.left, false,
 					runs.get(0).colour != 0 ? runs.get(0).colour : argb);
@@ -976,18 +1047,58 @@ final class Gui implements QuestionLayout.Measure {
 		if ((value == null) || value.isEmpty()) {
 			return false;
 		}
-		final FittedLine fitted = FittedLine.lines(this, value, w, h, size);
-		if (!fitted.wrapped) {
-			return text(value, x, y, w, h, fitted.size, argb, align);
+		final Fitted fitted = fitted(value, w, h, size);
+		if (!fitted.line.wrapped) {
+			return text(value, x, y, w, h, fitted.line.size, argb, align);
 		}
-		twoLines(value, x, y, w, h, fitted.size, argb, align);
+		twoLines(value, x, y, w, h, fitted.line.size, fitted.letters, argb, align);
 		return false;
+	}
+
+	/** How a text was fitted into a place, and what that was worked out from. */
+	private static final class Fitted {
+		private BitmapFont font;
+		private float w;
+		private float h;
+		private float size;
+		private float scale;
+		private FittedLine line;
+		private float letters;
+	}
+
+	/** A page that stands shows the same texts in the same places in every frame: they are measured once. */
+	private Fitted fitted(final String value, final float w, final float h, final float size) {
+		final BitmapFont font = sized(size, GlueText.plain(value));
+		Fitted fitted = this.fitted.get(value);
+		if (fitted == null) {
+			if (this.fitted.size() >= MOST_FITTED) {
+				this.fitted.clear();
+			}
+			fitted = new Fitted();
+			this.fitted.put(value, fitted);
+		}
+		else if ((fitted.font == font) && (fitted.w == w) && (fitted.h == h) && (fitted.size == size)
+				&& (fitted.scale == this.b.scale)) {
+			return fitted;
+		}
+		fitted.font = font;
+		fitted.w = w;
+		fitted.h = h;
+		fitted.size = size;
+		fitted.scale = this.b.scale;
+		fitted.line = FittedLine.lines(this, value, w, h, size);
+		fitted.letters = fitted.line.wrapped ? linesHeight(value, w, fitted.line.size) : 0;
+		return fitted;
 	}
 
 	/** The letters are centred as a single line's are, the room for their descenders stands under them. */
 	private void twoLines(final String value, final float x, final float y, final float w, final float h,
 			final float size, final int argb, final int align) {
-		final float letters = linesHeight(value, w, size);
+		twoLines(value, x, y, w, h, size, linesHeight(value, w, size), argb, align);
+	}
+
+	private void twoLines(final String value, final float x, final float y, final float w, final float h,
+			final float size, final float letters, final int argb, final int align) {
 		lines(value, x, y + ((h - letters) / 2), w, letters + (size * 0.5f), size, argb, align);
 	}
 
@@ -997,11 +1108,19 @@ final class Gui implements QuestionLayout.Measure {
 		return (value != null) && text(value, x, y, w, h, FittedLine.line(this, value, w, size).size, argb, align);
 	}
 
+	private static final float CAPTION_LEAST = 0.45f;
+
 	/** A player's name may be fifteen of the widest letters: it gets smaller than a label may. */
 	static final float NAME_LEAST = 0.5f;
 
 	static float nameSize(final QuestionLayout.Measure measure, final String name, final float w, final float size) {
 		return FittedLine.size(measure, name, w, size, NAME_LEAST);
+	}
+
+	/** The launcher's own words beside a value: a long language shrinks them rather than cutting them. */
+	void caption(final String words, final float x, final float y, final float w, final float h, final float size,
+			final int argb) {
+		text(words, x, y, w, h, FittedLine.size(this, words, w, size, CAPTION_LEAST), argb, Align.left);
 	}
 
 	/** A player's name on one line, smaller where it is too wide; cut nevertheless, the whole of it is its tip. */
@@ -1094,8 +1213,16 @@ final class Gui implements QuestionLayout.Measure {
 		final float dy = held ? h * 0.03f : 0;
 		// A longer label shrinks to stay inside the button's rim, as on Android.
 		final float labelW = w - (h * 0.4f);
-		final boolean cut = text(label, x + (h * 0.2f), y + dy, labelW, h,
-				label == null ? size : FittedLine.line(this, label, labelW, size).size, textColour, Align.center);
+		boolean cut = false;
+		if (label != null) {
+			final FittedLine fitted = FittedLine.lineOrTwo(this, label, labelW, h * 0.8f, size, FittedLine.LEAST);
+			if (fitted.wrapped) {
+				twoLines(label, x + (h * 0.2f), y + dy, labelW, h, fitted.size, textColour, Align.center);
+			}
+			else {
+				cut = text(label, x + (h * 0.2f), y + dy, labelW, h, fitted.size, textColour, Align.center);
+			}
+		}
 		if (cut && ((state & HOVER) != 0)) {
 			tip(GlueText.plain(label));
 		}
@@ -1410,6 +1537,16 @@ final class Gui implements QuestionLayout.Measure {
 			final IntConsumer chosen) {
 		final int state = enabled ? hit(id, x, y, w, h) : 0;
 		final boolean open = Objects.equals(this.menuId, id);
+		if (open) {
+			// What the button offers may have changed since: another map is shown now.
+			this.menuItems = items;
+			this.menuColours = swatches;
+			this.menuSelected = selected;
+			this.menuAt[2] = swatches != null ? w : menuWidth(this, items, size, w, menuEdge());
+			this.menuChosen = chosen;
+			this.menuCursor = Math.min(this.menuCursor, items.length - 1);
+			this.menuButtonSeen = true;
+		}
 		drawButton(x, y, w, h, !enabled ? TONE_OFF : open ? TONE_DOWN : TONE_NORMAL);
 		if ((state & HOVER) != 0) {
 			additive(true);
@@ -1427,7 +1564,11 @@ final class Gui implements QuestionLayout.Measure {
 			// A longer item shrinks to the button or goes on two lines rather than being cut (Computer (Insane) in a
 			// narrow slot).
 			final float room = dropdownRoom(this, items[selected], w, h, size, this.art.reforged);
-			final FittedLine fitted = FittedLine.lineOrTwo(this, items[selected], room, h, size, DROPDOWN_LEAST);
+			FittedLine fitted = FittedLine.lineOrTwo(this, items[selected], room, h, size, DROPDOWN_LEAST);
+			if (!fitted.wrapped && (width(items[selected], fitted.size) > room)) {
+				// Rather smaller still than cut: the button is the only place that tells what is chosen.
+				fitted = FittedLine.lineOrTwo(this, items[selected], room, h, size, DROPDOWN_LAST);
+			}
 			final int tone = !enabled ? SkinArt.Palette.DISABLED
 					: this.art.reforged ? this.palette.text : this.palette.gold;
 			final boolean cut = !fitted.wrapped
@@ -1469,6 +1610,8 @@ final class Gui implements QuestionLayout.Measure {
 	private static final float MENU_PADS = 24;
 	/** The part of its size a drop-down button's text gets down to. */
 	static final float DROPDOWN_LEAST = 0.65f;
+	/** The part it gets down to where one word would be cut otherwise. */
+	private static final float DROPDOWN_LAST = 0.5f;
 
 	private static float dropdownRim(final float h, final boolean reforged) {
 		return reforged ? Math.max(8, h * 0.3f) : Math.max(4, h * 0.22f);
@@ -1510,7 +1653,7 @@ final class Gui implements QuestionLayout.Measure {
 	}
 
 	/**
-	 * A context menu at the mouse: its items, those that can be chosen (null for all), and what a choice does. It
+	 * A context menu at the mouse, or at the widget whose menu the keyboard opens: its items, those that can be chosen (null for all), and what a choice does. It
 	 * closes like a drop-down menu: a choice, a click elsewhere or Escape.
 	 */
 	void contextMenu(final Object id, final String[] items, final boolean[] enabled, final IntConsumer chosen) {
@@ -1527,11 +1670,16 @@ final class Gui implements QuestionLayout.Measure {
 		this.menuSelected = -1;
 		this.menuEnabled = enabled;
 		this.menuContext = true;
-		this.menuAt = new float[] { this.mouseX, this.mouseY, widest + (2 * edge) + 72, this.b.tablet ? 80 : 60 };
+		final float[] row = this.keyMenuAt;
+		this.menuAt = new float[] { row == null ? this.mouseX : row[0] + (row[2] / 4),
+			row == null ? this.mouseY : row[1] + (row[3] / 2), widest + (2 * edge) + 72, this.b.tablet ? 80 : 60 };
 		this.menuText = size;
 		this.menuChosen = chosen;
 		this.menuScroll = 0;
 		this.menuCursor = -1;
+		if (row != null) {
+			moveMenuCursor(1);
+		}
 		this.topLayer = 99;
 	}
 
@@ -1546,6 +1694,8 @@ final class Gui implements QuestionLayout.Measure {
 			at = at < 0 ? (delta > 0 ? 0 : count - 1) : Math.max(0, Math.min(count - 1, at + delta));
 			if (menuItemOpen(at)) {
 				this.menuCursor = at;
+				this.menuMouseX = this.mouseX;
+				this.menuMouseY = this.mouseY;
 				return;
 			}
 			if (((at == 0) && (delta < 0)) || ((at == (count - 1)) && (delta > 0))) {
@@ -1574,6 +1724,11 @@ final class Gui implements QuestionLayout.Measure {
 
 	/** The open menu's list, over everything: below its button, or above it when it would leave the board. */
 	private void drawMenu() {
+		if ((this.menuId != null) && !this.menuContext && !this.menuOpenedNow && !this.menuButtonSeen) {
+			// Its button is gone.
+			closeMenu();
+		}
+		this.menuButtonSeen = false;
 		if (this.menuId == null) {
 			return;
 		}
@@ -1608,9 +1763,12 @@ final class Gui implements QuestionLayout.Measure {
 		if (tile != null) {
 			image(tile, x + (edge * 0.4f), y + (edge * 0.4f), w - (edge * 0.8f), listH - (edge * 0.8f), 1);
 		}
-		if (over(x, y, w, listH) && (this.wheel != 0)) {
-			this.menuScroll = Math.max(0, Math.min(this.menuItems.length - shown, this.menuScroll + this.wheel));
+		if (over(x, y, w, listH)) {
+			this.menuScroll += this.wheel;
 		}
+		this.menuScroll = Math.round(
+				listDrag(MENU_LIST, x, y, w, listH, this.menuScroll * itemH, (this.menuItems.length - shown) * itemH) / itemH);
+		this.menuScroll = Math.max(0, Math.min(this.menuItems.length - shown, this.menuScroll));
 		if (this.menuCursor >= 0) {
 			this.menuScroll = Math.max(Math.min(this.menuScroll, this.menuCursor), this.menuCursor - shown + 1);
 		}
@@ -1621,10 +1779,12 @@ final class Gui implements QuestionLayout.Measure {
 			final float iy = y + edge + (row * itemH);
 			final boolean open = menuItemOpen(i);
 			final int state = open ? hit("menu" + i, x + edge, iy, w - (2 * edge), itemH) : 0;
-			if ((state & HOVER) != 0) {
+			final boolean hovered = ((state & HOVER) != 0) && ((this.menuCursor < 0) || (this.mouseX != this.menuMouseX)
+					|| (this.mouseY != this.menuMouseY));
+			if (hovered) {
 				this.menuCursor = -1;
 			}
-			final boolean lit = ((state & HOVER) != 0) || (i == this.menuCursor);
+			final boolean lit = hovered || (i == this.menuCursor);
 			if (lit || (i == this.menuSelected)) {
 				image(this.art.image(SkinArt.ROW_HIGHLIGHT), x + edge, iy, w - (2 * edge), itemH, lit ? 1 : 0.6f);
 			}
@@ -1650,11 +1810,70 @@ final class Gui implements QuestionLayout.Measure {
 			this.menuId = null;
 			chosen.accept(chosenItem);
 		}
-		else if (closesMenu(this.menuOpenedNow, clickedInside, this.justReleased || this.rightReleased,
+		else if (closesMenu(this.menuOpenedNow, clickedInside || this.listDragged, this.justReleased || this.rightReleased,
 				inside(this.mouseX, this.mouseY, x, y, w, listH))) {
 			this.menuId = null;
 		}
 		this.layer = 0;
+	}
+
+	private static final String MENU_LIST = "menuList";
+
+	/** Where a list stands that is dragged by its rows, which then are not pressed. */
+	private float listDrag(final Object id, final float x, final float y, final float w, final float h,
+			final float offset, final float most) {
+		if (this.justPressed && !this.knobDragged && over(x, y, w, h)) {
+			this.pressedList = id;
+			this.pressedY = this.mouseY;
+			this.pressedOffset = offset;
+		}
+		if ((most <= 0) || !Objects.equals(this.pressedList, id) || this.knobDragged || (this.dragged != null)) {
+			return offset;
+		}
+		if (!this.listDragged) {
+			if (Math.abs(this.mouseY - this.pressedY) < DRAG_LEAST) {
+				return offset;
+			}
+			this.listDragged = true;
+			this.pressedId = null;
+		}
+		return this.pressedOffset + (this.pressedY - this.mouseY);
+	}
+
+	/** The page keys and Home and End for the page's list. */
+	private float listKeys(final Object id, final float x, final float y, final float w, final float h, final float offset,
+			final float most) {
+		if ((most <= 0) || (this.layer < this.topLayer)) {
+			return offset;
+		}
+		final boolean under = inside(this.mouseX, this.mouseY, x, y, w, h);
+		if ((this.nextKeyList == null) || (under && !this.nextKeyListOver)) {
+			this.nextKeyList = id;
+			this.nextKeyListOver = under;
+		}
+		if (this.keys.isEmpty() || !Objects.equals(this.keyList, id)) {
+			return offset;
+		}
+		float next = offset;
+		for (int i = 0; i < this.keys.size(); i++) {
+			switch (this.keys.get(i)) {
+			case Input.Keys.PAGE_UP:
+				next -= h * 0.9f;
+				break;
+			case Input.Keys.PAGE_DOWN:
+				next += h * 0.9f;
+				break;
+			case Input.Keys.HOME:
+				next = 0;
+				break;
+			case Input.Keys.END:
+				next = most;
+				break;
+			default:
+				break;
+			}
+		}
+		return next;
 	}
 
 	/**
@@ -1668,13 +1887,29 @@ final class Gui implements QuestionLayout.Measure {
 		if (over(x, y, w, h) && (this.wheel != 0)) {
 			offset += this.wheel * (this.b.tablet ? 120 : 60);
 		}
+		final float barW = this.b.tablet ? 14 : 8;
+		final float knobH = most > 0 ? Math.max(barW * 3, (h * h) / contentH) : 0;
+		if (this.justPressed && (most > 0) && (this.mouseX >= ((x + w) - (barW * 2))) && over(x, y, w, h)) {
+			this.pressedList = id;
+			this.pressedY = this.mouseY;
+			this.knobDragged = true;
+			final float knobY = y + (((h - knobH) * offset) / most);
+			if ((this.mouseY < knobY) || (this.mouseY > (knobY + knobH))) {
+				// The knob comes to the mouse.
+				offset = ((this.mouseY - y - (knobH / 2)) * most) / (h - knobH);
+			}
+			this.pressedOffset = offset;
+		}
+		if (this.knobDragged && Objects.equals(this.pressedList, id) && (most > 0)) {
+			offset = this.pressedOffset + (((this.mouseY - this.pressedY) * most) / (h - knobH));
+		}
+		offset = listDrag(id, x, y, w, h, offset, most);
+		offset = listKeys(id, x, y, w, h, offset, most);
 		offset = Math.max(0, Math.min(most, offset));
 		this.scrolls.put(id, offset);
 		if (most > 0) {
-			final float barW = this.b.tablet ? 14 : 8;
 			final float barX = (x + w) - barW;
 			fill(barX, y, barW, h, 0x66000000);
-			final float knobH = Math.max(barW * 3, (h * h) / contentH);
 			final float knobY = y + (((h - knobH) * offset) / most);
 			fill(barX + 2, knobY, barW - 4, knobH, this.palette.line | 0xFF000000);
 			fill(barX + 2, knobY, barW - 4, 2, this.palette.gold);
@@ -1719,13 +1954,15 @@ final class Gui implements QuestionLayout.Measure {
 		}
 		final float pad = this.b.tablet ? 22 : 12;
 		int caret = Math.max(0, Math.min(text.length(), this.carets.getOrDefault(id, text.length())));
+		final float room = w - (2 * pad);
 		if ((state & CLICK) != 0) {
 			if (!Objects.equals(this.focus, id)) {
 				this.selectedAll = null;
 			}
+			final float shift = Objects.equals(this.shiftedField, id) ? this.fieldShift : 0;
 			this.focus = id;
 			if (inside(this.mouseX, this.mouseY, x, y, w, h)) {
-				caret = caretAt(text, this.mouseX - x - pad, size);
+				caret = caretAt(text, (this.mouseX - x - pad) + shift, size);
 				this.selectedAll = (state & DOUBLE) != 0 ? id : null;
 			}
 		}
@@ -1740,14 +1977,32 @@ final class Gui implements QuestionLayout.Measure {
 			fill(x + pad, y + (h * 0.18f), Math.min(w - (2 * pad), width(text.toString(), size)), h * 0.64f,
 					0xAA3A5A8C);
 		}
+		float shift = 0;
 		if (text.length() == 0) {
-			text(placeholder, x + pad, y, w - (2 * pad), h, size, this.palette.text2, Align.left);
+			text(placeholder, x + pad, y, room, h, size, this.palette.text2, Align.left);
 		}
 		else {
-			text(text.toString(), x + pad, y, w - (2 * pad), h, size, this.palette.text, Align.left);
+			final String written = text.toString();
+			final float full = focused ? width(written, size) : 0;
+			if (full > room) {
+				// The place that is typed at stays in view.
+				final float at = caret == 0 ? 0 : width(written.substring(0, caret), size);
+				shift = Math.max(0, Math.min((full - room) + (size * 0.3f), at - (room * 0.8f)));
+				pushClip(x + pad, y, room, h);
+				text(written, (x + pad) - shift, y, full + size, h, size, this.palette.text, Align.left);
+				popClip();
+			}
+			else {
+				text(written, x + pad, y, room, h, size, this.palette.text, Align.left);
+			}
+		}
+		if (focused) {
+			this.shiftedField = id;
+			this.fieldShift = shift;
 		}
 		if (focused && !all && (((System.currentTimeMillis() / 530) % 2) == 0)) {
-			final float caretX = x + pad + Math.min(w - (2 * pad), caret == 0 ? 0 : width(text.substring(0, caret), size));
+			final float caretX = x + pad
+					+ Math.min(room, (caret == 0 ? 0 : width(text.substring(0, caret), size)) - shift);
 			fill(caretX + 2, y + (h * 0.2f), Math.max(2, size * 0.08f), h * 0.6f, this.palette.text);
 		}
 	}
@@ -1832,6 +2087,21 @@ final class Gui implements QuestionLayout.Measure {
 		return best;
 	}
 
+	/** Chinese has no spaces to break a line at: it may break before any sign but those that close what stands before. */
+	private static final String NOT_FIRST = "\u3001\u3002\uFF0C\uFF1B\uFF1A\uFF01\uFF1F\uFF09\u300D\u300B,.;:!?)";
+
+	/** How many signs of a word wider than a line stay on it. */
+	private int signsThatFit(final String word, final float size, final float limit) {
+		int kept = 1;
+		while (((kept + 1) < word.length()) && (width(word.substring(0, kept + 1), size) <= limit)) {
+			kept++;
+		}
+		while ((kept > 1) && (NOT_FIRST.indexOf(word.charAt(kept)) >= 0)) {
+			kept--;
+		}
+		return kept;
+	}
+
 	/** A tip's line broken at spaces into lines no wider than the limit, so that a narrow window shows all of it. */
 	private void wrapTip(final String line, final float size, final float limit, final List<String> into) {
 		if (width(line, size) <= limit) {
@@ -1849,6 +2119,11 @@ final class Gui implements QuestionLayout.Measure {
 			else {
 				current.setLength(0);
 				current.append(joined);
+			}
+			while ((current.length() > 1) && (width(current.toString(), size) > limit)) {
+				final int kept = signsThatFit(current.toString(), size, limit);
+				into.add(current.substring(0, kept));
+				current.delete(0, kept);
 			}
 		}
 		if (current.length() > 0) {

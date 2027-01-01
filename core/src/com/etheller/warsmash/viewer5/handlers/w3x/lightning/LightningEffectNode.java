@@ -5,9 +5,14 @@ import java.util.Random;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.math.Vector3;
+import com.etheller.warsmash.util.RenderMathUtils;
+import com.etheller.warsmash.util.Vector4;
 import com.etheller.warsmash.viewer5.*;
 
-public class LightningEffectNode extends BatchedInstance {
+public class LightningEffectNode extends BatchedInstance implements WorldScene.Spanning {
+	private static final Vector3 fromHeap = new Vector3();
+	private static final Vector3 toHeap = new Vector3();
+
 	protected LightningEffectNode friend;
 	protected boolean showing;
 	protected boolean source;
@@ -21,6 +26,8 @@ public class LightningEffectNode extends BatchedInstance {
 	private Random random;
 	protected float[] color;
 	protected float lifeSpanRemaining;
+	/** How visible it is before it fades. */
+	private float fullAlpha;
 
 	public LightningEffectNode(LightningEffectModel model) {
 		super(model);
@@ -59,6 +66,7 @@ public class LightningEffectNode extends BatchedInstance {
 		this.color[1] = color.g;
 		this.color[2] = color.b;
 		this.color[3] = color.a;
+		this.fullAlpha = color.a;
 	}
 
 	public void setColor(float r, float g, float b, float a) {
@@ -66,6 +74,7 @@ public class LightningEffectNode extends BatchedInstance {
 		this.color[1] = g;
 		this.color[2] = b;
 		this.color[3] = a;
+		this.fullAlpha = a;
 	}
 
 	/**
@@ -87,6 +96,44 @@ public class LightningEffectNode extends BatchedInstance {
 			return true;
 		}
 		return false;
+	}
+
+	@Override
+	public boolean isFirstEnd() {
+		return this.source;
+	}
+
+	@Override
+	public ModelInstance getOtherEnd() {
+		return this.friend;
+	}
+
+	@Override
+	public boolean isVisible(final Camera camera) {
+		return super.isVisible(camera) || crossesView(camera);
+	}
+
+	@Override
+	public boolean crossesView(final Camera camera) {
+		final Vector3 from = presentLocation(fromHeap);
+		final Vector3 to = this.friend.presentLocation(toHeap);
+		final LightningEffectModel model = (LightningEffectModel) this.model;
+		final float reach = model.getWidth() + (model.getNoiseScale() * from.dst(to));
+		for (final Vector4 plane : camera.planes) {
+			if ((RenderMathUtils.distanceToPlane(plane, from) < -reach)
+					&& (RenderMathUtils.distanceToPlane(plane, to) < -reach)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Where the end is, also when what carries it has moved out of view and was not worked out since. */
+	private Vector3 presentLocation(final Vector3 out) {
+		if (this.parent instanceof ModelInstance) {
+			return out.set(this.parent.localLocation).add(this.localLocation);
+		}
+		return out.set(this.dirty ? this.localLocation : this.worldLocation);
 	}
 
 	@Override
@@ -164,7 +211,10 @@ public class LightningEffectNode extends BatchedInstance {
 			return false;
 		}
 		this.lifeSpanRemaining = Math.max(0, this.lifeSpanRemaining - dt);
-		this.color[3] = this.lifeSpanRemaining / ((LightningEffectModel) this.model).getDuration();
+		final float duration = ((LightningEffectModel) this.model).getDuration();
+		// one that was given more time than its type has begins to fade when that much is left
+		this.color[3] = this.lifeSpanRemaining < duration ? (this.fullAlpha * this.lifeSpanRemaining) / duration
+				: this.fullAlpha;
 		return this.lifeSpanRemaining == 0;
 	}
 
@@ -190,6 +240,7 @@ public class LightningEffectNode extends BatchedInstance {
 	public void load() {
 		final LightningEffectModel model = (LightningEffectModel) this.model;
 		System.arraycopy(model.getColor(), 0, color, 0, color.length);
+		this.fullAlpha = color[3];
 	}
 
 	@Override

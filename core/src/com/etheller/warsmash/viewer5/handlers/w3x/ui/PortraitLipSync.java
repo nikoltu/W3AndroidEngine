@@ -66,6 +66,8 @@ final class PortraitLipSync {
 	private ExecutorService lookups;
 	private Line line;
 	private String soundPath;
+	private String facialLabel;
+	private String facialSetPath;
 	private long soundAt;
 	private Supplier<MdxComplexInstance> portrait;
 	private long portraitAt;
@@ -89,12 +91,14 @@ final class PortraitLipSync {
 		}
 	}
 
-	/** A script started the sound file of a line. */
-	void soundStarted(final String path) {
+	/** A script started the sound file of a line, with what it said about the face. */
+	void soundStarted(final String path, final String label, final String setPath) {
 		if (path == null) {
 			return;
 		}
 		this.soundPath = path;
+		this.facialLabel = label;
+		this.facialSetPath = setPath;
 		this.soundAt = System.nanoTime();
 		pair(this.soundAt);
 	}
@@ -177,7 +181,8 @@ final class PortraitLipSync {
 		if (actor == null) {
 			return Result.NONE;
 		}
-		final FaceFxAnimSet.Anim anim = this.library.animFor(model.fetchUrl, path);
+		final FaceFxAnimSet.Anim anim = this.library.animFor(model.fetchUrl, path, this.facialLabel,
+				this.facialSetPath);
 		if (anim != null) {
 			return play(instance, actor, anim, null, (System.nanoTime() - soundAt) / 1e9f);
 		}

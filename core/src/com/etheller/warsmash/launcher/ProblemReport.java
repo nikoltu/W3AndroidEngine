@@ -13,9 +13,11 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -37,8 +39,10 @@ public final class ProblemReport {
 	private static final long INFO_ROOM = 256 << 10;
 	/** What one more entry of the zip costs beyond its data. */
 	private static final long ENTRY_ROOM = 1 << 10;
-	/** The end of a longer crash log is kept. */
+	/** Of a longer crash log the beginning, which has the cause, and the end are kept. */
 	public static final int CRASH_LIMIT = 1 << 20;
+	private static final int SMALL_LIMIT = 128 << 10;
+	private static final int SLOWNESS_LIMIT = 16 << 10;
 	/** How many reports stay in the folder they are written to; the older ones are deleted. */
 	public static final int KEEP = 3;
 	public static final String INFO = "report.txt";
@@ -50,6 +54,7 @@ public final class ProblemReport {
 	public static final String SESSION_FOLDER = "sessions/";
 	public static final String CRASH_FOLDER = "crash/";
 	public static final String SCRIPT_FOLDER = "script/";
+	public static final String STATE_FOLDER = "lan-states/";
 	public static final String MAP_FOLDER = "map/";
 	public static final String SAVE_FOLDER = "save/";
 	private static final String PREFIX = "bug-report-";
@@ -62,7 +67,8 @@ public final class ProblemReport {
 	private static final Pattern PHONE_STORAGE = Pattern.compile("(?<![\\w.])/(?:storage/emulated/\\d+|sdcard|mnt/sdcard|storage/self/primary)(?=/|\\b)");
 	private static final Pattern CARD_STORAGE = Pattern.compile("(?<![\\w.])/storage/[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}");
 	private static final Pattern APP_FILES = Pattern.compile("(?<![\\w.])/data/(?:user/\\d+|data)/[^/\\s\"']+");
-	private static final Pattern MAIL = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}");
+	private static final Pattern NOBODY = Pattern.compile("(?i)player|user|root|admin|administrator|guest|default|computer");
+	private static final Pattern MAIL = Pattern.compile("(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]++@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}");
 
 	/** What goes into a report; any file may be null when there is none. */
 	public static final class Request {
@@ -84,11 +90,17 @@ public final class ProblemReport {
 		public final List<File> crashLogs = new ArrayList<>();
 		/** The logs of the map scripts' errors, newest first; the newest goes in. */
 		public final List<File> scriptLogs = new ArrayList<>();
+		/** What the game was made of when the players of a LAN game differed, newest first. */
+		public final List<File> gameStates = new ArrayList<>();
+		/** What the last game spent its time on, in a few lines that go into the report's first page. */
+		public File slowness;
 		public File map;
 		/** The file name of the game's map when it is one of the game data, which is not sent; else null. */
 		public String dataMap;
 		/** The newest save: of the game's map when the game was chosen or marked, else of any. */
 		public File save;
+		/** The player's names (profiles), which are cut out of every text of the report. */
+		public final Set<String> names = new LinkedHashSet<>();
 	}
 
 	/** A written report: the zip and, for the player, what went in and what stayed out. */
@@ -97,14 +109,18 @@ public final class ProblemReport {
 		public final long size;
 		public final List<String> included;
 		public final List<String> leftOut;
+		/** As {@link #leftOut}, but in the launcher's language and in few words: the report itself is in English. */
+		public final List<String> leftOutShown;
 		/** A short text to paste into a GitHub issue, with the questions it should answer. */
 		public final String issueText;
 
-		Result(final File file, final List<String> included, final List<String> leftOut, final String issueText) {
+		Result(final File file, final List<String> included, final List<String> leftOut,
+				final List<String> leftOutShown, final String issueText) {
 			this.file = file;
 			this.size = file.length();
 			this.included = included;
 			this.leftOut = leftOut;
+			this.leftOutShown = leftOutShown;
 			this.issueText = issueText;
 		}
 	}
@@ -123,11 +139,52 @@ public final class ProblemReport {
 				&& (name.indexOf('\\') < 0) && (name.length() > (PREFIX.length() + SUFFIX.length()));
 	}
 
+	/** The reports that go once this one is there. */
+	public static List<String> expired(final List<String> reports, final String made) {
+		final List<String> kept = new ArrayList<>(reports);
+		DatedNames.newestFirst(kept, made);
+		return kept.subList(Math.min(kept.size(), KEEP), kept.size());
+	}
+
 	/**
 	 * Writes the report into the folder, beside the newest {@link #KEEP} - 1 earlier ones; the zip appears under its
 	 * name only when it is complete.
 	 */
 	public static Result write(final Request request, final File folder, final ZoneId zone) throws IOException {
+		return write(request, folder, zone, FileOutputStream::new);
+	}
+
+	/** How the report's file is opened; a test's storage is full. */
+	interface Storage {
+		OutputStream open(File file) throws IOException;
+	}
+
+	/** On a full storage the older reports make room one by one, and at last the report holds only the newest logs. */
+	static Result write(final Request request, final File folder, final ZoneId zone, final Storage storage)
+			throws IOException {
+		final List<String> older = new ArrayList<>();
+		final String[] names = folder.list();
+		for (final String name : names == null ? new String[0] : names) {
+			if (isReport(name) && !name.equals(fileName(request.time, zone))) {
+				older.add(name);
+			}
+		}
+		older.sort(null);
+		while (true) {
+			try {
+				return write(request, folder, zone, storage, false);
+			}
+			catch (final IOException e) {
+				LauncherLog.w("The report could not be written whole", e);
+				if (older.isEmpty() || !new File(folder, older.remove(0)).delete()) {
+					return write(request, folder, zone, storage, true);
+				}
+			}
+		}
+	}
+
+	private static Result write(final Request request, final File folder, final ZoneId zone, final Storage storage,
+			final boolean small) throws IOException {
 		if (!folder.isDirectory() && !folder.mkdirs()) {
 			throw new IOException("The folder " + folder + " cannot be made");
 		}
@@ -135,8 +192,14 @@ public final class ProblemReport {
 		final File part = AtomicFileWrite.temporary(file, ".part");
 		final List<String> included = new ArrayList<>();
 		final List<String> leftOut = new ArrayList<>();
-		try (OutputStream out = new FileOutputStream(part)) {
-			write(request, out, zone, included, leftOut);
+		final List<String> shown = new ArrayList<>();
+		try (OutputStream out = storage.open(part)) {
+			if (small) {
+				writeSmall(request, out, zone, included, leftOut, shown);
+			}
+			else {
+				write(request, out, zone, included, leftOut, shown, LIMIT);
+			}
 		}
 		catch (final IOException | RuntimeException e) {
 			part.delete();
@@ -156,11 +219,10 @@ public final class ProblemReport {
 				}
 			}
 		}
-		reports.sort(null);
-		for (int i = 0; i < (reports.size() - KEEP); i++) {
-			new File(folder, reports.get(i)).delete();
+		for (final String old : expired(reports, file.getName())) {
+			new File(folder, old).delete();
 		}
-		return new Result(file, included, leftOut, issueText(request, file.getName(), file.length(), leftOut));
+		return new Result(file, included, leftOut, shown, issueText(request, file.getName(), file.length(), leftOut));
 	}
 
 	/**
@@ -171,27 +233,70 @@ public final class ProblemReport {
 	 */
 	public static void write(final Request request, final OutputStream output, final ZoneId zone,
 			final List<String> included, final List<String> leftOut) throws IOException {
-		write(request, output, zone, included, leftOut, LIMIT);
+		write(request, output, zone, included, leftOut, new ArrayList<>(), LIMIT);
 	}
 
 	static void write(final Request request, final OutputStream output, final ZoneId zone,
 			final List<String> included, final List<String> leftOut, final long limit) throws IOException {
+		write(request, output, zone, included, leftOut, new ArrayList<>(), limit);
+	}
+
+	/** The newest crash log and the end of the newest session log, which say the most in the least room. */
+	private static void writeSmall(final Request request, final OutputStream output, final ZoneId zone,
+			final List<String> included, final List<String> leftOut, final List<String> shown) throws IOException {
 		final Counted counted = new Counted(output);
-		final Zip zip = new Zip(new ZipOutputStream(counted), counted, limit - INFO_ROOM, included, leftOut);
+		final List<Pattern> names = names(request.names);
+		final Zip zip = new Zip(new ZipOutputStream(counted), counted, LIMIT - INFO_ROOM, included, leftOut, shown,
+				names);
+		leftOut.add("Everything but the newest logs: the storage is full");
+		shown.add(LauncherText.get("options_report_left_full"));
+		for (final File crash : request.crashLogs) {
+			if (crash.isFile()) {
+				zip.ends(CRASH_FOLDER + safeName(crash.getName()), crash, SMALL_LIMIT, "Crash log " + crash.getName());
+				break;
+			}
+		}
+		for (final File session : request.sessionLogs) {
+			if (session.isFile()) {
+				zip.text(SESSION_FOLDER + safeName(session.getName()), session, SMALL_LIMIT,
+						"The end of the session log " + session.getName());
+				break;
+			}
+		}
+		finish(zip, request, output, zone, included, leftOut, names);
+	}
+
+	private static void finish(final Zip zip, final Request request, final OutputStream output, final ZoneId zone,
+			final List<String> included, final List<String> leftOut, final List<Pattern> names) throws IOException {
+		zip.zip.putNextEntry(new ZipEntry(INFO));
+		zip.zip.write(withoutNames(info(request, zone, included, leftOut), names).getBytes(StandardCharsets.UTF_8));
+		zip.zip.closeEntry();
+		zip.zip.finish();
+		output.flush();
+	}
+
+	private static void write(final Request request, final OutputStream output, final ZoneId zone,
+			final List<String> included, final List<String> leftOut, final List<String> shown, final long limit)
+			throws IOException {
+		final Counted counted = new Counted(output);
+		final List<Pattern> names = names(request.names);
+		final Zip zip = new Zip(new ZipOutputStream(counted), counted, limit - INFO_ROOM, included, leftOut,
+				shown, names);
 		int crashes = 0;
 		for (final File crash : request.crashLogs) {
 			if (crash.isFile()) {
-				zip.text(CRASH_FOLDER + safeName(crash.getName()), tail(read(crash), CRASH_LIMIT),
+				zip.ends(CRASH_FOLDER + safeName(crash.getName()), crash, CRASH_LIMIT,
 						"Crash log " + crash.getName());
 				crashes++;
 			}
 		}
 		if (crashes == 0) {
 			leftOut.add("Crash logs: none were written");
+			shown.add(LauncherText.get("options_report_left_crashes"));
 		}
 		for (final File script : request.scriptLogs) {
 			if (script.isFile()) {
-				zip.text(SCRIPT_FOLDER + safeName(script.getName()), tail(read(script), CRASH_LIMIT),
+				zip.text(SCRIPT_FOLDER + safeName(script.getName()), script, CRASH_LIMIT,
 						"Script log " + script.getName());
 				break;
 			}
@@ -204,36 +309,44 @@ public final class ProblemReport {
 		}
 		if (sessions.isEmpty()) {
 			leftOut.add("Session logs: none are kept (Keep session logs is off, or nothing was logged yet)");
+			shown.add(LauncherText.get("options_report_left_sessions"));
 		}
 		else {
 			// The newest session is the one the bug was seen in; the earlier ones follow the game's own parts.
-			zip.text(SESSION_FOLDER + safeName(sessions.get(0).getName()), read(sessions.get(0)),
+			zip.text(SESSION_FOLDER + safeName(sessions.get(0).getName()), sessions.get(0), Integer.MAX_VALUE,
 					"Session log " + sessions.get(0).getName() + " (newest)");
 		}
 		if ((request.marks != null) && request.marks.isFile()) {
-			zip.text(MARKS, read(request.marks), "Marked moments");
+			zip.text(MARKS, request.marks, Integer.MAX_VALUE, "Marked moments");
 		}
 		if ((request.unrecordedMarks != null) && request.unrecordedMarks.isFile()) {
-			zip.text(UNRECORDED_MARKS, read(request.unrecordedMarks), "Marked moments of a game without a replay");
+			zip.text(UNRECORDED_MARKS, request.unrecordedMarks, Integer.MAX_VALUE, "Marked moments of a game without a replay");
 		}
 		if ((request.aiTrace != null) && request.aiTrace.isFile()) {
-			zip.text(AI_TRACE, read(request.aiTrace), "AI trace of the last marked moment");
+			zip.text(AI_TRACE, request.aiTrace, Integer.MAX_VALUE, "AI trace of the last marked moment");
 		}
 		if ((request.screenshot != null) && request.screenshot.isFile()) {
 			zip.file(SCREENSHOT, request.screenshot, "Screenshot of the last marked moment");
 		}
 		if (request.replay == null) {
 			leftOut.add("Replay: no replay was found (campaign missions and loaded saves are not recorded)");
+			shown.add(LauncherText.get("options_report_left_replay"));
 		}
 		else if (!request.replay.isFile()) {
 			leftOut.add("Replay: " + request.replay.getName() + " is gone");
+			shown.add(LauncherText.get("options_report_left_replay_gone", request.replay.getName()));
 		}
 		else {
 			zip.file(REPLAY, request.replay, "Replay " + request.replay.getName());
 		}
 		for (int i = 1; i < sessions.size(); i++) {
-			zip.text(SESSION_FOLDER + safeName(sessions.get(i).getName()), read(sessions.get(i)),
+			zip.text(SESSION_FOLDER + safeName(sessions.get(i).getName()), sessions.get(i), Integer.MAX_VALUE,
 					"Session log " + sessions.get(i).getName());
+		}
+		for (final File state : request.gameStates) {
+			if (state.isFile()) {
+				zip.file(STATE_FOLDER + safeName(state.getName()), state, "State of a LAN game " + state.getName());
+			}
 		}
 		// The player's own files go in last, the smaller first, so that the larger is the one left out.
 		final List<File> own = new ArrayList<>();
@@ -246,6 +359,8 @@ public final class ProblemReport {
 		}
 		else if (request.dataMap != null) {
 			leftOut.add("Map: " + request.dataMap + " is part of the game data, not included");
+			shown.add(LauncherText.get("options_report_left_map",
+					request.dataMap.substring(request.dataMap.lastIndexOf('\\') + 1)));
 		}
 		if ((request.save != null) && request.save.isFile()) {
 			final int at = own.isEmpty() || (request.save.length() >= own.get(0).length()) ? own.size() : 0;
@@ -257,11 +372,7 @@ public final class ProblemReport {
 			zip.file(ownFolders.get(i) + safeName(own.get(i).getName()), own.get(i),
 					ownLabels.get(i) + " " + own.get(i).getName());
 		}
-		zip.zip.putNextEntry(new ZipEntry(INFO));
-		zip.zip.write(info(request, zone, included, leftOut).getBytes(StandardCharsets.UTF_8));
-		zip.zip.closeEntry();
-		zip.zip.finish();
-		output.flush();
+		finish(zip, request, output, zone, included, leftOut, names);
 	}
 
 	/** The zip as it is written, with the room it has left. */
@@ -271,30 +382,70 @@ public final class ProblemReport {
 		private final long room;
 		private final List<String> included;
 		private final List<String> leftOut;
+		private final List<String> shown;
+		private final List<Pattern> names;
 
 		Zip(final ZipOutputStream zip, final Counted counted, final long room, final List<String> included,
-				final List<String> leftOut) {
+				final List<String> leftOut, final List<String> shown, final List<Pattern> names) {
+			this.names = names;
 			this.zip = zip;
 			this.counted = counted;
 			this.room = room;
 			this.included = included;
 			this.leftOut = leftOut;
+			this.shown = shown;
 		}
 
 		/** Whether a part this large surely fits: the zip never stores it larger than it is. */
-		private boolean fits(final long length, final String label) throws IOException {
+		private boolean fits(final String name, final long length, final String label) throws IOException {
 			this.zip.flush();
 			if ((this.counted.count + length + ENTRY_ROOM) <= this.room) {
 				return true;
 			}
 			this.leftOut.add(label + ": " + megabytes(length) + ", would make the report larger than "
 					+ megabytes(LIMIT));
+			this.shown.add(LauncherText.get("options_report_left_too_large", name.substring(name.lastIndexOf('/') + 1),
+					LauncherStrings.size(length)));
 			return false;
 		}
 
-		void text(final String name, final byte[] bytes, final String label) throws IOException {
-			final byte[] clean = scrub(new String(bytes, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8);
-			if (!fits(clean.length, label)) {
+		/** One file that cannot be read costs the report that file, not all the others. */
+		private void leaveUnread(final File file, final String label, final IOException e) {
+			LauncherLog.w("Not in the report: " + file, e);
+			this.leftOut.add(label + ": cannot be read (" + e.getClass().getSimpleName() + ")");
+			this.shown.add(file.getName());
+		}
+
+		/** @param most how much of the end of a longer file goes in */
+		void text(final String name, final File file, final int most, final String label) throws IOException {
+			final byte[] bytes;
+			try {
+				bytes = tail(read(file), most);
+			}
+			catch (final IOException e) {
+				leaveUnread(file, label, e);
+				return;
+			}
+			text(name, bytes, label);
+		}
+
+		/** @param most how much of the beginning and the end of a longer file goes in together */
+		void ends(final String name, final File file, final int most, final String label) throws IOException {
+			final byte[] bytes;
+			try {
+				bytes = ProblemReport.ends(read(file), most);
+			}
+			catch (final IOException e) {
+				leaveUnread(file, label, e);
+				return;
+			}
+			text(name, bytes, label);
+		}
+
+		private void text(final String name, final byte[] bytes, final String label) throws IOException {
+			final byte[] clean = withoutNames(scrub(new String(bytes, StandardCharsets.UTF_8)), this.names)
+					.getBytes(StandardCharsets.UTF_8);
+			if (!fits(name, clean.length, label)) {
 				return;
 			}
 			this.zip.putNextEntry(new ZipEntry(name));
@@ -304,15 +455,23 @@ public final class ProblemReport {
 		}
 
 		void file(final String name, final File file, final String label) throws IOException {
-			if (!fits(file.length(), label)) {
+			if (!fits(name, file.length(), label)) {
 				// Size and hash let us find the very same version of the file ourselves.
 				final int last = this.leftOut.size() - 1;
 				this.leftOut.set(last, this.leftOut.get(last) + " (" + file.length() + " bytes, SHA-1 " + sha1(file)
 						+ ")");
 				return;
 			}
+			final InputStream opened;
+			try {
+				opened = new FileInputStream(file);
+			}
+			catch (final IOException e) {
+				leaveUnread(file, label, e);
+				return;
+			}
 			this.zip.putNextEntry(new ZipEntry(name));
-			try (InputStream in = new FileInputStream(file)) {
+			try (InputStream in = opened) {
 				final byte[] buffer = new byte[1 << 16];
 				int read;
 				while ((read = in.read(buffer)) != -1) {
@@ -356,11 +515,45 @@ public final class ProblemReport {
 			clean = clean.replace(home, "<HOME>");
 		}
 		clean = WINDOWS_HOME.matcher(clean).replaceAll("<HOME>");
-		clean = UNIX_HOME.matcher(clean).replaceAll("<HOME>");
-		clean = PHONE_STORAGE.matcher(clean).replaceAll("<STORAGE>");
-		clean = CARD_STORAGE.matcher(clean).replaceAll("<CARD>");
-		clean = APP_FILES.matcher(clean).replaceAll("<APP>");
-		clean = MAIL.matcher(clean).replaceAll("<mail>");
+		// Megabytes of logs go through here, and most of them hold none of it: what is looked for is asked first.
+		if (clean.contains("/home/") || clean.contains("/Users/")) {
+			clean = UNIX_HOME.matcher(clean).replaceAll("<HOME>");
+		}
+		if (clean.contains("/storage/") || clean.contains("/sdcard")) {
+			clean = PHONE_STORAGE.matcher(clean).replaceAll("<STORAGE>");
+			clean = CARD_STORAGE.matcher(clean).replaceAll("<CARD>");
+		}
+		if (clean.contains("/data/")) {
+			clean = APP_FILES.matcher(clean).replaceAll("<APP>");
+		}
+		if (clean.indexOf('@') >= 0) {
+			clean = MAIL.matcher(clean).replaceAll("<mail>");
+		}
+		return clean;
+	}
+
+	/** The player's names and the one they use the computer under, the longest first. */
+	private static List<Pattern> names(final Set<String> names) {
+		final List<String> all = new ArrayList<>(names);
+		all.add(System.getProperty("user.name", ""));
+		all.sort(java.util.Comparator.comparingInt(String::length).reversed());
+		final List<Pattern> patterns = new ArrayList<>();
+		for (final String name : all) {
+			// Names of two letters and those that name nobody are ordinary words of the logs.
+			if ((name.length() > 2) && !NOBODY.matcher(name).matches()) {
+				// The name before what stands in front of it: it is the rarer.
+				patterns.add(Pattern.compile(Pattern.quote(name) + "(?<![\\p{L}\\p{N}]" + Pattern.quote(name)
+						+ ")(?![\\p{L}\\p{N}])"));
+			}
+		}
+		return patterns;
+	}
+
+	private static String withoutNames(final String text, final List<Pattern> names) {
+		String clean = text;
+		for (final Pattern name : names) {
+			clean = name.matcher(clean).replaceAll("<NAME>");
+		}
 		return clean;
 	}
 
@@ -409,6 +602,7 @@ public final class ProblemReport {
 		for (final Map.Entry<String, String> fact : request.facts.entrySet()) {
 			line(out, fact.getKey(), fact.getValue());
 		}
+		slowness(out, request.slowness);
 		out.append("\nIncluded\n");
 		for (final String part : included) {
 			out.append("- ").append(part).append('\n');
@@ -420,6 +614,19 @@ public final class ProblemReport {
 			}
 		}
 		return scrub(out.toString());
+	}
+
+	private static void slowness(final StringBuilder out, final File file) {
+		if ((file == null) || !file.isFile()) {
+			return;
+		}
+		out.append("\nWhat the last game spent its time on, in milliseconds\n");
+		try {
+			out.append(new String(tail(read(file), SLOWNESS_LIMIT), StandardCharsets.UTF_8));
+		}
+		catch (final IOException e) {
+			out.append("cannot be read: ").append(e.getMessage()).append('\n');
+		}
 	}
 
 	private static void line(final StringBuilder out, final String name, final String value) {
@@ -457,6 +664,24 @@ public final class ProblemReport {
 
 	private static byte[] read(final File file) throws IOException {
 		return java.nio.file.Files.readAllBytes(file.toPath());
+	}
+
+	/** The first and the last lines, together at most {@code limit} bytes and the line between them. */
+	static byte[] ends(final byte[] bytes, final int limit) {
+		if (bytes.length <= limit) {
+			return bytes;
+		}
+		int head = limit / 2;
+		while ((head > 0) && (bytes[head - 1] != '\n')) {
+			head--;
+		}
+		final byte[] end = tail(bytes, limit - (limit / 2));
+		final byte[] between = "[lines were left out here]\n".getBytes(StandardCharsets.UTF_8);
+		final byte[] kept = new byte[head + between.length + end.length];
+		System.arraycopy(bytes, 0, kept, 0, head);
+		System.arraycopy(between, 0, kept, head, between.length);
+		System.arraycopy(end, 0, kept, head + between.length, end.length);
+		return kept;
 	}
 
 	/** The last {@code limit} bytes, from a line's start. */

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.regex.Matcher;
@@ -14,11 +15,13 @@ import org.junit.jupiter.api.Test;
 class ScriptCallPatternTest {
 	private static final ScriptCallPattern[] PATTERNS = { MapViewerPrewarm.SCRIPT_LABEL_SOUND,
 			MapViewerPrewarm.SCRIPT_FILE_SOUND, MapViewerPrewarm.SCRIPT_PRELOADER, MapViewerPrewarm.SCRIPT_SKY_MODEL,
+			MapViewerPrewarm.SCRIPT_DAY_NIGHT_MODELS,
 			MapViewerPrewarm.SCRIPT_EFFECT_MODEL, MapViewerPrewarm.SCRIPT_LABEL_PARAMETERS,
 			MapViewerPrewarm.SCRIPT_LABEL_CREATE, MapViewerPrewarm.SCRIPT_UNIT_CREATION,
 			MapViewerPrewarm.SCRIPT_ITEM_CREATION, MapViewerPrewarm.SCRIPT_DESTRUCTABLE_CREATION };
 	private static final String[] PIECES = { "SetAmbientDaySound", "SetAmbientNightSound", "CreateMIDISound",
-			"CreateSound", "CreateSoundFilenameWithLabel", "Preloader", "Preload", "SetSkyModel", "AddSpecialEffect",
+			"CreateSound", "CreateSoundFilenameWithLabel", "Preloader", "Preload", "SetSkyModel", "SetDayNightModels",
+			"AddSpecialEffect",
 			"AddSpecialEffectTarget", "SetSoundParamsFromLabel", "CreateSoundFromLabel", "CreateUnit", "CreateNUnits",
 			"BlzCreateUnitWithSkin", "UnitPoolAddUnitType", "ReplaceUnitBJ", "CreateCorpse", "CreateItem",
 			"BlzCreateItemWithSkin", "CreateDestructable", "CreateDeadDestructableZ", "BlzCreateDestructable", "(", "(",
@@ -46,6 +49,14 @@ class ScriptCallPatternTest {
 			}
 		}
 		assertTrue(matches > 2000, "the scripts hold calls: " + matches);
+	}
+
+	@Test
+	void theModelsOfDayAndNightAreFoundWithBothTheirPaths() {
+		final MapScriptScans scans = new MapScriptScans("call SetDayNightModels( \"A\\\\Ground.mdl\", \"A\\\\Unit.mdl\" )\n"
+				+ "call SetDayNightModels(\"\", \"B.mdl\")\ncall SetDayNightModels(ground, unit)");
+		assertEquals(Arrays.asList("A\\Ground.mdl", "A\\Unit.mdl", "", "B.mdl"),
+				new ArrayList<>(scans.dayNightModels.join()));
 	}
 
 	private static List<String> whole(final ScriptCallPattern pattern, final String script) {

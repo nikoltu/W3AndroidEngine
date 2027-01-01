@@ -28,7 +28,12 @@ public class ReturnInstruction implements JassInstruction {
 		if (JassProfiler.ENABLED) {
 			JassProfiler.exitFunction(thread, finishingStackFrame);
 		}
-		final JassValue valueToReturn = finishingStackFrame.pop();
+		finish(thread, finishingStackFrame.pop());
+	}
+
+	/** Leaves the function with this value, which its frame no longer holds. */
+	static void finish(final JassThread thread, final JassValue valueToReturn) {
+		final JassStackFrame finishingStackFrame = thread.stackFrame;
 		finishingStackFrame.keepLocalHandleIds();
 		thread.stackFrame = finishingStackFrame.stackBase;
 		thread.instructionPtr = finishingStackFrame.returnAddressInstructionPtr;

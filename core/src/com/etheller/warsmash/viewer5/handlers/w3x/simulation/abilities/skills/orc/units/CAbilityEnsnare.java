@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIdUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.CUnitTypeJass;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.NonStackingStatBuffType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
@@ -97,6 +98,7 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit != null) {
 			simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
@@ -112,6 +114,7 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 								final AbilityTarget target) {
 							final CUnit unitTarget = target.visit(AbilityTargetUnitVisitor.INSTANCE);
 							if ((unitTarget != null) && !unitTarget.isDead() && !unitTarget.isRemovedFromGame()) {
+								game.createTemporarySpellEffectOnUnit(unitTarget, getAlias(), CEffectType.TARGET);
 								final boolean flying = unitTarget.isUnitType(CUnitTypeJass.FLYING);
 								unitTarget.add(game,
 										new CBuffEnsnare(game.getHandleIdAllocator().createId(),
@@ -121,7 +124,7 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 												CAbilityEnsnare.this.airUnitHeight,
 												CAbilityEnsnare.this.airUnitLowerDuration,
 												additions()));
-								stun(game, unitTarget);
+								stun(game, projectile.getSource(), unitTarget);
 							}
 						}
 					}, MISSILE_BEAT, SPELL_HIT_EVENTS);
@@ -140,10 +143,10 @@ public class CAbilityEnsnare extends CAbilityTargetSpellBase {
 		return this.silences ? changes.state(StateModBuffType.DISABLE_SPELLS) : changes;
 	}
 
-	private void stun(final CSimulation game, final CUnit unit) {
+	private void stun(final CSimulation game, final CUnit caster, final CUnit unit) {
 		if ((this.stunDuration >= SHORTEST_STUN) && !unit.isDead()) {
 			unit.add(game, new CBuffStun(game.getHandleIdAllocator().createId(), STUN_BUFF,
-					Math.min(this.stunDuration, getDurationForTarget(unit))));
+					Math.min(this.stunDuration, getDurationForTarget(unit)), caster));
 		}
 	}
 }

@@ -45,11 +45,17 @@ public class CAbilityHeavyStrike extends CAbilityTargetSpellBase {
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit enemy = target.visit(AbilityTargetVisitor.UNIT);
 		if (enemy == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.createTemporarySpellEffectOnUnit(enemy, getAlias(), CEffectType.TARGET);
 		final float amount = isDebuffed(enemy) ? this.damage * (1f + this.debuffedBonus) : this.damage;
 		final float dealt = enemy.damage(simulation, caster, DAMAGE_FLAGS, CAttackType.SPELLS, CDamageType.UNIVERSAL,

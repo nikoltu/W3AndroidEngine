@@ -123,7 +123,7 @@ final class SameScriptBothWays {
 	}
 
 	/** The checksum has the variables of a JASS script, which one in Lua keeps to itself. */
-	private static List<String> world(final ContinuedGame game) {
+	static List<String> world(final ContinuedGame game) {
 		final List<String> rows = new ArrayList<>(game.rows());
 		rows.removeIf(row -> row.startsWith("jass "));
 		return rows;

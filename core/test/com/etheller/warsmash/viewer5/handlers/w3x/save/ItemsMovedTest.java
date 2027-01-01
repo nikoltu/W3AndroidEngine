@@ -110,8 +110,8 @@ class ItemsMovedTest {
 				return;
 			}
 			final String[] said = what.split(" ");
-			final CUnit unit = game.game.getUnit(Integer.parseInt(said[1]));
-			final CItem item = (CItem) game.game.getWidget(Integer.parseInt(said[2]));
+			final CUnit unit = (CUnit) game.told(Integer.parseInt(said[1]));
+			final CItem item = (CItem) game.told(Integer.parseInt(said[2]));
 			this.drops.add((said[0].equals("UNIT") ? "unit " : "player ") + unit.getTypeId() + " " + item.getTypeId()
 					+ (flag(game.call("UnitHasItem", unit, item)) ? " held" : ""));
 			if ((item == this.givenOn) && (item.getContainedUnit() == null)) {
@@ -145,6 +145,25 @@ class ItemsMovedTest {
 			assertNull(ItemsInTheirEventsTest.fault(game, false));
 			game.close();
 		}
+	}
+
+	@Test
+	void aDeadIllusionHoldsItsCopiesAndTellsOfThemWhenAScriptRemovesIt() throws IOException {
+		final Removal story = new Removal();
+		final ContinuedGame game = new ContinuedGame(story);
+		game.playTo(2);
+		final CUnit hero = game.place("Xh01", 0, 1000, 1000);
+		story.other = game.place("Xh02", 0, 1200, 1000);
+		final CItem ring = item(game, "xi01");
+		assertTrue(flag(game.call("UnitAddItem", hero, ring)));
+		hero.makeIllusion(game.game, 1, 1, War3ID.fromString("BIil"));
+		game.call("KillUnit", hero);
+		assertEquals(List.of(), story.drops);
+		assertEquals(hero, ring.getContainedUnit());
+		game.call("RemoveUnit", hero);
+		assertEquals(Arrays.asList("player Xh01 xi01", "unit Xh01 xi01"), sorted(story.drops));
+		assertTrue(ring.isRemoved());
+		game.close();
 	}
 
 	@Test
@@ -212,6 +231,32 @@ class ItemsMovedTest {
 		pickUp(game, pack, "AInu", lying);
 		game.playTo(30);
 		assertEquals(700, pack.getX(), 0.01f);
+
+		// From farther than the item follow range it comes that near and takes nothing.
+		final CItem far = game.game.createItem(War3ID.fromString("xi04"), 2500, 1000);
+		pickUp(game, pack, "AInu", far);
+		game.playTo(90);
+		assertNull(far.getContainedUnit());
+		assertTrue((pack.getX() >= 1499) && (pack.getX() < 1600));
+		game.close();
+	}
+
+	@Test
+	void aQueuedPickUpWithoutRoomIsGoneNearAfterTheOrdersBeforeIt() throws IOException {
+		final ContinuedGame game = new ContinuedGame(new Packs());
+		game.playTo(2);
+		final CUnit pack = game.place("x0pk", 0, 700, 1000);
+		game.call("UnitAddItem", pack, item(game, "xi01"));
+		game.call("UnitAddItem", pack, item(game, "xi02"));
+		final CItem far = game.game.createItem(War3ID.fromString("xi04"), 2500, 1000);
+		final CPlayerUnitOrderExecutor player = new CPlayerUnitOrderExecutor(game.game, 0);
+		player.issuePointOrder(pack.getHandleId(), ContinuedGame.ability(pack, "Amov"), OrderIds.move, 700, 1500, false);
+		player.issueTargetOrder(pack.getHandleId(), ContinuedGame.ability(pack, "AInu"), OrderIds.smart,
+				far.getHandleId(), true);
+		game.playTo(300);
+		assertNull(far.getContainedUnit());
+		final double left = StrictMath.hypot(pack.getX() - far.getX(), pack.getY() - far.getY());
+		assertTrue((left > 900) && (left <= 1001));
 		game.close();
 	}
 

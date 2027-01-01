@@ -129,6 +129,28 @@ class CampaignEditionTest {
 	}
 
 	@Test
+	void aCampaignOpenedByHandOpensInItsEditionOnly() throws Exception {
+		final File root = data("UI/war3skins.txt", SKINS, "UI/CampaignStrings.txt", ROC.replace("DefaultOpen=1", "DefaultOpen=0"),
+				"UI/CampaignStrings_exp.txt", TFT.replace("Naga\"", "Human\"").replace("[Naga]", "[Human]").replace("DefaultOpen=1", "DefaultOpen=0"));
+		final GameCatalog catalog = catalog(root);
+		try {
+			catalog.setEdition(LauncherKeys.EDITION_TFT);
+			final AtomicReference<Boolean> kept = new AtomicReference<>();
+			catalog.unlockEntries(listed -> catalog.setCampaignUnlocked(listed.get(0).section, true, kept::set));
+			Waiting.until(() -> kept.get() != null);
+			assertTrue(kept.get());
+			final GameCatalog.Campaigns tft = campaigns(catalog, LauncherKeys.EDITION_TFT);
+			assertTrue(CampaignCatalog.isOpen(tft.catalog.getEntry(0), tft.progress));
+			final GameCatalog.Campaigns roc = campaigns(catalog, LauncherKeys.EDITION_ROC);
+			assertEquals("Human", first(roc));
+			assertFalse(CampaignCatalog.isOpen(roc.catalog.getEntry(0), roc.progress));
+		}
+		finally {
+			catalog.close();
+		}
+	}
+
+	@Test
 	void editionNotToldKeepsTheGameVersion() throws Exception {
 		final File root = both();
 		assertEquals("Naga", first(campaigns(root, null)));

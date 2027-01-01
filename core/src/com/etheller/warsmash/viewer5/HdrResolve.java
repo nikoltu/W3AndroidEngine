@@ -11,6 +11,7 @@ import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.PerfStats;
+import com.etheller.warsmash.viewer5.gl.TargetMemory;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 
 /**
@@ -130,12 +131,16 @@ final class HdrResolve {
 	private final int[] bloomTexture = new int[2];
 	private final int[] bloomFramebuffer = new int[2];
 	private boolean bloomFailed;
+	private boolean sharpenFailed;
 
 	/** @param sharpen the strength of the sharpen, from 0 (none) to 1, for a picture drawn below the screen's size */
-	void draw(final WebGL webGL, final int sceneTexture, final int width, final int height, final Rectangle world,
-			final float scale, final float sharpen) {
+	boolean draw(final WebGL webGL, final int sceneTexture, final int width, final int height, final Rectangle world,
+			final float scale, final float wantedSharpen) {
 		final GL30 gl = Gdx.gl30;
-		prepare(webGL, sharpen > 0);
+		if (!prepare(webGL, wantedSharpen > 0)) {
+			return false;
+		}
+		final float sharpen = this.sharpenFailed ? 0 : wantedSharpen;
 		final boolean blend = gl.glIsEnabled(GL20.GL_BLEND);
 		final boolean cull = gl.glIsEnabled(GL20.GL_CULL_FACE);
 		gl.glDisable(GL20.GL_SCISSOR_TEST);
@@ -183,6 +188,7 @@ final class HdrResolve {
 		if (cull) {
 			gl.glEnable(GL20.GL_CULL_FACE);
 		}
+		return true;
 	}
 
 	private void bloomPasses(final WebGL webGL, final GL30 gl, final int sceneTexture, final int width,
@@ -190,6 +196,8 @@ final class HdrResolve {
 		gl.glViewport(0, 0, this.bloomWidth, this.bloomHeight);
 		webGL.useShaderProgram(this.extractShader);
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.bloomFramebuffer[0]);
+		// a phone's chip would fetch what is drawn over from the memory
+		gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
 		gl.glActiveTexture(GL20.GL_TEXTURE0);
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, sceneTexture);
 		this.extractShader.setUniformi("u_scene", 0);
@@ -202,10 +210,12 @@ final class HdrResolve {
 		this.blurShader.setUniformi("u_source", 0);
 		this.blurShader.setUniformf("u_uvRect", 0f, 0f, 1f, 1f);
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.bloomFramebuffer[1]);
+		gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.bloomTexture[0]);
 		this.blurShader.setUniformf("u_step", 1f / this.bloomWidth, 0f);
 		quad(this.blurShader);
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.bloomFramebuffer[0]);
+		gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
 		gl.glBindTexture(GL20.GL_TEXTURE_2D, this.bloomTexture[1]);
 		this.blurShader.setUniformf("u_step", 0f, 1f / this.bloomHeight);
 		quad(this.blurShader);
@@ -218,26 +228,37 @@ final class HdrResolve {
 		Gdx.gl30.glDrawArrays(GL20.GL_TRIANGLE_STRIP, 0, 4);
 	}
 
-	/** Compiles the programs; before the first picture the loading screen does it. */
-	void prepare(final WebGL webGL, final boolean sharpened) {
-		if (sharpened && (this.sharpenedShader == null)) {
-			this.sharpenedShader = webGL.createShaderProgram(VERTEX, RESOLVE_HEAD + RESOLVE_SHARPENED + RESOLVE_TAIL);
+	/**
+	 * Compiles the programs; before the first picture the loading screen does it.
+	 *
+	 * @return false when the device cannot bring the picture to the screen; it is only without what else it refuses
+	 */
+	boolean prepare(final WebGL webGL, final boolean sharpened) {
+		if (sharpened && !this.sharpenFailed && (this.sharpenedShader == null)) {
+			this.sharpenFailed = !webGL.compileOptional("The sharpening of the half float picture",
+					() -> this.sharpenedShader = webGL.createShaderProgram(VERTEX,
+							RESOLVE_HEAD + RESOLVE_SHARPENED + RESOLVE_TAIL));
 		}
-		if (!sharpened && (this.resolveShader == null)) {
-			this.resolveShader = webGL.createShaderProgram(VERTEX, RESOLVE_HEAD + RESOLVE_PLAIN + RESOLVE_TAIL);
+		if ((!sharpened || this.sharpenFailed) && (this.resolveShader == null)
+				&& !webGL.compileOptional("The half float picture", () -> this.resolveShader = webGL
+						.createShaderProgram(VERTEX, RESOLVE_HEAD + RESOLVE_PLAIN + RESOLVE_TAIL))) {
+			return false;
 		}
-		if (this.extractShader != null) {
-			return;
+		if (this.quadBuffer != 0) {
+			return true;
 		}
 		final GL30 gl = Gdx.gl30;
 		this.gl = gl;
-		this.extractShader = webGL.createShaderProgram(VERTEX, EXTRACT_FRAGMENT);
-		this.blurShader = webGL.createShaderProgram(VERTEX, BLUR_FRAGMENT);
+		this.bloomFailed = !webGL.compileOptional("The glow", () -> {
+			this.extractShader = webGL.createShaderProgram(VERTEX, EXTRACT_FRAGMENT);
+			this.blurShader = webGL.createShaderProgram(VERTEX, BLUR_FRAGMENT);
+		});
 		this.quadBuffer = gl.glGenBuffer();
 		final FloatBuffer quad = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer();
 		quad.put(new float[] { -1, -1, 1, -1, -1, 1, 1, 1 }).flip();
 		gl.glBindBuffer(GL20.GL_ARRAY_BUFFER, this.quadBuffer);
 		gl.glBufferData(GL20.GL_ARRAY_BUFFER, 32, quad, GL20.GL_STATIC_DRAW);
+		return true;
 	}
 
 	/** Makes the two blur targets for the picture's size; false when the device cannot, which leaves the picture without glow. */
@@ -251,6 +272,7 @@ final class HdrResolve {
 			return true;
 		}
 		disposeBloom();
+		TargetMemory.begin(gl);
 		for (int i = 0; i < 2; i++) {
 			this.bloomTexture[i] = gl.glGenTexture();
 			gl.glBindTexture(GL20.GL_TEXTURE_2D, this.bloomTexture[i]);
@@ -265,9 +287,11 @@ final class HdrResolve {
 			gl.glFramebufferTexture2D(GL20.GL_FRAMEBUFFER, GL20.GL_COLOR_ATTACHMENT0, GL20.GL_TEXTURE_2D,
 					this.bloomTexture[i], 0);
 			final int status = gl.glCheckFramebufferStatus(GL20.GL_FRAMEBUFFER);
-			if (status != GL20.GL_FRAMEBUFFER_COMPLETE) {
+			final boolean outOfMemory = TargetMemory.ranOut(gl);
+			if (outOfMemory || (status != GL20.GL_FRAMEBUFFER_COMPLETE)) {
 				gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, 0);
-				Log.error("The glow target is incomplete (" + status + "); drawing without glow");
+				Log.error("The glow target " + (outOfMemory ? "has no memory" : "is incomplete (" + status + ")")
+						+ "; drawing without glow");
 				disposeBloom();
 				this.bloomFailed = true;
 				return false;
@@ -279,7 +303,8 @@ final class HdrResolve {
 		return true;
 	}
 
-	private void disposeBloom() {
+	/** Frees the glow's targets, which the next picture makes again. */
+	void disposeBloom() {
 		final GL30 gl = this.gl;
 		for (int i = 0; i < 2; i++) {
 			if (this.bloomFramebuffer[i] != 0) {

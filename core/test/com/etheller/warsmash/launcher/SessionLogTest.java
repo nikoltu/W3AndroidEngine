@@ -5,12 +5,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -46,6 +49,22 @@ class SessionLogTest {
 		assertEquals(names.get(2), kept.get(kept.size() - 1).getName());
 		assertEquals("Header 6\nsession 6\n", read(kept.get(0)));
 		assertEquals("session-20231114-221320.log", names.get(0));
+	}
+
+	@Test
+	void theSessionsSinceTheClockWasSetBackStay() throws IOException {
+		final long year = 365L * 24 * 60 * 60 * 1000;
+		for (int i = 0; i < SessionLog.SESSIONS; i++) {
+			SessionLog.begin(logs(), START + year + (i * 60_000L), UTC, "Ahead " + i).close();
+		}
+		for (int i = 0; i < 3; i++) {
+			SessionLog.begin(logs(), START + (i * 60_000L), UTC, "Back " + i).close();
+		}
+		final List<String> texts = new ArrayList<>();
+		for (final File kept : SessionLog.sessions(logs())) {
+			texts.add(read(kept).trim());
+		}
+		assertEquals(List.of("Ahead 4", "Ahead 3", "Back 2", "Back 1", "Back 0"), texts);
 	}
 
 	@Test
@@ -113,6 +132,86 @@ class SessionLogTest {
 			// Only so that the test's folder can be deleted.
 			killed.close();
 		}
+	}
+
+	/** A storage that has room for so many bytes more. */
+	private static final class Storage implements SessionLog.Opener {
+		private int room;
+
+		@Override
+		public OutputStream open(final File file) throws IOException {
+			final OutputStream out = new FileOutputStream(file, true);
+			return new OutputStream() {
+				@Override
+				public void write(final int b) throws IOException {
+					write(new byte[] { (byte) b }, 0, 1);
+				}
+
+				@Override
+				public void write(final byte[] bytes, final int offset, final int length) throws IOException {
+					final int fits = Math.min(length, Storage.this.room);
+					out.write(bytes, offset, fits);
+					Storage.this.room -= fits;
+					if (fits < length) {
+						throw new IOException("No space left on device");
+					}
+				}
+
+				@Override
+				public void close() throws IOException {
+					out.close();
+				}
+			};
+		}
+	}
+
+	@Test
+	void aFullStorageLeavesOutLinesAndTheLogGoesOnWhenThereIsRoom() throws IOException {
+		final Storage storage = new Storage();
+		storage.room = 100;
+		final File file = this.folder.resolve("session-20260101-000000.log").toFile();
+		try (SessionLog log = new SessionLog(file, "header\n".getBytes(StandardCharsets.UTF_8), storage)) {
+			log.line("before");
+			log.flush();
+			storage.room = 3;
+			for (int i = 0; i < 50; i++) {
+				log.line("full " + i);
+				log.flush();
+			}
+			storage.room = 1000;
+			log.line("after");
+			log.flush();
+			log.line("and on");
+		}
+		assertEquals("header\nbefore\nful\n" + SessionLog.UNWRITTEN + "\nafter\nand on\n",
+				read(file));
+	}
+
+	@Test
+	void aLongSessionThatCannotGoOnKeepsItsLines() throws IOException {
+		final Storage storage = new Storage();
+		storage.room = Integer.MAX_VALUE;
+		final File file = this.folder.resolve("session-20260101-000000.log").toFile();
+		final byte[] block = new byte[1000];
+		Arrays.fill(block, (byte) 'x');
+		block[999] = '\n';
+		try (SessionLog log = new SessionLog(file, "header\n".getBytes(StandardCharsets.UTF_8), storage)) {
+			for (int i = 0; i < (SessionLog.SESSION_LIMIT / 1000); i++) {
+				log.write(block, 0, block.length);
+			}
+			log.line("the newest");
+			log.flush();
+			storage.room = 0;
+			log.write(block, 0, block.length);
+			log.flush();
+			assertTrue(file.length() > (SessionLog.SESSION_LIMIT / 4), "only " + file.length() + " bytes are left");
+			storage.room = Integer.MAX_VALUE;
+			log.line("later");
+		}
+		final String text = read(file);
+		assertTrue(text.startsWith("header\n" + SessionLog.DROPPED));
+		assertTrue(text.contains("the newest\n"));
+		assertTrue(text.endsWith("later\n"));
 	}
 
 	@Test

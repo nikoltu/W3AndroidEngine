@@ -72,6 +72,18 @@ class LanLobbyViewTest {
 	}
 
 	@Test
+	void theTeamsOfAMapWithMoreForcesThanSeatsAreItsForces() {
+		final LanMessages.LobbyState s = lobby(2);
+		s.slots.get(0).team = 3;
+		s.slots.get(1).team = 4;
+		s.slots.forEach(slot -> slot.fixed = net.warsmash.lan.protocol.LanData.SlotInfo.TEAMS_ARE_FORCES);
+		final LanLobbyView view = LanLobbyView.of(s, 0, null, -1);
+		assertEquals(3, view.rows.get(0).team);
+		assertEquals(4, view.rows.get(1).team);
+		assertEquals(5, view.teams);
+	}
+
+	@Test
 	void everyoneShowsThePortraitTheyChose() {
 		final LanMessages.LobbyState s = lobby(3);
 		human(s, 0, 0, "Host");

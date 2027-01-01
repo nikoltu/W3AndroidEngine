@@ -151,6 +151,15 @@ class FogSettingsTest {
 	}
 
 	@Test
+	void aModelThatIsASceneHasTheBlockOfItsName() throws IOException {
+		final DataTable table = data("[LastFightZFog]\nStyle=0\nEnd=6000\n");
+		assertSame(table.get("LastFightZFog"),
+				FogSettings.modelSceneFogOf(table, "Doodads\\Cinematic\\LastFight\\LastFight.mdl"));
+		assertSame(table.get("LastFightZFog"), FogSettings.modelSceneFogOf(table, "doodads/LastFight"));
+		assertNull(FogSettings.modelSceneFogOf(table, "Doodads\\Cinematic\\FirstFight.mdx"));
+	}
+
+	@Test
 	void campaignScreensHaveTheNewerFieldsUnderTheirOwnNames() throws IOException {
 		final String campaign = "[Human]\nHeader=A\nName=B\nBackgroundFogStyle=0\nBackgroundFogColor=255,1,2,3\n"
 				+ "BackgroundFogDensity=0.5\nBackgroundFogStart=1000\nBackgroundFogEnd=5000\n";

@@ -14,6 +14,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 
 public class CBehaviorGetItem extends CAbstractRangedBehavior {
 	private final CAbilityInventory inventory;
+	/** The unit has no room for the item: it goes near it and takes nothing. */
+	private boolean onlyFollow;
+	private boolean walking;
 
 	public CBehaviorGetItem(final CUnit unit, final CAbilityInventory inventory) {
 		super(unit);
@@ -21,11 +24,25 @@ public class CBehaviorGetItem extends CAbstractRangedBehavior {
 	}
 
 	public CBehavior reset(CSimulation game, final CItem targetItem) {
+		this.onlyFollow = false;
+		return innerReset(game, targetItem);
+	}
+
+	public CBehavior resetToFollow(final CSimulation game, final CItem targetItem) {
+		this.onlyFollow = true;
+		this.walking = false;
 		return innerReset(game, targetItem);
 	}
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
+		if (this.onlyFollow) {
+			// Measured on 1.29: a unit that stands this near its own edge does not move, one that walks comes until
+			// its centre is that near.
+			final float range = simulation.getGameplayConstants().getFollowItemRange();
+			return this.unit.canReach(this.target,
+					this.walking ? Math.max(0, range - this.unit.getUnitType().getCollisionSize()) : range);
+		}
 		return this.unit.canReach(this.target, simulation.getGameplayConstants().getPickupItemRange());
 	}
 
@@ -54,6 +71,9 @@ public class CBehaviorGetItem extends CAbstractRangedBehavior {
 		}
 		final CItem targetItem = this.target.visit(AbilityTargetItemVisitor.INSTANCE);
 		endWalkToTarget(simulation);
+		if (this.onlyFollow) {
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
 		if (this.inventory.giveItem(simulation, this.unit, targetItem, true) != -1) {
 			// Measured: items picked up count for the score, items a script gives do not.
 			simulation.getPlayer(this.unit.getPlayerIndex()).addScore(CPlayerScore.ITEMS_GAINED, 1);
@@ -79,7 +99,7 @@ public class CBehaviorGetItem extends CAbstractRangedBehavior {
 
 	@Override
 	protected void resetBeforeMoving(final CSimulation simulation) {
-
+		this.walking = true;
 	}
 
 	@Override

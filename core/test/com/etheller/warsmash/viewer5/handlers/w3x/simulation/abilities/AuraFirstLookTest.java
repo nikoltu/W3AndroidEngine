@@ -34,14 +34,14 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 
 /**
- * An aura takes in the unit that has it at once. It looks for its first other units 0.6 s after it is gained,
+ * An aura takes in the unit that has it at once. It looks for its first other units 0.5 s after it is gained,
  * which is on its tenth tick, and every two seconds after that.
  */
 class AuraFirstLookTest {
 	private static final War3ID AURA = War3ID.fromString("AHas");
 	private static final War3ID BUFF = War3ID.fromString("BHas");
 	private static final int GAINED = 1000;
-	private static final int FIRST_LOOK = 12;
+	private static final int FIRST_LOOK = 10;
 	private static final int TWO_SECONDS = 40;
 
 	static final class TestSimulation extends CSimulation {
@@ -199,7 +199,7 @@ class AuraFirstLookTest {
 	}
 
 	@Test
-	void theFirstLookComesAfterSixTenthsAndTheNextTwoSecondsLater() {
+	void theFirstLookComesAfterHalfASecondAndTheNextTwoSecondsLater() {
 		ticks(FIRST_LOOK);
 		assertLooks(GAINED + FIRST_LOOK);
 		ticks(TWO_SECONDS - 1);
@@ -228,7 +228,7 @@ class AuraFirstLookTest {
 	}
 
 	@Test
-	void anAuraThatWaitedForItsResearchLooksSixTenthsAfterIt() {
+	void anAuraThatWaitedForItsResearchLooksHalfASecondAfterIt() {
 		this.aura.setDisabled(true, CAbilityDisableType.REQUIREMENTS);
 		ticks(100);
 		assertLooks();

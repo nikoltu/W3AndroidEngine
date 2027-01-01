@@ -34,7 +34,8 @@ class DownloadsWatcherTest {
 
 	@Test
 	void filesThatSettleTogetherAreAllHandedOutAndTheUnsupportedOneLast() throws IOException {
-		save("a.7z", 3);
+		save("a.rar", 3);
+		save("d.7z", 3);
 		save("b.w3x", 3);
 		save("c.zip", 3);
 		save("notes.txt", 3);
@@ -44,12 +45,13 @@ class DownloadsWatcherTest {
 		final Set<String> maps = new HashSet<>();
 		maps.add(this.watcher.next().getName());
 		maps.add(this.watcher.next().getName());
-		assertEquals(new HashSet<>(Arrays.asList("b.w3x", "c.zip")), maps);
-		assertEquals("a.7z", this.watcher.next().getName());
+		maps.add(this.watcher.next().getName());
+		assertEquals(new HashSet<>(Arrays.asList("b.w3x", "c.zip", "d.7z")), maps);
+		assertEquals("a.rar", this.watcher.next().getName());
 		assertNull(this.watcher.next());
 		this.watcher.look();
 		assertNull(this.watcher.next(), "Each file only once");
-		assertEquals(4, this.downloads.list().length);
+		assertEquals(5, this.downloads.list().length);
 	}
 
 	@Test

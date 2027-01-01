@@ -4,16 +4,24 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
+import com.etheller.warsmash.parsers.fdf.frames.LayeredFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableActionFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.MultiSelectionIconListener;
 
-public class MultiSelectionIcon extends AbstractRenderableFrame implements ClickableActionFrame {
+public class MultiSelectionIcon extends AbstractRenderableFrame implements ClickableActionFrame, LayeredFrame {
+	private static final int LAYER_ICON = 0;
+	private static final int LAYER_BAR_BORDERS = 1;
+	private static final int LAYER_LIFE = 2;
+	private static final int LAYER_MANA = 3;
+	/** The layers of this icon; what a kind of it draws more comes after them. */
+	static final int ICON_LAYERS = 4;
 
 	public static final float HP_BAR_HEIGHT_RATIO = 0.175f;
 	public static final float HP_BAR_SPACING_RATIO = 0.02f;
@@ -34,14 +42,20 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 	private String uberTip;
 	private String infoTip;
 	private boolean focused;
+	/** The size the icon is drawn at, as a part of its full size, once a script has sized it. */
+	private float shownRatio;
+	private boolean sizedByScript;
 	private SimpleStatusBarFrame hpBarFrame;
 	private SimpleStatusBarFrame manaBarFrame;
+	private int drawnLayer = ALL_LAYERS;
+	private final Rectangle drawnBounds = new Rectangle();
 
 	public MultiSelectionIcon(final String name, final UIFrame parent, final MultiSelectionIconListener clickListener,
 			final int queueIconIndexId) {
 		super(name, parent);
 		this.clickListener = clickListener;
 		this.queueIconIndexId = queueIconIndexId;
+		this.shownRatio = restRatio();
 	}
 
 	public TextureFrame getIconFrame() {
@@ -90,6 +104,9 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 
 	@Override
 	protected void innerPositionBounds(final GameUI gameUI, final Viewport viewport) {
+		if (this.sizedByScript) {
+			innerSetDimensions(this.renderBounds.width * this.shownRatio, this.renderBounds.height * this.shownRatio);
+		}
 		this.iconFrame.positionBounds(gameUI, viewport);
 		this.hpBarFrame.positionBounds(gameUI, viewport);
 		this.manaBarFrame.positionBounds(gameUI, viewport);
@@ -97,9 +114,63 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 
 	@Override
 	protected void internalRender(final SpriteBatch batch, final BitmapFont baseFont, final GlyphLayout glyphLayout) {
-		this.iconFrame.render(batch, baseFont, glyphLayout);
-		this.hpBarFrame.render(batch, baseFont, glyphLayout);
-		this.manaBarFrame.render(batch, baseFont, glyphLayout);
+		if (draws(LAYER_ICON)) {
+			this.iconFrame.render(batch, baseFont, glyphLayout);
+		}
+		if ((this.drawnLayer == ALL_LAYERS) || barsOverlap()) {
+			if (draws(LAYER_BAR_BORDERS)) {
+				this.hpBarFrame.render(batch, baseFont, glyphLayout);
+				this.manaBarFrame.render(batch, baseFont, glyphLayout);
+			}
+		}
+		else if (this.drawnLayer == LAYER_BAR_BORDERS) {
+			renderBar(this.hpBarFrame, 0, batch, baseFont, glyphLayout);
+			renderBar(this.manaBarFrame, 0, batch, baseFont, glyphLayout);
+		}
+		else if (this.drawnLayer == LAYER_LIFE) {
+			renderBar(this.hpBarFrame, 1, batch, baseFont, glyphLayout);
+		}
+		else if (this.drawnLayer == LAYER_MANA) {
+			renderBar(this.manaBarFrame, 1, batch, baseFont, glyphLayout);
+		}
+	}
+
+	private static void renderBar(final SimpleStatusBarFrame bar, final int layer, final SpriteBatch batch,
+			final BitmapFont baseFont, final GlyphLayout glyphLayout) {
+		bar.setDrawnLayer(layer);
+		bar.render(batch, baseFont, glyphLayout);
+		bar.setDrawnLayer(ALL_LAYERS);
+	}
+
+	private boolean barsOverlap() {
+		return this.hpBarFrame.isVisible() && this.manaBarFrame.isVisible()
+				&& this.hpBarFrame.getRenderBounds().overlaps(this.manaBarFrame.getRenderBounds());
+	}
+
+	boolean draws(final int layer) {
+		return (this.drawnLayer == ALL_LAYERS) || (this.drawnLayer == layer);
+	}
+
+	@Override
+	public int getLayerCount() {
+		return ICON_LAYERS;
+	}
+
+	@Override
+	public void setDrawnLayer(final int layer) {
+		this.drawnLayer = layer;
+	}
+
+	@Override
+	public Rectangle getDrawnBounds() {
+		this.drawnBounds.set(this.renderBounds).merge(this.iconFrame.getRenderBounds());
+		if (this.hpBarFrame.isVisible()) {
+			this.drawnBounds.merge(this.hpBarFrame.getRenderBounds());
+		}
+		if (this.manaBarFrame.isVisible()) {
+			this.drawnBounds.merge(this.manaBarFrame.getRenderBounds());
+		}
+		return this.drawnBounds;
 	}
 
 	@Override
@@ -140,6 +211,15 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 		super.setHeight(height);
 	}
 
+	@Override
+	public void sizedByScript() {
+		this.sizedByScript = true;
+	}
+
+	boolean isSizedByScript() {
+		return this.sizedByScript;
+	}
+
 	protected void innerSetDimensions(final float newWidth, final float newHeight) {
 		this.iconFrame.setWidth(newWidth);
 		this.iconFrame.setHeight(newHeight);
@@ -159,6 +239,7 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 	}
 
 	public void showUnFocused(final GameUI gameUI, final Viewport uiViewport) {
+		this.shownRatio = restRatio();
 		final float newWidth = this.defaultWidth * restRatio();
 		final float newHeight = this.defaultHeight * restRatio();
 		innerSetDimensions(newWidth, newHeight);
@@ -167,6 +248,7 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 	}
 
 	public void showFocused(final GameUI gameUI, final Viewport uiViewport) {
+		this.shownRatio = 1f;
 		innerSetDimensions(this.defaultWidth, this.defaultHeight);
 		positionBounds(gameUI, uiViewport);
 		this.focused = true;
@@ -174,6 +256,7 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 
 	public void showMousePressed(final GameUI gameUI, final Viewport uiViewport) {
 		final float ratio = this.focused ? 0.95f : pressedRestRatio(0.70f);
+		this.shownRatio = ratio;
 		final float newWidth = this.defaultWidth * ratio;
 		final float newHeight = this.defaultHeight * ratio;
 		innerSetDimensions(newWidth, newHeight);
@@ -189,6 +272,7 @@ public class MultiSelectionIcon extends AbstractRenderableFrame implements Click
 
 	public void showMouseReleased(final GameUI gameUI, final Viewport uiViewport) {
 		final float ratio = this.focused ? 1.00f : restRatio();
+		this.shownRatio = ratio;
 		final float newWidth = this.defaultWidth * ratio;
 		final float newHeight = this.defaultHeight * ratio;
 		innerSetDimensions(newWidth, newHeight);

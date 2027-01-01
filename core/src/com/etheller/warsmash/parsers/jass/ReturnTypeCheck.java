@@ -29,6 +29,7 @@ import com.etheller.interpreter.ast.statement.JassLoopStatement;
 import com.etheller.interpreter.ast.statement.JassReturnStatement;
 import com.etheller.interpreter.ast.statement.JassStatement;
 import com.etheller.interpreter.ast.type.JassTypeToken;
+import com.etheller.interpreter.ast.util.ScriptNesting;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.IntegerJassValue;
 import com.etheller.interpreter.ast.value.JassValue;
@@ -75,10 +76,11 @@ final class ReturnTypeCheck {
 					locals.put(parameter.getIdentifier(), type);
 				}
 			}
-			final String refusal = refusal(function, returns, function.getStatements(), locals, functionTypes,
-					globalTypes, supertypes);
-			if (refusal != null) {
-				return refusal;
+			final String[] refusal = new String[1];
+			ScriptNesting.run(function.getNesting(), () -> refusal[0] = refusal(function, returns,
+					function.getStatements(), locals, functionTypes, globalTypes, supertypes));
+			if (refusal[0] != null) {
+				return refusal[0];
 			}
 		}
 		return null;
@@ -164,11 +166,15 @@ final class ReturnTypeCheck {
 				}
 			}
 			else if (statement instanceof JassIfElseIfStatement) {
-				final JassIfElseIfStatement branch = (JassIfElseIfStatement) statement;
-				refusal = refusal(function, returns, branch.getThenStatements(), locals, functionTypes, globalTypes, supertypes);
-				if ((refusal == null) && (branch.getElseifTail() != null)) {
-					refusal = refusal(function, returns, Collections.singletonList(branch.getElseifTail()), locals,
+				JassStatement tail = statement;
+				while ((refusal == null) && (tail instanceof JassIfElseIfStatement)) {
+					refusal = refusal(function, returns, ((JassIfElseIfStatement) tail).getThenStatements(), locals,
 							functionTypes, globalTypes, supertypes);
+					tail = ((JassIfElseIfStatement) tail).getElseifTail();
+				}
+				if ((refusal == null) && (tail != null)) {
+					refusal = refusal(function, returns, Collections.singletonList(tail), locals, functionTypes,
+							globalTypes, supertypes);
 				}
 			}
 			if (refusal != null) {

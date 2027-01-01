@@ -16,6 +16,14 @@ public interface AudioExtension {
 	long play(Sound buffer, final float volume, final float pitch, final float x, final float y, final float z,
 			final boolean is3DSound, float maxDistance, float refDistance, boolean looping);
 
+	/**
+	 * Whether the backend's 3D sound makes this sound fade with distance; one that it plays as it is (stereo) has its
+	 * loudness worked out by the caller.
+	 */
+	default boolean placesInWorld(final Sound buffer) {
+		return true;
+	}
+
 	/** Moves a voice a 3D play started, for a backend that places voices in the world. */
 	default void setPosition(final Sound buffer, final long id, final float x, final float y, final float z,
 			final float maxDistance, final float refDistance) {
@@ -24,6 +32,11 @@ public interface AudioExtension {
 	/** The length of a sound in seconds, 0 when the backend does not tell. */
 	default float duration(final Sound buffer) {
 		return 0;
+	}
+
+	/** The length in seconds also of a sound the backend cannot seek in, whose {@link #duration} is 0; 0 when unknown. */
+	default float length(final Sound buffer) {
+		return duration(buffer);
 	}
 
 	/** Moves a playing voice to this many seconds into its sound, for a backend that can. */
@@ -99,6 +112,11 @@ public interface AudioExtension {
 	 */
 	default Supplier<SpeechEnvelope> speechEnvelope(final FileHandle file) {
 		return null;
+	}
+
+	/** @return the bytes the sound's samples hold in memory, 0 when it is read from its file as it plays */
+	default long decodedBytes(final Sound sound) {
+		return 0;
 	}
 
 	default Music newMusic(final FileHandle file) {

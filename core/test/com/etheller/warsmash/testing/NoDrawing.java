@@ -19,6 +19,7 @@ import com.badlogic.gdx.graphics.TextureArray;
 import com.badlogic.gdx.graphics.glutils.GLFrameBuffer;
 import com.badlogic.gdx.graphics.glutils.GLVersion;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
+import com.badlogic.gdx.utils.GdxNativesLoader;
 
 /**
  * A graphics driver that draws nothing and says that all went well. Unlike a proxy it makes no objects when it is
@@ -61,6 +62,8 @@ public class NoDrawing implements GL30 {
 
 	/** Makes this the driver of libGDX; what is returned puts the one before back. */
 	public Runnable install() {
+		// with an application the buffers of the uploads are made outside the Java heap
+		GdxNativesLoader.load();
 		final Application app = Gdx.app;
 		final Graphics graphics = Gdx.graphics;
 		final GL20 gl = Gdx.gl;

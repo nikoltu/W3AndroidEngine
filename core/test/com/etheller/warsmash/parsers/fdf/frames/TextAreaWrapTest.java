@@ -42,6 +42,11 @@ class TextAreaWrapTest {
 	}
 
 	@Test
+	void carriageReturnsOfAMapsStringsEndTheLine() {
+		assertEquals(Arrays.asList("ab", "cd", "", "ef", "gh"), lines("ab\r\ncd\r\n\r\nef\rgh", 5));
+	}
+
+	@Test
 	void surrogatePairIsNeverCut() {
 		assertEquals(Arrays.asList("abcd", FACE + "ef"), lines("abcd" + FACE + "ef", 5));
 		assertEquals(Arrays.asList(FACE, FACE), lines(FACE + FACE, 1));

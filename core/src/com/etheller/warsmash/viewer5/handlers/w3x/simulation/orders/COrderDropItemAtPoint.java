@@ -57,7 +57,7 @@ public class COrderDropItemAtPoint implements COrder {
 	public CBehavior begin(final CSimulation game, final CUnit caster) {
 		final CAbility abilityForHandle = game.getAbility(this.abilityHandleId);
 		if (abilityForHandle == null) {
-			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(), "NOTEXTERN: No such ability");
+			game.getCommandErrorListener().showInterfaceError(this.playerIndex, "NOTEXTERN: No such ability");
 			return caster.pollNextOrderBehavior(game);
 		}
 		final CItem itemToDrop = COrderDropItemAtTargetWidget.heldItemToDrop(game, caster, abilityForHandle,
@@ -66,7 +66,7 @@ public class COrderDropItemAtPoint implements COrder {
 			return caster.pollNextOrderBehavior(game);
 		}
 		if (!itemToDrop.isDroppable()) {
-			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
+			game.getCommandErrorListener().showInterfaceError(this.playerIndex,
 					CommandStringErrorKeys.ITEM_MUST_REMAIN_IN_YOUR_INVENTORY);
 			return caster.pollNextOrderBehavior(game);
 		}
@@ -78,7 +78,7 @@ public class COrderDropItemAtPoint implements COrder {
 			return ability.beginDropItem(game, caster, this.playerIndex, this.orderId, itemToDrop, this.target);
 		}
 		else {
-			game.getCommandErrorListener().showInterfaceError(caster.getPlayerIndex(),
+			game.getCommandErrorListener().showInterfaceError(this.playerIndex,
 					activation.getExternStringKey());
 			return caster.pollNextOrderBehavior(game);
 		}

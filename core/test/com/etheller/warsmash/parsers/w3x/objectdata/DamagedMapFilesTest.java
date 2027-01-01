@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +26,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.etheller.warsmash.units.custom.WTSFile;
+import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
+import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.parsers.w3x.MadeUpMapFiles;
 import com.etheller.warsmash.parsers.w3x.War3Map;
@@ -257,6 +261,35 @@ class DamagedMapFilesTest {
 		assertEquals("[x000]", changesets.abilities.getCustom().keySet().toString());
 	}
 
+	/** A table of a version nobody knows is taken when it reads whole like that of a known one, and else left out. */
+	@Test
+	void aTableOfALaterVersionIsReadLikeAKnownOne() throws Exception {
+		for (final char kind : new char[] { 'u', 'a', 'd' }) {
+			final byte[] second = objects(kind != 'u');
+			final ByteBuffer third = ByteBuffer.allocate(second.length + 16).order(ByteOrder.LITTLE_ENDIAN);
+			// version 3 has a count of sets and a number for each before the changes of an object
+			final int object = (second.length - 12) / 2;
+			third.putInt(3).put(second, 4, 8);
+			for (int i = 0; i < 2; i++) {
+				third.put(second, 12 + (i * object), 8).putInt(1).putInt(0);
+				third.put(second, 20 + (i * object), object - 8);
+			}
+			final String known = changes(new ByteArrayInputStream(second), kind);
+			assertTrue(known.startsWith("[]x000hfoouhpm"), known);
+			assertEquals(known, changes(new ByteArrayInputStream(third.array()), kind));
+			for (final byte[] table : new byte[][] { second, third.array() }) {
+				final String read = "[unknown version 9, read like version " + table[0] + "]" + known.substring(2);
+				table[0] = 9;
+				assertEquals(read, changes(new ByteArrayInputStream(table), kind));
+				assertEquals(read, changes(slow(table), kind));
+				assertEquals("[unknown version 9]",
+						changes(new ByteArrayInputStream(Arrays.copyOf(table, table.length - 1)), kind));
+				assertEquals("[unknown version 9]",
+						changes(new ByteArrayInputStream(Arrays.copyOf(table, table.length + 1)), kind));
+			}
+		}
+	}
+
 	private static byte[] sameIds(final byte[] table) {
 		final byte[] same = table.clone();
 		for (int i = 0; i < (same.length - 4); i++) {
@@ -265,5 +298,61 @@ class DamagedMapFilesTest {
 			}
 		}
 		return same;
+	}
+
+	private static Map<String, Reader> readers() {
+		final Map<String, Reader> readers = new LinkedHashMap<>();
+		for (final String name : files().keySet()) {
+			readers.put(name, reader(name));
+		}
+		readers.put("war3map.w3d", reader("war3map.w3d"));
+		readers.put("war3map.w3h", reader("war3map.w3h"));
+		readers.put("war3map.w3e", file -> new War3MapW3e(file).toString());
+		readers.put("war3map.wpm", file -> new War3MapWpm(file).toString());
+		readers.put("war3map.wts", file -> new WTSFile(file).get(1));
+		return readers;
+	}
+
+	/** Cut at every length, and with numbers anywhere that broken files have where a count or a version belongs. */
+	@Test
+	void noDamageTakesMoreThanTheFileIsLongOrEndsInAnythingButAReason() throws Exception {
+		final Map<String, byte[]> files = files();
+		files.put("war3map.w3d", objects(true));
+		files.put("war3map.w3h", objects(false));
+		files.put("war3map.w3e", MadeUpMapFiles.terrain(11, 4));
+		files.put("war3map.wpm", MadeUpMapFiles.pathing(1));
+		files.put("war3map.wts", MadeUpMapFiles.strings(4, "\n"));
+		final com.sun.management.ThreadMXBean threads = (com.sun.management.ThreadMXBean) ManagementFactory
+				.getThreadMXBean();
+		final long thread = Thread.currentThread().getId();
+		for (final Map.Entry<String, Reader> reader : readers().entrySet()) {
+			final byte[] whole = files.get(reader.getKey());
+			for (int at = 0; at <= whole.length; at++) {
+				final List<byte[]> damaged = new ArrayList<>();
+				damaged.add(Arrays.copyOf(whole, at));
+				for (final int number : new int[] { -1, Integer.MAX_VALUE, Integer.MIN_VALUE, 0x10000000, 0 }) {
+					if ((at + 4) <= whole.length) {
+						final byte[] file = whole.clone();
+						ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN).putInt(at, number);
+						damaged.add(file);
+					}
+				}
+				for (int i = 0; i < damaged.size(); i++) {
+					final String what = reader.getKey() + " at byte " + at + ", damage " + i;
+					final long before = threads.getThreadAllocatedBytes(thread);
+					try {
+						reader.getValue().read(new ByteArrayInputStream(damaged.get(i)));
+					}
+					catch (final IOException e) {
+						assertTrue((e.getMessage() != null) && !e.getMessage().isEmpty(), what);
+					}
+					catch (final RuntimeException e) {
+						throw new AssertionError(what, e);
+					}
+					final long taken = threads.getThreadAllocatedBytes(thread) - before;
+					assertTrue(taken < (4 << 20), what + " took " + taken + " bytes");
+				}
+			}
+		}
 	}
 }

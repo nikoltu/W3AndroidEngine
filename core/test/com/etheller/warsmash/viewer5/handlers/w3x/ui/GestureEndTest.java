@@ -175,7 +175,7 @@ class GestureEndTest {
 			TestObjects.set(this.ui, "selectedUnitFrames", new MultiSelectionIcon[0]);
 			TestObjects.set(this.ui, "selectedUnitHighlightBackdrop", new UIFrame[0]);
 			// it keeps the face it has
-			TestObjects.set(this.ui, "portrait", TestObjects.allocate(MeleeUIInfoPanel.Portrait.class));
+			TestObjects.set(this.ui, "portrait", MadeInterface.portrait());
 			this.ui.portrait.faceLockTime = Long.MAX_VALUE;
 			TestObjects.set(this.ui, "rallyPointInstance", TestObjects.allocate(Flag.class));
 			final AbilityDataUI pictures = TestObjects.allocate(AbilityDataUI.class);
@@ -256,9 +256,11 @@ class GestureEndTest {
 			final Vector3 from = this.ui.lastMouseDragStart;
 			final Vector3 to = this.ui.lastMouseClickLocation;
 			final Set<RenderUnit> inBox = (Set<RenderUnit>) TestObjects.get(this.ui, "dragSelectPreviewUnits");
+			inBox.forEach(this.viewer::clearUnitMouseOverHighlight);
 			inBox.clear();
 			this.viewer.enumPresentedUnitsInRect(new Rectangle(Math.min(from.x, to.x), Math.min(from.y, to.y),
 					Math.abs(to.x - from.x), Math.abs(to.y - from.y)), inBox::add);
+			inBox.forEach(this.viewer::showUnitMouseOverHighlight);
 		}
 
 		void select(final String name) {
@@ -867,6 +869,18 @@ class GestureEndTest {
 			world.fingers.glide(0, corner(world), button);
 			world.fingers.up(0, button);
 			assertNotNull(world.ui.mouseOverUIFrame);
+		}
+	}
+
+	@Test
+	void aFingerOnTheWorldStopsTheGlideOfTheCamera() throws IOException {
+		try (World world = new World(this.saves, HudStage.Data.WIDE, TouchLayout.DOUBLE_TAP)) {
+			TestObjects.set(world.ui.cameraManager, "dragSpeedX", 500f);
+			TestObjects.set(world.ui.cameraManager, "glideSpeed", 1f);
+			world.fingers.down(0, corner(world));
+			assertEquals(0f, TestObjects.get(world.ui.cameraManager, "dragSpeedX"));
+			assertEquals(0f, TestObjects.get(world.ui.cameraManager, "glideSpeed"));
+			world.fingers.up(0, corner(world));
 		}
 	}
 }

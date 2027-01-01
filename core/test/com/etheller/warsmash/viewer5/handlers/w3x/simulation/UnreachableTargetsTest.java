@@ -26,6 +26,8 @@ class UnreachableTargetsTest extends SimulationTestWorld {
 		final CUnit seeker = seeker();
 		final CUnit first = far(0);
 		final CUnit second = far(1);
+		// so that no look round empties the list
+		seeker.setPaused(true, this.game);
 		seeker.rememberUnreachable(this.game, first);
 		run(2 * SECOND);
 		seeker.rememberUnreachable(this.game, second);
@@ -47,6 +49,25 @@ class UnreachableTargetsTest extends SimulationTestWorld {
 		for (int i = 1; i < 9; i++) {
 			assertTrue(seeker.isKnownUnreachable(this.game, targets.get(i)));
 		}
+	}
+
+	/** Measured: an idle look round that finds nothing empties the list, one that finds an enemy does not. */
+	@Test
+	void anIdleLookThatFindsNothingEndsWhatTheUnitKnows() {
+		final CUnit seeker = seeker();
+		final CUnit away = create(MURLOC, OWNER + 1, 3000, 6000);
+		run(2);
+		seeker.rememberUnreachable(this.game, away);
+		run(1);
+		assertTrue(seeker.isKnownUnreachable(this.game, away), "before the look");
+		run(SECOND / 2);
+		assertFalse(seeker.isKnownUnreachable(this.game, away), "after it");
+
+		create(MURLOC, OWNER + 1, 1200, 1000);
+		seeker.rememberUnreachable(this.game, away);
+		run(SECOND);
+		assertTrue(seeker.getCurrentBehavior() != seeker.getStopBehavior());
+		assertTrue(seeker.isKnownUnreachable(this.game, away), "with an enemy beside it");
 	}
 
 	/** Whether a unit at its place goes for the enemy that hits it from afar. */

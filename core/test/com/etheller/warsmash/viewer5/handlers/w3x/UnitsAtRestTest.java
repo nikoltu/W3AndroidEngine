@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderShadowType;
+import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
+import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget.UnitAnimationListenerImpl;
@@ -165,6 +167,11 @@ class UnitsAtRestTest extends WorldFrameRig {
 		}
 		this.map.update();
 		this.map.render();
+	}
+
+	/** The model of the rig only stands, fights and dies. */
+	private static void learnToWalk(final RenderUnit unit) {
+		((MdxModel) unit.instance.model).sequences.add(new Sequence(sequence("Walk", 8000)));
 	}
 
 	private static UnitAnimationListenerImpl animations(final RenderUnit unit) {
@@ -348,6 +355,60 @@ class UnitsAtRestTest extends WorldFrameRig {
 		assertShadowUnder(unit);
 	}
 
+	@Test
+	void theLegsOfAUnitGoAsFarAsItWalks() {
+		look(6000, 6000);
+		final RenderUnit unit = this.shown.get(0);
+		learnToWalk(unit);
+		animations(unit).playWalkAnimation(true, 270, true);
+		final float full = unit.instance.getAnimationSpeed();
+		assertTrue(full > 0);
+		this.game.x[0] = 0;
+		this.game.speed[0] = 540;
+		for (final float[] walk : new float[][] { { 13.5f, 1 }, { 27, 2 }, { 5.4f, 0.4f }, { 0, 0 }, { 80, 80 / 13.5f },
+				{ -13.5f, 1 } }) {
+			for (int i = 0; i < (FRAMES_A_STEP * 3); i++) {
+				if ((i % FRAMES_A_STEP) == 0) {
+					this.game.x[0] += walk[0];
+				}
+				draw();
+			}
+			assertEquals(full * walk[1], unit.instance.getAnimationSpeed(), 0.001f, "by " + walk[0] + " a step");
+		}
+	}
+
+	/** A script or a blow moves it: it stands on, and rests again as soon as it is left alone. */
+	@Test
+	void aUnitThatIsPushedDoesNotWalk() {
+		look(6000, 6000);
+		final RenderUnit unit = this.shown.get(0);
+		this.game.x[0] = 0;
+		this.game.speed[0] = 0;
+		for (int i = 0; i < 30; i++) {
+			if ((i % FRAMES_A_STEP) == 0) {
+				this.game.x[0] += 40;
+			}
+			draw();
+			assertFalse(animations(unit).isWalking());
+			assertEquals(1, unit.instance.getAnimationSpeed());
+		}
+		for (int i = 0; i < (FRAMES_A_STEP * 2); i++) {
+			draw();
+		}
+		assertTrue((boolean) TestObjects.get(unit, "atRest"));
+		// a script had it walk on the spot and pushes it: the speed the script gave stays
+		learnToWalk(unit);
+		animations(unit).playWalkAnimation(true, 135, true);
+		final float given = unit.instance.getAnimationSpeed();
+		for (int i = 0; i < 30; i++) {
+			if ((i % FRAMES_A_STEP) == 0) {
+				this.game.x[0] += 40;
+			}
+			draw();
+			assertEquals(given, unit.instance.getAnimationSpeed());
+		}
+	}
+
 	/** Few frames a second: none comes between the step the hero is dead and hidden in and the one it is back in. */
 	@Test
 	void theShadowOfARevivedHeroLiesUnderIt() {
@@ -396,5 +457,31 @@ class UnitsAtRestTest extends WorldFrameRig {
 		draw();
 		assertFalse((boolean) TestObjects.get(hero.shadow, "hidden"));
 		assertShadowUnder(hero);
+	}
+
+	/** The same unit dies out of sight and is scouted twelve steps later, with the frames of the game's own thread. */
+	@Test
+	void aUnitThatDiedOutOfSightIsAsFarFallenAsItIsInTheFrames() {
+		final RenderUnit unit = this.shown.get(0);
+		this.game.flags[0] = UnitFrameState.TEAM_GLOW;
+		step();
+		step();
+		draw();
+		assertTrue(unit.instance.hidden());
+		this.game.flags[0] |= UnitFrameState.DEAD;
+		step();
+		step();
+		this.frames = 0;
+		unit.updateAnimations(this.map);
+		for (int i = 0; i < 11; i++) {
+			step();
+			unit.updateAnimations(this.map);
+		}
+		this.game.flags[0] |= UnitFrameState.VISIBLE_TO_LOCAL;
+		step();
+		step();
+		unit.updateAnimations(this.map);
+		assertEquals(DEATH, unit.instance.sequence);
+		assertEquals(2000 + (13 * 50), unit.instance.frame, 2);
 	}
 }

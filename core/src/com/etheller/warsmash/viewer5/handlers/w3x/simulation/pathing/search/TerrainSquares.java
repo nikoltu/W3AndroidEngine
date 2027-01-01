@@ -163,6 +163,22 @@ public final class TerrainSquares {
 		return isInside(x, y) && (sizeAt(x, y) != 0);
 	}
 
+	/** Whether cells, from the first ones on, lie in one open node: then all of them are free, whatever is beside. */
+	boolean isInOneNode(final int firstCellX, final int firstCellY, final int cells) {
+		if ((firstCellX < 0) || (firstCellY < 0)) {
+			return false;
+		}
+		final int x = firstCellX / PathSearchConstants.SQUARE_CELLS;
+		final int y = firstCellY / PathSearchConstants.SQUARE_CELLS;
+		if ((x >= this.width) || (y >= this.height)) {
+			return false;
+		}
+		final int size = sizeAt(x, y);
+		return (size != 0)
+				&& (((firstCellX + cells) - 1) < (((x & -size) + size) * PathSearchConstants.SQUARE_CELLS))
+				&& (((firstCellY + cells) - 1) < (((y & -size) + size) * PathSearchConstants.SQUARE_CELLS));
+	}
+
 	/** The side of the node, in smallest squares; one for a square that is not open. */
 	public int getNodeSize(final int node) {
 		return Math.max(this.sizes[node], 1);

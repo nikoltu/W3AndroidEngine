@@ -2,12 +2,15 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.n
 
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.item.shop.CAbilityNeutralBuilding;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.human.unit.CAbilityAreaDetection;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CTimedCircleFogModifier;
@@ -15,19 +18,22 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEve
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
 /**
  * Neutral Detection (Reveal): reveals an area around the target point or unit anywhere on the map for the duration
  * and detects the invisible units in it, for gold and lumber. Measured on 1.29: it acts the moment the order is
  * issued, wherever the caster is, and only the effect event fires; an order without a target does nothing and costs
- * nothing, and an order the owner cannot pay for is refused.
+ * nothing, and an order the owner cannot pay for is refused. At another's shop the patron pays and sees.
  */
 public class CAbilityNeutralDetection extends CAbilityPointTargetSpellBase {
 	private int goldCost;
 	private int lumberCost;
 	private float areaOfEffect;
 	private byte detectLevels;
+	@SavedDefault("null")
+	private War3ID effectId;
 
 	public CAbilityNeutralDetection(final int handleId, final War3ID alias) {
 		super(handleId, alias);
@@ -45,36 +51,60 @@ public class CAbilityNeutralDetection extends CAbilityPointTargetSpellBase {
 		this.detectLevels = CAbilityAreaDetection
 				.detectLevels(worldEditorAbility.getFieldAsInteger(AbilityFields.DATA_C + level, 0));
 		this.areaOfEffect = worldEditorAbility.getFieldAsFloat(AbilityFields.AREA_OF_EFFECT + level, 0);
+		this.effectId = AbstractCAbilityTypeDefinition.getEffectId(worldEditorAbility, level);
 	}
 
 	@Override
-	protected void innerCheckCanUseSpell(final CSimulation game, final CUnit unit, final int orderId,
+	protected void innerCheckCanUse(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
 			final AbilityActivationReceiver receiver) {
-		final CPlayer player = game.getPlayer(unit.getPlayerIndex());
-		if (player.getGold() < this.goldCost) {
+		final CPlayer player = game.getPlayer(playerIndex);
+		if (!CAbilityNeutralBuilding.hasPatron(unit, playerIndex)) {
+			receiver.activationCheckFailed(CommandStringErrorKeys.A_VALID_PATRON_MUST_BE_NEARBY);
+		}
+		else if (player.getGold() < this.goldCost) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_GOLD);
 		}
 		else if (player.getLumber() < this.lumberCost) {
 			receiver.activationCheckFailed(CommandStringErrorKeys.NOT_ENOUGH_LUMBER);
 		}
 		else {
-			receiver.useOk();
+			super.innerCheckCanUse(game, unit, playerIndex, orderId, receiver);
 		}
 	}
 
 	@Override
 	public boolean checkBeforeQueue(final CSimulation game, final CUnit caster, final int playerIndex,
 			final int orderId, final boolean autoOrder, final AbilityTarget target) {
-		if ((orderId != getBaseOrderId()) || (target == null)) {
+		if ((orderId != getBaseOrderId()) || (target == null)
+				|| !isUsable(game, caster, playerIndex, orderId, autoOrder)) {
 			return true;
 		}
-		game.getPlayer(caster.getPlayerIndex()).charge(this.goldCost, this.lumberCost);
+		final CPlayer player = game.getPlayer(playerIndex);
+		player.charge(this.goldCost, this.lumberCost);
 		caster.fireSpellEvents(game, JassGameEventsWar3.EVENT_UNIT_SPELL_EFFECT, this, target);
 		final float x = target.getX();
 		final float y = target.getY();
-		game.getPlayer(caster.getPlayerIndex()).addFogModifer(game, new CTimedCircleFogModifier(CFogState.VISIBLE,
+		player.addFogModifer(game, new CTimedCircleFogModifier(CFogState.VISIBLE,
 				this.areaOfEffect, x, y, getDuration(), this.detectLevels), false);
-		game.spawnSpellEffectOnPoint(x, y, 0, getAlias(), CEffectType.EFFECT, 0).remove();
+		if (this.effectId == null) {
+			this.effectId = AbstractCAbilityTypeDefinition.getEffectId(game, getAlias(), getLevel());
+		}
+		game.spawnSpellEffectOnPoint(x, y, 0,
+				((this.effectId == null) || War3ID.NONE.equals(this.effectId)) ? getAlias() : this.effectId,
+				CEffectType.EFFECT, 0).remove();
+		return false;
+	}
+
+	private boolean isUsable(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
+			final boolean autoOrder) {
+		final BooleanAbilityActivationReceiver usable = BooleanAbilityActivationReceiver.INSTANCE.reset();
+		checkCanUse(game, caster, playerIndex, orderId, autoOrder, usable);
+		return usable.isOk();
+	}
+
+	/** Its order does the work, there is no effect of a cast. */
+	@Override
+	public boolean isActingAtTouch() {
 		return false;
 	}
 

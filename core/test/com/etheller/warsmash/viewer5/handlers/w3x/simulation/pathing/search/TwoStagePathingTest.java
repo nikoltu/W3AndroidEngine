@@ -110,27 +110,15 @@ class TwoStagePathingTest {
 		pathing.update(this.simulation);
 		assertEquals(1, round.answers);
 		assertSame(goal, round.goal);
-		// so far only to the point some way ahead
 		assertTrue(round.reached);
-		assertTrue(round.getLongWay().goesOn());
-		assertTrue(round.way.get(round.way.size() - 1).x < 460f);
+		assertFalse(round.getLongWay().goesOn());
+		assertEquals(460f, round.way.get(round.way.size() - 1).x);
 		assertEquals(1, shut.answers);
 		assertFalse(shut.reached);
 		assertFalse(shut.way.isEmpty());
 		assertEquals(0, taken.answers);
 		pathing.update(this.simulation);
 		assertEquals(1, round.answers);
-		final CPathPoint end = round.way.get(round.way.size() - 1);
-		TestObjects.set(round.getUnit(), "x", end.x);
-		TestObjects.set(round.getUnit(), "y", end.y);
-		TestObjects.set(this.simulation, "gameTurnTick", 10);
-		round.getLongWay().pieceWalked();
-		pathing.request(this.simulation, null, goal, MovementType.FOOT, 16f, true, round);
-		pathing.update(this.simulation);
-		assertEquals(2, round.answers);
-		assertTrue(round.reached);
-		assertFalse(round.getLongWay().goesOn());
-		assertEquals(460f, round.way.get(round.way.size() - 1).x);
 	}
 
 	private static final class Rules implements SavedObjectGraph.Rules {

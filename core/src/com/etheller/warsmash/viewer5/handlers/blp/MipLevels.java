@@ -6,6 +6,7 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.OffHeapBlock;
 import com.etheller.warsmash.util.UploadStaging;
 
@@ -20,6 +21,70 @@ public final class MipLevels {
 	private final List<byte[]> arrays = new ArrayList<>();
 	/** The levels decoded outside the Java heap, which {@link #free()} gives back. */
 	private final List<OffHeapBlock> blocks = new ArrayList<>();
+	private EmptyParts emptyParts;
+
+	/**
+	 * The one level that is drawn of a picture that is stored without smaller ones: the picture, or what is left of it
+	 * by the {@link #sizeRule}, each pixel then the mean of those it stands for.
+	 */
+	public static MipLevels ofPicture(final ArgbImage picture, final int sizeRule) {
+		final int fullWidth = picture.getWidth();
+		final int fullHeight = picture.getHeight();
+		final int level = firstWithin(fullWidth, fullHeight, sizeRule, levelCount(fullWidth, fullHeight));
+		final int width = size(fullWidth, level);
+		final int height = size(fullHeight, level);
+		final OffHeapBlock block = OffHeapBlock.allocate(width * height * 4);
+		final ByteBuffer rgba = block.buffer();
+		for (int y = 0; y < height; y++) {
+			final int top = (int) (((long) y * fullHeight) / height);
+			final int bottom = (int) (((y + 1L) * fullHeight) / height);
+			for (int x = 0; x < width; x++) {
+				final int left = (int) (((long) x * fullWidth) / width);
+				final int right = (int) (((x + 1L) * fullWidth) / width);
+				final int count = (right - left) * (bottom - top);
+				if (count == 1) {
+					final int pixel = picture.getRGB(left, top);
+					rgba.put((byte) (pixel >> 16)).put((byte) (pixel >> 8)).put((byte) pixel).put((byte) (pixel >>> 24));
+					continue;
+				}
+				long red = count / 2;
+				long green = red;
+				long blue = red;
+				long alpha = red;
+				for (int py = top; py < bottom; py++) {
+					for (int px = left; px < right; px++) {
+						final int pixel = picture.getRGB(px, py);
+						red += (pixel >> 16) & 0xFF;
+						green += (pixel >> 8) & 0xFF;
+						blue += pixel & 0xFF;
+						alpha += pixel >>> 24;
+					}
+				}
+				rgba.put((byte) (red / count)).put((byte) (green / count)).put((byte) (blue / count))
+						.put((byte) (alpha / count));
+			}
+		}
+		rgba.flip();
+		final MipLevels levels = new MipLevels();
+		levels.add(width, height, block);
+		return levels;
+	}
+
+	/** Looks which parts of them are transparent, for {@link #getEmptyParts}; it takes a while. */
+	public void findEmptyParts() {
+		this.emptyParts = EmptyParts.of(this);
+	}
+
+	/** Null when that was not looked for, or there are none. */
+	public EmptyParts getEmptyParts() {
+		return this.emptyParts;
+	}
+
+	/** The pixels of a level, to be read by their places alone. */
+	ByteBuffer view(final int level) {
+		final byte[] rgba = this.arrays.get(level);
+		return rgba != null ? ByteBuffer.wrap(rgba) : this.pixels.get(level);
+	}
 
 	void add(final int width, final int height, final byte[] rgba) {
 		this.sizes.add(new int[] { width, height });
@@ -136,7 +201,7 @@ public final class MipLevels {
 	}
 
 	/** The width or height of a level of an image with this full size. */
-	static int size(final int full, final int level) {
+	public static int size(final int full, final int level) {
 		return Math.max(1, full >> level);
 	}
 
@@ -181,7 +246,7 @@ public final class MipLevels {
 	 * the limit leaves whole then drops the levels the {@link #sizeRule} skips, as long as it stays at least
 	 * {@value #SMALLEST_SKIPPED_TO} pixels: one the limit lowered is smaller than it was meant to be already.
 	 */
-	static int firstWithin(final int width, final int height, final int sizeRule, final int levels) {
+	public static int firstWithin(final int width, final int height, final int sizeRule, final int levels) {
 		final int maxSize = sizeRule & ((1 << SIZE_BITS) - 1);
 		int skip = sizeRule >>> SIZE_BITS;
 		int first = 0;

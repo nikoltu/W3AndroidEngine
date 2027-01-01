@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,12 +20,15 @@ class SoundStreamWorkerTest {
 	private static final class FakeBackend implements SoundStreamWorker.Backend {
 		private final List<String> calls = Collections.synchronizedList(new ArrayList<>());
 		private final List<Thread> threads = Collections.synchronizedList(new ArrayList<>());
+		private final List<Integer> priorities = Collections.synchronizedList(new ArrayList<>());
 		private int nextStream = 100;
 		private int playResult = -1;
 		private CountDownLatch gate;
 
 		@Override
-		public int play(final int sampleId, final float left, final float right, final int loop, final float rate) {
+		public int play(final int sampleId, final float left, final float right, final int priority, final int loop,
+				final float rate) {
+			this.priorities.add(priority);
 			this.threads.add(Thread.currentThread());
 			final int id = this.playResult >= 0 ? this.playResult : this.nextStream++;
 			this.calls.add("play " + sampleId + " " + left + " " + right + " " + loop + " " + rate + " -> " + id);
@@ -325,5 +329,128 @@ class SoundStreamWorkerTest {
 		});
 		drain();
 		assertEquals(2, this.backend.calls.size());
+	}
+
+	@Test
+	void aHitDoesNotTakeTheStreamOfALoop() throws InterruptedException {
+		this.worker.play(stream(true), () -> {
+		});
+		this.worker.play(stream(false), () -> {
+		});
+		drain();
+		assertTrue(this.backend.priorities.get(0) > this.backend.priorities.get(1));
+	}
+
+	private static final int STREAMS = 4;
+
+	/** A worker that knows how many streams the pool has. */
+	private void fewStreams() {
+		this.worker.shutdown();
+		this.worker = new SoundStreamWorker("test-worker", this.backend, this.background::get, this.now::get, 500,
+				this.errors::add, STREAMS);
+	}
+
+	private SoundStreamWorker.Stream play(final float volume, final boolean ofWorld, final float seconds,
+			final boolean looping) throws InterruptedException {
+		final SoundStreamWorker.Stream stream = new SoundStreamWorker.Stream(7, volume, 1, 0, looping, this.now.get(),
+				ofWorld, seconds);
+		this.worker.play(stream, () -> {
+		});
+		drain();
+		return stream;
+	}
+
+	private boolean stopped(final SoundStreamWorker.Stream stream) {
+		return this.backend.calls.contains("stop " + stream.streamId());
+	}
+
+	@Test
+	void theQuietestHitGivesWayAndNotTheOldest() throws InterruptedException {
+		fewStreams();
+		final SoundStreamWorker.Stream oldest = play(0.9f, true, 1, false);
+		final SoundStreamWorker.Stream far = play(0.1f, true, 1, false);
+		final SoundStreamWorker.Stream click = play(0.05f, false, 1, false);
+		final SoundStreamWorker.Stream speech = play(0.05f, false, 3, false);
+		assertTrue(play(0.5f, true, 1, false).streamId() != 0);
+		assertTrue(stopped(far));
+		// one quieter than all others is not heard; a click always is
+		assertEquals(0, play(0.2f, true, 1, false).streamId());
+		assertTrue(play(0.01f, false, 1, false).streamId() != 0);
+		assertFalse(stopped(oldest));
+		assertTrue(play(0.01f, false, 1, false).streamId() != 0);
+		assertTrue(stopped(oldest));
+		// speech and the interface are left alone by a battle, however near
+		assertEquals(0, play(1, true, 1, false).streamId());
+		assertFalse(stopped(click));
+		assertFalse(stopped(speech));
+	}
+
+	@Test
+	void aUnitThatWalksOffIsTheOneThatGivesWay() throws InterruptedException {
+		fewStreams();
+		play(0.3f, true, 1, false);
+		final SoundStreamWorker.Stream leaving = play(0.9f, true, 1, false);
+		play(0.3f, true, 1, false);
+		play(0.3f, true, 1, false);
+		this.worker.setVolume(leaving, 0, 0.1f);
+		play(0.2f, true, 1, false);
+		assertTrue(stopped(leaving));
+	}
+
+	@Test
+	void whatIsOverNeedNotGiveWay() throws InterruptedException {
+		fewStreams();
+		for (int i = 0; i < STREAMS; i++) {
+			play(0.9f, true, 1, false);
+		}
+		assertEquals(0, play(0.1f, true, 1, false).streamId());
+		this.now.addAndGet(1100);
+		assertTrue(play(0.1f, true, 1, false).streamId() != 0);
+		assertFalse(this.backend.calls.toString().contains("stop"));
+	}
+
+	@Test
+	void whatIsPausedOrPlaysSlowerKeepsItsStreamForLonger() throws InterruptedException {
+		fewStreams();
+		final SoundStreamWorker.Stream slow = play(0.9f, true, 1, false);
+		this.worker.setPitch(slow, 0.5f);
+		drain();
+		for (int i = 1; i < STREAMS; i++) {
+			play(0.9f, true, 1, false);
+		}
+		this.now.addAndGet(500);
+		this.worker.autoPause();
+		drain();
+		this.now.addAndGet(60000);
+		assertEquals(0, play(0.1f, true, 1, false).streamId());
+		this.worker.autoResume();
+		drain();
+		this.now.addAndGet(600);
+		for (int i = 1; i < STREAMS; i++) {
+			assertTrue(play(0.1f, true, 1, false).streamId() != 0);
+		}
+		assertEquals(0, play(0.05f, true, 1, false).streamId());
+		assertFalse(stopped(slow));
+	}
+
+	@Test
+	void aLoopTakesTheStreamOfAHitButNoneOfALoop() throws InterruptedException {
+		fewStreams();
+		final SoundStreamWorker.Stream hit = play(0.9f, true, 1, false);
+		for (int i = 1; i < STREAMS; i++) {
+			assertTrue(play(0.1f, true, 1, true).streamId() != 0);
+		}
+		assertTrue(play(0.1f, true, 1, true).streamId() != 0);
+		assertTrue(stopped(hit));
+		assertEquals(0, play(0.1f, true, 1, true).streamId());
+		assertEquals(0, play(1, false, 1, false).streamId());
+	}
+
+	@Test
+	void aSoundOfUnknownLengthIsLeftToThePool() throws InterruptedException {
+		fewStreams();
+		for (int i = 0; i < (STREAMS * 2); i++) {
+			assertTrue(play(0.1f, true, 0, false).streamId() != 0);
+		}
 	}
 }

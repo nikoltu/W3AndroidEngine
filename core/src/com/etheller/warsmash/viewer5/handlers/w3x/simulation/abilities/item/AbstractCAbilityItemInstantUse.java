@@ -120,7 +120,7 @@ public abstract class AbstractCAbilityItemInstantUse extends CAbilitySpellBase i
 		if (item == null) {
 			return code;
 		}
-		final War3ID group = item.getItemType().isIgnoreCooldown() ? null : item.getItemType().getCooldownGroup();
+		final War3ID group = item.getItemType().isIgnoreCooldown() ? null : item.getCooldownGroup();
 		return (group != null) ? group : code;
 	}
 

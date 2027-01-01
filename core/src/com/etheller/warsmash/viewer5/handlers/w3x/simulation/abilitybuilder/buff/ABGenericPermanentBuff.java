@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.buff;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.Map;
 
 import com.etheller.warsmash.util.War3ID;
@@ -49,6 +50,7 @@ public abstract class ABGenericPermanentBuff extends ABBuff {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(CSimulation game, CUnit unit) {
 	}
 

@@ -43,6 +43,9 @@ public class RenderDoodad implements UnmadeInstance {
 	private final float yaw;
 	private float pitch;
 	private float roll;
+	/** What a script's tilt adds to that of the ground, in radians. */
+	private float scriptPitch;
+	private float scriptRoll;
 	private final int variation;
 
 	private static final String DOODAD_COLOR_RED = "vertR"; // replaced from 'dvr1'
@@ -60,6 +63,15 @@ public class RenderDoodad implements UnmadeInstance {
 	private boolean hidden;
 	/** SetDoodadAnimation with "hide", until one with "show". */
 	private boolean scriptHidden;
+
+	public boolean isScriptHidden() {
+		return this.scriptHidden;
+	}
+
+	/** Whether the lasting sound of its type is heard. */
+	public boolean isSoundSource() {
+		return !this.scriptHidden;
+	}
 
 	/**
 	 * A non-looping sequence a script chose stays on its last frame (a banner that died stays gone); the stand
@@ -523,11 +535,26 @@ public class RenderDoodad implements UnmadeInstance {
 		// The fog of war shade is the ground's, read where each part of the model stands, so that a doodad at the
 		// soft edge of the seen cells fades with the ground beside it.
 		instance.groundFog = this.map.terrain;
-		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z, this.yaw));
-		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Y, -this.pitch));
-		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_X, this.roll));
-//		instance.rotate(new Quaternion().setEulerAnglesRad(facingRadians, 0, 0));
+		instance.waterSurface = this.map.terrain.getWaterSurface(this.x, this.y);
+		turn(instance);
 		instance.scale(new float[] { this.scaleX, this.scaleY, this.scaleZ });
+	}
+
+	private void turn(final ModelInstance instance) {
+		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z, this.yaw));
+		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Y, -(this.pitch + this.scriptPitch)));
+		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_X, this.roll + this.scriptRoll));
+//		instance.rotate(new Quaternion().setEulerAnglesRad(facingRadians, 0, 0));
+	}
+
+	/** Tilts it by a script's angles (radians) over how it stands on the ground. */
+	public void setScriptTilt(final float roll, final float pitch) {
+		this.scriptRoll = roll;
+		this.scriptPitch = pitch;
+		if (this.instance != null) {
+			this.instance.setRotation(new float[] { 0, 0, 0, 1 });
+			turn(this.instance);
+		}
 	}
 
 	/** Destructable data has neither animInFog nor showInFog; they show and keep animating wherever they stand. */

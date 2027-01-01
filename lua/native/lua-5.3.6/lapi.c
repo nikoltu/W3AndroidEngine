@@ -570,8 +570,15 @@ LUA_API void lua_pushlightuserdata (lua_State *L, void *p) {
 }
 
 
+/* WC: whether the thread has ended well and no script has it as a value, so that it can run another function */
+LUA_API int wc_reusable (lua_State *L) {
+  return L->status == LUA_OK && L->ci == &L->base_ci && L->top == L->ci->func + 1 && !L->wcshown;
+}
+
+
 LUA_API int lua_pushthread (lua_State *L) {
   lua_lock(L);
+  L->wcshown = 1;
   setthvalue(L, L->top, L);
   api_incr_top(L);
   lua_unlock(L);

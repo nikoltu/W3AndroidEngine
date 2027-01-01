@@ -5,6 +5,8 @@ import static com.etheller.warsmash.launcher.LauncherKeys.KEY_ANIMATED;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CAMPAIGN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_CUSTOM_CAMPAIGN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_EDITION;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_INTROS;
+import static com.etheller.warsmash.launcher.LauncherKeys.KEY_INTROS_SEEN;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_LAUNCHED;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_LAUNCH_RACE;
 import static com.etheller.warsmash.launcher.LauncherKeys.KEY_MISSION;
@@ -20,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import android.app.ActivityManager;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
@@ -49,12 +52,14 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import com.badlogic.gdx.backends.android.AndroidApplication;
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
 import com.badlogic.gdx.math.Rectangle;
+import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.launcher.MenuScene;
 import com.etheller.warsmash.launcher.ProfileData;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
@@ -69,6 +74,8 @@ import com.etheller.warsmash.launcher.GameResult;
 import com.etheller.warsmash.launcher.LaunchGuard;
 import com.etheller.warsmash.launcher.MapFilter;
 import com.etheller.warsmash.launcher.MapIssue;
+import com.etheller.warsmash.launcher.MapMemory;
+import com.etheller.warsmash.launcher.LauncherStrings;
 import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.lan.LanLauncherModel;
 import net.warsmash.lan.maps.LanMapIndex;
@@ -81,6 +88,7 @@ import com.etheller.warsmash.launcher.LauncherLanguage;
 import com.etheller.warsmash.launcher.LauncherPages;
 import com.etheller.warsmash.launcher.NamedPlaces;
 import com.etheller.warsmash.launcher.ProfileProgress;
+import com.etheller.warsmash.launcher.ProgramEnd;
 import com.etheller.warsmash.launcher.ProgressDelta;
 import com.etheller.warsmash.launcher.ScenePlacement;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -161,6 +169,8 @@ public class LauncherActivity extends AndroidApplication {
 	/** The next mission is being started straight after a cinematic: the screen stays black instead of showing a page. */
 	boolean goingOn;
 	private boolean returnedUnexpectedly;
+	/** The system closed the game because the memory was used up. */
+	private boolean returnedOutOfMemory;
 	/** When the game that closed unexpectedly was started: a save made since then is its autosave. */
 	private long returnedLaunched;
 	Profiles profiles;
@@ -283,7 +293,9 @@ public class LauncherActivity extends AndroidApplication {
 		if (!this.lanChecksumAsked && (this.catalog != null)) {
 			this.lanChecksumAsked = true;
 			lan();
-			this.catalog.dataChecksum(sum -> lanEnv.setDataChecksum(sum));
+			lanEnv.setDataChecksum(null);
+			// data that cannot be read are like no one else's
+			this.catalog.dataChecksum(sum -> lanEnv.setDataChecksum(sum == null ? Long.valueOf(0) : sum));
 			lanEnv.mapIndex().setVirtualMaps(this.catalog.virtualMaps());
 		}
 	}
@@ -309,6 +321,10 @@ public class LauncherActivity extends AndroidApplication {
 		if (GlesSupport.redirect(this)) {
 			return;
 		}
+		if (PlainStartActivity.showIfDue(this)) {
+			return;
+		}
+		WarsmashApplication.launcherStarts(this).launcherStarts();
 		MemoryState.noteAsync(this, "launcher created");
 		ExitLogs.recordPreviousExit(this);
 		DataFolderActivity.useFolderCache(this);
@@ -368,6 +384,10 @@ public class LauncherActivity extends AndroidApplication {
 			this.optionsPage.optionsTab = savedInstanceState.getInt(STATE_OPTIONS_TAB, OptionsPage.TAB_GENERAL);
 			this.profilePage.openTab(savedInstanceState.getInt(STATE_PROFILE_TAB, ProfileSummaryPage.TAB_SUMMARY));
 		}
+		// Not when a game ends or the system brings the launcher back, which are no starts of the program.
+		this.introsDue = !introsShown && (savedInstanceState == null) && (this.preferences.getLong(KEY_LAUNCHED, 0) == 0)
+				&& this.preferences.getBoolean(KEY_INTROS, true) && !this.preferences.getBoolean(KEY_INTROS_SEEN, false);
+		introsShown = true;
 		takeReturn();
 		if (this.cache.isCurrent()) {
 			showAfterPrep();
@@ -438,11 +458,8 @@ public class LauncherActivity extends AndroidApplication {
 		final CampaignCatalog catalog = this.campaigns == null ? null : this.campaigns.catalog;
 		final UnloggedGames unlogged = LaunchContract.unlogged(this);
 		LauncherDisk.WORK.run(() -> {
-			for (final GameResult result : unlogged.games()) {
-				if (this.profiles.recordGame(result, chosen, catalog)) {
-					unlogged.logged(result);
-				}
-			}
+			this.profiles.recordGames(null, chosen, catalog, unlogged);
+			this.profiles.finishDeleting();
 		});
 	}
 
@@ -458,8 +475,9 @@ public class LauncherActivity extends AndroidApplication {
 			return;
 		}
 		this.returned = LaunchContract.takeResult(this);
-		this.returnedUnexpectedly = this.returned == null ? LaunchContract.crashedSince(this, launched)
-				: this.returned.crashed();
+		final ProgramEnd end = this.returned != null ? null : LaunchContract.endedSince(this, launched);
+		this.returnedOutOfMemory = end == ProgramEnd.OUT_OF_MEMORY;
+		this.returnedUnexpectedly = this.returned == null ? end != ProgramEnd.STOPPED : this.returned.crashed();
 		this.returnedLaunched = launched;
 		if ((this.returned != null) || this.returnedUnexpectedly) {
 			// Late enough for the game's activity to be gone, so that what is still held is held by mistake.
@@ -510,6 +528,9 @@ public class LauncherActivity extends AndroidApplication {
 			editor.putInt(KEY_CAMPAIGN, this.returned.campaign).remove(KEY_MISSION);
 		}
 		if (CampaignResult.returnsToCampaign(this.returned) && (this.returned.customCampaign != null)) {
+			if (!this.returned.customCampaign.equals(this.preferences.getString(KEY_CUSTOM_CAMPAIGN, null))) {
+				editor.remove(KEY_MISSION);
+			}
 			editor.putString(KEY_CUSTOM_CAMPAIGN, this.returned.customCampaign);
 		}
 		if ((this.returned != null) && "victory".equals(this.returned.result)
@@ -604,6 +625,14 @@ public class LauncherActivity extends AndroidApplication {
 		return this.returnData;
 	}
 
+	private void tellUnreadableFiles() {
+		LauncherDisk.WORK.run(() -> this.profiles.unreadableText(this.profiles.current()), line -> {
+			if ((line != null) && !isDestroyed()) {
+				this.dialogs.showMessage(getString(R.string.profile_unreadable_title), line);
+			}
+		});
+	}
+
 	/** The dialog a return brings, once the page it returns to is shown. */
 	private void showReturnDialog() {
 		final GameResult result = this.returned;
@@ -611,9 +640,11 @@ public class LauncherActivity extends AndroidApplication {
 		this.returned = null;
 		this.returnedUnexpectedly = false;
 		if (unexpectedly) {
+			final String title = getString(
+					this.returnedOutOfMemory ? R.string.out_of_memory_title : R.string.game_closed_title);
 			final long launched = this.returnedLaunched;
 			if (this.catalog == null) {
-				this.dialogs.showMessage(getString(R.string.game_closed_title), getString(R.string.game_closed_plain));
+				this.dialogs.showMessage(title, getString(R.string.game_closed_plain));
 			}
 			else {
 				// Only a game that saved has an autosave to point to; a melee game does not.
@@ -624,7 +655,7 @@ public class LauncherActivity extends AndroidApplication {
 							saved |= entry.saved >= launched;
 						}
 					}
-					this.dialogs.showMessage(getString(R.string.game_closed_title),
+					this.dialogs.showMessage(title,
 							getString(saved ? R.string.game_closed_line : R.string.game_closed_plain));
 				});
 			}
@@ -632,6 +663,9 @@ public class LauncherActivity extends AndroidApplication {
 		else if ((result != null) && (result.loadFailure != null)) {
 			this.dialogs.showMessage(getString(R.string.game_cannot_load),
 					this.loadPage.loadFailureText(result.loadFailure));
+		}
+		else if ((result != null) && (result.notice != null)) {
+			this.dialogs.showMessage(getString(R.string.out_of_memory_title), result.notice);
 		}
 		else if ((result != null) && result.failed()) {
 			if ((result.issue != MapIssue.NONE) && (result.issue != MapIssue.MISSING)) {
@@ -682,15 +716,11 @@ public class LauncherActivity extends AndroidApplication {
 		return place;
 	}
 
-	/** The board is shown as large as the cut-outs and the corners of the screen leave room for, in both turns. */
+	/** The board is shown as large as the window, its cut-outs and its corners leave room for, in both turns. */
 	void fitScreenEdges(final View decor, final WindowInsets insets) {
 		SystemBars.publishScreenEdges(decor, insets);
 		final Point window = windowSize();
-		final float height = Math.max(1, window.y);
-		// The rail's captions and the portrait stay clear; the pages' rims may lie under a camera or a corner.
-		final float size = ScreenEdges.current().pageSize(window.x / height, px(this.board.width) / height,
-				px(this.board.height) / height, px(66) / height, px(30) / height, px(6) / height,
-				px(18) / height);
+		final float size = this.board.sizeIn(window.x, window.y, ScreenEdges.current());
 		this.root.setScaleX(size);
 		this.root.setScaleY(size);
 	}
@@ -827,6 +857,9 @@ public class LauncherActivity extends AndroidApplication {
 
 	@Override
 	protected void onDestroy() {
+		if (!isChangingConfigurations()) {
+			WarsmashApplication.launcherStarts(this).launcherLeft();
+		}
 		this.backups.launcherClosed();
 		stopMusic();
 		if (this.clicks != null) {
@@ -1000,6 +1033,11 @@ public class LauncherActivity extends AndroidApplication {
 		this.backdrops = this.building;
 		this.building = new ArrayList<>();
 		final View previous = this.page;
+		final View typed = previous != null ? previous.findFocus() : null;
+		if (typed instanceof EditText) {
+			// The keyboard would stay over the page that follows, which has no field for it.
+			this.dialogs.hideKeyboard(typed);
+		}
 		this.page = view;
 		if ((this.shown == PAGE_LAN) && (kind != PAGE_LAN) && (lanModel != null)) {
 			lanModel.pageHidden();
@@ -1022,7 +1060,10 @@ public class LauncherActivity extends AndroidApplication {
 		final int at = previous != null ? this.root.indexOfChild(previous) + 1 : this.sceneView != null ? 1 : 0;
 		this.root.addView(view, at, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 				ViewGroup.LayoutParams.MATCH_PARENT));
+		this.dialogs.speakTop();
 		if (previous != null) {
+			// It fades out under the new page, whose names it would say a second time.
+			Spoken.silent(previous);
 			if (ValueAnimator.areAnimatorsEnabled()) {
 				view.setAlpha(0);
 				view.animate().alpha(1).setDuration(PAGE_FADE_MILLIS).withEndAction(() -> this.root.removeView(previous));
@@ -1030,6 +1071,17 @@ public class LauncherActivity extends AndroidApplication {
 			else {
 				this.root.removeView(previous);
 			}
+		}
+		if (kind == PAGE_PREP) {
+			// It makes the pictures anew.
+			this.pageArt = null;
+		}
+		if (this.art != null) {
+			view.post(this.art::stands);
+		}
+		if (kind != PAGE_PREP) {
+			// Run after the page was laid out and drawn for the first time.
+			view.post(() -> WarsmashApplication.launcherStarts(this).pageShown());
 		}
 		loadClicks();
 		this.toasts.poke();
@@ -1064,7 +1116,30 @@ public class LauncherActivity extends AndroidApplication {
 		if (this.returnedUnexpectedly || (this.returned != null)) {
 			showReturnDialog();
 		}
+		else {
+			tellUnreadableFiles();
+		}
 		showSessionLogNotice();
+		if (this.introsDue) {
+			this.introsDue = false;
+			playIntros();
+		}
+	}
+
+	/** Whether this run of the program is past its intro films. */
+	private static boolean introsShown;
+	private boolean introsDue;
+
+	private void playIntros() {
+		this.catalog.introFilms(this.displaySize.x, films -> {
+			// The player may have gone on while the films were looked for.
+			if ((films != null) && !films.isEmpty() && this.resumed && (this.shown == PAGE_HOME) && !this.launching
+					&& !this.checkingMap && !isFinishing()) {
+				this.preferences.edit().putBoolean(KEY_INTROS_SEEN, true).apply();
+				startActivity(MovieActivity.intros(this, films));
+				cutTo();
+			}
+		});
 	}
 
 	/** Once: the session logs are on by default, so the player is told what they keep and where to turn them off. */
@@ -1203,15 +1278,27 @@ public class LauncherActivity extends AndroidApplication {
 	/** Whether that art is being read; a second tap meanwhile does nothing. */
 	private boolean readingArt;
 
-	/** The art for a page: the one read ahead where it has the look asked for. */
+	/** The art of the last page drawn with the finished skin; the one of its preparation may lack pictures. */
+	private SkinCache.Art pageArt;
+
+	/**
+	 * The art for a page: the one read ahead where it has the look asked for, else with what the page before it has
+	 * read in that look.
+	 */
 	SkinCache.Art newArt() {
-		final SkinCache.Art made = new SkinCache.Art(this.cache);
+		final boolean forsaken = SkinCache.Art.forsakenLook(this.cache);
 		final SkinCache.Art ready = this.readyArt;
-		if ((ready != null) && ready.of(this.cache, made.forsaken())) {
+		if ((ready != null) && ready.of(this.cache, forsaken)) {
 			this.readyArt = null;
-			return ready;
+			this.pageArt = ready;
 		}
-		return made;
+		else if ((this.pageArt != null) && this.pageArt.of(this.cache, forsaken)) {
+			this.pageArt = this.pageArt.next();
+		}
+		else {
+			this.pageArt = new SkinCache.Art(this.cache);
+		}
+		return this.pageArt;
 	}
 
 	/** The game's recorded change to a main menu picture, over whatever page is shown; only one at a time. */
@@ -1344,7 +1431,19 @@ public class LauncherActivity extends AndroidApplication {
 				stopGoingOn();
 			}
 			else if (check.ready()) {
-				beginLaunch(request, returnPage);
+				final MapMemory.Shortage shortage = shortage(check.memory);
+				if (shortage == null) {
+					beginLaunch(request, returnPage);
+				}
+				else {
+					stopGoingOn();
+					this.dialogs.showQuestion(getString(R.string.memory_question),
+							getString(R.string.memory_line, LauncherStrings.size(shortage.needed),
+									LauncherStrings.size(shortage.available)),
+							new CharSequence[] { this.dialogs.glueLabel("NO", getString(R.string.game_no)),
+								this.dialogs.glueLabel("YES", getString(R.string.game_yes)) },
+							new Runnable[] { null, () -> beginLaunch(request, returnPage) });
+				}
 			}
 			else if (request.lan) {
 				lan().launchRefused(check.issue);
@@ -1359,6 +1458,17 @@ public class LauncherActivity extends AndroidApplication {
 						this.customPage.issueText(check.issue, false));
 			}
 		});
+	}
+
+	private MapMemory.Shortage shortage(final MapMemory memory) {
+		if (memory == null) {
+			return null;
+		}
+		final ActivityManager.MemoryInfo system = new ActivityManager.MemoryInfo();
+		((ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(system);
+		return memory.shortage(Runtime.getRuntime().maxMemory(), Math.max(1, system.availMem - system.threshold),
+				this.optionsPage.textureLimit(new EngineSettings(this)), GraphicsSettings.MemoryTier.of(GraphicsSettings
+						.tierMemoryMb(System.getProperty(GraphicsSettings.MEMORY_TIER_PROPERTY), system.totalMem >> 20)));
 	}
 
 	/**

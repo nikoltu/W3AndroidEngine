@@ -72,19 +72,19 @@ class OddAbilityDataTest {
 		VALUES.put("levels", Arrays.asList("levels 100", "levels 4", "levels 1000", "levels 0", "levels -1"));
 	}
 
-	private static class Told extends BehaviorSpells {
+	static class Told extends BehaviorSpells {
 		private final String id;
 		private final String value;
 		private final List<String> fields;
 
-		private Told(final String id, final String value, final List<String> fields) {
+		Told(final String id, final String value, final List<String> fields) {
 			super(id, PARTNERS.getOrDefault(id, "Amim"), "Amim", "Aply");
 			this.id = id;
 			this.value = value;
 			this.fields = fields;
 		}
 
-		private static String alias(final int field) {
+		static String alias(final int field) {
 			return String.format("Q%03d", field);
 		}
 
@@ -141,7 +141,7 @@ class OddAbilityDataTest {
 			return text.toString();
 		}
 
-		private void change(final Map<String, String> made, final String field) {
+		void change(final Map<String, String> made, final String field) {
 			if (field.equals("plain")) {
 				return;
 			}
@@ -158,22 +158,22 @@ class OddAbilityDataTest {
 			}
 		}
 
-		private static void call(final ContinuedGame game, final String function, final CUnit unit, final String id, final int level) {
+		static void call(final ContinuedGame game, final String function, final CUnit unit, final String id, final int level) {
 			final GlobalScope scope = game.game.getGlobalScope();
 			final List<JassValue> arguments = Arrays.asList(new HandleJassValue((HandleJassType) scope.parseType("unit"), unit),
 					IntegerJassValue.of(War3ID.fromString(id).getValue()), IntegerJassValue.of(level));
 			scope.runThreadUntilCompletion(scope.createThread(function, arguments, TriggerExecutionScope.EMPTY));
 		}
 
-		private static float x(final int i) {
+		static float x(final int i) {
 			return 300 + ((i % 5) * 800);
 		}
 
-		private static float y(final int i) {
+		static float y(final int i) {
 			return 300 + ((i / 5) * 700);
 		}
 
-		private static CUnit unit(final ContinuedGame game, final String type, final int player, final int i) {
+		static CUnit unit(final ContinuedGame game, final String type, final int player, final int i) {
 			CUnit nearest = null;
 			double best = 250;
 			for (final CUnit unit : game.game.getUnits()) {
@@ -186,7 +186,7 @@ class OddAbilityDataTest {
 			return nearest;
 		}
 
-		private static CUnit carrier(final ContinuedGame game, final int i) {
+		static CUnit carrier(final ContinuedGame game, final int i) {
 			for (final CUnit unit : game.game.getUnits()) {
 				if (ability(unit, alias(i)) != null) {
 					return unit;
@@ -249,7 +249,12 @@ class OddAbilityDataTest {
 			}
 		}
 
-		private void cast(final ContinuedGame game, final CUnit carrier, final int i) {
+		String order(final ContinuedGame game, final CUnit carrier, final CAbility ability, final int order, final int i,
+				final com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget[] targets) {
+			return BuiltInSpells.order(game, carrier, ability, order, targets);
+		}
+
+		void cast(final ContinuedGame game, final CUnit carrier, final int i) {
 			final CAbility ability = ability(carrier, alias(i));
 			final CUnit enemy = unit(game, PLAIN, 1, i);
 			final CUnit friend = unit(game, PLAIN, 0, i);
@@ -271,7 +276,7 @@ class OddAbilityDataTest {
 				final int order = ability instanceof AbilityBuilderActiveAbility
 						? ((AbilityBuilderActiveAbility) ability).getUICastOrderId()
 						: ((SingleOrderAbility) ability).getBaseOrderId();
-				if (BuiltInSpells.order(game, carrier, ability, order,
+				if (order(game, carrier, ability, order, i,
 						targets.toArray(new com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget[0])) == null) {
 					return;
 				}
@@ -283,7 +288,7 @@ class OddAbilityDataTest {
 		}
 	}
 
-	private static String stack(final Throwable exc) {
+	static String stack(final Throwable exc) {
 		final StringBuilder text = new StringBuilder(String.valueOf(exc));
 		int shown = 0;
 		for (final StackTraceElement at : exc.getStackTrace()) {
@@ -436,7 +441,7 @@ class OddAbilityDataTest {
 	}
 
 	/** Those whose data once broke it, or all of them. */
-	private static final String USUAL = "AHre|AIrs|AIrt|AUds";
+	private static final String USUAL = "AEsh|AHre|AIrs|AIrt|AUds";
 
 	@Test
 	void noFieldBreaksTheGame() throws IOException {

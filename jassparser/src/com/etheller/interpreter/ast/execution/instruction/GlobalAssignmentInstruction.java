@@ -18,8 +18,11 @@ public class GlobalAssignmentInstruction implements JassInstruction {
 
 	@Override
 	public void run(final JassThread thread) {
+		run(thread, thread.stackFrame.pop());
+	}
+
+	void run(final JassThread thread, final JassValue value) {
 		final GlobalScopeAssignable global = thread.globalScope.getAssignableGlobalById(this.globalId);
-		final JassValue value = thread.stackFrame.pop();
 		HandleReferences.replace(global.getValue(), value);
 		global.setValue(value);
 	}

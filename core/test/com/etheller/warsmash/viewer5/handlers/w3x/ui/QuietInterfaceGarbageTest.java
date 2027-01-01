@@ -58,6 +58,8 @@ import com.etheller.warsmash.viewer5.SimpleScene;
 import com.etheller.warsmash.viewer5.WorldScene;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
+import com.etheller.warsmash.viewer5.handlers.w3x.DamageNumbers;
+import com.etheller.warsmash.viewer5.handlers.w3x.TextTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraPreset;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraRates;
@@ -88,11 +90,11 @@ class QuietInterfaceGarbageTest {
 	private static final int SELECTED = 12;
 	private static final int HEROES = 2;
 	private static final int TIMERS = 2;
+	private static final int TEXTS = 6;
 	private static final int FIRST_TIMER_HANDLE = 100;
 	private static final int MAP_TILES = 64;
 	private static final int FRAMES = 100;
-	/** Room for the iterators over the text messages and over the timer dialogs, whatever the heap's layout. */
-	private static final long ALLOWED = 64;
+	private static final long ALLOWED = 0;
 	private static final List<Class<?>> SMALL_PARTS = Arrays.asList(Vector2.class, Vector3.class, Quaternion.class,
 			Matrix4.class, Rectangle.class, Color.class);
 
@@ -179,7 +181,7 @@ class QuietInterfaceGarbageTest {
 		this.optionsBefore = TestObjects.get(options, "current");
 		TestObjects.set(options, "current", options);
 
-		this.ui = TestObjects.allocate(ArenaUI.class);
+		this.ui = MadeInterface.ui(ArenaUI.class);
 		TestObjects.set(this.ui, "heatRelief", new HeatRelief(null));
 		TestObjects.set(this.ui, "arenaExtras", new ArenaExtras());
 		this.viewer = part(War3MapViewer.class);
@@ -189,6 +191,8 @@ class QuietInterfaceGarbageTest {
 		final List<RenderUnit> units = makeUnits();
 		makeUiFrame();
 		makeInterface(units);
+		TestObjects.set(this.ui, "cinematicPortrait",
+				new MeleeUICinematics.CinematicPortrait(null, new SimpleFrame("CinematicScenePanel", null)));
 		makeHeroBar();
 		makeBoards();
 		makeMinimap();
@@ -232,6 +236,142 @@ class QuietInterfaceGarbageTest {
 		assertTrue(((boolean[]) TestObjects.get(marker, "shown"))[1], "the ring was drawn all the time");
 	}
 
+	/** The numbers of a fight in which the heroes hit and are hit all the time, one more in each frame. */
+	@Test
+	void aFrameWithAsManyDamageNumbersAsThereCanBe() throws ReflectiveOperationException {
+		final int[] drawn = new int[1];
+		worldTextFonts(drawn);
+		final DamageNumbers numbers = this.viewer.damageNumbers;
+		final RenderUnit hit = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(hit, "location", new float[] { 0, 0, -90 });
+		TestObjects.set(hit, "shownToLocalPlayer", true);
+		final Runnable fight = () -> {
+			numbers.update(0.016f);
+			numbers.add(137, DamageNumbers.Kind.DEALT, (numbers.getAlive() & 1) == 0, hit);
+			frame();
+		};
+		for (int i = 0; i < FRAMES; i++) {
+			fight.run();
+		}
+		assertEquals(DamageNumbers.MOST, numbers.getAlive());
+		drawn[0] = 0;
+		frame();
+		assertEquals(DamageNumbers.MOST * 2, drawn[0], "each with its shadow");
+		TestObjects.set(this.ui.cinematics, "interfaceShown", false);
+		drawn[0] = 0;
+		frame();
+		assertEquals(0, drawn[0], "none in a cinematic");
+		TestObjects.set(this.ui.cinematics, "interfaceShown", true);
+		final long outside = garbage(() -> MeleeUIInput.isAltDown()) + garbage(this::cameraAngles);
+		final long inside = garbage(fight) - outside;
+		assertTrue(inside <= ALLOWED, inside + " bytes in a frame");
+	}
+
+	/** A camera that sees the ground from straight above, and the font of the texts over it in every size. */
+	private void worldTextFonts(final int[] drawn) throws ReflectiveOperationException {
+		final BitmapFont digits = digits(drawn);
+		final com.badlogic.gdx.utils.IntMap<BitmapFont> fonts = new com.badlogic.gdx.utils.IntMap<>();
+		final com.etheller.warsmash.parsers.fdf.FontGeneratorHolder holder = part(
+				com.etheller.warsmash.parsers.fdf.FontGeneratorHolder.class);
+		TestObjects.set(holder, "scalableFonts", fonts);
+		TestObjects.set(this.root, "textTagFontGenerator", holder);
+		TestObjects.set(this.root, "viewport", this.ui.uiViewport);
+		TestObjects.set(this.root, "fontParam",
+				new com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator.FreeTypeFontParameter());
+		for (int size = 0; size < 300; size++) {
+			fonts.put(size, digits);
+		}
+		this.viewer.worldScene.camera.rect.set(0, 0, 1000, 100);
+		this.viewer.worldScene.camera.viewProjectionMatrix.idt();
+	}
+
+	/**
+	 * A fight: every unit walks and gets hurt, so do the heroes, floating texts rise, and the bars of a building's work
+	 * and of a timed life run.
+	 */
+	@Test
+	void aFrameInWhichUnitsWalkAndTextsRiseAndBarsRun() throws ReflectiveOperationException {
+		final int[] drawn = new int[1];
+		worldTextFonts(drawn);
+		for (int i = 0; i < TEXTS; i++) {
+			this.viewer.textTags.add(new TextTag(new Vector3(0, 0, -10), new Vector2(0, 0.0001f), Integer.toString(i * 11),
+					Color.GOLD.cpy(), 1000, 900, 0.02f, i));
+		}
+		final SimpleStatusBarFrame work = (SimpleStatusBarFrame) TestObjects.get(this.ui, "simpleBuildingBuildTimeIndicator");
+		work.setVisible(true);
+		((SimpleStatusBarFrame) TestObjects.get(this.ui, "simpleProgressIndicator")).setVisible(true);
+		final UiFrameState state = this.viewer.uiFrameSource().current();
+		state.active.timedLifeLabel = "Summoned";
+		state.active.timedLifeMax = 60;
+		final int[] frames = new int[1];
+		final Runnable fight = () -> {
+			final int now = frames[0]++;
+			for (int i = 0; i < UNITS; i++) {
+				this.frame.units.x[i] = ((now * 7) + (i * 31)) % 500;
+				this.frame.units.y[i] = ((now * 5) + (i * 17)) % 500;
+				this.frame.units.hpFraction[i] = 0.1f + (((now + i) % 9) / 10f);
+			}
+			for (int i = 0; i < HEROES; i++) {
+				state.heroDetails[i].hp = 300 + (now % 100);
+				state.heroDetails[i].mana = 100 + (now % 50);
+			}
+			state.active.queueProgress = (now % 100) / 100f;
+			state.active.timedLifeRemaining = 60 - (now % 60);
+			for (int i = 0; i < TEXTS; i++) {
+				this.viewer.textTags.get(i).update(0.016f);
+			}
+			frame();
+		};
+		for (int i = 0; i < FRAMES; i++) {
+			fight.run();
+		}
+		drawn[0] = 0;
+		fight.run();
+		assertEquals(TEXTS * 2, drawn[0], "each with its shadow");
+		assertEquals(state.active.queueProgress, (float) TestObjects.get(work, "lastValue"));
+		final long outside = garbage(() -> MeleeUIInput.isAltDown()) + garbage(this::cameraAngles);
+		final long inside = garbage(fight) - outside;
+		assertTrue(inside <= ALLOWED, inside + " bytes in a frame");
+	}
+
+	/** A font that has the digits, and counts the texts drawn with it. */
+	private static BitmapFont digits(final int[] drawn) {
+		final BitmapFont.BitmapFontData letters = new BitmapFont.BitmapFontData();
+		letters.lineHeight = 20;
+		letters.capHeight = 20;
+		letters.down = -20;
+		for (char c = '0'; c <= '9'; c++) {
+			final BitmapFont.Glyph glyph = new BitmapFont.Glyph();
+			glyph.id = c;
+			glyph.width = 8;
+			glyph.height = 10;
+			glyph.xadvance = 9;
+			letters.setGlyph(c, glyph);
+		}
+		return new BitmapFont(letters, Array.with(new TextureRegion(TestObjects.allocate(SmallTexture.class))), true) {
+			@Override
+			public void draw(final com.badlogic.gdx.graphics.g2d.Batch batch, final GlyphLayout glyphs, final float x,
+					final float y) {
+				drawn[0]++;
+				super.draw(batch, glyphs, x, y);
+			}
+
+			@Override
+			public GlyphLayout draw(final com.badlogic.gdx.graphics.g2d.Batch batch, final CharSequence str,
+					final float x, final float y) {
+				drawn[0]++;
+				return super.draw(batch, str, x, y);
+			}
+
+			@Override
+			public GlyphLayout draw(final com.badlogic.gdx.graphics.g2d.Batch batch, final CharSequence str,
+					final float x, final float y, final float targetWidth, final int align, final boolean wrap) {
+				drawn[0]++;
+				return super.draw(batch, str, x, y, targetWidth, align, wrap);
+			}
+		};
+	}
+
 	@Test
 	void aFrameInWhichNothingHappensWhileAScriptHidesTheInterface() {
 		this.viewer.scriptUiState.setOriginFramesHidden(true);
@@ -271,15 +411,24 @@ class QuietInterfaceGarbageTest {
 						: method.getName().equals("getY") ? cursor[1]
 								: method.getReturnType() == boolean.class ? Boolean.FALSE
 										: method.getReturnType() == int.class ? (Object) 0 : null);
+		cursor[0] = 500;
+		assertEquals("up stays stays stays down ", moves(cursor));
+		// the pointer is in another window or on the other screen
+		this.viewer.scriptUiState.setClientActive(false);
+		assertEquals("stays stays stays stays stays ", moves(cursor));
+		this.viewer.scriptUiState.setClientActive(true);
+		assertEquals("up stays stays stays down ", moves(cursor));
+	}
+
+	private String moves(final int[] cursor) {
 		final StringBuilder moves = new StringBuilder();
 		for (final int y : new int[] { 41, 46, 60, 84, 89 }) {
-			cursor[0] = 500;
 			cursor[1] = y;
 			this.ui.update(0.016f);
 			final float speed = (Float) TestObjects.get(this.ui.cameraManager, "smoothVelocityY");
 			moves.append(speed > 0 ? "up " : speed < 0 ? "down " : "stays ");
 		}
-		assertEquals("up stays stays stays down ", moves.toString());
+		return moves.toString();
 	}
 
 	@Test
@@ -512,6 +661,7 @@ class QuietInterfaceGarbageTest {
 		TestObjects.set(scene, "camera", camera);
 		TestObjects.set(scene, "covered", new com.badlogic.gdx.math.Rectangle());
 		TestObjects.set(this.viewer, "worldScene", scene);
+		TestObjects.set(this.viewer, "damageNumbers", new DamageNumbers());
 	}
 
 	private static Class<?> fieldType(final Class<?> type, final String fieldName) throws NoSuchFieldException {
@@ -546,8 +696,10 @@ class QuietInterfaceGarbageTest {
 			final CUnit unit = TestObjects.allocate(CUnit.class);
 			TestObjects.set(unit, "handleId", i + 1);
 			TestObjects.set(unit, "abilities", new ArrayList<>());
+			TestObjects.set(unit, "unitType", TestObjects.allocate(com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType.class));
 			final RenderUnit render = TestObjects.allocate(RenderUnit.class);
 			TestObjects.set(render, "simulationUnit", unit);
+			TestObjects.set(render, "landmarkMap", this.viewer);
 			TestObjects.set(render, "handleId", i + 1);
 			TestObjects.set(render, "pose", new Extrapolator.UnitPose());
 			TestObjects.set(render, "location", new float[] { i, 0, 0 });
@@ -608,17 +760,9 @@ class QuietInterfaceGarbageTest {
 		TestObjects.set(this.ui, "timerDialogs", new CopyOnWriteArrayList<>());
 		TestObjects.set(this.ui, "localPlayer", TestObjects.allocate(CPlayer.class));
 		TestObjects.set(this.ui, "unitView", new UnitFrameView(this.viewer));
-		TestObjects.set(this.ui, "commands", new MeleeUICommands(this.ui));
-		TestObjects.set(this.ui, "tooltips", new MeleeUITooltips(this.ui));
-		TestObjects.set(this.ui, "messages", new MeleeUIMessages(this.ui));
-		TestObjects.set(this.ui, "messageLog", TestObjects.allocate(MeleeMessageLog.class));
-		TestObjects.set(this.ui, "minimapPanel", new MeleeUIMinimapPanel(this.ui));
-		TestObjects.set(this.ui, "groups", new MeleeUIControlGroups(this.ui));
-		TestObjects.set(this.ui, "heroPanels", new HeroPanels(this.ui));
-		TestObjects.set(this.ui, "menus", new MeleeUIMenus(this.ui));
-		TestObjects.set(this.ui, "input", new MeleeUIInput(this.ui));
-		TestObjects.set(this.ui, "originFrames", new MeleeUIOriginFrames(this.ui));
-		TestObjects.set(this.ui, "cinematics", new MeleeUICinematics(this.ui));
+		final MeleeMessageLog log = TestObjects.allocate(MeleeMessageLog.class);
+		TestObjects.set(log, "holder", hidden("log"));
+		TestObjects.set(this.ui, "messageLog", log);
 		TestObjects.set(this.ui, "arenaLock", new ArenaTargetLock());
 		TestObjects.set(this.ui, "arenaLostSelection", new ArenaLostSelection<>());
 		TestObjects.set(this.ui, "arenaWriter", TestObjects.allocate(ArenaHudWriter.class));
@@ -675,8 +819,6 @@ class QuietInterfaceGarbageTest {
 		final MeleeGameMenu menu = idle(this.ui, "gameMenu", MeleeGameMenu.class);
 		idle(menu, "savedGames", SavedGameDialog.class);
 		idle(this.ui, "scoreScreen", MeleeScoreScreen.class);
-		TestObjects.set(this.ui, "teamResources", new MeleeUITeamResources(this.ui));
-		TestObjects.set(this.ui, "multiboard", new MeleeUIMultiboard(this.ui));
 	}
 
 	private void makeCameras() throws ReflectiveOperationException {

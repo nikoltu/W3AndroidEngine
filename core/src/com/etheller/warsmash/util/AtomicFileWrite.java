@@ -4,8 +4,13 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -28,6 +33,8 @@ public final class AtomicFileWrite {
 	/** The longest file name of the usual file systems, in bytes. */
 	private static final int MAX_NAME_BYTES = 255;
 	private static final int UUID_LENGTH = 36;
+	private static final int OPEN_ATTEMPTS = 20;
+	private static final int OPEN_WAIT_MILLIS = 10;
 	private static final Pattern UUID_TEXT = Pattern
 			.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
@@ -82,6 +89,60 @@ public final class AtomicFileWrite {
 		writeSynced(target, out -> Files.copy(from.toPath(), out));
 	}
 
+	/**
+	 * Writes a file under a name that is free and never over what has it. The bytes are on the disk before the name
+	 * is there. While it is written the temporary file, whose name follows from the other one, keeps the name from other
+	 * engines: a move looks for a file of the name first and moves then, so two of them could take it.
+	 *
+	 * @throws FileAlreadyExistsException when the name is taken, or another write to it is under way or was stopped
+	 */
+	public static void writeNew(final File to, final Content content) throws IOException {
+		final UUID ofName = UUID.nameUUIDFromBytes(to.getName().getBytes(StandardCharsets.UTF_8));
+		final File partial = new File(to.getParentFile(), shortened(to.getName(), ".tmp") + "." + ofName + ".tmp");
+		boolean moved = false;
+		final FileChannel channel = openNew(partial);
+		try {
+			try (OutputStream out = Channels.newOutputStream(channel)) {
+				if (to.exists()) {
+					throw new FileAlreadyExistsException(to.getPath());
+				}
+				content.writeTo(out);
+				channel.force(true);
+			}
+			FileReplace.moveNew(partial, to);
+			moved = true;
+		}
+		finally {
+			if (!moved) {
+				partial.delete();
+			}
+		}
+	}
+
+	/**
+	 * Windows refuses access to a name whose file another engine has just deleted, until the last handle to that is
+	 * closed; a folder that may not be written refuses for good.
+	 */
+	private static FileChannel openNew(final File file) throws IOException {
+		for (int attempt = 1;; attempt++) {
+			try {
+				return FileChannel.open(file.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+			}
+			catch (final AccessDeniedException e) {
+				if (attempt == OPEN_ATTEMPTS) {
+					throw e;
+				}
+				try {
+					Thread.sleep(OPEN_WAIT_MILLIS);
+				}
+				catch (final InterruptedException stopped) {
+					Thread.currentThread().interrupt();
+					throw e;
+				}
+			}
+		}
+	}
+
 	/** A name beside the file that no other write has, {@code <name>.<uuid><suffix>}; nothing is made there yet. */
 	public static File temporary(final File file, final String suffix) {
 		// The system's clock and thread ids can be the same in two processes, so the name is random.
@@ -112,14 +173,18 @@ public final class AtomicFileWrite {
 		if (listed == null) {
 			return;
 		}
-		final long limit = System.currentTimeMillis() - LEFTOVER_MILLIS;
+		final long now = System.currentTimeMillis();
 		for (final File file : listed) {
 			final String name = file.getName();
-			if (isTemporary(name) && (file.lastModified() < limit)
-					&& file.isFile()) {
+			if (isTemporary(name) && isLeft(file, now) && file.isFile()) {
 				file.delete();
 			}
 		}
+	}
+
+	/** Also a file of a later day: it was written before the clock was set back, and would stay until that day. */
+	private static boolean isLeft(final File file, final long now) {
+		return Math.abs(now - file.lastModified()) > LEFTOVER_MILLIS;
 	}
 
 	/** Whether a file is one that is being written, or that a stopped process left. */
@@ -157,13 +222,13 @@ public final class AtomicFileWrite {
 		if (listed == null) {
 			return found;
 		}
-		final long limit = System.currentTimeMillis() - LEFTOVER_MILLIS;
+		final long now = System.currentTimeMillis();
 		for (final String name : listed) {
 			if (!isTemporary(name, suffix)) {
 				continue;
 			}
 			final File file = new File(folder, name);
-			if (file.lastModified() < limit) {
+			if (isLeft(file, now)) {
 				found.add(file);
 			}
 		}

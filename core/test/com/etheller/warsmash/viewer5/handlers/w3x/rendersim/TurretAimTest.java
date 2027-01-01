@@ -8,9 +8,11 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Quaternion;
+import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.Node;
 import com.etheller.warsmash.viewer5.Scene;
+import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget.UnitAnimationListenerImpl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -67,5 +69,18 @@ class TurretAimTest {
 		final UnitAnimationListenerImpl tower = tower();
 		tower.lockTurretFacing(new AbilityPointTarget(300, 300));
 		assertEquals(Math.PI / 4, angle(tower), 1e-4);
+	}
+
+	@Test
+	void aGazeGoesUpToWhatIsHigherAndDownToWhatIsLower() {
+		final RenderUnit target = TestObjects.allocate(RenderUnit.class);
+		target.instance = TestObjects.allocate(MdxComplexInstance.class);
+		TestObjects.set(target.instance, "worldLocation", new Vector3(30, 40, 0));
+		for (final float height : new float[] { 120, 0, -120 }) {
+			final Quaternion turned = new Quaternion();
+			new LockTargetRenderGeometry(target, new Vector3(0, 0, height)).apply(new Turret(), turned);
+			final Vector3 front = turned.transform(new Vector3(1, 0, 0));
+			assertEquals(0, front.dst(new Vector3(30, 40, height).nor()), 1e-4, "height " + height);
+		}
 	}
 }

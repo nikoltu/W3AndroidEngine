@@ -175,10 +175,10 @@ final class CCreepCasting {
 
 	/**
 	 * Measured on 1.29: a creep that guards casts these only as an answer to a hit, not because it fights or an enemy
-	 * arrives, and Cyclone never. Ensnare it casts on an enemy that arrives too, but not on a flyer that is just there.
+	 * arrives. Ensnare it casts on an enemy that arrives too, but not on a flyer that is just there.
 	 */
 	private static boolean isLeftToHits(final int orderId) {
-		return isAttackSpell(orderId) || (orderId == OrderIds.sleep) || (orderId == OrderIds.cyclone);
+		return isAttackSpell(orderId) || (orderId == OrderIds.sleep);
 	}
 
 	/** Measured on 1.29: a creep answers a hit with its blasts and its Wind Walk only after its own first swing. */

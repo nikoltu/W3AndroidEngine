@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -147,6 +149,18 @@ class ContinuedGameTest {
 	}
 
 	@Test
+	void aGameWatchedIsNoLossInTheOlderStatisticsEither() {
+		final Profiles profiles = new Profiles(null, null, this.temp);
+		final GameResult watched = skirmish("quit", "");
+		watched.source = LaunchRequest.SOURCE_LAN;
+		watched.kind = GameResult.KIND_LAN;
+		watched.observer = true;
+		profiles.recordGame(watched, 0, null);
+		assertEquals(1, profiles.matches("P").size());
+		assertArrayEquals(new int[] { 0, 0 }, profiles.statistics("P", 5)[2]);
+	}
+
+	@Test
 	void theLobbyOfALoadedGameIsTheOneItWasStartedIn() {
 		final Profiles profiles = new Profiles(null, null, this.temp);
 		final GameResult loaded = skirmish("victory", "a");
@@ -192,5 +206,52 @@ class ContinuedGameTest {
 		away.seconds = 3600;
 		away.actions = 100;
 		assertEquals(0, play(away).progress.xp);
+	}
+
+	private static ProfileGame row(final long time, final String result) {
+		final ProfileGame game = new ProfileGame();
+		game.time = time;
+		game.source = ProfileGame.SOURCE_CUSTOM;
+		game.result = result;
+		game.race = 1;
+		game.seconds = 1200;
+		game.actions = 1000;
+		return game;
+	}
+
+	@Test
+	void theRowThatCountsGivesTheExperienceAlsoWhenTheClockWasSetBack() {
+		final ProfileGame won = row(2000, "victory");
+		final ProfileGame again = row(1000, "victory");
+		won.game = again.game = "a";
+		won.mapKey = again.mapKey = "map.w3x";
+		again.saveLoaded = true;
+		final List<ProfileGame> games = Arrays.asList(won, again);
+		ProfileGame.markContinued(games);
+		ProfileProgress.rebuild(games, new ProfileProgress.Inputs(), null);
+		assertFalse(won.continued);
+		assertTrue(again.continued);
+		assertTrue(won.xp > 0);
+		assertEquals(0, again.xp);
+	}
+
+	@Test
+	void aGameIsSaidToBeLeftAloneOnlyWhereThatIsWhyItGaveNothing() {
+		final ProfileGame idle = row(1, "victory");
+		idle.actions = 10;
+		ProfileProgress.rebuild(Collections.singletonList(idle), new ProfileProgress.Inputs(), null);
+		assertEquals(ProfileLogic.NO_XP_AWAY, ProfileLogic.noXpReason(idle));
+		// A loaded game counts its doing from the load on, a watched one has none to count.
+		final ProfileGame loaded = row(1, "quit");
+		loaded.actions = 10;
+		loaded.saveLoaded = true;
+		final ProfileGame watched = row(1, "quit");
+		watched.actions = 10;
+		watched.observer = true;
+		for (final ProfileGame game : new ProfileGame[] { loaded, watched }) {
+			ProfileProgress.rebuild(Collections.singletonList(game), new ProfileProgress.Inputs(), null);
+			assertEquals(0, game.xp);
+			assertEquals(-1, ProfileLogic.noXpReason(game));
+		}
 	}
 }

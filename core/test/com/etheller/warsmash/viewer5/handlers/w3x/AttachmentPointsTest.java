@@ -63,4 +63,18 @@ class AttachmentPointsTest {
 		assertEquals(null, best(true, FLYER, "chest", "mount"));
 		assertEquals("chest ref", best(true, FLYER, "chest"));
 	}
+
+	@Test
+	void theNamesAreFoundHoweverAScriptOrTheDataWritesThem() {
+		for (final String written : new String[] { "hand left", "Hand Left", "hand,left", "hand, left", " left  hand ",
+				"LEFT,HAND" }) {
+			final List<String> names = AttachmentPoints.names(Arrays.asList(written));
+			assertEquals("hand left ref", best(false, RIDER, names.toArray(new String[0])), written);
+		}
+		assertEquals(Arrays.asList("chest", "mount"), AttachmentPoints.names(Arrays.asList("Chest", " mount")));
+		for (final String none : new String[] { "", " ", "," }) {
+			assertEquals(Arrays.asList("origin"), AttachmentPoints.names(Arrays.asList(none)));
+		}
+		assertEquals(Arrays.asList("origin"), AttachmentPoints.names(new ArrayList<>()));
+	}
 }

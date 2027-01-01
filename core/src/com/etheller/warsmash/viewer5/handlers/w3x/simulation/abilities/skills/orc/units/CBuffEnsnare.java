@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.o
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -14,14 +15,20 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffType;
 
 /**
- * Ensnare and Web: the unit cannot move; a flying unit is pulled down to the air unit height and is attacked as
+ * Ensnare and Web: the unit cannot move; a flying unit is pulled down to the lowest height of its type and is attacked as
  * though it were a land unit.
  */
 public class CBuffEnsnare extends CBuffTimed {
+	/** Measured on 1.29: a flyer at the height of its type comes down in this many times the ability's time. */
+	private static final float LOWER_FROM_TYPE_HEIGHT = 3f;
+
 	private final StateModBuff snareBuff;
 	private boolean flying;
 	private final float airUnitHeight;
 	private final float airUnitLowerDuration;
+	/** Not a number for a unit that was in the net as an older game was saved. */
+	@SavedDefault("NaN")
+	private float targetHeight;
 	private float lowerStepPerTick;
 	private boolean addedGroundType;
 	private boolean removedFlyingType;
@@ -63,15 +70,17 @@ public class CBuffEnsnare extends CBuffTimed {
 		if (this.flying) {
 			final float startHeight = flyHeightBefore;
 			this.scriptFlyHeight = startHeight;
-			final float targetHeight = Math.min(this.airUnitHeight, startHeight);
-			final int lowerTicks = CTimer.wholeSteps(this.airUnitLowerDuration);
+			// Measured on 1.29: it is drawn at the lowest height of its type in the end, from whatever height it flew at.
+			this.targetHeight = lowestHeight(unit);
+			final int lowerTicks = CTimer.wholeSteps(this.airUnitLowerDuration
+					* (startHeight == unit.getUnitType().getDefaultFlyingHeight() ? LOWER_FROM_TYPE_HEIGHT : 1));
 			if (lowerTicks > 0) {
 				// snaring drops the unit to 0 height; it comes down from where it flew instead
 				unit.setFlyHeight(startHeight);
-				this.lowerStepPerTick = (startHeight - targetHeight) / lowerTicks;
+				this.lowerStepPerTick = (startHeight - this.targetHeight) / lowerTicks;
 			}
 			else {
-				unit.setFlyHeight(targetHeight);
+				unit.setFlyHeight(this.targetHeight);
 			}
 			this.addedGroundType = !unit.isUnitType(CUnitTypeJass.GROUND)
 					&& unit.addUnitType(game, CUnitTypeJass.GROUND);
@@ -98,18 +107,35 @@ public class CBuffEnsnare extends CBuffTimed {
 
 	@Override
 	public void onTick(final CSimulation game, final CUnit unit) {
+		lower(unit);
+		super.onTick(game, unit);
+	}
+
+	@Override
+	public void onTickHeldByPause(final CSimulation game, final CUnit unit) {
+		// Measured on 1.29: a paused flyer comes down too.
+		lower(unit);
+		super.onTickHeldByPause(game, unit);
+	}
+
+	private float lowestHeight(final CUnit unit) {
+		return Math.min(Math.min(this.airUnitHeight, unit.getUnitType().getMoveFloor()), this.scriptFlyHeight);
+	}
+
+	private void lower(final CUnit unit) {
 		if (this.lowerStepPerTick > 0) {
-			final float targetHeight = Math.min(this.airUnitHeight, this.scriptFlyHeight);
+			if (Float.isNaN(this.targetHeight)) {
+				this.targetHeight = lowestHeight(unit);
+			}
 			final float height = unit.getFlyHeight() - this.lowerStepPerTick;
-			if (height <= targetHeight) {
-				unit.setFlyHeight(targetHeight);
+			if (height <= this.targetHeight) {
+				unit.setFlyHeight(this.targetHeight);
 				this.lowerStepPerTick = 0;
 			}
 			else {
 				unit.setFlyHeight(height);
 			}
 		}
-		super.onTick(game, unit);
 	}
 
 	/**

@@ -1,5 +1,6 @@
 package com.etheller.warsmash.launcher;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -30,6 +31,7 @@ import com.etheller.warsmash.datasources.FolderDataSource;
 import com.etheller.warsmash.datasources.GameLanguage;
 import com.etheller.warsmash.datasources.MpqDataSource;
 import com.etheller.warsmash.parsers.w3x.War3Map;
+import com.etheller.warsmash.parsers.w3x.w3e.War3MapW3e;
 import com.etheller.warsmash.parsers.w3x.objectdata.Warcraft3MapObjectData;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
@@ -304,6 +306,32 @@ class DamagedMapTest {
 				map.readEnvironment();
 			});
 			assertTrue(refused.getMessage().contains(name), refused.getMessage());
+			map.close();
+		}
+	}
+
+	@Test
+	void aGroundOneCornerWideOrHighHasATile() throws Exception {
+		for (final int[] size : new int[][] { { 1, 1 }, { 1, 9 }, { 9, 1 } }) {
+			final ByteBuffer ground = ByteBuffer.allocate(200).order(ByteOrder.LITTLE_ENDIAN).put(text("W3E!")).putInt(11)
+					.put((byte) 'L').putInt(0).putInt(1).put(text("Ldrt")).putInt(0).putInt(size[0]).putInt(size[1])
+					.putFloat(0).putFloat(0);
+			for (int i = 0; i < (size[0] * size[1]); i++) {
+				ground.putShort((short) (8192 + (512 * i))).putShort((short) 8192).put((byte) 0).put((byte) 0)
+						.put((byte) 2);
+			}
+			final Map<String, byte[]> files = files();
+			files.put("war3map.w3e", ground.array());
+			final War3Map map = open(TestArchive.archive(files));
+			final War3MapW3e read = map.readEnvironment();
+			assertArrayEquals(new int[] { Math.max(2, size[0]), Math.max(2, size[1]) }, read.getMapSize());
+			assertEquals(read.getMapSize()[1], read.getCorners().length);
+			for (int y = 0; y < read.getMapSize()[1]; y++) {
+				for (int x = 0; x < read.getMapSize()[0]; x++) {
+					assertEquals(Math.min(x, size[0] - 1) + (Math.min(y, size[1] - 1) * size[0]),
+							read.getCorners()[y][x].getGroundHeight());
+				}
+			}
 			map.close();
 		}
 	}

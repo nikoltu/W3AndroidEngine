@@ -74,11 +74,17 @@ public class CAbilityMindControl extends CAbilityTargetSpellBase {
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit unit = target.visit(AbilityTargetVisitor.UNIT);
 		if (unit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		simulation.createTemporarySpellEffectOnUnit(unit, getAlias(), CEffectType.TARGET);
 		CBuffStatChanges.removeOf(simulation, unit, this.buffId);
 		this.controlled.removeIf(slave -> !(CBuffStatChanges.find(slave, this.buffId) instanceof CBuffMindControl));

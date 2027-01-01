@@ -39,6 +39,7 @@ import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.GameCameraManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayStates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
@@ -48,6 +49,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandCardIcon;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.FrameTextFit;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MeleeChat;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.ClickableFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandCardCommandListener;
@@ -109,6 +111,8 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	private static final float REFORGED_TRAY = 0.041f;
 	private static final float REFORGED_BUTTON = 0.033f;
 	private static final float REFORGED_BUTTON_PITCH = 0.0347f;
+	/** What the closed menu of the players needs beside the name on it. */
+	private static final float MENU_ARROW_WIDTH = 0.045f;
 	private static final float MENU_OVERLAP = 0.005f;
 	/** What the open menu leaves free at the edge of the screen. */
 	private static final float MENU_SCREEN_MARGIN = 0.004f;
@@ -151,6 +155,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	private SimpleCheckBoxFrame cameraCheckBox;
 	private final CommandCardIcon[] buttons = new CommandCardIcon[4];
 	private final TextureFrame[] buttonPictures = new TextureFrame[5];
+	private final WatcherBar watcherBar;
 	private final Timeline timeline;
 	/** The menu's entries: a player index or {@link War3MapViewer#REPLAY_VISION_ALL_PLAYERS}. */
 	private final List<Integer> visionChoices = new ArrayList<>();
@@ -165,8 +170,12 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	private float panelWidth;
 	private float panelHeight;
 	private int speedIndex = NORMAL_SPEED;
+	/** What was set before the watcher went back to where this replay started, or null. */
+	private final ReplayStates.View view;
 	private boolean paused;
 	private boolean seeking;
+	/** A jump has ended since the last frame. */
+	private boolean landed;
 	private int shownSecond = -1;
 	private float autoCameraTime;
 	// by handle and creation serial: a reused handle is another unit, not a loss of life
@@ -263,10 +272,22 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		for (int i = 0; i < this.buttons.length; i++) {
 			this.buttons[i] = button(i, skinTexture(buttonArt[i][0]), decorated(buttonArt[i][1]));
 		}
+		this.watcherBar = new WatcherBar(rootFrame, uiViewport, viewer, this.holder,
+				WatcherActions.ofReplay(playback.getReplay()));
 		this.holder.add(this.timeline);
-		arrange(phoneScreen(), defaultVisionIndex(), true, false);
-		this.viewer.setReplayVision(this.visionChoices.get(defaultVisionIndex()), true);
+		this.view = playback.takeView();
+		final int kept = this.view == null ? -1 : this.visionChoices.indexOf(this.view.visionPlayer);
+		final int vision = kept >= 0 ? kept : defaultVisionIndex();
+		final boolean fogShown = (this.view == null) || this.view.fogShown;
+		arrange(phoneScreen(), vision, fogShown, (this.view != null) && this.view.autoCamera);
+		this.viewer.setReplayVision(this.visionChoices.get(vision), fogShown);
 		lookAtStartOfRecordedPlayer();
+		if (this.view != null) {
+			changeSpeed(this.view.speedIndex - this.speedIndex);
+			// A replay that starts at its beginning goes on: before the first step there is nothing to stand still.
+			this.paused = this.view.paused && playback.isArriving();
+			lookWhereTheWatcherLooked();
+		}
 		update(0);
 	}
 
@@ -337,6 +358,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 			this.buttons[i].clearFramePointAssignments();
 			resizeButton(i, this.buttons[i], buttonSize);
 		}
+		this.watcherBar.resize(buttonSize);
 		this.timeline.addSetPoint(new SetPoint(FramePoint.LEFT, this.statusBar, FramePoint.LEFT, 0, 0));
 		this.timeline.addSetPoint(new SetPoint(FramePoint.RIGHT, this.statusBar, FramePoint.RIGHT, 0, 0));
 		this.timeline.setHeight(Math.max(y(0.012f), touchHeight));
@@ -355,8 +377,10 @@ public final class ReplayPanel implements CommandCardCommandListener {
 			else {
 				layoutClassicCard();
 			}
+			this.watcherBar.placeOver(this.holder);
 		}
-		this.rootFrame.setText(this.visionTitle, this.visionNames.get(vision));
+		showVisionTitle(vision);
+		fitVisionItems((MenuFrame) this.visionMenu.getPopupMenuFrame());
 		showSpeed();
 	}
 
@@ -577,9 +601,9 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		final float maxInner = GameUI.convertX(this.uiViewport, PHONE_MAX_WIDTH) - (2 * insetX);
 		final float switches = (box + pad + fogWidth) + (2 * pad) + (box + pad + cameraWidth);
 		final float menuMin = GameUI.convertX(this.uiViewport, 0.11f);
-		final float menuWanted = Math.max(menuMin, nameWidth + GameUI.convertX(this.uiViewport, 0.045f));
+		final float menuWanted = Math.max(menuMin, nameWidth + GameUI.convertX(this.uiViewport, MENU_ARROW_WIDTH));
 		final float rowOne = row + pad + menuWanted + pad + switches;
-		final float buttonsWidth = (this.buttons.length * (row + pad));
+		final float buttonsWidth = ((this.buttons.length + this.watcherBar.size()) * (row + pad));
 		final float barMin = elapsedWidth + speedWidth + (3 * textPad);
 		final float inner = Math.min(maxInner, Math.max(rowOne, buttonsWidth + barMin));
 		final float menuWidth = Math.max(menuMin, Math.min(menuWanted, inner - row - pad - pad - switches));
@@ -622,6 +646,10 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		x = insetX;
 		for (final CommandCardIcon button : this.buttons) {
 			place(button, x, rowTwoY);
+			x += row + pad;
+		}
+		for (int i = 0; i < this.watcherBar.size(); i++) {
+			place(this.watcherBar.button(i), x, rowTwoY);
 			x += row + pad;
 		}
 		this.statusBar.clearFramePointAssignments();
@@ -714,6 +742,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		for (final CommandCardIcon button : this.buttons) {
 			button.setVisible(shown);
 		}
+		this.watcherBar.setButtonsVisible(shown);
 		this.timeline.setVisible(shown);
 	}
 
@@ -790,6 +819,21 @@ public final class ReplayPanel implements CommandCardCommandListener {
 			items.add(new MenuItem(name, -2));
 		}
 		menu.setItems(this.uiViewport, items);
+		fitVisionItems(menu);
+	}
+
+	/** A long name of a player is shown smaller or cut short in the open menu and on the closed one. */
+	private void fitVisionItems(final MenuFrame menu) {
+		final float room = this.visionMenu.getAssignedWidth() - (2 * menu.getBorder());
+		for (int i = 0; i < this.visionNames.size(); i++) {
+			FrameTextFit.lines(this.rootFrame, menu.getItemText(i), this.visionNames.get(i), room, 0);
+		}
+	}
+
+	private void showVisionTitle(final int index) {
+		// the phone's menu is as wide as its longest name needs, to the rounding
+		FrameTextFit.lines(this.rootFrame, this.visionTitle, this.visionNames.get(index),
+				(this.visionMenu.getAssignedWidth() * 1.001f) - GameUI.convertX(this.uiViewport, MENU_ARROW_WIDTH), 0);
 	}
 
 	/**
@@ -849,6 +893,33 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		this.camera.target.y = start[1];
 	}
 
+	private void lookWhereTheWatcherLooked() {
+		this.camera.target.x = this.view.cameraX;
+		this.camera.target.y = this.view.cameraY;
+	}
+
+	/** The replay that was loaded again is where the watcher went back to; the state it came from had its own camera. */
+	public void arrived() {
+		// in a cinematic the camera is the script's
+		if ((this.view != null) && this.holder.isVisible()) {
+			lookWhereTheWatcherLooked();
+		}
+		standAfterJump();
+	}
+
+	private void standAfterJump() {
+		this.landed = true;
+		this.viewer.setGamePaused(War3MapViewer.PauseSource.REPLAY, this.paused);
+	}
+
+	/** A cinematic hides this panel, and with it the button that would end the pause: a jump into one plays on. */
+	private void playOnInCinematic() {
+		if (this.landed && this.paused && !this.holder.isVisible()) {
+			togglePause();
+		}
+		this.landed = false;
+	}
+
 	private int defaultVisionIndex() {
 		final int recording = this.viewer.getLocalPlayerIndex();
 		final int index = this.visionChoices.indexOf(recording);
@@ -859,7 +930,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		if ((index < 0) || (index >= this.visionChoices.size())) {
 			return;
 		}
-		this.rootFrame.setText(this.visionTitle, this.visionNames.get(index));
+		showVisionTitle(index);
 		this.viewer.setReplayVision(this.visionChoices.get(index), this.fogCheckBox.isChecked());
 		this.host.viewingPlayerChanged();
 		this.lastLife.clear();
@@ -885,6 +956,7 @@ public final class ReplayPanel implements CommandCardCommandListener {
 			changeSpeed(-1);
 			break;
 		case ACTION_RESTART:
+			this.playback.wantStates();
 			this.host.restart(0);
 			break;
 		case ACTION_COLLAPSE:
@@ -899,8 +971,12 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	public void openMenu(final int orderId) {
 	}
 
+	/** While a jump runs the game is not stopped, which would freeze the picture half way: it stands once it is there. */
 	public void togglePause() {
 		this.paused = !this.paused;
+		if (this.seeking || this.playback.isArriving()) {
+			return;
+		}
 		this.viewer.setGamePaused(War3MapViewer.PauseSource.REPLAY, this.paused);
 	}
 
@@ -915,8 +991,8 @@ public final class ReplayPanel implements CommandCardCommandListener {
 	}
 
 	/**
-	 * Plays on to a step (forward: the steps go by undrawn; back: the replay starts again from its beginning and goes
-	 * on to the step undrawn), as the time bar's click asks.
+	 * Plays on to a step (forward: the steps go by undrawn; back: the replay is loaded again as it stood at the last
+	 * kept state before the step, or from its beginning, and goes on to the step undrawn), as the time bar's click asks.
 	 */
 	public void seekTo(final int requestedTick) {
 		final int tick = Math.max(0, Math.min(requestedTick, this.playback.getLastTick() - SEEK_END_MARGIN));
@@ -924,21 +1000,23 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		if (this.seeking || this.viewer.isFastForwarding() || (tick == now)) {
 			return;
 		}
+		this.playback.wantStates();
 		if (tick < now) {
+			this.playback.keepView(new ReplayStates.View(this.speedIndex, this.paused,
+					this.viewer.getReplayVisionPlayer(), this.fogCheckBox.isChecked(), this.cameraCheckBox.isChecked(),
+					this.camera.target.x, this.camera.target.y));
 			this.host.restart(tick);
 			return;
 		}
 		this.seeking = true;
-		final boolean wasPaused = this.paused;
-		if (wasPaused) {
+		if (this.paused) {
 			this.viewer.setGamePaused(War3MapViewer.PauseSource.REPLAY, false);
 		}
 		this.lastLife.clear();
 		this.playback.skipTo(tick, () -> {
 			this.seeking = false;
-			if (wasPaused) {
-				this.viewer.setGamePaused(War3MapViewer.PauseSource.REPLAY, true);
-			}
+			this.watcherBar.readAgain();
+			standAfterJump();
 		});
 	}
 
@@ -983,8 +1061,12 @@ public final class ReplayPanel implements CommandCardCommandListener {
 			changeSpeed(-1);
 			return true;
 		default:
-			return false;
+			return this.watcherBar.keyDown(keycode);
 		}
+	}
+
+	public boolean isListVisibleOnScreen() {
+		return this.watcherBar.isPanelVisibleOnScreen();
 	}
 
 	public UIFrame getFrame() {
@@ -993,12 +1075,14 @@ public final class ReplayPanel implements CommandCardCommandListener {
 
 	public void setVisible(final boolean visible) {
 		this.holder.setVisible(visible);
+		this.watcherBar.setPanelsVisible(visible);
 		if (!visible) {
 			this.visionMenu.getPopupMenuFrame().setVisible(false);
 		}
 	}
 
 	public void update(final float deltaTime) {
+		playOnInCinematic();
 		followScreen();
 		if (this.phone && (this.laidOutWidth != uiWidth())) {
 			anchorPhone();
@@ -1016,9 +1100,15 @@ public final class ReplayPanel implements CommandCardCommandListener {
 		}
 		final int lastTick = Math.max(1, this.playback.getLastTick());
 		this.statusBar.setValue(Math.min(1f, tick / (float) lastTick));
+		this.watcherBar.update(deltaTime, watcherTop());
 		if (this.cameraCheckBox.isChecked()) {
 			followAction(deltaTime);
 		}
+	}
+
+	/** The watcher's panels begin under the top bar, and on a phone under this panel, which hangs there. */
+	private float watcherTop() {
+		return this.phone ? y(PHONE_TOP) + this.holder.getAssignedHeight() : y(WatcherBar.PANEL_TOP);
 	}
 
 	private static long unitKey(final int handle, final int serial) {

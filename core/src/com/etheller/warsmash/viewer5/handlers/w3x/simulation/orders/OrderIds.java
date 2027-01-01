@@ -64,6 +64,7 @@ public class OrderIds {
 	private static final class OwnOrders {
 		private static final int TALENT_GAIN = 852214002;
 		private static final int RITUAL_DAGGER = 852214003;
+		private static final int STAT_DETAILS = 852214004;
 		private static final int EQUIP = 852215000;
 		private static final int STOW = 852216000;
 		private static final int STOW_PLACES = 1000;
@@ -77,6 +78,11 @@ public class OrderIds {
 
 	public static int ritualDagger() {
 		return OwnOrders.RITUAL_DAGGER;
+	}
+
+	/** What the button of the Stat Details panel is known by; no unit takes it as an order. */
+	public static int statDetails() {
+		return OwnOrders.STAT_DETAILS;
 	}
 
 	/** The order that wears its target, an item the unit holds, in an equipment place. */

@@ -2,19 +2,24 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 
 import java.nio.FloatBuffer;
 
+import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.SceneLightInstance;
 import com.etheller.warsmash.viewer5.UpdatableObject;
 
 public class LightInstance implements UpdatableObject, SceneLightInstance {
+	/** How many numbers a light has in the table the shaders read. */
+	private static final int NUMBERS = 16;
 	private static final Vector3 vector3Heap = new Vector3();
+	private static final Quaternion rotationHeap = new Quaternion();
 	private static final float[] vectorHeap = new float[3];
 	private static final float[] scalarHeap = new float[1];
 	protected final MdxNode node;
 	protected final Light light;
 	private boolean visible;
 	private boolean loadedInScene;
+	private int shadowSlot;
 	private final MdxComplexInstance instance;
 
 	public LightInstance(final MdxComplexInstance instance, final Light light) {
@@ -53,7 +58,8 @@ public class LightInstance implements UpdatableObject, SceneLightInstance {
 			break;
 		case DIRECTIONAL:
 			vector3Heap.set(0, 0, 1);
-			this.node.localRotation.transform(vector3Heap);
+			rotationHeap.set(this.node.worldRotationX(), this.node.worldRotationY(), this.node.worldRotationZ(),
+					this.node.worldRotationW()).transform(vector3Heap);
 			vector3Heap.nor();
 			floatBuffer.put(offset, vector3Heap.x);
 			floatBuffer.put(offset + 1, vector3Heap.y);
@@ -69,7 +75,7 @@ public class LightInstance implements UpdatableObject, SceneLightInstance {
 		floatBuffer.put(offset + 4, this.light.getType().ordinal());
 		floatBuffer.put(offset + 5, attenuationStart);
 		floatBuffer.put(offset + 6, attenuationEnd);
-		floatBuffer.put(offset + 7, 0);
+		floatBuffer.put(offset + 7, this.shadowSlot);
 		floatBuffer.put(offset + 8, colorRed);
 		floatBuffer.put(offset + 9, colorGreen);
 		floatBuffer.put(offset + 10, colorBlue);
@@ -78,6 +84,58 @@ public class LightInstance implements UpdatableObject, SceneLightInstance {
 		floatBuffer.put(offset + 13, ambientColorGreen);
 		floatBuffer.put(offset + 14, ambientColorBlue);
 		floatBuffer.put(offset + 15, ambientIntensity);
+		for (int i = 0; i < NUMBERS; i++) {
+			if (!Float.isFinite(floatBuffer.get(offset + i))) {
+				putOut(offset, floatBuffer);
+				return;
+			}
+		}
+	}
+
+	/** Everything in the scene adds this light up, and one number of it that is none would leave all of it black. */
+	private static void putOut(final int offset, final FloatBuffer floatBuffer) {
+		for (int i = 0; i < NUMBERS; i++) {
+			floatBuffer.put(offset + i, 0);
+		}
+	}
+
+	/** Whether the light may get a depth cube in this frame. */
+	public boolean isCastingPointShadow() {
+		return this.visible && this.light.isPointShadowCasting();
+	}
+
+	/** The depth cube the light has in this frame, from 1, or 0 for none. */
+	public void setShadowSlot(final int shadowSlot) {
+		this.shadowSlot = shadowSlot;
+	}
+
+	public int getShadowSlot() {
+		return this.shadowSlot;
+	}
+
+	public float getX() {
+		return this.node.worldLocationX();
+	}
+
+	public float getY() {
+		return this.node.worldLocationY();
+	}
+
+	public float getZ() {
+		return this.node.worldLocationZ();
+	}
+
+	public float getShadowIntensity() {
+		return this.light.getShadowIntensity();
+	}
+
+	public float getShadowNear() {
+		return this.light.getShadowNear();
+	}
+
+	public float getShadowFar() {
+		this.light.getAttenuationEnd(scalarHeap, this.instance.sequence, this.instance.frame, this.instance.counter);
+		return this.light.getShadowFar(scalarHeap[0]);
 	}
 
 	@Override

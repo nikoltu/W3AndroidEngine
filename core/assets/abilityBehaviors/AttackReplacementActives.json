@@ -232,6 +232,12 @@
 		"ids": [{"id":"ANba", "castId": "blackarrow", "autoCastOnId": "blackarrowon", "autoCastOffId": "blackarrowoff", "autoCastType": "NOAUTOCASTBEHAVIOR"}],
 		"type": "INHERIT",
 		"parentId": "AHfa",
+		"displayFields": {
+			"castBackswing": {
+				"type": "rawFloat",
+				"value": 1.05
+			}
+		},
 		"reuseActions": {
 			"onHit": [{
 					"type": "addBonusDamageDealt",
@@ -339,6 +345,8 @@
 						"buff": {
 							"type": "getLastCreatedBuff"
 						}
+				},{
+						"type": "raiseHitBuffEvent"
 				}]
 			}]
 		}
@@ -820,6 +828,69 @@
 		"type": "INHERIT",
 		"parentId": "AHfa",
 		"reuseActions": {
+			"onModify": [{
+				"type": "if",
+				"condition": {
+					"type": "getStoredBooleanByKey",
+					"key": {
+						"type": "rawString",
+						"value": "arrowIsPaid"
+					},
+					"instanceValue": {
+						"type": "rawBoolean",
+						"value": "false"
+					}
+				},
+				"thenActions": [{
+						"type": "attackModifierRemovePreDamageListener",
+						"listener": {
+							"type": "getLastCreatedAttackPreDamageListener"
+						}
+					},{
+						"type": "createAttackPreDamageListener",
+						"actions": [{
+							"type": "addBonusDamageDealt",
+							"value": {
+								"type": "getAbilityDataAsFloat",
+								"dataField": "A"
+							}
+						},{
+							"type": "setStacking",
+							"allowStacking": {
+								"type": "rawBoolean",
+								"value": "false"
+							},
+							"allowSamePriorityStacking": {
+								"type": "rawBoolean",
+								"value": "false"
+							}
+						}]
+					},{
+						"type": "attackModifierAddPreDamageListener",
+						"listener": {
+							"type": "getLastCreatedAttackPreDamageListener"
+						}
+					},{
+						"type": "createAttackPreDamageListener",
+						"actions": [{
+							"type": "runReuseAction",
+							"name": {
+								"type": "rawString",
+								"value": "onHit"
+							}
+						},{
+							"type": "setStacking",
+							"allowStacking": {
+								"type": "rawBoolean",
+								"value": "false"
+							},
+							"allowSamePriorityStacking": {
+								"type": "rawBoolean",
+								"value": "false"
+							}
+						}]
+					}]
+			}],
 			"setup": [{
 					"type": "createNonStackingStatBuff",
 					"buffType": {

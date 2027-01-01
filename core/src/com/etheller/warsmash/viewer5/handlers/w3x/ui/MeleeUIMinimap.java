@@ -17,6 +17,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.etheller.warsmash.launcher.LauncherOptions;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderFogGhost;
@@ -330,7 +331,7 @@ public class MeleeUIMinimap {
 		if (this.terrainVisible) {
 			drawBlight(batch);
 		}
-		this.heroAlpha = heroAlpha(System.currentTimeMillis());
+		this.heroAlpha = heroAlpha(SteadyClock.millis());
 		// One who watches has no side of their own.
 		this.heroesBySide = !this.observerView
 				&& (GameOptions.get().getHeroMinimapColors() == LauncherOptions.HERO_COLORS_BY_SIDE);
@@ -389,7 +390,7 @@ public class MeleeUIMinimap {
 			return;
 		}
 		final Terrain ground = this.blightedGround;
-		final long now = System.currentTimeMillis();
+		final long now = SteadyClock.millis();
 		if ((this.blightChanges != ground.getShownBlightChanges())
 				&& ((now - this.blightRefreshedMillis) >= FOG_REFRESH_MILLIS)) {
 			this.blightRefreshedMillis = now;
@@ -491,7 +492,7 @@ public class MeleeUIMinimap {
 				this.fogRefreshedMillis = 0;
 				this.fogBytes = null;
 			}
-			final long now = System.currentTimeMillis();
+			final long now = SteadyClock.millis();
 			if ((now - this.fogRefreshedMillis) >= FOG_REFRESH_MILLIS) {
 				this.fogRefreshedMillis = now;
 				// A put per pixel on the pixmap's direct buffer is slow on Android: the pixels are filled in a plain array

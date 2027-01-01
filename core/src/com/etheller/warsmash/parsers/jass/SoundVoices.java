@@ -152,8 +152,12 @@ final class SoundVoices {
 				// a loop's sound is wanted whole when it starts, so it is made while the script goes on
 				labelSound.preload();
 			}
-			return new CSoundFromLabel(labelSound, audio, sound.getLooping(), sound.is3D(), sound.isStopWhenOutOfRange(), sound.getFadeInRate(),
+			final CSoundFromLabel voice = new CSoundFromLabel(labelSound, audio, sound.getLooping(), sound.is3D(), sound.isStopWhenOutOfRange(), sound.getFadeInRate(),
 					sound.getFadeOutRate());
+			if ((sound.getFadeInRate() > 0) || (sound.getFadeOutRate() > 0)) {
+				voice.setLoudness(this.viewer.getSoundLabelParams(sound.getSource()).getLoudness());
+			}
+			return voice;
 		}
 		default:
 			return new CMIDISound(sound.getSource(), sound.getFadeInRate(), sound.getFadeOutRate());
@@ -177,7 +181,28 @@ final class SoundVoices {
 		}
 	}
 
-	/** A change that only the voice has (a stacked sound, the unit a sound follows). */
+	/** Registers the sound to be heard around where it is now, or takes such a registration away. */
+	void stack(final CSound sound, final boolean registered, final boolean byPosition, final float width,
+			final float height) {
+		if (sound instanceof SimSound) {
+			if (registered) {
+				((SimSound) sound).registerStacked(byPosition, width, height);
+			}
+			else {
+				((SimSound) sound).unregisterStacked(byPosition, width, height);
+			}
+		}
+		render(sound, voice -> {
+			if (registered) {
+				this.viewer.getStackedSounds().register(voice, byPosition, width, height);
+			}
+			else {
+				this.viewer.getStackedSounds().unregister(voice, byPosition, width, height);
+			}
+		});
+	}
+
+	/** A change that only the voice has (the unit a sound follows). */
 	void render(final CSound sound, final Consumer<CSound> change) {
 		if (sound instanceof SimSound) {
 			toVoice((SimSound) sound, change);
@@ -199,6 +224,10 @@ final class SoundVoices {
 	}
 
 	void start(final CSound sound, final int tick) {
+		start(sound, tick, false);
+	}
+
+	void start(final CSound sound, final int tick, final boolean fadeIn) {
 		if ((sound instanceof SimSound) && this.viewer.isStepUnseen()) {
 			apply(sound, target -> {
 				target.startUnheard(tick);
@@ -208,10 +237,14 @@ final class SoundVoices {
 			});
 			return;
 		}
+		// What the script said of the face is on its own object, which the voice does not share.
+		final String facialLabel = sound.getFacialAnimationLabel();
+		final String facialSetPath = sound.getFacialAnimationSetPath();
 		apply(sound, target -> {
-			target.start(tick);
+			target.start(tick, fadeIn);
 			if ((this.ui != null) && (target instanceof CSoundFilename)) {
-				this.ui.dialogueSoundStarted(((CSoundFilename) target).getFileName());
+				this.ui.dialogueSoundStarted(((CSoundFilename) target).getFileName(), facialLabel,
+						facialSetPath);
 			}
 		});
 	}
@@ -250,6 +283,7 @@ final class SoundVoices {
 		for (final SimSound sound : sounds) {
 			final CSound restored = build(sound);
 			sound.restoreVoice(restored);
+			sound.restoreStacked(this.viewer.getStackedSounds());
 			if (sound.getAttachedUnit() != null) {
 				restored.attachToUnit(this.viewer.getRenderPeer(sound.getAttachedUnit()));
 			}

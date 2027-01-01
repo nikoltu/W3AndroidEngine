@@ -9,12 +9,15 @@ import com.badlogic.gdx.math.Quaternion;
 import com.etheller.interpreter.ast.util.AllocatedHandle;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 
+import com.etheller.warsmash.viewer5.Model;
+import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.AttachmentPoints;
 import com.etheller.warsmash.viewer5.handlers.w3x.IndexedSequence;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -33,6 +36,8 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 	private boolean killWhenDone = true;
 	/** The unit it is attached to, whose vertex alpha it follows; null for an effect on anything else. */
 	private RenderUnit hostUnit;
+	/** The names of the point of the unit it sits on. */
+	private List<String> hostPoints;
 	/** A script made it: what it shows stays after its stand animation ends, until the script destroys it. */
 	private boolean heldUntilDestroyed;
 	private boolean removedWithoutDeath;
@@ -126,7 +131,14 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 			return true;
 		}
 		if (this.waiting) {
-			return false;
+			final Model<?> model = this.modelInstance.model;
+			if (!this.ending || model.ok || model.isPending()) {
+				return false;
+			}
+			// its file turned out to be unreadable: there is no death to wait for
+			this.waiting = false;
+			removeAtOnce();
+			return true;
 		}
 		followHostAlpha();
 		if ((this.modelInstance.scene == null) && this.killWhenDone && (this.ending || !this.heldUntilDestroyed)) {
@@ -173,8 +185,26 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		return everythingDone;
 	}
 
-	public void setHostUnit(final RenderUnit hostUnit) {
+	public void setHostUnit(final RenderUnit hostUnit, final List<String> hostPoints) {
 		this.hostUnit = hostUnit;
+		this.hostPoints = hostPoints;
+	}
+
+	/** An effect the new model has no point for is out of sight until the unit takes a form that has one. */
+	public void moveToForm(final RenderUnit unit, final MdxComplexInstance form, final Scene scene) {
+		if ((this.hostUnit != unit) || (this.modelInstance == null)) {
+			return;
+		}
+		final int point = AttachmentPoints.best(((MdxModel) form.model).attachments, this.hostPoints,
+				this.everyAttachPoint);
+		if (point == -1) {
+			this.modelInstance.detach();
+			this.modelInstance.setParent(null);
+		}
+		else {
+			this.modelInstance.setParent(form.getAttachment(point));
+			this.modelInstance.setScene(scene);
+		}
 	}
 
 	/** Measured on 1.29: the geosets of an effect on a unit of no vertex alpha are gone with it. */
@@ -265,6 +295,9 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 	}
 
 	public void setAnimations(final PrimaryTag[] animations, final boolean killWhenDone) {
+		if (killWhenDone && isDying()) {
+			return;
+		}
 		this.animationQueue = animations;
 		this.animationQueueIndex = 0;
 		setKillWhenDone(killWhenDone);
@@ -280,8 +313,16 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.animationQueueIndex++;
 	}
 
+	/** Ended before: ending it again must not start its death anew. */
+	private boolean isDying() {
+		return this.removedWithoutDeath || (this.ending && (this.animationQueue == DEATH_ONLY));
+	}
+
 	@Override
 	public void setKillWhenDone(final boolean killWhenDone) {
+		if (killWhenDone && isDying()) {
+			return;
+		}
 		this.killWhenDone = killWhenDone;
 		if (killWhenDone) {
 			this.ending = true;
@@ -455,7 +496,7 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		this.animationQueueIndex = sequence.getPrimaryTags().contains(PrimaryTag.BIRTH) ? 0 : 1;
 		this.modelInstance.setSequenceLoopMode(this.sequenceLoopMode);
 		this.modelInstance.setSequence(index);
-		this.modelInstance.setFrame((int) (sequence.getInterval()[0] + Math.min(this.resumedTime, length)));
+		this.modelInstance.goOnAt((int) (sequence.getInterval()[0] + Math.min(this.resumedTime, length)));
 	}
 
 	public int[] getScriptQueuedSequences() {
@@ -471,7 +512,7 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		ensureBuilt();
 		if ((sequence >= 0) && (sequence < this.sequences.size())) {
 			playScriptSequence(sequence);
-			this.modelInstance.setFrame((int) this.sequences.get(sequence).getInterval()[0] + time);
+			this.modelInstance.goOnAt((int) this.sequences.get(sequence).getInterval()[0] + time);
 		}
 		for (final int next : queued) {
 			if (next < this.sequences.size()) {
@@ -656,7 +697,7 @@ public class RenderSpellEffect extends AllocatedHandle implements RenderEffect, 
 		final Sequence sequence = this.sequences.get(sequenceIndex);
 		// A stand animation repeats if the model says so, any other plays once and holds its last frame until the next one.
 		this.standing = sequence.getPrimaryTags().contains(PrimaryTag.STAND);
-		this.modelInstance.setSequenceLoopMode(this.standing
+		this.modelInstance.setSequenceLoopMode(this.standing && !this.ending
 				? loopModeFor(PrimaryTag.STAND, SequenceLoopMode.MODEL_LOOP) : SequenceLoopMode.NEVER_LOOP);
 		this.modelInstance.setSequence(sequenceIndex);
 	}

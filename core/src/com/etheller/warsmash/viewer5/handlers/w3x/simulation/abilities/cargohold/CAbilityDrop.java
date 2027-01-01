@@ -7,6 +7,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityCategory;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.AbstractGenericSingleIconNoSmartActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
@@ -36,6 +37,7 @@ public class CAbilityDrop extends AbstractGenericSingleIconNoSmartActiveAbility 
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -47,7 +49,7 @@ public class CAbilityDrop extends AbstractGenericSingleIconNoSmartActiveAbility 
 	@Override
 	public CBehavior begin(final CSimulation game, final CUnit caster, final int playerIndex, final int orderId,
 			final boolean autoOrder, final CWidget target) {
-		return null;
+		return caster.pollNextOrderBehavior(game);
 	}
 
 	@Override
@@ -83,6 +85,18 @@ public class CAbilityDrop extends AbstractGenericSingleIconNoSmartActiveAbility 
 	@Override
 	public boolean isToggleOn() {
 		return false;
+	}
+
+	@Override
+	public void checkCanTarget(final CSimulation game, final CUnit unit, final int playerIndex, final int orderId,
+			final boolean autoOrder, final CWidget target, final AbilityTargetCheckReceiver<CWidget> receiver) {
+		// Measured on 1.29: the order to unload is taken at a unit that is not aboard too; for one that
+		// is, the cargo hold answers.
+		if ((orderId == OrderIds.unload) && (target instanceof CUnit) && (((CUnit) target).getLoadedIn() != unit)) {
+			receiver.targetOk(target);
+			return;
+		}
+		super.checkCanTarget(game, unit, playerIndex, orderId, autoOrder, target, receiver);
 	}
 
 	@Override

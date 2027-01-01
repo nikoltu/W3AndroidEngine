@@ -87,6 +87,16 @@ public interface SimulationRenderController {
 	/** The coins over a kill that paid its bounty, seen by the player who was paid. */
 	void spawnBountyEffect(float x, float y, int playerIndex);
 
+	/**
+	 * A hero hurt a unit or was hurt.
+	 *
+	 * @param hurtHeroPlayer     the owner of the target when it is a hero, else -1
+	 * @param strikingHeroPlayer the owner of the source when it is a hero, else -1
+	 */
+	void unitHurt(CUnit target, int hurtPlayer, int strikingPlayer, float damage, boolean critical);
+
+	void unitHealed(CUnit unit, int playerIndex, float life);
+
 	void spawnTemporarySpellEffectOnUnit(CUnit unit, War3ID alias, CEffectType effectType);
 
 	SimulationRenderComponentModel spawnPersistentSpellEffectOnUnit(CUnit unit, War3ID alias, CEffectType effectType);

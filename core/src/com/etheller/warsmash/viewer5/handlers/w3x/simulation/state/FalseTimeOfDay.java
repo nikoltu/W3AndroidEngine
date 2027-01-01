@@ -18,6 +18,11 @@ public class FalseTimeOfDay {
 		return this.ticksRemaining>0;
 	}
 	
+	/** It is this time already before the first step. */
+	public void begin() {
+		this.initialized = true;
+	}
+
 	public boolean isInitialized() {
 		return this.initialized;
 	}

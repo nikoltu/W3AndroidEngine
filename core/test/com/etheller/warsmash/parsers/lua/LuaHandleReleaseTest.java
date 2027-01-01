@@ -1,6 +1,7 @@
 package com.etheller.warsmash.parsers.lua;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
@@ -152,6 +153,100 @@ class LuaHandleReleaseTest {
 		assertEquals(0x100001 + (count / 2), handles.releasedHandleId(2 + (count / 2)));
 	}
 
+	private static void load(final LuaHandles after, final LuaHandles before) {
+		final LuaHandleNumbers saved = before.numbers();
+		after.numbers().restore(saved.openHandles(), saved.openIds(), saved.packedPages(), saved.types());
+		after.restored();
+	}
+
+	/** A busy map destroys a thousand handles a minute; the script may still ask what the id of each was. */
+	@Test
+	void halfAMillionDestroyedObjectsTakeNextToNothingAlsoAfterALoad() {
+		final GlobalScope scope = new GlobalScope();
+		final HandleJassType[] types = { scope.registerHandleType("unit"), scope.registerHandleType("group"),
+				scope.registerHandleType("effect") };
+		final LuaHandles handles = new LuaHandles();
+		final int count = 500_000;
+		final long before = usedMemory();
+		final List<Unit> kept = new ArrayList<>();
+		for (int i = 0; i < count; i++) {
+			final Unit made = new Unit();
+			made.setHandleId(idOf(i));
+			assertEquals(i + 1, handles.idOf(new HandleJassValue(types[i % 3], made)));
+			if ((i % 5000) == 7) {
+				kept.add(made);
+			}
+			else {
+				made.releaseHandle();
+				handles.release(made);
+			}
+			if ((i % 20_000) == 0) {
+				System.gc();
+			}
+		}
+		// What waits for the garbage collector goes with the next one that is destroyed.
+		usedMemory();
+		final Unit last = new Unit();
+		last.setHandleId(5);
+		handles.idOf(new HandleJassValue(types[count % 3], last));
+		handles.release(last);
+		final long bytes = usedMemory() - before;
+		final LuaHandles after = new LuaHandles();
+		load(after, handles);
+		final long loaded = usedMemory() - before - bytes;
+		System.out.println("bytes of " + count + " destroyed objects: " + bytes + ", after a load: " + loaded);
+		for (final LuaHandles each : new LuaHandles[] { handles, after }) {
+			assertEquals(count + 1, each.size());
+			assertEquals(kept.size(), each.liveSize());
+			for (int i = 0; i < count; i += (i % 5000) < 130 ? 1 : 97) {
+				final boolean isKept = (i % 5000) == 7;
+				assertEquals(!isKept, each.isReleased(i + 1));
+				assertEquals(types[i % 3], each.valueOf(i + 1).getType());
+				assertEquals(isKept ? 0 : idOf(i), each.releasedHandleId(i + 1));
+				assertEquals(isKept ? kept.get(i / 5000) : null, each.valueOf(i + 1).getJavaValue());
+			}
+			assertEquals(8, each.idOf(new HandleJassValue(types[7 % 3], kept.get(0))));
+			assertEquals(count + 2, each.idOf(new HandleJassValue(types[0], new Unit())));
+		}
+		assertTrue(bytes < (4L * count), bytes + " bytes");
+		assertTrue(loaded < (4L * count), loaded + " bytes after a load");
+	}
+
+	/** Mostly one after the other, with gaps for what the script never saw and some far apart or without an id. */
+	private static int idOf(final int i) {
+		return (i % 1000) == 999 ? 0 : (i % 700) == 3 ? 0x7FFFFFFF - i : 0x100000 + i + (i / 10);
+	}
+
+	@Test
+	void aDestroyedObjectAmongManyIsKnownAgainAlsoAfterALoad() {
+		final HandleJassType type = new HandleJassType(null, "unit");
+		final LuaHandles before = new LuaHandles();
+		final List<Unit> made = new ArrayList<>();
+		for (int i = 0; i < 300; i++) {
+			made.add(new Unit());
+			made.get(i).setHandleId(0x100000 + i);
+			before.idOf(new HandleJassValue(type, made.get(i)));
+		}
+		for (final Unit each : made) {
+			each.releaseHandle();
+			before.release(each);
+		}
+		final LuaHandles after = new LuaHandles();
+		load(after, before);
+		for (final LuaHandles each : new LuaHandles[] { before, after }) {
+			assertEquals(101, each.idOf(new HandleJassValue(type, made.get(100))));
+			each.giveAgain(new HandleJassValue(type, made.get(100)));
+			assertEquals(1, each.liveSize());
+			assertEquals(made.get(100), each.get(101).getJavaValue());
+			assertEquals(0, each.releasedHandleId(101));
+			assertEquals(0x100000 + 99, each.releasedHandleId(100));
+			assertTrue(each.isReleased(102));
+			each.release(made.get(100));
+			assertEquals(0x100000 + 100, each.releasedHandleId(101));
+			assertEquals(300, each.size());
+		}
+	}
+
 	private static long usedMemory() {
 		for (int i = 0; i < 4; i++) {
 			System.gc();
@@ -219,7 +314,7 @@ class LuaHandleReleaseTest {
 		before.release(first);
 
 		final LuaHandles after = new LuaHandles();
-		after.restore(before.snapshot(), before.snapshotReleasedIds());
+		load(after, before);
 		assertEquals(2, after.size());
 		assertEquals(1, after.liveSize());
 		assertTrue(after.isReleased(1));
@@ -294,7 +389,7 @@ class LuaHandleReleaseTest {
 
 		final LuaHandles after = new LuaHandles();
 		after.setReuseIds(true);
-		after.restore(before.snapshot(), before.snapshotReleasedIds());
+		load(after, before);
 		final Unit next = allocator.assign(new Unit());
 		assertEquals(gone.getHandleId(), next.getHandleId());
 		final long number = after.idOf(new HandleJassValue(type, next));
@@ -322,17 +417,25 @@ class LuaHandleReleaseTest {
 			lua.lua().getField(-1, "__wc_count");
 			lua.lua().remove(-2);
 			lua.lua().setGlobal("CountSleep");
+			lua.lua().register("HasUncounted", state -> state.returnBoolean(state.hasUncountedLocals()));
 			run(lua,
 					"local function inner()",
 					"  local b = CreateUnit() local __c_b = false",
 					"  local c = CreateUnit() local __c_c = true",
 					"  local d = nil local __c_d = false",
+					"  before = HasUncounted()",
 					"  CountSleep()",
+					"  after = HasUncounted()",
 					"  CountSleep()",
 					"end",
 					"local a = CreateUnit() local __c_a = false",
 					"inner()",
 					"counted = __c_a");
+			lua.lua().getGlobal("before");
+			assertTrue(lua.lua().toBoolean(-1));
+			lua.lua().getGlobal("after");
+			assertFalse(lua.lua().toBoolean(-1));
+			lua.lua().pop(2);
 			assertEquals(3, this.units.size());
 			assertEquals(1, this.units.get(0).getReferenceCount());
 			assertEquals(1, this.units.get(1).getReferenceCount());

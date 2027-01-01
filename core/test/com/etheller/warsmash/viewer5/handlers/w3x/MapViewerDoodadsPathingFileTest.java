@@ -132,13 +132,13 @@ class MapViewerDoodadsPathingFileTest {
 			TestObjects.set(modifications, "doodads", doodads);
 			if (field.equals("pathTex")) {
 				final IOException refused = assertThrows(IOException.class,
-						() -> MapViewerDoodads.queueDoodadsAndDestructibles(viewer, modifications, info, null));
+						() -> MapViewerDoodads.queueDoodadsAndDestructibles(viewer, modifications, map.readDoodads(info), null));
 				assertTrue(refused.getMessage().contains(path), refused.getMessage());
 			}
 			else {
 				// what no placed terrain doodad names is not looked at; there is no loader to go on with
 				assertThrows(NullPointerException.class,
-						() -> MapViewerDoodads.queueDoodadsAndDestructibles(viewer, modifications, info, null));
+						() -> MapViewerDoodads.queueDoodadsAndDestructibles(viewer, modifications, map.readDoodads(info), null));
 			}
 		}
 	}

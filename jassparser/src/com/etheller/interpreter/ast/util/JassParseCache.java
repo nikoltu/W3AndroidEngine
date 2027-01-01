@@ -1,12 +1,10 @@
 package com.etheller.interpreter.ast.util;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.Reader;
 import java.lang.ref.SoftReference;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -75,6 +73,15 @@ public final class JassParseCache {
 			program.addAll(known);
 			return;
 		}
+		final List<JassDefinitionBlock> parts = ScriptParts.parse(path, bytes);
+		final List<JassDefinitionBlock> blocks = parts == null ? parseAtOnce(path, bytes) : parts;
+		if (keep) {
+			put(path, bytes, Collections.unmodifiableList(blocks));
+		}
+		program.addAll(blocks);
+	}
+
+	static List<JassDefinitionBlock> parseAtOnce(final String path, final byte[] bytes) throws IOException {
 		final List<JassDefinitionBlock> blocks = new ArrayList<>();
 		final JassProgram collector = new JassProgram() {
 			@Override
@@ -82,14 +89,10 @@ public final class JassParseCache {
 				blocks.addAll(parsed);
 			}
 		};
-		try (InputStreamReader reader = new InputStreamReader(new ByteArrayInputStream(bytes),
-				StandardCharsets.UTF_8)) {
+		try (Reader reader = JassStrings.readerOf(bytes)) {
 			new SmashJassParser(reader).scanAndParse(path, collector);
 		}
-		if (keep) {
-			put(path, bytes, Collections.unmodifiableList(blocks));
-		}
-		program.addAll(blocks);
+		return blocks;
 	}
 
 	/** The parse of a file is not wanted again. */

@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.environment;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.badlogic.gdx.math.Quaternion;
@@ -13,6 +15,7 @@ import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
 public class WaveBuilder {
 	/** Depth of the water, in terrain units, from which on a corner counts as under water for the waves. */
@@ -25,9 +28,12 @@ public class WaveBuilder {
 	private final float[] centerOffset;
 	private final float waterHeightOffset;
 	private float[] locations;
+	private int nextRow;
 
 	private final Map<String, MdxModel> models;
+	private final List<MdxComplexInstance> waves = new ArrayList<>();
 	private final char tileset;
+	private boolean inFog;
 	private final War3MapW3i w3iFile;
 
 	public WaveBuilder(final int[] mapSize, final DataTable waterTable, final War3MapViewer viewer,
@@ -44,12 +50,18 @@ public class WaveBuilder {
 		this.models = new HashMap<>();
 	}
 
-	public void createWaves(final Terrain terrain) {
+	/**
+	 * Makes the waves of the next rows of the map, for about so long.
+	 *
+	 * @return whether all are made
+	 */
+	public boolean createWaves(final long nanos) {
+		final long end = System.nanoTime() + nanos;
 		final int columns = this.mapSize[0];
 		final int rows = this.mapSize[1];
 		final Element waterRow = this.waterTable.get(this.tileset + "Sha");
 		if (waterRow == null) {
-			return;
+			return true;
 		}
 
 		final long wavesCliff = (this.w3iFile.getFlags() & War3MapW3iFlags.SHOW_WATER_WAVES_ON_CLIFF_SHORES);
@@ -62,9 +74,12 @@ public class WaveBuilder {
 		final String insideCorner = waterRow.getField("shoreDir") + "\\" + waterRow.getField("shoreICFile") + "\\"
 				+ waterRow.getField("shoreICFile") + "0.mdx";
 
+		// Outland's waves show in the fog as well
+		this.inFog = waterRow.getFieldValue("shoreInFog") != 0;
 		this.locations = new float[3];
 
-		for (int y = 0; y < (rows - 1); ++y) {
+		while (this.nextRow < (rows - 1)) {
+			final int y = this.nextRow++;
 			for (int x = 0; x < (columns - 1); ++x) {
 				if (this.corners.hasWater(x, y) || this.corners.hasWater(x + 1, y)
 						|| this.corners.hasWater(x + 1, y + 1) || this.corners.hasWater(x, y + 1)) {
@@ -88,28 +103,28 @@ public class WaveBuilder {
 					this.locations[2] = ((((this.corners.getWaterHeight(x, y) + this.corners.getWaterHeight(x + 1, y)
 							+ this.corners.getWaterHeight(x + 1, y + 1) + this.corners.getWaterHeight(x, y + 1)) / 4f) + this.waterHeightOffset) * 128.0f) + 1.0f;
 					if (count == 1) {
-						addModelInstance(terrain, insideCorner, rotation(ad, bd, cd/* , dd */) - ((3 * Math.PI) / 4));
+						addModelInstance(insideCorner, rotation(ad, bd, cd/* , dd */) - ((3 * Math.PI) / 4));
 					}
 					else if (count == 2) {
 						final double rot = rotation2(ad, bd, cd, dd);
 						if (!Double.isNaN(rot)) {
-							addModelInstance(terrain, shoreline, rot);
+							addModelInstance(shoreline, rot);
 						}
 					}
 					else if (count == 3) {
-						addModelInstance(terrain, outsideCorner,
+						addModelInstance(outsideCorner,
 								rotation(1 ^ ad, 1 ^ bd, 1 ^ cd/* , 1 ^ dd */) + ((5 * Math.PI) / 4));
 					}
 				}
 			}
+			if (System.nanoTime() >= end) {
+				break;
+			}
 		}
+		return this.nextRow >= (rows - 1);
 	}
 
-	private void addModelInstance(final Terrain terrain, final String path, final double rotation) {
-		// Past the playable area the world is black, waves included.
-		if (!terrain.inPlayableArea(this.locations[0], this.locations[1])) {
-			return;
-		}
+	private void addModelInstance(final String path, final double rotation) {
 		if (!this.models.containsKey(path)) {
 			this.models.put(path,
 					(MdxModel) this.viewer.load(path, this.viewer.wc3PathSolver, this.viewer.solverParams));
@@ -120,6 +135,31 @@ public class WaveBuilder {
 		instance.setLocalRotation(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z, (float) rotation));
 		instance.setScene(this.viewer.worldScene);
 		this.viewer.standOnRepeat(instance);
+		if (!this.inFog) {
+			this.waves.add(instance);
+		}
+	}
+
+	/**
+	 * Measured on 1.29: a shore out of sight has no waves, one in sight has them in full light, also where the ground is
+	 * dark past the playable area.
+	 *
+	 * @param states the cells of the fog of war, rows of fogWidth
+	 * @param stateByCell the fog state each cell value stands for
+	 */
+	public void updateFog(final byte[] states, final int fogWidth, final PathingGrid pathingGrid,
+			final CFogState[] stateByCell) {
+		for (int i = 0; i < this.waves.size(); i++) {
+			final MdxComplexInstance wave = this.waves.get(i);
+			final int index = (pathingGrid.getFogOfWarIndexY(wave.localLocation.y) * fogWidth)
+					+ pathingGrid.getFogOfWarIndexX(wave.localLocation.x);
+			wave.emittersSuppressed = isOutOfSight(states, index, stateByCell);
+		}
+	}
+
+	static boolean isOutOfSight(final byte[] states, final int index, final CFogState[] stateByCell) {
+		return (index >= 0) && (index < states.length)
+				&& !CFogState.VISIBLE.equals(stateByCell[states[index] & 0xFF]);
 	}
 
 	private static double rotation(final int a, final int b, final int c) {

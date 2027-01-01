@@ -47,7 +47,9 @@ final class AchievementEngine {
 	void game(final ProfileGame game, final double weight, final long time, final int index) {
 		int changed = 0;
 		if (game.campaign()) {
-			if (game.victory() && !game.cheat && !game.customCampaign) {
+			// Only the first victory at a difficulty brings a chapter further.
+			if (game.victory() && !game.cheat && !game.customCampaign && (this.progress.missions.get(game.mapKey)
+					.wins[CampaignMastery.difficultyOf(game.difficulty)] == 1)) {
 				changed |= CAMPAIGNS;
 			}
 		}

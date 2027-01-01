@@ -4,11 +4,15 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.datasources.GraphicsSettings;
+import com.etheller.warsmash.input.FullscreenSwitch;
+import com.etheller.warsmash.input.WindowMode;
 import com.etheller.warsmash.input.touch.ArenaSetting;
 import com.etheller.warsmash.input.touch.ArenaSettings;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
@@ -43,6 +47,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.util.DebugPaths;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions.Feature;
 
 /**
  * The Options dialog of the game menu and the main menu. Controls are filled from {@link GameOptions} when a panel
@@ -71,6 +76,10 @@ final class GameOptionsDialog {
 		/** The player chose the folder to keep their own maps in (null: none); the game uses it from now on. */
 		default void customFolderChosen(final File folder) {
 		}
+
+		/** A text for the mouse resting on the control; only a game has the tool tip that shows it. */
+		default void tip(final UIFrame control, final String text) {
+		}
 	}
 
 	// The data gives the panel no size of its own; it shares the backdrop of the main panel of the game menu.
@@ -82,12 +91,22 @@ final class GameOptionsDialog {
 	private static final float TEAM_BARS_ROW_HEIGHT = 0.024f;
 	private static final float GOLDMINE_ROW_HEIGHT = 0.024f;
 	private static final float COOLDOWN_NUMBERS_ROW_HEIGHT = 0.024f;
+	private static final float DAMAGE_NUMBERS_ROW_HEIGHT = 0.024f;
+	private static final float SMOOTH_ZOOM_ROW_HEIGHT = 0.024f;
+	/** What one column has to leave free over it, for the tip of its first box. */
+	private static final float TIP_ROOM = 0.012f;
+	private static final float HEALTH_BAR_ROWS_HEIGHT = 0.098f;
+	private static final float KEEP_REPLAYS_ROW_HEIGHT = 0.024f;
 	private static final float TOUCH_POINT_ROW_HEIGHT = 0.026f;
 	/** The line of the Hero Arena button, which other layouts do not show. */
 	private static final float ARENA_BUTTON_ROW_HEIGHT = 0.032f;
 	private static final float CLOCK_ROW_GAP = 0.014f;
+	private static final float GRAPHICS_SWITCH_ROW_HEIGHT = 0.024f;
 	private static final float HERO_COLORS_ROWS_HEIGHT = 0.06f;
 	private static final float CUSTOM_FOLDER_ROWS_HEIGHT = 0.052f;
+	/** As wide as the menu's own buttons. */
+	private static final float BUTTON_WIDTH = 0.24f;
+	private static final float BUTTON_RIMS = 0.012f;
 	private static final float COLUMN_WIDTH = 0.264f;
 	private static final float COLUMN_LEFT = 0.024f;
 	/** Under the panel's title. */
@@ -138,12 +157,19 @@ final class GameOptionsDialog {
 	private ScrollBarFrame keyScroll;
 	private CheckBoxFrame tooltips;
 	private CheckBoxFrame healthBars;
+	private CheckBoxFrame damagedHealthBars;
+	private CheckBoxFrame allyHealthBars;
+	private CheckBoxFrame enemyHealthBars;
+	private CheckBoxFrame keepReplays;
 	private CheckBoxFrame formationToggle;
 	private CheckBoxFrame cinematicPortraits;
 	private CheckBoxFrame newHeroBars;
 	private CheckBoxFrame teamHealthBars;
+	private CheckBoxFrame sideHealthBars;
 	private CheckBoxFrame goldmineCounter;
 	private CheckBoxFrame cooldownNumbers;
+	private CheckBoxFrame damageNumbers;
+	private CheckBoxFrame smoothZoom;
 	private GlueTextButtonFrame heroColorsButton;
 	/** The first of the rows that stand under the panel's own, or beside them where the screen is too low. */
 	private UIFrame furtherRows;
@@ -162,7 +188,10 @@ final class GameOptionsDialog {
 	private PopupMenuFrame fireQualityMenu;
 	private CheckBoxFrame showClock;
 	private CheckBoxFrame showActions;
+	private final List<GraphicsSwitch> graphicsSwitches = new ArrayList<>();
 	private int unitShadows;
+	private PopupMenuFrame windowModeMenu;
+	private int windowMode;
 	private int renderScale;
 	private int frameCap;
 	private int perfIndicator;
@@ -328,10 +357,56 @@ final class GameOptionsDialog {
 		if (this.debuggingButton != null) {
 			createDebuggingControls((AbstractUIFrame) networkPanel);
 		}
+		addTips();
 		// The lists are made as children of the root, which is drawn under a modal holder.
 		for (final PopupMenuFrame popup : this.popups) {
 			this.rootFrame.remove(popup.getPopupMenuFrame());
 			this.holder.add(popup.getPopupMenuFrame());
+		}
+	}
+
+	/** What the names of the check boxes leave open; those of the sound page say all there is. */
+	private void addTips() {
+		tip("MouseScrollDisable", "options_edge_scroll_tip");
+		tip("TooltipsCheckBox", "options_full_tooltips_tip");
+		tip("HealthBarsCheckBox", "options_health_bars_tip");
+		tip("SmashDamagedHealthBars", "options_health_bars_damaged_tip");
+		tip("SmashAllyHealthBars", "options_health_bars_whose_tip");
+		tip("SmashEnemyHealthBars", "options_health_bars_whose_tip");
+		tip("SmashSideHealthBars", "options_health_bar_colors_tip");
+		tip("SmashKeepReplays", "options_keep_replays_tip");
+		tip("FormationToggleCheckBox", "options_formation_toggle_tip");
+		tip("CinematicPortraitsCheckBox", "options_cinematic_portraits_tip");
+		tip("NewHeroBarsCheckBox", "options_hero_bars_tip");
+		tip("TeamHealthBarsCheckBox", "options_team_bars_tip");
+		tip("GoldmineCounterCheckBox", "options_goldmine_counter_tip");
+		tip("CooldownNumbersCheckBox", "options_cooldown_numbers_tip");
+		tip("DamageNumbersCheckBox", "options_damage_numbers_tip");
+		tip("SmashSmoothZoom", "options_smooth_zoom_tip");
+		tip("SmashTouchPoint", "options_touch_point_tip");
+		tip("SmashMouseInvertX", "options_mouse_direction_tip");
+		tip("SmashMouseInvertY", "options_mouse_direction_tip");
+		tip("VSyncCheckBox", "options_vsync_tip");
+		tip("SmashShowClock", "options_show_clock_tip");
+		tip("SmashShowActions", "options_show_apm_tip");
+		tip("SmashEdgeSmoothing", "options_edge_smoothing_tip");
+		tip("SmashWaterDetail", "options_water_detail_tip");
+		tip("SmashGroundGrass", "options_ground_grass_tip");
+		tip("SmashAmbientOcclusion", "options_ambient_occlusion_tip");
+		tip("SmashDepthOfField", "options_depth_of_field_tip");
+		tip("SmashReforgedParticles", "options_reforged_particles_tip");
+		tip("SmashPointShadows", "options_point_shadows_tip");
+		for (final ArenaRow row : this.arenaRows) {
+			if (row.box != null) {
+				this.host.tip(row.box, LauncherText.inGame(ArenaOptions.values()[row.page].tip()));
+			}
+		}
+	}
+
+	private void tip(final String control, final String text) {
+		final UIFrame frame = frame(control);
+		if (frame != null) {
+			this.host.tip(frame, LauncherText.inGame(text));
 		}
 	}
 
@@ -363,7 +438,14 @@ final class GameOptionsDialog {
 				"SMASH_GOLDMINE_COUNTER", LauncherText.inGame("options_goldmine_counter"));
 		this.cooldownNumbers = addCheckBox("CooldownNumbersCheckBox", "GoldmineCounterCheckBox",
 				"SMASH_COOLDOWN_NUMBERS", LauncherText.inGame(LauncherOptions.COOLDOWN_NUMBERS.label));
+		this.damageNumbers = addCheckBox("DamageNumbersCheckBox", "CooldownNumbersCheckBox",
+				"SMASH_DAMAGE_NUMBERS", LauncherText.inGame("options_damage_numbers"));
 		addHeroColorsRows();
+		addHealthBarRows();
+		this.smoothZoom = addCheckBox("SmashSmoothZoom", "SmashSideHealthBars", "SMASH_SMOOTH_ZOOM",
+				LauncherText.inGame(LauncherOptions.SMOOTH_ZOOM.label));
+		this.keepReplays = addCheckBox("SmashKeepReplays", "SmashSmoothZoom", "SMASH_KEEP_REPLAYS",
+				LauncherText.inGame("options_keep_replays"));
 		addCustomFolderRow();
 		addTouchLayoutRow();
 		addPointerRows();
@@ -371,7 +453,7 @@ final class GameOptionsDialog {
 
 	/** The colours of the heroes on the minimap: their name and a button that goes to the next choice at each press. */
 	private void addHeroColorsRows() {
-		final UIFrame above = frame("CooldownNumbersCheckBox");
+		final UIFrame above = frame("DamageNumbersCheckBox");
 		final FrameDefinition labelTemplate = this.rootFrame.getTemplates().getFrame("EscMenuLabelTextTemplate");
 		if ((above == null) || !(above.getParent() instanceof AbstractUIFrame) || (labelTemplate == null)
 				|| (this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate") == null)) {
@@ -391,17 +473,42 @@ final class GameOptionsDialog {
 		}
 	}
 
+	/** Which bars are shown beside "always": the damaged units' alone, and whose; and the bars coloured by side. */
+	private void addHealthBarRows() {
+		if (this.heroColorsButton == null) {
+			return;
+		}
+		this.damagedHealthBars = addCheckBox((AbstractUIFrame) this.heroColorsButton.getParent(),
+				"SmashDamagedHealthBars", FramePoint.BOTTOMLEFT, this.heroColorsButton.getName(), 0, -0.002f,
+				"SMASH_DAMAGED_HEALTH_BARS", LauncherText.inGame("options_health_bars_damaged"), 0.23f);
+		this.allyHealthBars = addCheckBox("SmashAllyHealthBars", "SmashDamagedHealthBars", "SMASH_ALLY_HEALTH_BARS",
+				LauncherText.inGame("options_health_bars_allies"));
+		this.enemyHealthBars = addCheckBox("SmashEnemyHealthBars", "SmashAllyHealthBars", "SMASH_ENEMY_HEALTH_BARS",
+				LauncherText.inGame("options_health_bars_enemies"));
+		this.sideHealthBars = addCheckBox("SmashSideHealthBars", "SmashEnemyHealthBars", "SMASH_SIDE_HEALTH_BARS",
+				LauncherText.inGame("options_health_bars_sides"));
+		if ((this.damagedHealthBars != null) && (this.healthBars != null)) {
+			this.damagedHealthBars.setOnClick(() -> this.healthBars.setChecked(false));
+			this.healthBars.setOnClick(() -> this.damagedHealthBars.setChecked(false));
+		}
+		if ((this.sideHealthBars != null) && (this.teamHealthBars != null)) {
+			this.sideHealthBars.setOnClick(() -> this.teamHealthBars.setChecked(false));
+			this.teamHealthBars.setOnClick(() -> this.sideHealthBars.setChecked(false));
+		}
+	}
+
 	/** What the rows only some games have hang under. */
 	private UIFrame lastCommonRow() {
-		return this.heroColorsButton != null ? this.heroColorsButton : frame("CooldownNumbersCheckBox");
+		if (this.keepReplays != null) {
+			return this.keepReplays;
+		}
+		return this.heroColorsButton != null ? this.heroColorsButton : frame("DamageNumbersCheckBox");
 	}
 
 	private void showHeroColors(final int colors) {
 		this.heroColors = colors;
-		if ((this.heroColorsButton != null) && (this.heroColorsButton.getButtonText() instanceof StringFrame)) {
-			this.rootFrame.setText((StringFrame) this.heroColorsButton.getButtonText(),
-					LauncherText.inGame(LauncherOptions.HERO_MINIMAP_COLORS.choices.get(colors)));
-		}
+		showButtonText(this.heroColorsButton,
+				LauncherText.inGame(LauncherOptions.HERO_MINIMAP_COLORS.choices.get(colors)));
 	}
 
 	/**
@@ -577,7 +684,7 @@ final class GameOptionsDialog {
 			fit();
 		}
 		if (button.getButtonText() instanceof StringFrame) {
-			this.rootFrame.setText((StringFrame) button.getButtonText(),
+			showButtonText(button,
 					this.rootFrame.smashString("SMASH_TOUCH_CONTROLS", "Touch controls:") + " "
 							+ this.rootFrame.smashString("SMASH_LAYOUT_" + layout.textKey.toUpperCase(java.util.Locale.ROOT),
 									layout.englishName));
@@ -598,7 +705,7 @@ final class GameOptionsDialog {
 			return null;
 		}
 		final AbstractUIFrame panel = (AbstractUIFrame) above.getParent();
-		final GlueTextButtonFrame made = MenuButtons.make(this.rootFrame, name, label, panel, 0.2f, 0.028f);
+		final GlueTextButtonFrame made = MenuButtons.make(this.rootFrame, name, label, panel, BUTTON_WIDTH, 0.028f);
 		if (made == null) {
 			return null;
 		}
@@ -1062,7 +1169,8 @@ final class GameOptionsDialog {
 
 	private void showButtonText(final GlueTextButtonFrame button, final String text) {
 		if ((button != null) && (button.getButtonText() instanceof StringFrame)) {
-			this.rootFrame.setText((StringFrame) button.getButtonText(), text);
+			FrameTextFit.line(this.rootFrame, (StringFrame) button.getButtonText(), text,
+					button.getAssignedWidth() - GameUI.convertX(this.uiViewport, BUTTON_RIMS));
 		}
 	}
 
@@ -1148,14 +1256,25 @@ final class GameOptionsDialog {
 		relabel("ShadowsLabel", "SMASH_SHADOW_QUALITY", "Shadow Quality:");
 		relabel("GammaLabel", "SMASH_BRIGHTNESS", "Brightness:");
 		setUpPopup("EscOptionsShadowsMenu", index -> this.unitShadows = index);
-		if (GameOptions.isVSyncAdjustable()) {
+		final PopupMenuFrame windowModes = (PopupMenuFrame) frame("EscOptionsWindowModeMenu");
+		if ((Gdx.app instanceof FullscreenSwitch) && GameOptions.isVSyncAdjustable() && (windowModes != null)
+				&& (windowModes.getPopupMenuFrame() instanceof MenuFrame)) {
+			final List<MenuItem> modes = new ArrayList<>();
+			for (final WindowMode mode : WindowMode.values()) {
+				modes.add(new MenuItem(LauncherText.inGame(mode.label), -2));
+			}
+			((MenuFrame) windowModes.getPopupMenuFrame()).setItems(this.uiViewport, modes);
+			this.windowModeMenu = windowModes;
+			setUpPopup("EscOptionsWindowModeMenu", index -> this.windowMode = index);
+		}
+		else if (GameOptions.isVSyncAdjustable()) {
 			disablePopup("EscOptionsWindowModeMenu", this.rootFrame.getTemplates().getDecoratedString(
 					Gdx.graphics.isFullscreen() ? "WINDOW_MODE_FULLSCREEN" : "WINDOW_MODE_WINDOWED"));
 		}
 		// The panel has no lines for these two; the lights and occlusion lines, which no setting backs, make room.
 		final List<String> scales = new ArrayList<>();
 		for (final int percent : GraphicsSettings.RENDER_SCALES) {
-			scales.add(percent + "%");
+			scales.add(LauncherText.inGame("options_percent", percent));
 		}
 		if (RenderScaleStore.Holder.get() != null) {
 			this.renderScaleMenu = reuseLine("EscOptionsLightsMenu", "LightsLabel",
@@ -1192,6 +1311,101 @@ final class GameOptionsDialog {
 						LauncherText.inGame(LauncherOptions.SHOW_CLOCK.label));
 		this.showActions = addCheckBox("SmashShowActions", "SmashShowClock", "SMASH_SHOW_APM",
 				LauncherText.inGame(LauncherOptions.SHOW_ACTIONS.label));
+		addGraphicsSwitch(true, false, "SmashEdgeSmoothing", "options_edge_smoothing", GameOptions::isEdgeSmoothing,
+				GameOptions::setEdgeSmoothing, Feature.EDGE_SMOOTHING);
+		addGraphicsSwitch(GameOptions.availableHdWaterDetail(), true, "SmashWaterDetail", "options_water_detail",
+				GameOptions::isHdWaterDetail, GameOptions::setHdWaterDetail, Feature.WATER_DETAIL);
+		addGraphicsSwitch(GameOptions.availableGroundGrass(), true, "SmashGroundGrass", "options_ground_grass",
+				GameOptions::isGroundGrass, GameOptions::setGroundGrass, Feature.GROUND_GRASS);
+		addGraphicsSwitch(GameOptions.offersAmbientOcclusion(), true, "SmashAmbientOcclusion",
+				"options_ambient_occlusion", GameOptions::isAmbientOcclusion, GameOptions::setAmbientOcclusion,
+				Feature.AMBIENT_OCCLUSION);
+		addGraphicsSwitch(GameOptions.availableDepthOfField(), false, "SmashDepthOfField", "options_depth_of_field",
+				GameOptions::isDepthOfField, GameOptions::setDepthOfField, Feature.DEPTH_OF_FIELD);
+		addGraphicsSwitch(GameOptions.availableReforgedParticles(), true, "SmashReforgedParticles",
+				"options_reforged_particles", GameOptions::isReforgedParticles, GameOptions::setReforgedParticles, null);
+		addGraphicsSwitch(GameOptions.offersPointShadows() && GameOptions.availablePointShadows(), true,
+				"SmashPointShadows", "options_point_shadows", GameOptions::isPointShadows, GameOptions::setPointShadows, Feature.POINT_SHADOWS);
+	}
+
+	/** An on/off setting of the video page that only some builds and some graphics have. */
+	private static final class GraphicsSwitch {
+		final CheckBoxFrame box;
+		final UIFrame label;
+		final boolean packageOnly;
+		final Predicate<GameOptions> get;
+		final BiConsumer<GameOptions, Boolean> set;
+		/** What the device may have refused to draw, or null. */
+		final Feature feature;
+
+		GraphicsSwitch(final CheckBoxFrame box, final UIFrame label, final boolean packageOnly,
+				final Predicate<GameOptions> get, final BiConsumer<GameOptions, Boolean> set, final Feature feature) {
+			this.box = box;
+			this.label = label;
+			this.packageOnly = packageOnly;
+			this.get = get;
+			this.set = set;
+			this.feature = feature;
+		}
+	}
+
+	private void addGraphicsSwitch(final boolean available, final boolean packageOnly, final String name,
+			final String text, final Predicate<GameOptions> get, final BiConsumer<GameOptions, Boolean> set,
+			final Feature feature) {
+		final CheckBoxFrame box = !available || (this.showActions == null) ? null
+				: addCheckBox(name, "SmashShowActions", name, LauncherText.inGame(text));
+		if (box != null) {
+			this.graphicsSwitches.add(new GraphicsSwitch(box, frame(name + "Label"), packageOnly, get, set,
+					feature));
+		}
+	}
+
+	/** The switches the graphics of the game have stand under each other without gaps. */
+	private void readGraphicsSwitches(final GameOptions options) {
+		for (final GraphicsSwitch one : this.graphicsSwitches) {
+			final boolean shown = !one.packageOnly || options.isStartedReforged();
+			one.box.setVisible(shown);
+			setVisible(one.label, shown);
+			final boolean refused = (one.feature != null) && options.isRefused(one.feature);
+			one.box.setChecked(!refused && one.get.test(options));
+			one.box.setEnabled(!refused);
+			if (refused) {
+				one.box.setTipWhenDisabled(true);
+				this.host.tip(one.box, LauncherText.inGame("options_refused_tip"));
+			}
+		}
+	}
+
+	private void writeGraphicsSwitches(final GameOptions options) {
+		for (final GraphicsSwitch one : this.graphicsSwitches) {
+			if (one.box.isVisible() && one.box.isEnabled()) {
+				one.set.accept(options, one.box.isChecked());
+			}
+		}
+	}
+
+	/** The rows under the panel's own, or beside them where the screen is too low. */
+	private void fitVideo() {
+		final float own = PANEL_HEIGHT + CLOCK_ROW_GAP;
+		UIFrame first = null;
+		UIFrame above = this.showActions;
+		int shown = 0;
+		for (final GraphicsSwitch one : this.graphicsSwitches) {
+			if (one.box.isVisible()) {
+				one.box.addSetPoint(new SetPoint(FramePoint.TOPLEFT, above, FramePoint.BOTTOMLEFT, 0, 0));
+				first = first != null ? first : one.box;
+				above = one.box;
+				shown++;
+			}
+		}
+		fit(PANEL_WIDTH, own + (shown * GRAPHICS_SWITCH_ROW_HEIGHT));
+		if ((first != null) && (this.holder.getFramePointY(FramePoint.BOTTOM) < this.rootFrame
+				.getFramePointY(FramePoint.BOTTOM))) {
+			first.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.optionsPanel, FramePoint.TOPLEFT,
+					GameUI.convertX(this.uiViewport, COLUMN_LEFT + COLUMN_WIDTH),
+					GameUI.convertY(this.uiViewport, -SECOND_COLUMN_TOP)));
+			fit(PANEL_WIDTH + COLUMN_WIDTH, own);
+		}
 	}
 
 	/**
@@ -1426,18 +1640,26 @@ final class GameOptionsDialog {
 	}
 
 	private void fit() {
+		if (this.activePanel == this.videoPanel) {
+			fitVideo();
+			return;
+		}
 		if (this.activePanel != this.gameplayPanel) {
-			fit(PANEL_WIDTH, PANEL_HEIGHT + (this.activePanel == this.videoPanel ? CLOCK_ROW_GAP : 0));
+			fit(PANEL_WIDTH, PANEL_HEIGHT);
 			return;
 		}
 		final float own = PANEL_HEIGHT + (this.teamHealthBars != null ? TEAM_BARS_ROW_HEIGHT : 0)
 				+ (this.goldmineCounter != null ? GOLDMINE_ROW_HEIGHT : 0)
-				+ (this.cooldownNumbers != null ? COOLDOWN_NUMBERS_ROW_HEIGHT : 0);
+				+ (this.cooldownNumbers != null ? COOLDOWN_NUMBERS_ROW_HEIGHT : 0)
+				+ (this.damageNumbers != null ? DAMAGE_NUMBERS_ROW_HEIGHT : 0);
 		if (this.arenaMode || (this.furtherRows == null)) {
 			fit(PANEL_WIDTH, own);
 			return;
 		}
-		float further = HERO_COLORS_ROWS_HEIGHT + (this.customFolderRow ? CUSTOM_FOLDER_ROWS_HEIGHT : 0)
+		float further = HERO_COLORS_ROWS_HEIGHT + (this.enemyHealthBars != null ? HEALTH_BAR_ROWS_HEIGHT : 0)
+				+ (this.smoothZoom != null ? SMOOTH_ZOOM_ROW_HEIGHT : 0)
+				+ (this.keepReplays != null ? KEEP_REPLAYS_ROW_HEIGHT : 0)
+				+ (this.customFolderRow ? CUSTOM_FOLDER_ROWS_HEIGHT : 0)
 				+ (this.touchRows ? TOUCH_ROWS_HEIGHT : 0) + (this.groupSize != null ? GROUP_ROW_HEIGHT : 0)
 				+ (this.touchPoint != null ? TOUCH_POINT_ROW_HEIGHT : 0)
 				+ ((this.invertMouseY != null) && this.invertMouseY.isVisible() ? MOUSE_ROWS_HEIGHT : 0);
@@ -1449,10 +1671,11 @@ final class GameOptionsDialog {
 					GameUI.convertY(this.uiViewport, -0.004f)));
 			further -= arena ? 0 : ARENA_BUTTON_ROW_HEIGHT;
 		}
-		this.furtherRows.addSetPoint(new SetPoint(FramePoint.TOPLEFT, frame("CooldownNumbersCheckBox"),
+		this.furtherRows.addSetPoint(new SetPoint(FramePoint.TOPLEFT, frame("DamageNumbersCheckBox"),
 				FramePoint.BOTTOMLEFT, 0, GameUI.convertY(this.uiViewport, -0.004f)));
 		fit(PANEL_WIDTH, own + further);
-		if (this.holder.getFramePointY(FramePoint.BOTTOM) < this.rootFrame.getFramePointY(FramePoint.BOTTOM)) {
+		if (this.holder.getFramePointY(FramePoint.BOTTOM) < (this.rootFrame.getFramePointY(FramePoint.BOTTOM)
+				+ GameUI.convertY(this.uiViewport, TIP_ROOM))) {
 			this.furtherRows.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.optionsPanel, FramePoint.TOPLEFT,
 					GameUI.convertX(this.uiViewport, COLUMN_LEFT + COLUMN_WIDTH),
 					GameUI.convertY(this.uiViewport, -SECOND_COLUMN_TOP)));
@@ -1469,7 +1692,7 @@ final class GameOptionsDialog {
 	private void accept() {
 		final GameOptions options = GameOptions.get();
 		this.activeWrite.run();
-		options.save();
+		options.saveInBackground();
 		options.apply();
 		this.host.applied();
 		showOptionsPanel();
@@ -1487,20 +1710,25 @@ final class GameOptionsDialog {
 		if (this.schemeButton != null) {
 			showTouchScheme(this.schemeButton);
 		}
-		if ((this.arenaButton != null) && (this.arenaButton.getButtonText() instanceof StringFrame)) {
-			this.rootFrame.setText((StringFrame) this.arenaButton.getButtonText(), LauncherText.inGame("options_arena_open"));
-		}
+		showButtonText(this.arenaButton, LauncherText.inGame("options_arena_open"));
 		setSlider(this.mouseScroll, options.getMouseScroll());
 		setSlider(this.keyScroll, options.getKeyboardScroll());
 		check(this.mouseScrollDisable, options.isMouseScrollDisabled());
 		check(this.tooltips, options.isEnhancedTooltips());
 		check(this.healthBars, options.isAlwaysShowStatusBars());
+		check(this.damagedHealthBars, options.getHealthBarMode() == GameOptions.HEALTH_BARS_DAMAGED);
+		check(this.allyHealthBars, options.isAllyHealthBars());
+		check(this.enemyHealthBars, options.isEnemyHealthBars());
+		check(this.keepReplays, options.isKeepEveryReplay());
 		check(this.formationToggle, options.isFormationToggle());
 		check(this.cinematicPortraits, options.isCinematicPortraits());
 		check(this.newHeroBars, options.isNewHeroBars());
 		check(this.teamHealthBars, options.isTeamColoredHealthBars());
+		check(this.sideHealthBars, options.getHealthBarColors() == LauncherOptions.HEALTH_BAR_COLORS_BY_SIDE);
 		check(this.goldmineCounter, options.isGoldmineCounter());
 		check(this.cooldownNumbers, options.isCooldownNumbers());
+		check(this.damageNumbers, options.isDamageNumbers());
+		check(this.smoothZoom, options.isSmoothZoom());
 		showHeroColors(options.getHeroMinimapColors());
 		check(this.touchPoint, options.isShowTouchPoint());
 		readPointerRows();
@@ -1512,16 +1740,38 @@ final class GameOptionsDialog {
 		options.setKeyboardScroll(value(this.keyScroll, options.getKeyboardScroll()));
 		options.setMouseScrollDisabled(checked(this.mouseScrollDisable, options.isMouseScrollDisabled()));
 		options.setEnhancedTooltips(checked(this.tooltips, options.isEnhancedTooltips()));
-		options.setAlwaysShowStatusBars(checked(this.healthBars, options.isAlwaysShowStatusBars()));
+		if (checked(this.healthBars, options.isAlwaysShowStatusBars())) {
+			options.setHealthBarMode(GameOptions.HEALTH_BARS_ALWAYS);
+		}
+		else {
+			options.setHealthBarMode(checked(this.damagedHealthBars,
+					options.getHealthBarMode() == GameOptions.HEALTH_BARS_DAMAGED) ? GameOptions.HEALTH_BARS_DAMAGED
+							: GameOptions.HEALTH_BARS_ON_KEY);
+		}
+		options.setAllyHealthBars(checked(this.allyHealthBars, options.isAllyHealthBars()));
+		options.setEnemyHealthBars(checked(this.enemyHealthBars, options.isEnemyHealthBars()));
+		options.setKeepEveryReplay(checked(this.keepReplays, options.isKeepEveryReplay()));
 		options.setFormationToggle(checked(this.formationToggle, options.isFormationToggle()));
 		options.setCinematicPortraits(checked(this.cinematicPortraits, options.isCinematicPortraits()));
 		options.setNewHeroBars(checked(this.newHeroBars, options.isNewHeroBars()));
-		options.setTeamColoredHealthBars(checked(this.teamHealthBars, options.isTeamColoredHealthBars()));
+		if (checked(this.teamHealthBars, options.isTeamColoredHealthBars())) {
+			options.setHealthBarColors(LauncherOptions.HEALTH_BAR_COLORS_OF_TEAM);
+		}
+		else {
+			options.setHealthBarColors(checked(this.sideHealthBars,
+					options.getHealthBarColors() == LauncherOptions.HEALTH_BAR_COLORS_BY_SIDE)
+							? LauncherOptions.HEALTH_BAR_COLORS_BY_SIDE
+							: LauncherOptions.HEALTH_BAR_COLORS_BY_LIFE);
+		}
 		// Kept unset while the player leaves it, so that it goes on following the graphics.
 		if (checked(this.goldmineCounter, options.isGoldmineCounter()) != options.isGoldmineCounter()) {
 			options.setGoldmineCounter(!options.isGoldmineCounter());
 		}
 		options.setCooldownNumbers(checked(this.cooldownNumbers, options.isCooldownNumbers()));
+		if (checked(this.damageNumbers, options.isDamageNumbers()) != options.isDamageNumbers()) {
+			options.setDamageNumbers(!options.isDamageNumbers());
+		}
+		options.setSmoothZoom(checked(this.smoothZoom, options.isSmoothZoom()));
 		options.setHeroMinimapColors(this.heroColors);
 		options.setShowTouchPoint(checked(this.touchPoint, options.isShowTouchPoint()));
 		writePointerRows();
@@ -1537,6 +1787,10 @@ final class GameOptionsDialog {
 		this.unitShadows = options.shownShadowQuality();
 		showPopupValue((PopupMenuFrame) frame("EscOptionsParticlesMenu"), this.particles);
 		showPopupValue((PopupMenuFrame) frame("EscOptionsShadowsMenu"), this.unitShadows);
+		if (this.windowModeMenu != null) {
+			this.windowMode = ((FullscreenSwitch) Gdx.app).windowMode().ordinal();
+			showPopupValue(this.windowModeMenu, this.windowMode);
+		}
 		final RenderScaleStore store = RenderScaleStore.Holder.get();
 		if ((store != null) && (this.renderScaleMenu != null)) {
 			this.renderScale = GraphicsSettings.renderScaleChoice(store.percent());
@@ -1552,6 +1806,7 @@ final class GameOptionsDialog {
 		}
 		check(this.showClock, options.isShowClock());
 		check(this.showActions, options.isShowActions());
+		readGraphicsSwitches(options);
 	}
 
 	private void writeVideo() {
@@ -1564,6 +1819,12 @@ final class GameOptionsDialog {
 		}
 		if (this.unitShadows != options.shownShadowQuality()) {
 			options.setShadowQuality(this.unitShadows);
+		}
+		if (this.windowModeMenu != null) {
+			final FullscreenSwitch window = (FullscreenSwitch) Gdx.app;
+			if (this.windowMode != window.windowMode().ordinal()) {
+				window.setWindowMode(WindowMode.at(this.windowMode));
+			}
 		}
 		final RenderScaleStore store = RenderScaleStore.Holder.get();
 		if ((store != null) && (this.renderScaleMenu != null)) {
@@ -1580,6 +1841,7 @@ final class GameOptionsDialog {
 		}
 		options.setShowClock(checked(this.showClock, options.isShowClock()));
 		options.setShowActions(checked(this.showActions, options.isShowActions()));
+		writeGraphicsSwitches(options);
 	}
 
 	private void readSound() {

@@ -9,6 +9,10 @@ public class SetDebugLineNoInstruction implements JassInstruction {
 		this.lineNo = lineNo;
 	}
 
+	int getLineNo() {
+		return this.lineNo;
+	}
+
 	@Override
 	public void run(final JassThread thread) {
 		thread.stackFrame.debugLineNo = this.lineNo;

@@ -66,6 +66,9 @@ public class CDestructable extends CWidget implements SavedAddedFields {
 	private boolean scriptHidden;
 	/** The type a script made it look like, or null for its own; it stays of its own type in all else. */
 	private War3ID scriptSkin;
+	/** The tilt a script made it with, in degrees as its facing; never read by the game. */
+	private float scriptRoll;
+	private float scriptPitch;
 
 	public CDestructable(final int handleId, final float x, final float y, final float life,
 			final CDestructableType destTypeInstance, final RemovablePathingMapInstance pathingInstance,
@@ -113,6 +116,21 @@ public class CDestructable extends CWidget implements SavedAddedFields {
 
 	public void setScriptSkin(final War3ID scriptSkin) {
 		this.scriptSkin = scriptSkin;
+	}
+
+	/** How far it is turned about the line it faces along, in degrees. */
+	public float getScriptRoll() {
+		return this.scriptRoll;
+	}
+
+	/** How far its front is raised, in degrees. */
+	public float getScriptPitch() {
+		return this.scriptPitch;
+	}
+
+	public void setScriptTilt(final float scriptRoll, final float scriptPitch) {
+		this.scriptRoll = scriptRoll;
+		this.scriptPitch = scriptPitch;
 	}
 
 	/** Whether a script hid the destructable. */

@@ -255,7 +255,8 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbstractRangedBehaviorJass whichBehavior = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
-					if (whichBehavior == null) {
+					// without a struct of the script it has nothing that tells what it does
+					if ((whichBehavior == null) || (whichBehavior.getStructValue() == null)) {
 						return abilitybehaviorType.getNullValue();
 					}
 					final AbilityTarget target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
@@ -266,7 +267,8 @@ final class AbilityBehaviorNatives extends CommonNatives {
 				(arguments, globalScope, triggerScope) -> {
 					final CAbstractRangedBehaviorJass whichBehavior = nullable(arguments, 0,
 							ObjectJassValueVisitor.getInstance());
-					if (whichBehavior == null) {
+					// without a struct of the script it has nothing that tells what it does
+					if ((whichBehavior == null) || (whichBehavior.getStructValue() == null)) {
 						return abilitybehaviorType.getNullValue();
 					}
 					final AbilityTarget target = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
@@ -860,6 +862,8 @@ final class AbilityBehaviorNatives extends CommonNatives {
 			}
 		});
 	}
+
+	/** What a script answers to a check of its order button; without a check there is no one to answer. */
 	private void registerUsableChecks() {
 		jassProgramVisitor.getJassNativeManager().createNative("FailUsableCheckOnRequirement",
 				(arguments, globalScope, triggerScope) -> {
@@ -870,7 +874,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					}
 					final int techId = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
 					final int techLevel = arguments.get(2).visit(IntegerJassValueVisitor.getInstance());
-					orderCommandCard.getUsableReceiver().missingRequirement(new War3ID(techId), techLevel);
+					if (orderCommandCard.getUsableReceiver() != null) {
+						orderCommandCard.getUsableReceiver().missingRequirement(new War3ID(techId), techLevel);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("FailUsableCheckOnHeroLevelRequirement",
@@ -881,7 +887,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 						return null;
 					}
 					final int heroLevel = arguments.get(1).visit(IntegerJassValueVisitor.getInstance());
-					orderCommandCard.getUsableReceiver().missingHeroLevelRequirement(heroLevel);
+					if (orderCommandCard.getUsableReceiver() != null) {
+						orderCommandCard.getUsableReceiver().missingHeroLevelRequirement(heroLevel);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("FailUsableCheckOnCooldown",
@@ -894,7 +902,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					final float cooldownRemaining = arguments.get(1).visit(RealJassValueVisitor.getInstance())
 							.floatValue();
 					final float cooldown = arguments.get(2).visit(RealJassValueVisitor.getInstance()).floatValue();
-					orderCommandCard.getUsableReceiver().cooldownNotYetReady(cooldownRemaining, cooldown);
+					if (orderCommandCard.getUsableReceiver() != null) {
+						orderCommandCard.getUsableReceiver().cooldownNotYetReady(cooldownRemaining, cooldown);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("FailUsableCheckTechMaxReached",
@@ -904,7 +914,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (orderCommandCard == null) {
 						return null;
 					}
-					orderCommandCard.getUsableReceiver().techtreeMaximumReached();
+					if (orderCommandCard.getUsableReceiver() != null) {
+						orderCommandCard.getUsableReceiver().techtreeMaximumReached();
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("FailUsableCheckWithMessage",
@@ -915,7 +927,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 						return null;
 					}
 					final String message = shownText(arguments, 1);
-					orderCommandCard.getUsableReceiver().activationCheckFailed(message);
+					if (orderCommandCard.getUsableReceiver() != null) {
+						orderCommandCard.getUsableReceiver().activationCheckFailed(message);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("FailTargetCheckWithMessage",
@@ -926,7 +940,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 						return null;
 					}
 					final String message = shownText(arguments, 1);
-					orderCommandCard.getTargetReceiver().targetCheckFailed(message);
+					if (orderCommandCard.getTargetReceiver() != null) {
+						orderCommandCard.getTargetReceiver().targetCheckFailed(message);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PassTargetCheck",
@@ -937,7 +953,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 						return null;
 					}
 					final Object finalizedTarget = nullable(arguments, 1, ObjectJassValueVisitor.getInstance());
-					orderCommandCard.getTargetReceiver().targetOk(finalizedTarget);
+					if (orderCommandCard.getTargetReceiver() != null) {
+						orderCommandCard.getTargetReceiver().targetOk(finalizedTarget);
+					}
 					return null;
 				});
 		jassProgramVisitor.getJassNativeManager().createNative("PassUsableCheck",
@@ -947,7 +965,9 @@ final class AbilityBehaviorNatives extends CommonNatives {
 					if (orderCommandCard == null) {
 						return null;
 					}
-					orderCommandCard.getUsableReceiver().useOk();
+					if (orderCommandCard.getUsableReceiver() != null) {
+						orderCommandCard.getUsableReceiver().useOk();
+					}
 					return null;
 				});
 	}

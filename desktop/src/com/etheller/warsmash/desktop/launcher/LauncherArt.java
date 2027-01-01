@@ -41,8 +41,21 @@ import com.etheller.warsmash.util.StringBundle;
  * read straight from the data source beside the window and drawn once they are there.
  */
 final class LauncherArt {
-	private static final String CHARACTERS = FreeTypeFontGenerator.DEFAULT_CHARS
-			+ "\u00b7\u2026\u2013\u2014\u203a\u2039\u00a9\u00ae\u00b0\u00d7\u2022\u2019\u201c\u201d\u00e9\u00f6\u00fc";
+	/**
+	 * The signs a font is made with; any other is drawn when a text first has it. A page is drawn in many sizes, and
+	 * every sign here is drawn and kerned with all the others for each of them while the window waits.
+	 */
+	private static final String CHARACTERS = signs();
+
+	private static String signs() {
+		final StringBuilder signs = new StringBuilder();
+		// The first sign stands for those the font lacks.
+		signs.append('\0');
+		for (char sign = '!'; sign < 0x7F; sign++) {
+			signs.append(sign);
+		}
+		return signs.toString();
+	}
 
 	/** A frame cut into its nine parts; the middle may be absent. */
 	static final class Frame {
@@ -215,6 +228,11 @@ final class LauncherArt {
 			this.images.put(picture.key, region);
 		}
 		return this.first.isEmpty();
+	}
+
+	/** Whether pictures are on their way, of which each frame takes a few. */
+	boolean isReading() {
+		return this.pictures.awaitsAny();
 	}
 
 	/** Draws from now on with the look that goes with the menu picture. */

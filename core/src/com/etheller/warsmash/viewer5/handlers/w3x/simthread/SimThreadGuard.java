@@ -32,6 +32,7 @@ public final class SimThreadGuard {
 
 	private static volatile Thread simThread;
 	private static volatile Thread glThread;
+	private static volatile Thread loadingThread;
 	private static volatile boolean renderOwnsSimulation;
 	private static volatile boolean renderHoldsSimulation;
 	private static volatile boolean threadsAlternate;
@@ -115,9 +116,14 @@ public final class SimThreadGuard {
 		threadsAlternate = alternate;
 	}
 
+	/** The helper of the render thread that loads a map with it, one at a time; null once it is done. */
+	public static void loadsMap(final Thread thread) {
+		loadingThread = thread;
+	}
+
 	/** Code that reads or writes simulation state. */
 	public static void assertSim() {
-		if (ENABLED && !((renderOwnsSimulation || renderHoldsSimulation || threadsAlternate)
+		if (ENABLED && (Thread.currentThread() != loadingThread) && !((renderOwnsSimulation || renderHoldsSimulation || threadsAlternate)
 				&& (Thread.currentThread() == glThread))) {
 			check(simThread, "simulation");
 		}

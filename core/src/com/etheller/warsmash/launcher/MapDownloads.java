@@ -7,26 +7,21 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLDecoder;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
-import java.util.zip.ZipInputStream;
+import java.util.function.BooleanSupplier;
 
 import com.etheller.warsmash.parsers.w3x.UnpackedMapRestore;
 import com.etheller.warsmash.parsers.w3x.War3Campaign;
@@ -44,12 +39,9 @@ public final class MapDownloads {
 	public static final long MAX_BYTES = 128L << 20;
 	/** The most a downloaded campaign, an archive or a file of no known kind may be: campaigns carry their own models and sounds. */
 	public static final long MAX_CAMPAIGN_BYTES = 2L << 30;
-	private static final int MAX_ARCHIVE_DEPTH = 2;
 	/** The most folders and names a file may lie below the folder of a map that is kept unpacked. */
 	private static final int MAX_MAP_FOLDER_DEPTH = 8;
 	private static final String MAP_INFORMATION = "war3map.w3i";
-	/** The fixed part of the record at the end of a zip, which a comment of up to 65535 bytes can follow. */
-	private static final int ZIP_END_LENGTH = 22;
 	private static final String PART = ".part";
 	/** A file of an archive that is being installed, beside the archive. */
 	private static final String ENTRY = ".entry";
@@ -60,6 +52,12 @@ public final class MapDownloads {
 	private static final int MAX_REDIRECTS = 5;
 	private static final int CONNECT_MILLIS = 15000;
 	private static final int READ_MILLIS = 30000;
+	/** How often a download whose connection was lost goes on by itself without getting a byte further. */
+	private static final int MAX_TRIES = 4;
+	/** The wait before the first of these tries; each one after it waits twice as long. */
+	private static final long RETRY_MILLIS = 1000;
+	/** How long the part of a download is kept for the player to go on with it. */
+	private static final long KEEP_PART_MILLIS = 7L * 24 * 60 * 60 * 1000;
 
 	private MapDownloads() {
 	}
@@ -101,7 +99,7 @@ public final class MapDownloads {
 	/** Whether a file name is one the sites' maps come as: a map, a custom campaign or an archive of them. */
 	public static boolean isInstallable(final String name) {
 		return (name != null) && (CustomContent.mapFileName(name) != null || CustomCampaigns.isCampaignName(name)
-				|| isZipName(name));
+				|| isArchiveName(name));
 	}
 
 	/** The most a download of this name may be: a map is small, anything else may be a campaign or an archive of them. */
@@ -119,15 +117,17 @@ public final class MapDownloads {
 
 	/** Whether a name is an archive kind the launcher has no way to open (the player unpacks it and picks the files). */
 	public static boolean isUnsupportedArchive(final String name) {
+		return (name != null) && name.toLowerCase(Locale.ROOT).endsWith(MapArchive.RAR);
+	}
+
+	/** Whether a name is an archive kind the launcher opens. */
+	static boolean isArchiveName(final String name) {
 		if (name == null) {
 			return false;
 		}
 		final String lower = name.toLowerCase(Locale.ROOT);
-		return lower.endsWith(".rar") || lower.endsWith(".7z");
-	}
-
-	static boolean isZipName(final String name) {
-		return (name != null) && name.toLowerCase(Locale.ROOT).endsWith(".zip") && name.length() > 4;
+		return (lower.endsWith(MapArchive.ZIP) && (lower.length() > MapArchive.ZIP.length()))
+				|| (lower.endsWith(MapArchive.SEVEN_ZIP) && (lower.length() > MapArchive.SEVEN_ZIP.length()));
 	}
 
 	/**
@@ -243,24 +243,96 @@ public final class MapDownloads {
 
 	/**
 	 * Fetches an address into a file: https only (http for this machine's own addresses), redirects followed a few
-	 * times, a limit on the size, a stop when the player cancels. The file is not kept when anything fails.
+	 * times, a limit on the size, a stop when the player cancels. A lost connection is taken up again where the site
+	 * can go on from the middle of a file; when it stays lost, the part is kept, also over the end of the app, and the
+	 * next download of the same file goes on from it. The file is not kept when anything else fails.
 	 *
 	 * @return the name the answer gives the file, or null
+	 * @throws MapSources.Unavailable when the site cannot be reached, the connection stays lost or the site refuses
 	 */
 	public static String download(final String address, final Map<String, String> headers, final File to,
-			final java.util.function.BooleanSupplier cancelled, final Progress progress) throws IOException {
+			final BooleanSupplier cancelled, final Progress progress) throws IOException {
 		return download(address, headers, to, cancelled, progress, MAX_BYTES);
 	}
 
-	/** Like {@link #download(String, Map, File, java.util.function.BooleanSupplier, Progress)} with the limit on the size given. */
+	/** Like {@link #download(String, Map, File, BooleanSupplier, Progress)} with the limit on the size given. */
 	public static String download(final String address, final Map<String, String> headers, final File to,
-			final java.util.function.BooleanSupplier cancelled, final Progress progress, final long limit)
+			final BooleanSupplier cancelled, final Progress progress, final long limit) throws IOException {
+		return download(address, headers, to, cancelled, progress, limit, RETRY_MILLIS);
+	}
+
+	static String download(final String address, final Map<String, String> headers, final File to,
+			final BooleanSupplier cancelled, final Progress progress, final long limit, final long retryMillis)
 			throws IOException {
-		String current = address;
-		final File parent = to.getParentFile();
-		if ((parent != null) && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+		final File parent = to.getAbsoluteFile().getParentFile();
+		if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
 			throw new IOException("No folder " + parent);
 		}
+		final DownloadPart part = new DownloadPart(to);
+		int tries = 0;
+		boolean gained = false;
+		while (true) {
+			final long before = part.length();
+			try {
+				return fetch(address, headers, part, cancelled, progress, limit);
+			}
+			catch (final Cancelled e) {
+				part.delete();
+				throw e;
+			}
+			catch (final Lost e) {
+				if (part.length() > before) {
+					gained = true;
+					tries = 0;
+				}
+				if (!part.canGoOn()) {
+					part.delete();
+					throw new MapSources.Unavailable(MapSources.Why.NETWORK, e.getMessage(), e);
+				}
+				// Without a byte since the player asked for it there is no connection yet that could come back.
+				if (!gained || (tries == MAX_TRIES)) {
+					throw new MapSources.Unavailable(MapSources.Why.NETWORK, e.getMessage(), e);
+				}
+				LauncherLog.w("The connection was lost after " + part.length() + " bytes", e);
+				if (!pause(retryMillis << tries++, cancelled)) {
+					part.delete();
+					throw new Cancelled();
+				}
+			}
+		}
+	}
+
+	/** The connection could not be made or ended before the file did. */
+	private static final class Lost extends IOException {
+		private static final long serialVersionUID = 1L;
+
+		Lost(final String message, final Throwable cause) {
+			super(message, cause);
+		}
+	}
+
+	/** @return false when the player cancelled meanwhile */
+	private static boolean pause(final long millis, final BooleanSupplier cancelled) throws IOException {
+		try {
+			for (long left = millis; left > 0; left -= 100) {
+				if ((cancelled != null) && cancelled.getAsBoolean()) {
+					return false;
+				}
+				Thread.sleep(Math.min(left, 100));
+			}
+		}
+		catch (final InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IOException("interrupted", e);
+		}
+		return true;
+	}
+
+	private static String fetch(final String address, final Map<String, String> headers, final DownloadPart part,
+			final BooleanSupplier cancelled, final Progress progress, final long limit) throws IOException {
+		String current = address;
+		final String host = checked(address).getHost();
+		boolean goOn = part.canGoOn() && part.isFrom(host);
 		for (int hops = 0; hops <= MAX_REDIRECTS; hops++) {
 			final URL url = checked(current);
 			final HttpURLConnection connection = (HttpURLConnection) url.openConnection();
@@ -276,7 +348,18 @@ public final class MapDownloads {
 						}
 					}
 				}
-				final int code = connection.getResponseCode();
+				// Android asks for a packed answer by itself, whose length says nothing about the file.
+				connection.setRequestProperty("Accept-Encoding", "identity");
+				if (goOn) {
+					part.ask(connection);
+				}
+				final int code;
+				try {
+					code = connection.getResponseCode();
+				}
+				catch (final IOException e) {
+					throw new Lost("No answer", e);
+				}
 				if ((code >= 300) && (code < 400)) {
 					final String next = connection.getHeaderField("Location");
 					if (next == null) {
@@ -285,21 +368,41 @@ public final class MapDownloads {
 					current = new URL(url, next).toString();
 					continue;
 				}
-				if (code != 200) {
-					throw new IOException("HTTP " + code);
+				final String named = fileName(current, connection.getHeaderField("Content-Disposition"));
+				if (goOn && ((code == 416) || ((code == 206) && !part.isAnswer(connection, named)))) {
+					// Another file than the one the part is of.
+					goOn = false;
+					current = address;
+					continue;
 				}
-				final long total = connection.getContentLengthLong();
+				final boolean rest = goOn && (code == 206);
+				if (!rest && (code != 200)) {
+					if (goOn && (code >= 500)) {
+						throw new Lost("HTTP " + code, null);
+					}
+					throw new MapSources.Unavailable(MapSources.Why.REFUSED, "HTTP " + code, null);
+				}
+				if (!rest) {
+					part.delete();
+				}
+				final long total = rest ? part.total() : connection.getContentLengthLong();
 				if (total > limit) {
+					part.delete();
 					throw new IOException("Too large: " + total);
 				}
 				if (total > 0) {
-					final long free = (parent != null ? parent : to.getAbsoluteFile().getParentFile()).getUsableSpace();
-					if (free < total) {
-						throw new CustomContent.ImportException(CustomContent.Problem.NO_SPACE, null, total, free);
+					final long free = part.free();
+					if (free < (total - part.length())) {
+						final long needed = total - part.length();
+						part.delete();
+						throw new CustomContent.ImportException(CustomContent.Problem.NO_SPACE, null, needed, free);
 					}
 				}
-				final String named = fileName(current, connection.getHeaderField("Content-Disposition"));
-				copy(connection.getInputStream(), to, total, cancelled, progress, limit);
+				if (!rest) {
+					part.begin(host, named, connection);
+				}
+				copy(connection, part, total, cancelled, progress, limit);
+				part.finished();
 				return named.isEmpty() ? null : named;
 			}
 			finally {
@@ -309,18 +412,27 @@ public final class MapDownloads {
 		throw new IOException("Too many redirects");
 	}
 
-	private static void copy(final InputStream source, final File to, final long total,
-			final java.util.function.BooleanSupplier cancelled, final Progress progress, final long limit)
-			throws IOException {
-		boolean done = false;
-		try (InputStream in = source; OutputStream out = new FileOutputStream(to)) {
+	/** Adds what the connection still brings to the part. */
+	private static void copy(final HttpURLConnection connection, final DownloadPart part, final long total,
+			final BooleanSupplier cancelled, final Progress progress, final long limit) throws IOException {
+		boolean keep = false;
+		try (OutputStream out = new FileOutputStream(part.file, true)) {
 			final byte[] buffer = new byte[32768];
-			long count = 0;
+			long count = part.length();
 			long reported = 0;
-			int n;
-			while ((n = in.read(buffer)) >= 0) {
+			while (true) {
+				final int n;
+				try {
+					n = connection.getInputStream().read(buffer);
+				}
+				catch (final IOException e) {
+					throw new Lost("The connection was lost", e);
+				}
 				if ((cancelled != null) && cancelled.getAsBoolean()) {
 					throw new Cancelled();
+				}
+				if (n < 0) {
+					break;
 				}
 				count += n;
 				if (count > limit) {
@@ -332,14 +444,31 @@ public final class MapDownloads {
 					progress.bytes(count, total);
 				}
 			}
+			if ((total > 0) && (count < total)) {
+				throw new Lost("The answer ended after " + count + " of " + total + " bytes", null);
+			}
 			if (progress != null) {
 				progress.bytes(count, total >= 0 ? total : count);
 			}
-			done = true;
+			keep = true;
+		}
+		catch (final Lost e) {
+			keep = true;
+			throw e;
+		}
+		catch (final Cancelled e) {
+			throw e;
+		}
+		catch (final IOException e) {
+			final long free = part.free();
+			if (free < CustomContent.MIN_FREE_UNKNOWN) {
+				throw new CustomContent.ImportException(CustomContent.Problem.NO_SPACE, e, Math.max(0, total), free);
+			}
+			throw e;
 		}
 		finally {
-			if (!done) {
-				to.delete();
+			if (!keep) {
+				part.delete();
 			}
 		}
 	}
@@ -364,16 +493,25 @@ public final class MapDownloads {
 	 */
 	public static List<Installed> install(final File root, final File downloaded, final String name)
 			throws CustomContent.ImportException, IOException {
-		return install(root, downloaded, name, MAX_CAMPAIGN_BYTES);
+		return install(root, downloaded, name, () -> false);
+	}
+
+	/** Like {@link #install(File, File, String)}; until a map is put in its place, a cancel leaves everything as it was. */
+	public static List<Installed> install(final File root, final File downloaded, final String name,
+			final BooleanSupplier cancelled) throws CustomContent.ImportException, IOException {
+		return install(root, downloaded, name, MAX_CAMPAIGN_BYTES, cancelled);
 	}
 
 	/** @param limit the most an archive may unpack to */
-	static List<Installed> install(final File root, final File downloaded, final String name, final long limit)
-			throws CustomContent.ImportException, IOException {
+	static List<Installed> install(final File root, final File downloaded, final String name, final long limit,
+			final BooleanSupplier cancelled) throws CustomContent.ImportException, IOException {
 		final List<Installed> made = new ArrayList<>();
 		final String typed = typedName(downloaded, name);
-		if (isZipName(typed)) {
-			made.addAll(installArchive(root, downloaded, limit));
+		if (isUnsupportedArchive(typed)) {
+			throw MapArchive.refused(new IOException("No way to open " + typed));
+		}
+		if (isArchiveName(typed)) {
+			made.addAll(installArchive(root, downloaded, limit, cancelled));
 			if (made.isEmpty()) {
 				throw new CustomContent.ImportException(CustomContent.Problem.NOT_A_MAP_NAME, null);
 			}
@@ -395,10 +533,10 @@ public final class MapDownloads {
 		if (base.indexOf('.') >= 0) {
 			return name;
 		}
-		try (InputStream in = new FileInputStream(file)) {
-			final byte[] head = new byte[4];
-			if ((in.read(head) == 4) && (head[0] == 'P') && (head[1] == 'K') && (head[2] == 3) && (head[3] == 4)) {
-				return base + ".zip";
+		try {
+			final String archive = MapArchive.kindOf(file);
+			if (archive != null) {
+				return base + archive;
 			}
 		}
 		catch (final IOException e) {
@@ -497,13 +635,13 @@ public final class MapDownloads {
 		}
 	}
 
-	/** What is taken out of an archive and the archives in it before any of it is installed. */
+	/** What is taken out of an archive before any of it is installed. */
 	private static final class Unpacked {
 		final List<UnpackedFile> files = new ArrayList<>();
 		final List<MapFolder> folders = new ArrayList<>();
-		/** The bytes unpacked so far, with those of the archives inside. */
+		/** The bytes unpacked so far. */
 		long bytes;
-		/** Why an archive inside was left out. */
+		/** Why there may be a map that was not taken out: it is in an archive inside this one. */
 		CustomContent.ImportException refused;
 
 		void delete() {
@@ -516,10 +654,8 @@ public final class MapDownloads {
 		}
 	}
 
-	/** An archive's own directory, which tells what is in it before anything is unpacked. */
+	/** What there is to take out of an archive, which its directory tells before anything is unpacked. */
 	private static final class Directory {
-		/** Archives made by older programs have their names in the writing of the country they come from. */
-		Charset names = StandardCharsets.UTF_8;
 		final List<MapFolder> folders = new ArrayList<>();
 		/** Bytes of what is taken out of the archive, as the archive states them, and of the largest file of it. */
 		long bytes;
@@ -527,34 +663,17 @@ public final class MapDownloads {
 	}
 
 	/**
-	 * Reads the directory of an archive, with the folders named like a map that hold the map information directly. A
-	 * folder inside another one is a part of that map. One that cannot be read tells nothing; the files are then taken
-	 * as they come.
+	 * Finds the folders named like a map that hold the map information directly. A folder inside another one is a part
+	 * of that map. Where the directory cannot be read there are none; the files are then taken as they come.
 	 */
-	private static Directory directory(final File root, final File zip, final int depth) {
-		for (final Charset names : new Charset[] { StandardCharsets.UTF_8, StandardCharsets.ISO_8859_1 }) {
-			try (ZipFile archive = new ZipFile(zip, names)) {
-				return directory(root, archive, depth, names);
-			}
-			catch (final IOException | RuntimeException e) {
-				LauncherLog.w("The directory of the archive cannot be read as " + names + ": " + zip, e);
-			}
-		}
-		return new Directory();
-	}
-
-	private static Directory directory(final File root, final ZipFile archive, final int depth, final Charset names) {
+	private static Directory directory(final File root, final List<MapArchive.Entry> files) {
 		final Directory directory = new Directory();
-		directory.names = names;
-		final List<ZipEntry> files = new ArrayList<>();
+		if (files == null) {
+			return directory;
+		}
 		final List<MapFolder> found = new ArrayList<>();
-		for (final Enumeration<? extends ZipEntry> entries = archive.entries(); entries.hasMoreElements();) {
-			final ZipEntry entry = entries.nextElement();
-			final String path = entry.getName().replace('\\', '/');
-			if (path.endsWith("/")) {
-				continue;
-			}
-			files.add(entry);
+		for (final MapArchive.Entry entry : files) {
+			final String path = entry.path;
 			final int file = path.lastIndexOf('/');
 			if ((file > 0) && MAP_INFORMATION.equalsIgnoreCase(path.substring(file + 1))) {
 				final String name = CustomContent.mapFileName(clean(path.substring(0, file)));
@@ -569,34 +688,17 @@ public final class MapDownloads {
 				directory.folders.add(folder);
 			}
 		}
-		for (final ZipEntry entry : files) {
-			final String path = entry.getName().replace('\\', '/');
-			if ((folderOf(directory.folders, path) != null) || isTaken(clean(path), depth)) {
-				directory.bytes += Math.max(0, entry.getSize());
-				directory.largest = Math.max(directory.largest, entry.getSize());
+		for (final MapArchive.Entry entry : files) {
+			if ((folderOf(directory.folders, entry.path) != null) || isTaken(clean(entry.path))) {
+				directory.bytes += entry.size;
+				directory.largest = Math.max(directory.largest, entry.size);
 			}
 		}
 		return directory;
 	}
 
-	private static boolean isTaken(final String name, final int depth) {
-		return (isZipName(name) && (depth < MAX_ARCHIVE_DEPTH)) || (CustomContent.mapFileName(name) != null)
-				|| CustomCampaigns.isCampaignName(name);
-	}
-
-	/** Whether the archive has its end, which one that was cut off has not, whatever can still be read of it. */
-	private static boolean hasEnd(final File zip) throws IOException {
-		try (RandomAccessFile file = new RandomAccessFile(zip, "r")) {
-			final byte[] end = new byte[(int) Math.min(file.length(), ZIP_END_LENGTH + 0xFFFF)];
-			file.seek(file.length() - end.length);
-			file.readFully(end);
-			for (int i = end.length - ZIP_END_LENGTH; i >= 0; i--) {
-				if ((end[i] == 'P') && (end[i + 1] == 'K') && (end[i + 2] == 5) && (end[i + 3] == 6)) {
-					return true;
-				}
-			}
-		}
-		return false;
+	private static boolean isTaken(final String name) {
+		return (CustomContent.mapFileName(name) != null) || CustomCampaigns.isCampaignName(name);
 	}
 
 	private static MapFolder folderOf(final List<MapFolder> folders, final String path) {
@@ -643,15 +745,18 @@ public final class MapDownloads {
 		return new Installed(target, false);
 	}
 
-	private static void unpack(final InputStream in, final File to, final Unpacked unpacked, final long limit)
-			throws IOException {
+	private static void unpack(final MapArchive archive, final File to, final Unpacked unpacked, final long limit,
+			final BooleanSupplier cancelled) throws IOException {
 		try (OutputStream out = new FileOutputStream(to)) {
 			final byte[] buffer = new byte[32768];
 			int n;
-			while ((n = in.read(buffer)) >= 0) {
+			while ((n = archive.read(buffer)) >= 0) {
+				if (cancelled.getAsBoolean()) {
+					throw new Cancelled();
+				}
 				unpacked.bytes += n;
 				if (unpacked.bytes > limit) {
-					throw new IOException("Archive unpacks too large");
+					throw MapArchive.refused(new IOException("Unpacks too large"));
 				}
 				out.write(buffer, 0, n);
 			}
@@ -659,22 +764,22 @@ public final class MapDownloads {
 	}
 
 	/** Takes everything out of the archive first, so that one with a damaged part changes nothing. */
-	private static List<Installed> installArchive(final File root, final File zip, final long limit)
-			throws CustomContent.ImportException, IOException {
-		AtomicFileWrite.sweep(zip, ENTRY);
+	private static List<Installed> installArchive(final File root, final File file, final long limit,
+			final BooleanSupplier cancelled) throws CustomContent.ImportException, IOException {
+		// Of any archive: one that failed is not always tried again.
+		for (final File left : AtomicFileWrite.leftovers(file.getAbsoluteFile().getParentFile(), ENTRY)) {
+			discard(left);
+		}
 		final Unpacked unpacked = new Unpacked();
 		try {
-			if (!hasEnd(zip)) {
-				throw new CustomContent.ImportException(CustomContent.Problem.UNREADABLE, null);
-			}
-			unzip(root, zip, zip, 0, unpacked, limit);
+			unpack(root, file, unpacked, limit, cancelled);
 			return install(root, unpacked);
 		}
-		catch (final CustomContent.ImportException e) {
+		catch (final CustomContent.ImportException | Cancelled e) {
 			throw e;
 		}
 		catch (final IOException | RuntimeException e) {
-			long free = zip.getAbsoluteFile().getParentFile().getUsableSpace();
+			long free = file.getAbsoluteFile().getParentFile().getUsableSpace();
 			if (root.isDirectory()) {
 				free = Math.min(free, root.getUsableSpace());
 			}
@@ -754,67 +859,50 @@ public final class MapDownloads {
 		return true;
 	}
 
-	/** @param outer the archive that was downloaded, beside which the files of those inside it are unpacked too */
-	private static void unzip(final File root, final File zip, final File outer, final int depth,
-			final Unpacked unpacked, final long limit) throws CustomContent.ImportException, IOException {
-		final Directory directory = directory(root, zip, depth);
-		if ((unpacked.bytes + directory.bytes) > limit) {
-			throw new IOException("Archive unpacks too large");
-		}
-		// The files are copied into their places one by one while the unpacked ones wait.
-		final long needed = directory.bytes + directory.largest;
-		final long free = outer.getAbsoluteFile().getParentFile().getUsableSpace();
-		if (free < needed) {
-			throw new CustomContent.ImportException(CustomContent.Problem.NO_SPACE, null, needed, free);
-		}
-		final List<MapFolder> folders = directory.folders;
-		if (!folders.isEmpty()) {
-			prepare(root, folders);
-			unpacked.folders.addAll(folders);
-		}
-		try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(new FileInputStream(zip)),
-				directory.names)) {
-			ZipEntry entry;
-			while ((entry = in.getNextEntry()) != null) {
-				final String path = entry.getName().replace('\\', '/');
-				if (path.endsWith("/")) {
-					continue;
+	private static void unpack(final File root, final File file, final Unpacked unpacked, final long limit,
+			final BooleanSupplier cancelled) throws CustomContent.ImportException, IOException {
+		try (MapArchive archive = MapArchive.open(file)) {
+			final Directory directory = directory(root, archive.files());
+			if (directory.bytes > limit) {
+				throw MapArchive.refused(new IOException("Unpacks too large"));
+			}
+			// The files are copied into their places one by one while the unpacked ones wait.
+			final long needed = directory.bytes + directory.largest;
+			final long free = file.getAbsoluteFile().getParentFile().getUsableSpace();
+			if (free < needed) {
+				throw new CustomContent.ImportException(CustomContent.Problem.NO_SPACE, null, needed, free);
+			}
+			final List<MapFolder> folders = directory.folders;
+			if (!folders.isEmpty()) {
+				prepare(root, folders);
+				unpacked.folders.addAll(folders);
+			}
+			String path;
+			while ((path = archive.next()) != null) {
+				if (cancelled.getAsBoolean()) {
+					throw new Cancelled();
 				}
 				final MapFolder folder = folderOf(folders, path);
 				if (folder != null) {
-					final File file = fileInFolder(folder.staging, path.substring(folder.path.length()));
-					if (file == null) {
+					final File to = fileInFolder(folder.staging, path.substring(folder.path.length()));
+					if (to == null) {
 						folder.refused = new CustomContent.ImportException(CustomContent.Problem.UNREADABLE, null);
 					}
 					else if (folder.refused == null) {
-						Files.createDirectories(file.getParentFile().toPath());
-						unpack(in, file, unpacked, limit);
+						Files.createDirectories(to.getParentFile().toPath());
+						unpack(archive, to, unpacked, limit, cancelled);
 					}
 					continue;
 				}
 				// Only the entry's own name is used; no path of the archive reaches the file system.
-				final String name = clean(entry.getName());
-				if (!isTaken(name, depth)) {
-					continue;
-				}
-				final File scratch = AtomicFileWrite.temporary(outer, ENTRY);
-				if (isZipName(name)) {
-					try {
-						unpack(in, scratch, unpacked, limit);
-						if (hasEnd(scratch)) {
-							unzip(root, scratch, outer, depth + 1, unpacked, limit);
-						}
-						else {
-							unpacked.refused = new CustomContent.ImportException(CustomContent.Problem.UNREADABLE, null);
-						}
-					}
-					finally {
-						scratch.delete();
-					}
-				}
-				else {
+				final String name = clean(path);
+				if (isTaken(name)) {
+					final File scratch = AtomicFileWrite.temporary(file, ENTRY);
 					unpacked.files.add(new UnpackedFile(scratch, name));
-					unpack(in, scratch, unpacked, limit);
+					unpack(archive, scratch, unpacked, limit, cancelled);
+				}
+				else if (isArchiveName(name) || isUnsupportedArchive(name)) {
+					unpacked.refused = MapArchive.refused(new IOException("An archive inside the archive: " + name));
 				}
 			}
 		}
@@ -863,6 +951,24 @@ public final class MapDownloads {
 		}
 		catch (final IOException e) {
 			LauncherLog.w("Unable to clear " + folder, e);
+		}
+	}
+
+	/**
+	 * Clears the folder downloads go to, for the start of the launcher: what the last one left half unpacked goes, and
+	 * so does a half fetched file, unless the player can still go on with it.
+	 */
+	public static void sweepDownloads(final File download) {
+		final DownloadPart part = new DownloadPart(download);
+		final boolean kept = part.canGoOn()
+				&& (download.lastModified() > (System.currentTimeMillis() - KEEP_PART_MILLIS));
+		final File[] files = download.getAbsoluteFile().getParentFile().listFiles();
+		if (files != null) {
+			for (final File file : files) {
+				if (!kept || !part.isOwn(file)) {
+					discard(file);
+				}
+			}
 		}
 	}
 

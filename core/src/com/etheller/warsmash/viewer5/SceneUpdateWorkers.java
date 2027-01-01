@@ -13,6 +13,7 @@ import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.util.FrameLimiter;
 import com.etheller.warsmash.util.PerfStats;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
 /**
  * Runs the part of a scene's instance updates that touches nothing but the instance itself (animation pose, bones,
@@ -281,11 +282,9 @@ public final class SceneUpdateWorkers {
 			knownWidth = width;
 			knownHeight = height;
 			refreshReadAt = now;
-			float target = Gdx.graphics.getDisplayMode().refreshRate;
-			if ((cap > 0) && ((target <= 0) || (cap < target))) {
-				target = cap;
-			}
-			targetSeconds = target > 0 ? 1f / target : 0;
+			final int refreshRate = Gdx.graphics.getDisplayMode().refreshRate;
+			final long capped = FrameLimiter.frameNanos(cap, GameOptions.screenRate());
+			targetSeconds = Math.max(refreshRate > 0 ? 1f / refreshRate : 0, capped / 1_000_000_000f);
 			if (changed) {
 				failedSwitchOffs = 0;
 				holdNanos = FIRST_HOLD_NANOS;

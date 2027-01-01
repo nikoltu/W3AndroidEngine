@@ -30,6 +30,7 @@ import com.etheller.warsmash.launcher.ScenePlacement;
 import com.etheller.warsmash.movie.MovieDecoders;
 import com.etheller.warsmash.movie.MoviePicture;
 import com.etheller.warsmash.movie.MovieTexture;
+import com.etheller.warsmash.util.TemporaryCopy;
 
 /**
  * A recorded menu or campaign scene of the game data, played over and over behind a launcher page as the device
@@ -37,6 +38,7 @@ import com.etheller.warsmash.movie.MovieTexture;
  * few pictures ahead, then drawn by the movies' shader. Without animations only its first picture is shown.
  */
 final class SceneRecording implements Runnable {
+	static final String COPY_PREFIX = "warsmash-scene";
 	/** Pictures decoded ahead of the one on screen. */
 	private static final int PICTURES = 3;
 	/** The scenes are 1920 wide at 30 frames a second, which two threads decode with room to spare. */
@@ -138,7 +140,7 @@ final class SceneRecording implements Runnable {
 	@Override
 	public void run() {
 		try {
-			play(file());
+			play();
 		}
 		catch (final IOException | RuntimeException | LinkageError e) {
 			if (!this.cancelled) {
@@ -150,21 +152,26 @@ final class SceneRecording implements Runnable {
 		}
 	}
 
-	/** The recording as a file FFmpeg can open: the data's own, else a copy that goes when the launcher does. */
-	private File file() throws IOException {
+	/** Plays the data's own file, as FFmpeg opens files only, else a copy that goes when the scene ends. */
+	private void play() throws IOException, InterruptedException {
 		final File file = this.data.getFile(this.path);
 		if ((file != null) && file.isFile()) {
-			return file;
+			play(file);
+			return;
 		}
-		final File copy = File.createTempFile("scene", ".webm");
-		copy.deleteOnExit();
-		try (InputStream in = this.data.getResourceAsStream(this.path)) {
-			if (in == null) {
-				throw new IOException("No " + this.path);
+		final File copy = TemporaryCopy.make(null, COPY_PREFIX, ".webm");
+		try {
+			try (InputStream in = this.data.getResourceAsStream(this.path)) {
+				if (in == null) {
+					throw new IOException("No " + this.path);
+				}
+				Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
 			}
-			Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
+			play(copy);
 		}
-		return copy;
+		finally {
+			copy.delete();
+		}
 	}
 
 	private void play(final File file) throws IOException, InterruptedException {

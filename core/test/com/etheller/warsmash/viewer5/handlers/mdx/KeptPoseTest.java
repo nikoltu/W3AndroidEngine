@@ -17,15 +17,19 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.Camera;
+import com.etheller.warsmash.viewer5.EmittedObjectUpdater;
 import com.etheller.warsmash.viewer5.SimpleScene;
 import com.etheller.warsmash.viewer5.SkeletalNode;
 import com.etheller.warsmash.viewer5.UpdatableObject;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.hiveworkshop.rms.parsers.mdlx.InterpolationType;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxAttachment;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2.HeadOrTail;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxSequence;
 import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxFloatArrayTimeline;
+import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxFloatTimeline;
 
 /**
  * An instance whose clock stands still keeps its pose instead of working it out again, and shows the same as one that
@@ -109,6 +113,10 @@ class KeptPoseTest {
 			parsed.bones.add(bone);
 			parsed.pivotPoints.add(new float[] { random.nextInt(50), random.nextInt(50), random.nextInt(50) });
 		}
+		return loaded(parsed);
+	}
+
+	private static MdxModel loaded(final MdlxModel parsed) {
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "textureMappers", new HashMap<>());
 		final MdxModel model = new MdxModel(null, viewer, ".mdx", null, "made.mdx");
@@ -134,6 +142,50 @@ class KeptPoseTest {
 		final Field field = MdxComplexInstance.class.getDeclaredField(name);
 		field.setAccessible(true);
 		return field;
+	}
+
+	@Test
+	void anEmitterIsToldWhenTheSequenceHidesItOnItsWay() {
+		final MdlxModel parsed = new MdlxModel();
+		final MdlxSequence sequence = new MdlxSequence();
+		sequence.name = "Stand";
+		sequence.interval = new long[] { 0, LENGTH };
+		parsed.sequences.add(sequence);
+		final MdlxAttachment carrier = new MdlxAttachment();
+		carrier.objectId = 0;
+		carrier.parentId = -1;
+		final MdlxFloatTimeline shown = new MdlxFloatTimeline();
+		shown.name = War3ID.fromString("KATV");
+		shown.interpolationType = InterpolationType.DONT_INTERP;
+		shown.globalSequenceId = -1;
+		shown.frames = new long[] { 0, 500 };
+		shown.values = new float[][] { { 1 }, { 0 } };
+		carrier.timelines.add(shown);
+		parsed.attachments.add(carrier);
+		parsed.pivotPoints.add(new float[3]);
+		final MdxComplexInstance instance = instance(loaded(parsed));
+		instance.setSequence(0);
+		frame(instance, 0);
+		final ParticleEmitter2Object object = TestObjects.allocate(ParticleEmitter2Object.class);
+		TestObjects.set(object, "timelineIds", new int[0]);
+		object.standing = true;
+		object.lifeSpan = ParticleEmitter2Object.STANDING_SECONDS;
+		object.emissionRate = 3;
+		object.headOrTail = HeadOrTail.HEAD;
+		final EmittedObjectUpdater updater = new EmittedObjectUpdater();
+		TestObjects.set(this.scene, "emitterObjectUpdater", updater);
+		final ParticleEmitter2 emitter = new ParticleEmitter2(instance, object);
+		instance.nodes[0].object = emitter;
+		for (int i = 0; i < 4; i++) {
+			frame(instance, 0.1f);
+			updater.update(0.1f);
+		}
+		assertEquals(3, emitter.alive);
+		for (int i = 0; i < 2; i++) {
+			frame(instance, 0.1f);
+			updater.update(0.1f);
+		}
+		assertEquals(0, emitter.alive);
 	}
 
 	private static float[] matrices(final MdxComplexInstance instance) throws ReflectiveOperationException {

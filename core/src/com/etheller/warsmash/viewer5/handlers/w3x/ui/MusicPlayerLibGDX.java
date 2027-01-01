@@ -11,6 +11,7 @@ import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.DataSourceFileHandle;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.gl.LateMusic;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedMusicPlace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound.CSoundMixer;
 
@@ -34,6 +35,7 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 	private final DataSource dataSource;
 	private final DataTable musicSLK;
 	private float volume = 1.0f;
+	private int thematicVolume = -1;
 	private String defaultMusicField;
 	private boolean defaultMusicRandom;
 	private int defaultMusicIndex;
@@ -48,6 +50,9 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 	private static final long PLAYING_CHECK_NANOS = 500_000_000L;
 	private long nextPlayingCheckNanos;
 	private boolean playingAtCheck;
+	// Music that fades in: how long that takes, 0 once it is heard whole, and since when
+	private long fadeInNanos;
+	private long fadeInStartNanos;
 
 	public MusicPlayerLibGDX(DataSource dataSource, DataTable musicSLK) {
 		this.dataSource = dataSource;
@@ -83,6 +88,9 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 		if (this.pausedByFocus) {
 			return;
 		}
+		if (this.fadeInNanos > 0) {
+			optionsChanged();
+		}
 		if (this.currentMusicActive) {
 			if (this.currentPaths == null) {
 				playDefaultMusic();
@@ -100,8 +108,10 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 					this.playingAtCheck = this.currentMusic.isPlaying();
 				}
 				if (this.playingAtCheck) {
-					this.currentMusicStarted = true;
-					this.failedStarts = 0;
+					if (!(this.currentMusic instanceof LateMusic) || !((LateMusic) this.currentMusic).isOpening()) {
+						this.currentMusicStarted = true;
+						this.failedStarts = 0;
+					}
 					return;
 				}
 			}
@@ -135,7 +145,20 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 
 	@Override
 	public void setMusicPosition(int positionMSecs) {
+		if (this.thematic) {
+			if (this.interrupted != null) {
+				this.interrupted = this.interrupted.movedTo(positionMSecs);
+			}
+			return;
+		}
 		if (this.currentMusic != null) {
+			this.currentMusic.setPosition(positionMSecs / GAME_MSECS_DIVISOR);
+		}
+	}
+
+	@Override
+	public void setThematicMusicPosition(final int positionMSecs) {
+		if (this.thematic && (this.currentMusic != null)) {
 			this.currentMusic.setPosition(positionMSecs / GAME_MSECS_DIVISOR);
 		}
 	}
@@ -163,10 +186,36 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 	}
 
 	@Override
+	public void setThematicVolume(final int volume) {
+		this.thematicVolume = Math.min(MAX_VOLUME, volume);
+		optionsChanged();
+	}
+
+	@Override
+	public int getThematicVolume() {
+		return this.thematicVolume;
+	}
+
+	@Override
 	public void optionsChanged() {
 		if (this.currentMusic != null) {
-			this.currentMusic.setVolume(this.volume * CSoundMixer.audible().musicScale());
+			final float volume = this.thematic && (this.thematicVolume >= 0)
+					? this.thematicVolume / (float) MAX_VOLUME : this.volume;
+			this.currentMusic.setVolume(volume * CSoundMixer.audible().musicScale() * fadeIn());
 		}
+	}
+
+	/** How much of its loudness music that fades in has by now, 1 for any other. */
+	private float fadeIn() {
+		if (this.fadeInNanos <= 0) {
+			return 1f;
+		}
+		final float gain = (System.nanoTime() - this.fadeInStartNanos) / (float) this.fadeInNanos;
+		if (gain >= 1f) {
+			this.fadeInNanos = 0;
+			return 1f;
+		}
+		return Math.max(0f, gain);
 	}
 
 	@Override
@@ -218,6 +267,7 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 		this.playOnce = true;
 		this.thematic = true;
 		this.interrupted = before;
+		optionsChanged();
 	}
 
 	@Override
@@ -242,6 +292,8 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 		this.playOnce = false;
 		this.thematic = false;
 		this.interrupted = null;
+		this.fadeInNanos = Math.max(0, fadeInMSecs) * 1_000_000L;
+		this.fadeInStartNanos = System.nanoTime();
 		stopMusic();
 		if (musicField == null) {
 			return null;
@@ -274,7 +326,7 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 		if (random) {
 			index = (int) (Math.random() * this.currentPaths.length);
 		}
-		index = Math.min(index, this.currentPaths.length - 1);
+		index = Math.max(0, Math.min(index, this.currentPaths.length - 1));
 		return startTrack(index, fromMSecs);
 	}
 
@@ -290,6 +342,7 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 		final String path = this.currentPaths[index];
 		if ((this.currentMusic != null) && path.equals(this.currentMusicPath)) {
 			this.currentMusic.stop();
+			optionsChanged();
 		}
 		else {
 			closeCurrentMusic();
@@ -302,7 +355,8 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 				return null;
 			}
 			this.currentMusicPath = path;
-			this.currentMusic.setVolume(this.volume * CSoundMixer.audible().musicScale());
+			this.currentMusic.setOnCompletionListener(this::trackEnded);
+			optionsChanged();
 		}
 		try {
 			this.currentMusic.play();
@@ -320,6 +374,13 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 			return null;
 		}
 		return this.currentMusic;
+	}
+
+	/** The next track follows in the next frame, not at the next look at the player. */
+	private void trackEnded(final Music music) {
+		if (music == this.currentMusic) {
+			this.nextPlayingCheckNanos = System.nanoTime();
+		}
 	}
 
 	@Override
@@ -350,8 +411,8 @@ public class MusicPlayerLibGDX implements MusicPlayer {
 
 	private void closeCurrentMusic() {
 		if (this.currentMusic != null) {
-			// The session disposes what it tracked again at its end, which a disposed track ignores.
-			this.currentMusic.dispose();
+			// The session lets go of it too: a long game plays hundreds of tracks.
+			SessionResources.release(this.currentMusic);
 			this.currentMusic = null;
 			this.playingAtCheck = false;
 			this.currentMusicPath = null;

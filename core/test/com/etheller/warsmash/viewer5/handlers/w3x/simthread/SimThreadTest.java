@@ -204,6 +204,30 @@ class SimThreadTest {
 	}
 
 	@Test
+	void aFailureDealtWithIsNotThrownAgainWhileTheGameIsLeft() {
+		assertTimeoutPreemptively(LIMIT, () -> {
+			final IllegalStateException broken = new IllegalStateException("a step failed");
+			final SimThread thread = new SimThread(new Steps() {
+				@Override
+				public int step(final int pendingSteps) {
+					throw broken;
+				}
+			});
+			thread.start();
+			thread.grant(5, 10);
+			assertSame(broken, serveUntilFailure(thread));
+			assertTrue(thread.hasFailed());
+			thread.forgetFailure();
+			thread.hold();
+			thread.release();
+			final AtomicInteger ran = new AtomicInteger();
+			thread.run(ran::incrementAndGet);
+			assertTrue(ran.get() == 1);
+			assertTrue(thread.shutdown(1000));
+		});
+	}
+
+	@Test
 	void aFailedIdleWorkIsThrownOnTheRenderThread() {
 		assertTimeoutPreemptively(LIMIT, () -> {
 			final IllegalArgumentException broken = new IllegalArgumentException("a command failed");

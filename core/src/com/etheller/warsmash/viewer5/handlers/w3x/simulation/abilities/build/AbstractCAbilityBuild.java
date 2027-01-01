@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
 import java.util.*;
 
 import com.badlogic.gdx.math.Rectangle;
@@ -178,6 +179,7 @@ public abstract class AbstractCAbilityBuild extends AbstractCAbility implements 
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -198,10 +200,14 @@ public abstract class AbstractCAbilityBuild extends AbstractCAbility implements 
 			final boolean ignoreBlight) {
 		return isBuildGroundObstructed(simulation, unitTypeToCreate, buildingPathingPixelMap, canBeBuiltOnThem, targetX,
 				targetY, worker, buildOnBuildingIntersector, ignoreBlight) || (!canBeBuiltOnThem
-						&& CBuildingPlaceSearch.isTooNearToMine(simulation, unitTypeToCreate, targetX, targetY));
+						&& CBuildingPlaceSearch.isTooNearToMine(simulation, unitTypeToCreate, targetX, targetY))
+				|| CBuildingPlaceSearch.isTooFarFromWater(simulation, unitTypeToCreate, targetX, targetY);
 	}
 
-	/** As {@link #isBuildLocationObstructed}, but for the distance a building that takes gold keeps from gold mines. */
+	/**
+	 * As {@link #isBuildLocationObstructed}, but for the distance a building that takes gold keeps from gold mines and
+	 * the water a shipyard needs near it.
+	 */
 	public static boolean isBuildGroundObstructed(final CSimulation simulation, final CUnitType unitTypeToCreate,
 			final ArgbImage buildingPathingPixelMap, final boolean canBeBuiltOnThem, final float targetX,
 			final float targetY, final CUnit worker, final BuildOnBuildingIntersector buildOnBuildingIntersector,
@@ -260,10 +266,10 @@ public abstract class AbstractCAbilityBuild extends AbstractCAbility implements 
 		}
 		final float width = pathingMap.getWidth() * 32f;
 		final float height = pathingMap.getHeight() * 32f;
-		final float offsetX = ((pathingMap.getWidth() % 2) == 1) ? 16f : 0f;
-		final float offsetY = ((pathingMap.getHeight() % 2) == 1) ? 16f : 0f;
-		final Rectangle footprintRect = new Rectangle((structure.getX() - (width / 2)) + offsetX,
-				(structure.getY() - (height / 2)) + offsetY, width, height);
+		final PathingGrid grid = simulation.getPathingGrid();
+		final Rectangle footprintRect = new Rectangle(
+				grid.footprintMiddleX(structure.getX(), pathingMap) - (width / 2),
+				grid.footprintMiddleY(structure.getY(), pathingMap) - (height / 2), width, height);
 		final int controllerIndex = worker.getPlayerIndex();
 		final List<CUnit> unitsToMoveAside = new ArrayList<>();
 		simulation.getWorldCollision().enumUnitsInRect(footprintRect, (unit) -> {

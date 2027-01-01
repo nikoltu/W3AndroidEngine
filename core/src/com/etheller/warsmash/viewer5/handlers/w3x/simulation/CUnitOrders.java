@@ -4,7 +4,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.ne
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.parsers.jass.ai.AITrace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityHarvest;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.harvest.CAbilityWispHarvest;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.orc.blademaster.CAbilityMirrorImage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
@@ -15,6 +17,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorCategory;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CRangedBehavior;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorBuild;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.build.AbstractCBehaviorRepair;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorNoTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.skills.CBehaviorTargetSpellBase;
@@ -75,6 +78,9 @@ final class CUnitOrders {
 						: behavior instanceof CRangedBehavior ? (CRangedBehavior) behavior : null;
 				ended.end(game, interrupted);
 				if (self.isDead() && (self.orders.currentBehavior != ended)) {
+					if (walkingFor instanceof final AbstractCBehaviorBuild build) {
+						build.refundUnbuilt(game);
+					}
 					return;
 				}
 				if ((behavior != null) && isOrderedAnew(self, ended, startedOrder)) {
@@ -119,8 +125,34 @@ final class CUnitOrders {
 		}
 	}
 
-	private static boolean isStunned(final CBehavior behavior) {
+	static boolean isStunned(final CBehavior behavior) {
 		return (behavior != null) && (behavior.getHighlightOrderId() == OrderIds.stunned);
+	}
+
+	/** Measured on 1.29: a unit that a spell stuns tells of the order of a stun at the unit that cast it. */
+	static void fireStunOrderEvents(final CUnit self, final CSimulation game, final CUnit source) {
+		if ((source == null) || source.isRemovedFromGame() || self.isDead() || self.isRemovedFromGame()
+				|| !isStunned(self.orders.currentBehavior)) {
+			return;
+		}
+		self.fireOrderEvents(game,
+				new COrderTargetWidget(self.playerIndex, 0, OrderIds.stunned, source.getHandleId(), false));
+	}
+
+	/**
+	 * Measured on 1.29: a unit that walks on to a point after a stun or a script's pause tells of its order to move
+	 * there again; one that goes on with an attack does not.
+	 */
+	static void fireResumedMoveOrderEvents(final CUnit self, final CSimulation game) {
+		final COrder order = self.orders.lastStartedOrder;
+		if (self.isDead() || self.isRemovedFromGame() || self.isPaused() || (self.orders.currentBehavior == null)
+				|| (self.orders.currentBehavior != self.moveBehavior)
+				|| (self.moveBehavior.getHighlightOrderId() != OrderIds.move) || !(order instanceof COrderTargetPoint)
+				|| ((order.getOrderId() != OrderIds.move) && (order.getOrderId() != OrderIds.smart))) {
+			return;
+		}
+		self.fireOrderEvents(game, new COrderTargetPoint(self.playerIndex, order.getAbilityHandleId(), OrderIds.move,
+				((COrderTargetPoint) order).getTarget(game), false));
 	}
 
 	/** Whether the events at the end of the behavior gave the unit an order that it began; placing it only takes its order. */
@@ -171,7 +203,7 @@ final class CUnitOrders {
 	}
 
 	static void order(final CUnit self, final CSimulation game, final COrder order, final boolean queue, final boolean autoOrder) {
-		if (self.isDead() || CAbilityMirrorImage.isHidingCaster(self)) {
+		if (self.isDead() || self.isRemovedHero() || CAbilityMirrorImage.isHidingCaster(self)) {
 			return;
 		}
 		if (CAbilityMirrorImage.isTellingEnd(self)) {
@@ -184,7 +216,7 @@ final class CUnitOrders {
 		if (self.isChannelOrdersLocked() && !autoOrder && ((order == null) || (order.getOrderId() == OrderIds.stop))) {
 			return;
 		}
-		if (self.isScriptPaused() && !autoOrder && ((order instanceof COrderTargetPoint) || (order instanceof COrderTargetWidget))) {
+		if (self.isScriptPaused() && !autoOrder && (order != null) && !(order instanceof COrderNoTarget)) {
 			return;
 		}
 		if (!queue) {
@@ -230,16 +262,32 @@ final class CUnitOrders {
 				}
 				final boolean eventsFirst = ability.firesOrderEventsBeforeQueueCheck(order.getOrderId());
 				if (eventsFirst) {
+					final CItem usedItem = CAbilityInventory.itemOfUseOrder(ability, order.getOrderId());
 					order.fireEvents(game, self);
 					if (self.hasLost(ability)) {
 						return;
 					}
+					if (CAbilityInventory.itemOfUseOrder(ability, order.getOrderId()) != usedItem) {
+						self.stateNotifier.ordersChanged();
+						return;
+					}
 				}
+				final boolean autocastWasOn = isAutocastOn(ability);
 				// Allow the ability to response to the order without actually placing itself in
 				// the queue, nor modifying (interrupting) the queue.
 				if (!ability.checkBeforeQueue(game, self, order.getPlayerIndex(), order.getOrderId(), autoOrder, order.getTarget(game))) {
 					// TODO is this a possible bug vector that the network request doesn't
 					// checkCanUse like the UI before checkBeforeQueue is called??
+					if (!queue && !autoOrder && (isAutocastOn(ability) != autocastWasOn)
+							&& isAutocastSwitch(ability, order.getOrderId())) {
+						stopForAutocastSwitch(self, game);
+						// A script that hears of the end of the cast may kill or remove the unit.
+						if (!eventsFirst && !self.isDead() && !self.isRemovalPending()) {
+							order.fireEvents(game, self);
+						}
+						self.stateNotifier.ordersChanged();
+						return;
+					}
 					// Measured on 1.29: an instant spell cast in the middle of a fight the unit took up by itself does not
 					// end it, but the spot the unit goes back to afterwards is where it cast.
 					if (wasPostFight && !autoOrder && !self.aggro.guarding && self.aggro.postSet) {
@@ -307,6 +355,20 @@ final class CUnitOrders {
 				self.orders.orderQueue.add(order);
 			}
 			self.stateNotifier.waypointsChanged();
+		} else if (queue && !self.orders.orderQueue.isEmpty()) {
+			// Others wait behind the stop or the hold position the unit has come to: this one is not before them.
+			if (self.orders.orderQueue.size() > MAX_PENDING_ORDERS) {
+				return;
+			}
+			self.orders.orderQueue.add(order);
+			self.stateNotifier.waypointsChanged();
+			if (self.orders.currentBehavior == self.holdPositionBehavior) {
+				self.setDefaultBehavior(self.stopBehavior);
+				final CBehavior next = pollNextOrderBehavior(self, game);
+				beginBehavior(self, game, next, true);
+				self.stateNotifier.ordersChanged();
+				startCastInOrder(self, game, next);
+			}
 		} else {
 			// Measured (1.29): an order makes the unit look at once, but not before a new unit's first look.
 			self.acquisition.nextIdleAcquireScanTick = Math.max(game.getGameTurnTick(),
@@ -351,6 +413,11 @@ final class CUnitOrders {
 					self.moveBehavior.takenOver();
 				}
 			}
+			else if (!walking && (self.moveBehavior != null) && (self.orders.currentBehavior == self.moveBehavior)
+					&& (self.moveBehavior.getRangedBehavior() == nextBehavior)) {
+				// The same with a walk that a script's order in the events of this one began.
+				self.moveBehavior.takenOver();
+			}
 			beginBehavior(self, game, underStun(self, game, before, nextBehavior, true), true);
 			for (final COrder queuedOrder : self.orders.orderQueue) {
 				if (queuedOrder != null) {
@@ -365,6 +432,34 @@ final class CUnitOrders {
 			self.stateNotifier.ordersChanged();
 			self.stateNotifier.waypointsChanged();
 			startCastInOrder(self, game, nextBehavior);
+		}
+	}
+
+	private static boolean isAutocastOn(final CAbility ability) {
+		return (ability instanceof final GenericSingleIconActiveAbility spell) && spell.isAutoCastOn();
+	}
+
+	private static boolean isAutocastSwitch(final CAbility ability, final int orderId) {
+		return (orderId != 0) && (ability instanceof final GenericSingleIconActiveAbility spell)
+				&& ((orderId == spell.getAutoCastOnOrderId()) || (orderId == spell.getAutoCastOffOrderId()));
+	}
+
+	/**
+	 * Measured on 1.29: an order that switches an autocast on or off ends what the unit does like a stop, without the
+	 * event of one, and leaves it without an order. The spell now on waits for the next of
+	 * the looks that go on.
+	 */
+	private static void stopForAutocastSwitch(final CUnit self, final CSimulation game) {
+		if ((self.orders.currentBehavior == null) || (self.orders.currentBehavior == self.stopBehavior)) {
+			self.orders.lastStartedOrder = null;
+			return;
+		}
+		final int nextLook = self.acquisition.nextIdleAutocastScanTick;
+		final COrder stop = new COrderNoTarget(self.playerIndex, 0, OrderIds.stop, false);
+		order(self, game, stop, false);
+		self.acquisition.nextIdleAutocastScanTick = nextLook;
+		if (self.orders.lastStartedOrder == stop) {
+			self.orders.lastStartedOrder = null;
 		}
 	}
 
@@ -429,6 +524,9 @@ final class CUnitOrders {
 
 	static boolean order(final CUnit self, final CSimulation simulation, final int orderId, final AbilityTarget target,
 			final boolean autoOrder) {
+		if (self.isRemovedHero()) {
+			return false;
+		}
 		if (orderId == OrderIds.stop) {
 			order(self, simulation, new COrderNoTarget(self.playerIndex, 0, orderId, false), false, autoOrder);
 			return true;
@@ -470,7 +568,7 @@ final class CUnitOrders {
 	/** The first ability of the unit that takes the order for the target, null for none. */
 	static CAbility abilityFor(final CUnit self, final CSimulation simulation, final int orderId, final AbilityTarget target,
 			final boolean autoOrder) {
-		if (self.removedFromGame || self.isLoaded() || CAbilityMirrorImage.isHidingCaster(self)
+		if (self.removedFromGame || self.isRemovedHero() || self.isLoaded() || CAbilityMirrorImage.isHidingCaster(self)
 				|| (self.isScriptPaused() && !autoOrder && (target != null))) {
 			return null;
 		}
@@ -516,7 +614,7 @@ final class CUnitOrders {
 		final int orderId = order.getOrderId();
 		final CAbility ability = orderId == OrderIds.stop ? null : abilityFor(self, game, orderId, target, autoOrder);
 		if ((ability == null) && (orderId != OrderIds.stop)) {
-			game.getCommandErrorListener().showInterfaceError(self.getPlayerIndex(), "NOTEXTERN: No such ability");
+			game.getCommandErrorListener().showInterfaceError(order.getPlayerIndex(), "NOTEXTERN: No such ability");
 			return self.pollNextOrderBehavior(game);
 		}
 		final COrder present = ability == null ? new COrderNoTarget(self.playerIndex, 0, orderId, order.isQueued())
@@ -524,7 +622,12 @@ final class CUnitOrders {
 		if (ability != null) {
 			final boolean eventsFirst = ability.firesOrderEventsBeforeQueueCheck(orderId);
 			if (eventsFirst) {
+				final CItem usedItem = CAbilityInventory.itemOfUseOrder(ability, orderId);
 				present.fireEvents(game, self);
+				if (CAbilityInventory.itemOfUseOrder(ability, orderId) != usedItem) {
+					self.stateNotifier.ordersChanged();
+					return self.pollNextOrderBehavior(game);
+				}
 			}
 			if (!ability.checkBeforeQueue(game, self, present.getPlayerIndex(), orderId, false, target)) {
 				if (!eventsFirst) {
@@ -542,7 +645,12 @@ final class CUnitOrders {
 	 * After the events of an order that begins: whether the unit is still there to carry it out with the ability. An
 	 * order a script gave in them is over, and nothing of it stays behind for this one.
 	 */
-	static boolean goesOnWithOrder(final CUnit self, final COrder order, final CAbility ability) {
+	static boolean goesOnWithOrder(final CUnit self, final CSimulation game, final COrder order,
+			final CAbility ability) {
+		if (self.orders.lastStartedOrder != order) {
+			// Before this order looks at the money: what is to come may not end the walk as one that was interrupted.
+			self.refundUnbuilt(game);
+		}
 		if (self.hasLost(ability)) {
 			return false;
 		}
@@ -553,29 +661,30 @@ final class CUnitOrders {
 		return true;
 	}
 
-	/**
-	 * A player sends the unit to an item it has no room for. Seen on 1.29.2: scripts hear of the order all the same
-	 * (Jungle Trolls joins the item to one of its kind in the full inventory), but the unit does not go: it does what
-	 * the script tells it, or stays at what it was doing.
-	 */
-	static boolean refusesItemWithoutRoom(final CUnit self, final CSimulation game, final COrderTargetWidget order) {
+	/** Whether a player sends the unit to pick up an item that only its full inventory keeps from it. */
+	static boolean lacksRoomForItemOf(final CUnit self, final CSimulation game, final COrderTargetWidget order) {
 		if ((order.getOrderId() != OrderIds.smart) && (order.getOrderId() != OrderIds.getitem)) {
 			return false;
 		}
 		final CAbility ability = game.getAbility(order.getAbilityHandleId());
 		final CWidget target = order.getTarget(game);
-		if (self.isDead() || !(ability instanceof CAbilityInventory) || !(target instanceof CItem)
-				|| !self.getAbilities().contains(ability)
-				|| !((CAbilityInventory) ability).lacksRoomFor(game, self, (CItem) target)) {
-			return false;
+		return !self.isDead() && (ability instanceof CAbilityInventory) && (target instanceof CItem)
+				&& self.getAbilities().contains(ability)
+				&& ((CAbilityInventory) ability).lacksRoomFor(game, self, (CItem) target);
+	}
+
+	/** Keeps for the scripts that a Wisp goes to the tree by the rally point, not by an order given to it. */
+	static void noteTreeRally(final CUnit made, final CSimulation game, final AbilityTarget goal,
+			final AbilityTarget rallyTarget) {
+		final COrder order = made.orders.lastStartedOrder;
+		if (!(rallyTarget instanceof CDestructable) || !(order instanceof COrderTargetWidget)
+				|| (order.getOrderId() != OrderIds.smart) || (order.getTarget(game) != goal)) {
+			return;
 		}
-		final COrder before = self.orders.lastStartedOrder;
-		self.fireOrderEvents(game, order);
-		if (self.orders.lastStartedOrder == before) {
-			game.getCommandErrorListener().showInterfaceError(order.getPlayerIndex(),
-					CommandStringErrorKeys.INVENTORY_IS_FULL);
+		final CAbility ability = game.getAbility(order.getAbilityHandleId());
+		if (ability instanceof final CAbilityWispHarvest harvest) {
+			harvest.setRally(order, (CDestructable) rallyTarget);
 		}
-		return true;
 	}
 
 	static CBehavior beginOrder(final CUnit self, final CSimulation game, final COrder order) {

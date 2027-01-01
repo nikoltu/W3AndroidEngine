@@ -35,6 +35,7 @@ import com.etheller.interpreter.ast.execution.instruction.PushLiteralInstruction
 import com.etheller.interpreter.ast.function.UserJassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.GlobalScopeAssignable;
+import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.InstructionCodeJassValue;
 import com.etheller.interpreter.ast.value.JassType;
@@ -92,21 +93,26 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	private final Map<Object, Object> pendingForms = new IdentityHashMap<>();
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
+	private final Object pathingGrid;
+	private final Object questLog;
 	private final List<GlobalScope> scopes;
 	private final Map<Object, String> externalNames = new IdentityHashMap<>();
 	private final Map<String, Object> externalObjects = new HashMap<>();
 	private final Map<String, Integer> droppedReport = new TreeMap<>();
 	private final Set<Class<?>> inPlaceMissingReported = new HashSet<>();
-	private final Set<Class<?>> scannedClasses = new HashSet<>();
+	private final Map<Class<?>, Named> namedClasses = new HashMap<>();
 	private final List<SavedScriptPositions.Program> programs;
 	private final SavedScriptPositions.Recorder positions;
 	private Map<Object, Integer> literalCodes;
+	private int nameChanges;
 	private int goneFrames;
 
 	SavedGameRules(final War3MapViewer viewer, final List<GlobalScope> scopes,
 			final List<JassAIEnvironment> aiEnvironments) {
 		this.viewer = viewer;
 		this.simulation = viewer.simulation;
+		this.pathingGrid = this.simulation.getPathingGrid();
+		this.questLog = this.simulation.getQuestLog();
 		this.scopes = scopes;
 		this.programs = new ArrayList<>();
 		name(viewer, "viewer");
@@ -119,9 +125,9 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		if (luaEnvironment != null) {
 			name(luaEnvironment, "luaEnvironment");
 		}
-		name(this.simulation.getPathingGrid(), "pathing");
+		name(this.pathingGrid, "pathing");
 		name(this.simulation.getSimulationRenderController(), "renderController");
-		name(this.simulation.getQuestLog(), "questLog");
+		name(this.questLog, "questLog");
 		for (int i = 0; i < this.simulation.getGameData().getMaxPlayers(); i++) {
 			name(this.simulation.getPlayer(i), "player:" + i);
 			name(this.simulation.getPlayer(i).getFogOfWar(), "fog:" + i);
@@ -162,6 +168,43 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			}
 		}
 		this.positions = new SavedScriptPositions.Recorder(this.programs);
+	}
+
+	/** For {@link SavePreparation}: they know the constants of the classes met so far, and nothing of a game. */
+	private SavedGameRules() {
+		this.viewer = null;
+		this.simulation = null;
+		this.pathingGrid = null;
+		this.questLog = null;
+		this.scopes = new ArrayList<>();
+		this.programs = new ArrayList<>();
+		this.positions = new SavedScriptPositions.Recorder(this.programs);
+		for (final Constant[] constants : CONSTANTS.values()) {
+			for (final Constant constant : constants) {
+				name(constant.value, constant.name);
+			}
+		}
+	}
+
+	/** Whether a save goes no further than the name of it, for what has one from the start. */
+	boolean isOnlyNamed(final Object object) {
+		return (object instanceof GlobalScope) || (object instanceof JassProgram)
+				|| (this.externalNames.containsKey(object) && !isInPlace(object));
+	}
+
+	static SavedGameRules ofNoGame() {
+		return new SavedGameRules();
+	}
+
+	/** The constants that can be written without a game. */
+	List<Object> constants() {
+		final List<Object> constants = new ArrayList<>();
+		for (final Object constant : this.externalNames.keySet()) {
+			if (!isReplaceable(constant.getClass()) && !isNameable(constant.getClass())) {
+				constants.add(constant);
+			}
+		}
+		return constants;
 	}
 
 	List<SavedScriptPositions.Program> getPrograms() {
@@ -280,7 +323,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	void nameDestructables(final List<CDestructable> destructables) {
 		for (final CDestructable destructable : destructables) {
 			if (!destructable.isRemovedFromGame()) {
-				nameDestructable(destructable, destructable.getHandleId());
+				nameDestructable(destructable, destructable.getScriptHandleId());
 			}
 		}
 	}
@@ -288,18 +331,67 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	private void name(final Object object, final String name) {
 		if ((object != null) && !this.externalNames.containsKey(object)) {
 			this.externalNames.put(object, name);
+			giveName(object.getClass());
 			this.externalObjects.put(name, object);
 		}
 	}
 
+	/** What a save asks about the class of each object it meets; most have no name, and no object of their class has. */
+	private static final class Named {
+		private final boolean nameable;
+		private boolean scanned;
+		/** Whether an object of the class has a name so far. */
+		private boolean any;
+
+		private Named(final Class<?> type) {
+			this.nameable = isNameable(type);
+		}
+	}
+
+	private Named named(final Class<?> type) {
+		Named named = this.namedClasses.get(type);
+		if (named == null) {
+			named = new Named(type);
+			this.namedClasses.put(type, named);
+		}
+		return named;
+	}
+
+	private void giveName(final Class<?> type) {
+		final Named named = named(type);
+		if (!named.any) {
+			named.any = true;
+			this.nameChanges++;
+		}
+	}
+
+	@Override
+	public boolean mayName(final Class<?> type) {
+		final Named named = named(type);
+		if (!named.scanned) {
+			scanStaticFinals(type);
+		}
+		return named.any || named.nameable;
+	}
+
+	@Override
+	public int nameChanges() {
+		return this.nameChanges;
+	}
+
 	@Override
 	public String externalName(final Object object) {
-		scanStaticFinals(object.getClass());
-		final String known = this.externalNames.get(object);
-		if (known != null) {
-			return known;
+		final Named named = named(object.getClass());
+		if (!named.scanned) {
+			scanStaticFinals(object.getClass());
 		}
-		if (!isNameable(object.getClass())) {
+		if (named.any) {
+			final String known = this.externalNames.get(object);
+			if (known != null) {
+				return known;
+			}
+		}
+		if (!named.nameable) {
 			return null;
 		}
 		if ((object instanceof JassInstruction) || (object instanceof CodeJassValue)) {
@@ -348,6 +440,7 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		if (frames.isGone(frame)) {
 			final String name = "goneframe:" + this.goneFrames++ + ":" + frame.getName();
 			this.externalNames.put(frame, name);
+			giveName(frame.getClass());
 			return name;
 		}
 		return null;
@@ -392,8 +485,8 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 
 	@Override
 	public boolean isInPlace(final Object object) {
-		return (object == this.simulation) || (object == this.simulation.getPathingGrid())
-				|| (object == this.simulation.getQuestLog()) || (object instanceof GlobalScopeAssignable)
+		return (object == this.simulation) || (object == this.pathingGrid) || (object == this.questLog)
+				|| (object instanceof GlobalScopeAssignable)
 				|| (object instanceof JassAIEnvironment) || (object instanceof AIController)
 				|| (object instanceof CPlayer)
 				|| (object instanceof CPlayerFogOfWar) || (object instanceof CDestructable);
@@ -518,6 +611,13 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 			return object;
 		}
 		if (object instanceof SimulationRenderComponent) {
+			final Object shown = this.viewer.shownComponent((SimulationRenderComponent) object);
+			if ((shown != null) && (shown != object)) {
+				final Object saved = replace(shown);
+				if (saved instanceof SimulationRenderComponent) {
+					return saved;
+				}
+			}
 			if (object instanceof SimulationRenderComponentLightning) {
 				return SavedRenderStubs.LIGHTNING;
 			}
@@ -534,7 +634,9 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 	 * they must stay the one object the class holds. Only classes a save runs into are looked at, on first sight.
 	 */
 	private void scanStaticFinals(final Class<?> type) {
-		if (this.scannedClasses.add(type)) {
+		final Named named = named(type);
+		if (!named.scanned) {
+			named.scanned = true;
 			String hostName = type.getName();
 			final int lambda = hostName.indexOf("$$");
 			if (lambda > 0) {
@@ -568,6 +670,23 @@ final class SavedGameRules implements SavedObjectGraph.Rules {
 		Constant(final Object value, final String name) {
 			this.value = value;
 			this.name = name;
+		}
+	}
+
+	/** What {@link #scanStaticFinals} reads of the class, for the next save that meets an object of it. */
+	static void readConstantsOf(final Class<?> type) {
+		if (CONSTANTS.containsKey(type)) {
+			return;
+		}
+		constantsOf(type);
+		for (final Class<?> interfaceType : type.getInterfaces()) {
+			readConstantsOf(interfaceType);
+		}
+		if (type.getSuperclass() != null) {
+			readConstantsOf(type.getSuperclass());
+		}
+		if (type.getEnclosingClass() != null) {
+			readConstantsOf(type.getEnclosingClass());
 		}
 	}
 

@@ -268,4 +268,32 @@ class FogOfWarBitsTest {
 		assertEquals(0, detection[(4 * WIDTH) + 3]);
 		assertEquals(1, detection[(6 * WIDTH) + 5]);
 	}
+
+	/** Of a dozen players one machine looks through one. */
+	@Test
+	void onlyWhoIsLookedThroughHasAnArrayOfCells() throws IOException {
+		final PathingGrid grid = grid();
+		final Random random = new Random(22);
+		final CPlayerFogOfWar looked = new CPlayerFogOfWar(grid);
+		final CPlayerFogOfWar other = new CPlayerFogOfWar(grid);
+		final PlainFog plain = new PlainFog();
+		for (int update = 0; update < 60; update++) {
+			looked.beginUpdate();
+			other.beginUpdate();
+			plain.begin();
+			look(random, other, plain);
+			looked.showCells(new int[] { 5 }, new long[] { 255 }, 1);
+			looked.getFogOfWarBuffer();
+			assertEquals(WIDTH * WIDTH, ((byte[]) TestObjects.get(looked, "fogOfWar")).length);
+			if (update == 20) {
+				other.beforeSave();
+				assertArrayEquals(plain.cells, (byte[]) TestObjects.get(other, "fogOfWar"));
+			}
+			if ((update < 20) || (update > 40)) {
+				assertEquals(0, ((byte[]) TestObjects.get(other, "fogOfWar")).length, "update " + update);
+			}
+			assertSame(grid, plain, other, "update " + update);
+		}
+		assertArrayEquals(plain.cells, other.getFogOfWarBuffer().array());
+	}
 }

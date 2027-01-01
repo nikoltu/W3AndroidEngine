@@ -61,7 +61,7 @@ class RemovedDestructablesTest {
 	private static List<Integer> ids(final ContinuedGame game) {
 		final List<Integer> ids = new ArrayList<>();
 		for (final CDestructable destructable : game.game.getDestructables()) {
-			ids.add(destructable.getHandleId());
+			ids.add(destructable.getScriptHandleId());
 		}
 		return ids;
 	}

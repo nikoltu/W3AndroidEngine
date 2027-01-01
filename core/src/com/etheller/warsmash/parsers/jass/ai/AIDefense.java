@@ -14,7 +14,6 @@ import com.etheller.warsmash.parsers.jass.ai.AIController.AIReplacement;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.parsers.jass.JassAIEnvironment;
 import com.etheller.warsmash.util.WarsmashConstants;
-import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
@@ -50,14 +49,21 @@ final class AIDefense {
 	private static final int FIGHTING = 2;
 	private static final float GUARD_RETURN_DISTANCE = 50f;
 	private static final float DEFENDER_RETURN_DISTANCE = 100f;
+	private static final float SAME_POST_DISTANCE = 32f;
+	static final float LONG_WAY_SHIFT = 0.25f;
 	private static final float DEFENDER_CROWD_DISTANCE = 400f;
 	private static final float DEFENDER_WALK_GAIN = 32f;
 	/** How long the defense, having answered one hit, leaves further ones alone at most. */
 	static final int PULSE_TICKS = CTimer.wholeSteps(2);
 	private static final int NO_WAY_PAUSE_TICKS = CTimer.wholeSteps(5);
+	private static final int HELD_TICKS = CTimer.wholeSteps(1);
 	/** In pauses of the first length. */
 	private static final int NO_WAY_LONGEST_PAUSE = 6;
 	private static final float SAME_STAND_DISTANCE = 128f;
+	/** How far back from the nearest it came a crowd before a closed way pushes a unit; one farther off was taken away. */
+	private static final float NO_WAY_SHUFFLE_DISTANCE = 256f;
+	/** For a unit going back to its guard post: nothing waits for it there. In pauses of the first length. */
+	private static final int NO_WAY_LONGEST_POST_PAUSE = 8;
 	private static final float SERIOUS_BUILDING_LIFE = 0.6f;
 	private static final int REPLACEMENT_PAUSE_TICKS = CTimer.wholeSteps(10);
 	private static final float SERIOUS_RADIUS = 1200f;
@@ -294,29 +300,69 @@ final class AIDefense {
 			}
 			holdPause(ai, unit);
 			final AbilityPointTarget post = new AbilityPointTarget(position[0], position[1]);
-			if (!AIUnits.isAttackMovingTo(ai, unit, post) && !foundNoWay(ai, unit, post.x, post.y)) {
+			if (!AIUnits.isAttackMovingTo(ai, unit, post) && !foundNoWay(ai, unit, post.x, post.y, NO_WAY_LONGEST_POST_PAUSE)) {
 				unit.order(ai.simulation, OrderIds.attack, post);
 			}
 		}
 	}
 
 	/**
-	 * To be asked before an order to go there. One that was sent there twice and is still about where it stood, no
-	 * nearer, has no way: every try costs a search of all the ground it can reach, so the next comes only after a pause,
+	 * To be asked before an order to go there. One that was sent there twice and has come no
+	 * nearer since, has no way: every try costs a search of all the ground it can reach, so the next comes only after a pause,
 	 * longer after each further try.
 	 */
-	private static boolean foundNoWay(final AIController ai, final CUnit unit, final float x, final float y) {
+	private static boolean foundNoWay(final AIController ai, final CUnit unit, final float x, final float y,
+			final int longestPause) {
 		final float[] sent = ai.sentFromStand.get(unit);
 		float tries = 0;
-		if ((sent != null) && AIUnits.isIdle(unit) && (distance(sent[2], sent[3], x, y) < DEFENDER_WALK_GAIN)
-				&& (distance(sent[0], sent[1], unit.getX(), unit.getY()) < SAME_STAND_DISTANCE)
-				&& (distance(unit.getX(), unit.getY(), x, y) > (distance(sent[0], sent[1], x, y) - DEFENDER_WALK_GAIN))) {
-			tries = Math.min(sent[5] + 1, NO_WAY_LONGEST_PAUSE);
+		float nearest = (float) distance(unit.getX(), unit.getY(), x, y);
+		if ((sent != null) && cameNoNearer(unit, sent, x, y)) {
+			tries = Math.min(sent[5] + 1, longestPause);
 			if ((sent[5] > 0) && ((ai.ticks - sent[4]) < (NO_WAY_PAUSE_TICKS * sent[5]))) {
 				return true;
 			}
+			nearest = Math.min(nearest, nearestFromStand(sent));
 		}
-		ai.sentFromStand.put(unit, new float[] { unit.getX(), unit.getY(), x, y, ai.ticks, tries });
+		ai.sentFromStand.put(unit, new float[] { unit.getX(), unit.getY(), x, y, ai.ticks, tries, nearest });
+		return false;
+	}
+
+	/**
+	 * Whether the unit was sent to this place before and is still about as far from it as it ever came: units in a crowd
+	 * before a closed way step back and forth and to the side.
+	 */
+	private static boolean cameNoNearer(final CUnit unit, final float[] sent, final float x, final float y) {
+		return AIUnits.isIdle(unit) && (distance(sent[2], sent[3], x, y) < DEFENDER_WALK_GAIN)
+				&& (distance(unit.getX(), unit.getY(), x, y) > (nearestFromStand(sent) - DEFENDER_WALK_GAIN))
+				&& (distance(unit.getX(), unit.getY(), x, y) < (nearestFromStand(sent) + NO_WAY_SHUFFLE_DISTANCE));
+	}
+
+	private static float nearestFromStand(final float[] sent) {
+		// a game saved before this was kept has the stand only
+		return sent.length > 6 ? sent[6] : (float) distance(sent[0], sent[1], sent[2], sent[3]);
+	}
+
+	/**
+	 * The same for calls and creeps, that are each time at another place: one that was sent twice, wherever to, and has
+	 * not left the spot is held there by what stands around it.
+	 */
+	static boolean isHeldWhereItStands(final AIController ai, final CUnit unit, final float x, final float y) {
+		final float[] sent = ai.sentFromStand.get(unit);
+		float tries = 0;
+		float nearest = (float) distance(unit.getX(), unit.getY(), x, y);
+		if ((sent != null) && ((distance(sent[0], sent[1], unit.getX(), unit.getY()) < DEFENDER_WALK_GAIN)
+				|| cameNoNearer(unit, sent, x, y))) {
+			final float since = ai.ticks - sent[4];
+			if ((sent[5] > 0) && (since < (NO_WAY_PAUSE_TICKS * sent[5]))) {
+				return true;
+			}
+			if (cameNoNearer(unit, sent, x, y)) {
+				nearest = Math.min(nearest, nearestFromStand(sent));
+			}
+			tries = AIUnits.isIdle(unit) || (since >= HELD_TICKS) ? Math.min(sent[5] + 1, NO_WAY_LONGEST_PAUSE)
+					: sent[5];
+		}
+		ai.sentFromStand.put(unit, new float[] { unit.getX(), unit.getY(), x, y, ai.ticks, tries, nearest });
 		return false;
 	}
 
@@ -371,8 +417,7 @@ final class AIDefense {
 	 * Measured: a hostile unit near a town is a threat once the computer player sees it. One behind a line of trees or in
 	 * a ring of them is not noticed, nor is one beyond the radius (a Footman 800 away was noticed, one 850 away was not).
 	 * A creep counts only once it is on the move or fighting; one that stands idle does not, however near. Paused units
-	 * are not threats, and neither is a ground unit that no ground unit can walk to from the town. Fights further out
-	 * are left alone.
+	 * are not threats. Fights further out are left alone.
 	 */
 	private static CUnit findThreat(final AIController ai) {
 		CUnit best = null;
@@ -385,11 +430,9 @@ final class AIDefense {
 			final float y = town.getCenterY();
 			final CUnit[] found = new CUnit[1];
 			final float[] foundDistance = { THREAT_RADIUS };
-			final AIWalking walking = AIWalking.of(ai, x, y);
 			ai.simulation.getWorldCollision().enumUnitsInRange(x, y, THREAT_RADIUS, (unit) -> {
 				if (ai.isEnemy(unit) && !unit.isPaused() && unit.isVisible(ai.simulation, ai.playerIndex)
-						&& !(ai.simulation.isNeutralAggressive(unit.getPlayerIndex()) && AIUnits.isIdle(unit))
-						&& (isAirborneOrAfloat(unit) || (walking.distanceTo(unit.getX(), unit.getY()) >= 0))) {
+						&& !(ai.simulation.isNeutralAggressive(unit.getPlayerIndex()) && AIUnits.isIdle(unit))) {
 					final float d = distance(x, y, unit.getX(), unit.getY());
 					if (d < foundDistance[0]) {
 						foundDistance[0] = d;
@@ -414,10 +457,6 @@ final class AIDefense {
 			}
 		}
 		return false;
-	}
-
-	private static boolean isAirborneOrAfloat(final CUnit unit) {
-		return unit.getUnitType().getMovementType() != MovementType.FOOT;
 	}
 
 	/**
@@ -454,7 +493,11 @@ final class AIDefense {
 	}
 
 	static boolean isTeleporting(final CUnit unit) {
-		return (unit.getHeroData() != null) && (unit.getCurrentBehavior() != null)
+		return (unit.getHeroData() != null) && isCasting(unit);
+	}
+
+	private static boolean isCasting(final CUnit unit) {
+		return (unit.getCurrentBehavior() != null)
 				&& (unit.getCurrentBehavior().getBehaviorCategory() == CBehaviorCategory.SPELL);
 	}
 
@@ -462,7 +505,10 @@ final class AIDefense {
 		return !ai.attackCaptain.hasGoal() && !ai.attackCaptain.isRetreating();
 	}
 
-	/** A hit may be answered again; the last one is over once no defender fights or is on its way to it any more. */
+	/**
+	 * A hit may be answered again; the last one is over once no defender fights or is on its way to it any more, nor
+	 * anyone of the attack group sent there: it would turn round at every hit elsewhere.
+	 */
 	static void pulse(final AIController ai) {
 		ai.defenseSpent = false;
 		manBurrows(ai);
@@ -470,7 +516,13 @@ final class AIDefense {
 			for (final CUnit unit : ai.defenseCaptain.getMembers()) {
 				if (ai.isOurs(unit) && ((unit.getCurrentBehavior() instanceof CBehaviorAttack)
 						|| (!AIUnits.isIdle(unit) && (unit.getCurrentOrder() != null)
-								&& (unit.getCurrentOrder().getOrderId() == OrderIds.attack)))) {
+								&& (unit.getCurrentOrder().getOrderId() == OrderIds.attack))
+						|| standsBeside(unit, ai.hitThreat))) {
+					return;
+				}
+			}
+			for (final CUnit unit : ai.attackCaptain.getMembers()) {
+				if (ai.isOurs(unit) && isAnswering(ai, unit, ai.hitThreat)) {
 					return;
 				}
 			}
@@ -485,9 +537,10 @@ final class AIDefense {
 	 */
 	static void manBurrows(final AIController ai) {
 		final List<CUnit> units = ai.simulation.getUnits();
+		final List<CUnit> ours = ai.simulation.getUnitsOf(ai.playerIndex);
 		final int now = ai.simulation.getGameTurnTick();
-		for (int i = 0, n = units.size(); i < n; i++) {
-			final CUnit burrow = units.get(i);
+		for (int i = 0, n = ours.size(); i < n; i++) {
+			final CUnit burrow = ours.get(i);
 			if (!ai.isOurs(burrow) || (burrow.getFirstAbilityOfType(CAbilityBattleStations.class) == null)
 					|| burrow.isConstructingOrUpgrading()) {
 				continue;
@@ -608,7 +661,8 @@ final class AIDefense {
 		ai.defenseCaptain.removeMembersIf((unit) -> !ai.isArmyUnit(unit));
 		for (final CUnit unit : ai.defenseCaptain.getMembers()) {
 			if (!(unit.getCurrentBehavior() instanceof CBehaviorAttack)
-					&& !AIUnits.isAttackMovingTo(ai, unit, target)) {
+					&& !AIUnits.isAttackMovingTo(ai, unit, target) && !standsBeside(unit, ai.threat)
+					&& !isHeldWhereItStands(ai, unit, target.x, target.y)) {
 				unit.order(ai.simulation, OrderIds.attack, target);
 			}
 		}
@@ -624,7 +678,7 @@ final class AIDefense {
 			if ((i != ai.playerIndex) && (other.getAiScript() != null) && !other.getAiScript().isPaused()
 					&& ai.player.hasAlliance(i, CAllianceType.PASSIVE)
 					&& other.hasAlliance(ai.playerIndex, CAllianceType.PASSIVE) && !ai.isCampaign()) {
-				AIAttack.defendTown(other.getAiScript().getController(), ai.threat, target);
+				helpAlly(other.getAiScript().getController(), ai.threat, target);
 			}
 		}
 	}
@@ -647,8 +701,14 @@ final class AIDefense {
 				});
 		if (passed[0]) {
 			ai.defenseSpent = true;
-			AIAttack.defendTown(ai, call.attacker,
-					new AbilityPointTarget(call.attacker.getX(), call.attacker.getY()));
+			helpAlly(ai, call.attacker, new AbilityPointTarget(call.attacker.getX(), call.attacker.getY()));
+		}
+	}
+
+	/** The own town comes first: the group would turn round between the two at every look and every hit. */
+	private static void helpAlly(final AIController ai, final CUnit threat, final AbilityPointTarget target) {
+		if ((ai.threat == null) || !ai.isEnemy(ai.threat) || !areStrongEnemiesAt(ai, ai.threat)) {
+			AIAttack.defendTown(ai, threat, target);
 		}
 	}
 
@@ -665,14 +725,15 @@ final class AIDefense {
 			return hero;
 		}
 		final AIWalking ways = AIWalking.borrow(ai, x, y);
-		final boolean shorter = wayTo(ways, attacker) < wayTo(ways, current);
+		final float way = ways.distanceWithin(attacker.getX(), attacker.getY(), THREAT_WALK_LIMIT);
+		boolean shorter = false;
+		if (way >= 0) {
+			// Farther than the attacker is all there is to know of the other one.
+			final float other = ways.distanceWithin(current.getX(), current.getY(), way);
+			shorter = (other < 0) || (way < other);
+		}
 		AIWalking.giveBack(ai, ways, THREAT_WALK_LIMIT);
 		return shorter;
-	}
-
-	private static float wayTo(final AIWalking ways, final CUnit unit) {
-		final float way = ways.distanceWithin(unit.getX(), unit.getY(), THREAT_WALK_LIMIT);
-		return way < 0 ? Float.MAX_VALUE : way;
 	}
 
 	private static boolean areStrongEnemiesAt(final AIController ai, final CUnit threat) {
@@ -700,9 +761,10 @@ final class AIDefense {
 			ai.hitThreat = null;
 		}
 		if (ai.hitThreat != null) {
-			// The captains have their orders since the hit.
+			// The captains have their orders since the hit, but the attacker may have gone on since.
 			ai.threat = ai.hitThreat;
 			ai.threatAnswerTick = 0;
+			followHitThreat(ai);
 			return;
 		}
 		ai.threat = findThreat(ai);
@@ -732,7 +794,8 @@ final class AIDefense {
 					redirectAIMove(ai, unit, target);
 				}
 				else if (!(unit.getCurrentBehavior() instanceof CBehaviorAttack)
-						&& !AIUnits.isAttackMovingTo(ai, unit, target) && !foundNoWay(ai, unit, target.x, target.y)) {
+						&& !AIUnits.isAttackMovingTo(ai, unit, target) && !standsAt(unit, target)
+						&& !isWellOnItsWay(ai, unit, target) && !isHeldWhereItStands(ai, unit, target.x, target.y)) {
 					unit.order(ai.simulation, OrderIds.attack, target);
 				}
 			}
@@ -740,8 +803,8 @@ final class AIDefense {
 				teleportHeroHome(ai);
 				for (final CUnit unit : ai.attackCaptain.getMembers()) {
 					if (!isTeleporting(unit) && !(unit.getCurrentBehavior() instanceof CBehaviorAttack)
-							&& !AIUnits.isAttackMovingTo(ai, unit, target)
-							&& !foundNoWay(ai, unit, target.x, target.y)) {
+							&& !AIUnits.isAttackMovingTo(ai, unit, target) && !standsAt(unit, target)
+							&& !isWellOnItsWay(ai, unit, target) && !isHeldWhereItStands(ai, unit, target.x, target.y)) {
 						unit.order(ai.simulation, OrderIds.attack, target);
 					}
 				}
@@ -757,12 +820,83 @@ final class AIDefense {
 			}
 			final float away = distance(unit.getX(), unit.getY(), place[0], place[1]);
 			if ((away > DEFENDER_RETURN_DISTANCE) && !isBesideCrowdAtHome(ai, unit, away)
-					&& !AIMoonWells.isUnderCare(ai, unit) && !foundNoWay(ai, unit, place[0], place[1])) {
+					&& !AIMoonWells.isUnderCare(ai, unit) && !foundNoWay(ai, unit, place[0], place[1], NO_WAY_LONGEST_PAUSE)) {
 				ai.defenderReturns.put(unit, away);
 				// Measured: back home with the AI move, walking past enemies.
 				unit.order(ai.simulation, OrderIds.AImove, new AbilityPointTarget(place[0], place[1]));
 			}
 		}
+	}
+
+	/** Members of the attack group that stand idle where the attacker was go after it while others of them fight it. */
+	private static void followHitThreat(final AIController ai) {
+		// A creep goes back to its camp, and the group would end up there.
+		if (!isAttackIdle(ai) || ai.simulation.isNeutralAggressive(ai.hitThreat.getPlayerIndex())
+				|| !areStrongEnemiesAt(ai, ai.hitThreat)) {
+			return;
+		}
+		boolean answered = false;
+		for (final CUnit unit : ai.attackCaptain.getMembers()) {
+			answered |= ai.isOurs(unit) && isAnswering(ai, unit, ai.hitThreat);
+		}
+		if (!answered) {
+			return;
+		}
+		final AbilityPointTarget target = new AbilityPointTarget(ai.hitThreat.getX(), ai.hitThreat.getY());
+		for (final CUnit unit : ai.attackCaptain.getMembers()) {
+			if (ai.isOurs(unit) && AIUnits.isIdle(unit) && !isTeleporting(unit)
+					&& !foundNoWay(ai, unit, target.x, target.y, NO_WAY_LONGEST_PAUSE)) {
+				unit.order(ai.simulation, OrderIds.attack, target);
+			}
+		}
+	}
+
+	/** Whether it fights near the attacker or is on its way to where that one was. */
+	private static boolean isAnswering(final AIController ai, final CUnit unit, final CUnit threat) {
+		if (AIAttack.targetOf(unit) != null) {
+			return distance(unit.getX(), unit.getY(), threat.getX(), threat.getY()) <= NEAR_THREAT_DISTANCE;
+		}
+		if (standsBeside(unit, threat)) {
+			return true;
+		}
+		if (AIUnits.isIdle(unit) || (unit.getCurrentOrder() == null)
+				|| (unit.getCurrentOrder().getOrderId() != OrderIds.attack)) {
+			return false;
+		}
+		final AbilityTarget place = unit.getCurrentOrder().getTarget(ai.simulation);
+		return (place != null)
+				&& (distance(place.getX(), place.getY(), threat.getX(), threat.getY()) <= NEAR_THREAT_DISTANCE);
+	}
+
+	/** The threat moves a little between two looks, and the point halfway to it with it. */
+	private static boolean standsAt(final CUnit unit, final AbilityPointTarget place) {
+		return AIUnits.isIdle(unit) && (distance(unit.getX(), unit.getY(), place.x, place.y) <= SAME_POST_DISTANCE);
+	}
+
+	/**
+	 * With a long way left a place that moved a little is still ahead, and a new order is only a new search. The injured
+	 * that were sent to rest go there first.
+	 */
+	private static boolean isWellOnItsWay(final AIController ai, final CUnit unit, final AbilityPointTarget place) {
+		if (AIUnits.isIdle(unit) || (unit.getCurrentOrder() == null)) {
+			return false;
+		}
+		if (ai.injured.contains(unit) && ai.homeWalks.containsKey(unit)) {
+			return true;
+		}
+		if (unit.getCurrentOrder().getOrderId() != OrderIds.attack) {
+			return false;
+		}
+		final AbilityTarget current = unit.getCurrentOrder().getTarget(ai.simulation);
+		return (current instanceof AbilityPointTarget) && (distance(current.getX(), current.getY(), place.x,
+				place.y) < (distance(unit.getX(), unit.getY(), place.x, place.y) * LONG_WAY_SHIFT));
+	}
+
+	/** The attacker itself keeps others off the place it is at; one that cannot be hit is not fought there either. */
+	private static boolean standsBeside(final CUnit unit, final CUnit threat) {
+		return AIUnits.isIdle(unit) && (distance(unit.getX(), unit.getY(), threat.getX(),
+				threat.getY()) <= (SAME_POST_DISTANCE + unit.getUnitType().getCollisionSize()
+						+ threat.getUnitType().getCollisionSize()));
 	}
 
 	/** All defenders have the same place: one whose last walk back brought it no nearer stands beside the others there. */
@@ -786,9 +920,9 @@ final class AIDefense {
 	 */
 	static void takeItems(final AIController ai) {
 		ai.missedItems.values().removeIf((missed) -> (ai.ticks - missed) >= MISSED_ITEM_PAUSE_TICKS);
-		for (final CUnit hero : ai.simulation.getUnits()) {
+		for (final CUnit hero : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (!ai.isOurs(hero) || hero.isHidden() || (hero.getHeroData() == null) || ai.ignoredHeroes.contains(hero)
-					|| isOnItsWayToFight(hero) || isFetchingItem(hero) || !hasFreeSlot(hero)) {
+					|| isOnItsWayToFight(hero) || isCasting(hero) || isFetchingItem(hero) || !hasFreeSlot(hero)) {
 				continue;
 			}
 			final boolean marching = isOnTheMarch(ai, hero);

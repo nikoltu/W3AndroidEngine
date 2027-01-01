@@ -742,7 +742,8 @@ class ItemCastingTimeTest {
 		cast.ability.onAdd(cast.game, cast.unit);
 		assertEquals(false, cast.ability.checkBeforeQueue(cast.game, cast.unit, 0, cast.ability.getBaseOrderId(), false,
 				null));
-		cast.assertLog("action@0", "CHANNEL@0", "CAST@0", "EFFECT@0", "FINISH@0", "ENDCAST@0");
+		// A picked up item acts at the touch and tells scripts of no spell.
+		cast.assertLog("action@0");
 	}
 
 	@Test

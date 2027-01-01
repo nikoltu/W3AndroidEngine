@@ -66,7 +66,7 @@ class ExpansionChoiceTest {
 
 	private final CSimulation game = TestObjects.allocate(CSimulation.class);
 	private final AIController ai = TestObjects.allocate(AIController.class);
-	private final List<CUnit> units = new ArrayList<>();
+	private final List<CUnit> units = new UnitsPutInByHand(this.game);
 	private PathingGrid grid;
 	private int searches;
 
@@ -164,6 +164,18 @@ class ExpansionChoiceTest {
 		mine(4000, 5000);
 		assertSame(near, chosen(), "the first of two equal ones");
 		assertEquals(1, this.ai.getNextExpansion());
+	}
+
+	/** The walk to it makes no difference, and across a large map it is the longest search of all. */
+	@Test
+	void theLastMineIsTakenWithoutASearchForTheWay() {
+		final CUnit last = mine(8000, 5000);
+		assertSame(last, chosen());
+		unit(FOE, 8000);
+		assertSame(last, chosenAnew(), "watched");
+		wall(4000, 0);
+		assertSame(last, chosenAnew(), "no way");
+		assertNull(this.ai.walking);
 	}
 
 	@Test

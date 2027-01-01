@@ -83,7 +83,7 @@ public class CAbilityEmpoweredAttack extends CAbilityNoTargetSpellBase {
 			for (final CUnit other : CSpellArea.enemiesIn(simulation, caster, enemy.getX(), enemy.getY(), this.area,
 					getTargetsAllowed())) {
 				if (other != enemy) {
-					stun(simulation, other);
+					stun(simulation, caster, other);
 				}
 			}
 		}
@@ -93,7 +93,7 @@ public class CAbilityEmpoweredAttack extends CAbilityNoTargetSpellBase {
 			}
 			return;
 		}
-		stun(simulation, enemy);
+		stun(simulation, caster, enemy);
 		if (this.weakness > 0) {
 			CBuffStatChanges.renew(simulation, enemy,
 					new CBuffStatChanges(simulation.getHandleIdAllocator().createId(), getAlias(), War3ID.NONE,
@@ -102,10 +102,10 @@ public class CAbilityEmpoweredAttack extends CAbilityNoTargetSpellBase {
 		}
 	}
 
-	private void stun(final CSimulation simulation, final CUnit enemy) {
+	private void stun(final CSimulation simulation, final CUnit caster, final CUnit enemy) {
 		final float seconds = getDurationFor(enemy, this.stunDuration, this.heroStunDuration);
 		if ((seconds > 0) && !enemy.isDead()) {
-			enemy.add(simulation, new CBuffStun(simulation.getHandleIdAllocator().createId(), STUN_BUFF, seconds));
+			enemy.add(simulation, new CBuffStun(simulation.getHandleIdAllocator().createId(), STUN_BUFF, seconds, caster));
 		}
 	}
 }

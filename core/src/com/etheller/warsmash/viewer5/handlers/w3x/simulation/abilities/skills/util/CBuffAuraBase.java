@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -22,6 +23,9 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 	private CAbilityAuraBase auraSourceAbility;
 	private int nextCheckTick = 0;
 	private int checksSinceSourceGone = 0;
+	/** How many values a script had set on the aura when it gave the buff. */
+	@SavedDefault("0")
+	private int auraValuesSet;
 
 	public CBuffAuraBase(final int handleId, final War3ID code, final War3ID alias) {
 		super(handleId, code, alias);
@@ -38,6 +42,12 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 
 	public void setAuraSourceAbility(final CAbilityAuraBase auraSourceAbility) {
 		this.auraSourceAbility = auraSourceAbility;
+		this.auraValuesSet = auraSourceAbility.getValuesSet();
+	}
+
+	/** Whether a script has set a value on the aura that gave the buff since. */
+	boolean isOfOldNumbers() {
+		return this.auraValuesSet != this.auraSourceAbility.getValuesSet();
 	}
 
 	protected abstract void onBuffAdd(final CSimulation game, final CUnit unit);
@@ -79,6 +89,11 @@ public abstract class CBuffAuraBase extends AbstractCBuff {
 			}
 			else {
 				this.checksSinceSourceGone = 0;
+				if (!getAlias().equals(this.auraSourceAbility.getBuffId())) {
+					// The aura gives another buff now.
+					unit.remove(game, this);
+					this.auraSourceAbility.takeIn(game, this.auraSourceUnit, unit);
+				}
 			}
 			this.nextCheckTick = gameTurnTick + AURA_BUFF_DECAY_TIME_TICKS;
 		}

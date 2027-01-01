@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.NothingEachStep;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.behavior.CBehaviorFinishTransformation;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -134,7 +136,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			autocastType = config.getAutoCastType();
 		}
 
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		final String animNames = editorData.getField(AbilityFields.ANIM_NAMES);
 		final EnumSet<AnimationTokens.PrimaryTag> primaryTags = EnumSet.noneOf(AnimationTokens.PrimaryTag.class);
 		this.castingSecondaryTags = EnumSet.noneOf(AnimationTokens.SecondaryTag.class);
@@ -153,25 +155,25 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 
 	@Override
 	public int getAbilityIntField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getFieldValue(field);
 	}
 
 	@Override
 	public float getAbilityFloatField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getFieldFloatValue(field);
 	}
 
 	@Override
 	public String getAbilityStringField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getField(field);
 	}
 
 	@Override
 	public boolean getAbilityBooleanField(String field) {
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		return editorData.getFieldValue(field) != 0;
 	}
 
@@ -350,7 +352,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			}
 		}
 
-		GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 		final int requiredLevel = editorData.getFieldAsInteger(AbilityFields.REQUIRED_LEVEL, 0);
 		this.targetsAllowed = levelDataLevel.getTargetsAllowed();
 		// Measured: an item Purge (neither a magic nor a physical spell) is cast on Spell Breakers and Dryads.
@@ -443,8 +445,8 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 			if (item.getItemType().isIgnoreCooldown()) {
 				return War3ID.NONE;
 			} else {
-				if (item.getItemType().getCooldownGroup() != null) {
-					return item.getItemType().getCooldownGroup();
+				if (item.getCooldownGroup() != null) {
+					return item.getCooldownGroup();
 				}
 			}
 			return getCode();
@@ -678,6 +680,9 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 		if ((this.config.getDisplayFields() != null) && (this.config.getDisplayFields().getEffectAtCastStart() != null)
 				&& this.config.getDisplayFields().getEffectAtCastStart().callback(null, unit, localStore, castId)) {
 			beh.setEffectAtCastStart(true);
+		}
+		if ((this.config.getDisplayFields() != null) && (this.config.getDisplayFields().getCastBackswing() != null)) {
+			beh.setCastBackswing(this.config.getDisplayFields().getCastBackswing().callback(null, unit, localStore, castId));
 		}
 		if (this.config.getDisplayFields() != null && this.config.getDisplayFields().getInstantCast() != null
 				&& this.config.getDisplayFields().getInstantCast().callback(null, unit, localStore, castId)) {
@@ -1238,6 +1243,7 @@ public abstract class CAbilityAbilityBuilderGenericActive extends AbstractGeneri
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(CSimulation game, CUnit unit) {
 
 	}

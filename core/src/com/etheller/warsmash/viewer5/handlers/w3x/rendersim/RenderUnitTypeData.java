@@ -23,6 +23,7 @@ import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.MdxAssetLoader;
+import com.etheller.warsmash.viewer5.handlers.w3x.UnitLoopSounds;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSoundset;
 
 public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
@@ -32,13 +33,7 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 	private static final String UNIT_SPECIAL = "Specialart"; // replaced from 'uspa'
 	private static final String UNIT_SHADOW = "unitShadow"; // replaced from 'ushu'
 	private static final String SHADOW_ON_WATER = "shadowOnWater"; // replaced from 'ushr'
-	private static final String MOVE_TYPE = "movetp"; // replaced from 'umvt'
 
-	/** A unit on foot wades with its shadow on the bottom; what flies, floats or swims casts it on the water. */
-	static boolean shadowOnWater(final boolean hasWaterShadow, final String moveType) {
-		return hasWaterShadow && (moveType != null) && !"foot".equalsIgnoreCase(moveType)
-				&& !"horse".equalsIgnoreCase(moveType);
-	}
 	private static final String UNIT_SHADOW_X = "shadowX"; // replaced from 'ushx'
 	private static final String UNIT_SHADOW_Y = "shadowY"; // replaced from 'ushy'
 	private static final String UNIT_SHADOW_W = "shadowW"; // replaced from 'ushw'
@@ -170,6 +165,7 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 		for (int i = 0; i < (idle.size() - keep); i++) {
 			final MdxModel model = idle.get(i).releaseModel();
 			if (model != null) {
+				viewer.evictUndrawnTextures(model.textures);
 				viewer.evictModel(model);
 				released++;
 			}
@@ -323,6 +319,26 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 		}
 	}
 
+	/** The shadow of a unit of the type a script gave a part of its own, or null when it has none. */
+	RenderShadowType shadowOf(final RenderUnitType type, final ScriptUnitLook look) {
+		final GameObject row = this.objectData.get(idOf(type));
+		final String file = look.shadowFile != null ? look.shadowFile : row.getFieldAsString(UNIT_SHADOW, 0);
+		if ((file == null) || file.isEmpty() || "_".equals(file)) {
+			return null;
+		}
+		final String texture = findShadowTexture(file);
+		if (texture == null) {
+			return null;
+		}
+		return new RenderShadowType(texture, or(look.shadowX, row, UNIT_SHADOW_X), or(look.shadowY, row, UNIT_SHADOW_Y),
+				or(look.shadowWidth, row, UNIT_SHADOW_W), or(look.shadowHeight, row, UNIT_SHADOW_H),
+				look.shadowOnWater != null ? look.shadowOnWater : row.getFieldAsBoolean(SHADOW_ON_WATER, 0));
+	}
+
+	private static float or(final Float given, final GameObject row, final String column) {
+		return given != null ? given : row.getFieldAsFloat(column, 0);
+	}
+
 	private RenderUnitType createTypeDataNow(final GameObject row) {
 		final String path = getUnitModelPath(row);
 		final String unitSpecialArtPath = row.getFieldAsString(UNIT_SPECIAL, 0);
@@ -357,7 +373,7 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 			final String shadowTexture = findShadowTexture(unitShadow);
 			if (shadowTexture != null) {
 				renderShadowType = new RenderShadowType(shadowTexture, shadowX, shadowY, shadowWidth, shadowHeight,
-						shadowOnWater(row.getFieldAsBoolean(SHADOW_ON_WATER, 0), row.getFieldAsString(MOVE_TYPE, 0)));
+						row.getFieldAsBoolean(SHADOW_ON_WATER, 0));
 			}
 		}
 
@@ -411,9 +427,16 @@ public class RenderUnitTypeData extends RenderWidgetTypeData<RenderUnitType> {
 			made[0].setSimulationTint(new Vector3(shared.getFieldAsInteger(RED, 0) / 255f,
 					shared.getFieldAsInteger(GREEN, 0) / 255f, shared.getFieldAsInteger(BLUE, 0) / 255f));
 		}
-		made[0].setFireArts(UnitFire.artsOf(row.getFieldAsBoolean(IS_BUILDING, 0), row.getField(CLASSIFICATION),
-				row.getField(RACE)));
+		made[0].setLoopSounds(UnitLoopSounds.of(row.getFieldAsString("MovementSoundLabel", 0),
+				row.getFieldAsString("BuildingSoundLabel", 0), row.getFieldAsInteger("LoopingSoundFadeIn", 0),
+				row.getFieldAsInteger("LoopingSoundFadeOut", 0)));
+		made[0].setFireArts(fireArtsOf(row));
 		return made[0];
+	}
+
+	/** The buffs whose art is the fire of a damaged unit of a type, or null when it never burns; the type is not made for it. */
+	public static War3ID[] fireArtsOf(final GameObject row) {
+		return UnitFire.artsOf(row.getFieldAsBoolean(IS_BUILDING, 0), row.getField(CLASSIFICATION), row.getField(RACE));
 	}
 
 	static EnumSet<SecondaryTag> parseSecondaryTags(final String requiredAnimationNamesForAttachmentsString) {

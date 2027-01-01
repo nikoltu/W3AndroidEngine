@@ -326,6 +326,6 @@ class HitInAHitTest {
 
 	private static String values(final int deep, final int damage, final CUnit one, final CUnit other) {
 		return damage + ".000 " + (1 + (deep % 4)) + " " + (8 + (deep % 4)) + " " + (1 + deep) + " "
-				+ ((deep % 2) == 0 ? one : other).getHandleId();
+				+ ((deep % 2) == 0 ? one : other).getScriptHandleId();
 	}
 }

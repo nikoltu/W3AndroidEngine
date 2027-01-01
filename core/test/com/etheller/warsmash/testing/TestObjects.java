@@ -2,6 +2,8 @@ package com.etheller.warsmash.testing;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Builds engine objects without their constructors (a simulation or a unit needs a loaded map otherwise) and sets
@@ -73,7 +75,25 @@ public final class TestObjects {
 		}
 	}
 
+	/** The fields asked for before, by the class asked: looking through the parents throws for each that lacks it. */
+	private static final ClassValue<Map<String, Field>> FIELDS = new ClassValue<>() {
+		@Override
+		protected Map<String, Field> computeValue(final Class<?> type) {
+			return new ConcurrentHashMap<>();
+		}
+	};
+
 	private static Field field(final Class<?> start, final String fieldName) throws NoSuchFieldException {
+		final Map<String, Field> known = FIELDS.get(start);
+		Field field = known.get(fieldName);
+		if (field == null) {
+			field = declared(start, fieldName);
+			known.put(fieldName, field);
+		}
+		return field;
+	}
+
+	private static Field declared(final Class<?> start, final String fieldName) throws NoSuchFieldException {
 		for (Class<?> type = start; type != null; type = type.getSuperclass()) {
 			try {
 				final Field field = type.getDeclaredField(fieldName);

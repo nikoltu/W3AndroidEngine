@@ -87,7 +87,7 @@ class CreepCampChoiceTest {
 
 	private final CSimulation game = TestObjects.allocate(CSimulation.class);
 	private final AIController ai = TestObjects.allocate(AIController.class);
-	private final List<CUnit> units = new ArrayList<>();
+	private final List<CUnit> units = new UnitsPutInByHand(this.game);
 
 	@BeforeEach
 	void makeMap() throws IOException {

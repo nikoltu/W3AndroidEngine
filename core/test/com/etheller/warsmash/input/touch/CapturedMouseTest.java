@@ -40,6 +40,12 @@ class CapturedMouseTest {
 			}
 
 			@Override
+			public boolean touchCancelled(final int x, final int y, final int pointer, final int button) {
+				calls.add("cancel" + button);
+				return false;
+			}
+
+			@Override
 			public boolean mouseMoved(final int x, final int y) {
 				calls.add("move@" + x + "," + y);
 				return false;
@@ -103,6 +109,17 @@ class CapturedMouseTest {
 		CapturedMouse.drain();
 		assertEquals(List.of("move@60,25", "down" + Input.Buttons.LEFT + "@60,25", "drag@65,25",
 				"up" + Input.Buttons.LEFT), this.calls);
+	}
+
+	@Test
+	void aPressUnderWayIsCalledOffWhenTheMouseIsTakenAway() {
+		CapturedMouse.post(10, 0, 1, 0, 0);
+		CapturedMouse.post(5, 0, 1, 0, 0);
+		CapturedMouse.drain();
+		CapturedMouse.setActive(false);
+		CapturedMouse.drain();
+		assertEquals(List.of("move@60,25", "down" + Input.Buttons.LEFT + "@60,25", "drag@65,25",
+				"cancel" + Input.Buttons.LEFT), this.calls);
 	}
 
 	@Test

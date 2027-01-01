@@ -230,6 +230,7 @@ static void preinit_thread (lua_State *L, global_State *g) {
   L->hookmask = 0;
   L->basehookcount = 0;
   L->allowhook = 1;
+  L->wcshown = 0;
   resethookcount(L);
   L->openupval = NULL;
   L->nny = 1;

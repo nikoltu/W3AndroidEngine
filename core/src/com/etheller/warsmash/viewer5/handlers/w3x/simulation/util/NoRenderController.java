@@ -68,6 +68,11 @@ public class NoRenderController implements SimulationRenderController {
 		}
 	}
 
+	/** What stands behind a component the simulation holds: a skip gives it stand-ins. Null when nothing was made. */
+	public static SimulationRenderComponent made(final SimulationRenderComponent held) {
+		return SkippedArt.made(held);
+	}
+
 	public boolean isSkipping() {
 		return this.skipped != null;
 	}
@@ -309,6 +314,21 @@ public class NoRenderController implements SimulationRenderController {
 	public void spawnBountyEffect(final float x, final float y, final int playerIndex) {
 		if (this.presenting) {
 			this.world.spawnBountyEffect(x, y, playerIndex);
+		}
+	}
+
+	@Override
+	public void unitHurt(final CUnit target, final int hurtPlayer, final int strikingPlayer, final float damage,
+			final boolean critical) {
+		if (this.presenting) {
+			this.world.unitHurt(target, hurtPlayer, strikingPlayer, damage, critical);
+		}
+	}
+
+	@Override
+	public void unitHealed(final CUnit unit, final int playerIndex, final float life) {
+		if (this.presenting) {
+			this.world.unitHealed(unit, playerIndex, life);
 		}
 	}
 

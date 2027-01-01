@@ -1,5 +1,6 @@
 package com.etheller.warsmash.launcher;
 
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -50,7 +51,7 @@ public final class CustomContent {
 	/** Where maps downloaded from the map sites are kept: a folder of its own in the custom maps. */
 	public static final String DOWNLOAD_FOLDER = "Maps/Custom/Downloaded";
 	/** Names that Windows takes for a device whatever follows the first dot. */
-	private static final Pattern DEVICE = Pattern.compile("(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])\\s*(\\..*)?");
+	static final Pattern DEVICE = Pattern.compile("(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])\\s*(\\..*)?");
 	private static final int MAX_NAME = 120;
 	private static final int MAX_NAME_BYTES = 255;
 
@@ -64,6 +65,8 @@ public final class CustomContent {
 		UNREADABLE("game_import_unreadable", "campaign_import_unreadable"),
 		/** The archive has no map information. */
 		NO_INFORMATION("game_import_no_information", "campaign_import_no_missions"),
+		/** An archive of a kind, or with something in it, that the launcher does not open. */
+		UNSUPPORTED_ARCHIVE("mapdl_archive_unsupported", "mapdl_archive_unsupported"),
 		/** The file could not be copied. */
 		IO("game_import_failed", "game_import_failed"),
 		/** The folder's storage has less free space than the file needs; the launchers add how much. */
@@ -489,7 +492,7 @@ public final class CustomContent {
 		try {
 			MapDownloads.restoreAside(new File(folder, name));
 			try (InputStream source = in) {
-				Files.copy(source, partial.toPath(), StandardCopyOption.REPLACE_EXISTING);
+				copyWhole(source, partial, size);
 			}
 			check(partial);
 			final File map = new File(folder, name);
@@ -504,6 +507,17 @@ public final class CustomContent {
 			final ImportException failure = failure(e, partial, size);
 			partial.delete();
 			throw failure;
+		}
+	}
+
+	/**
+	 * Copies a picked file, which is refused when it ends before the size it was said to have: an archive whose tables
+	 * came through could pass for a whole one.
+	 */
+	static void copyWhole(final InputStream in, final File partial, final long size) throws IOException {
+		final long copied = Files.copy(in, partial.toPath(), StandardCopyOption.REPLACE_EXISTING);
+		if (copied < size) {
+			throw new EOFException("The file ended after " + copied + " of " + size + " bytes");
 		}
 	}
 
@@ -611,7 +625,7 @@ public final class CustomContent {
 		}
 		try {
 			final War3MapW3i info = map.readMapInformation();
-			if (info.getPlayers().isEmpty()) {
+			if (!MapNames.isMap(map, info)) {
 				throw new ImportException(Problem.NO_INFORMATION, null);
 			}
 		}

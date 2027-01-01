@@ -21,4 +21,9 @@ public interface ReplaySession {
 	void gameEnded();
 
 	void close();
+
+	/** Closes it with the game: what only writes files is left to the writer of the saves, for which a reader waits. */
+	default void closeWithGame() {
+		close();
+	}
 }

@@ -6,9 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.input.touch.TouchLayout;
 import com.etheller.warsmash.launcher.EngineSettings;
@@ -36,8 +36,7 @@ class MeleeUIMultiboardSchemeTest {
 	}
 
 	@Test
-	void theChoiceIsKeptInTheIni() throws IOException {
-		final File dir = Files.createTempDirectory("arenaboard").toFile();
+	void theChoiceIsKeptInTheIni(@TempDir final File dir) throws IOException {
 		final File ini = new File(dir, "warsmash.ini");
 		assertFalse(new EngineSettings(dir, "", ini).arenaMultiboard());
 		new EngineSettings(dir, "", ini).setArenaMultiboard(true);

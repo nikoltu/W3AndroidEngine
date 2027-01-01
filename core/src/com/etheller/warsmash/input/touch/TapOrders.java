@@ -40,6 +40,7 @@ public final class TapOrders {
 		}
 		switch (kind) {
 		case GROUND:
+		case SCENERY:
 			// A plain move, so an army can be pulled out of a fight; attack-move stays on the Attack command.
 		case ENEMY:
 		case ITEM:
@@ -62,6 +63,7 @@ public final class TapOrders {
 	private static Action chooseRally(final PointKind kind) {
 		switch (kind) {
 		case GROUND:
+		case SCENERY:
 		case ENEMY:
 		case RESOURCE:
 		case ITEM:
@@ -87,6 +89,7 @@ public final class TapOrders {
 	public static Action chooseArena(final PointKind kind, final boolean ownOrderTarget, final int roles) {
 		switch (kind) {
 		case GROUND:
+		case SCENERY:
 			return Action.NONE;
 		case ENEMY:
 		case ITEM:

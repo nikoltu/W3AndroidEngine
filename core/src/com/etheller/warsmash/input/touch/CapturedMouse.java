@@ -129,7 +129,7 @@ public final class CapturedMouse {
 			}
 			else {
 				samples.clear();
-				releaseAll();
+				callOff();
 				return;
 			}
 		}
@@ -193,14 +193,19 @@ public final class CapturedMouse {
 		}
 	}
 
-	private static void releaseAll() {
+	/** The player let go of nothing: a press under way ends without its click, its order or its box. */
+	private static void callOff() {
 		final InputProcessor processor = Gdx.input.getInputProcessor();
 		if ((processor != null) && (buttons != 0)) {
-			final int screenX = Math.round(x);
-			final int screenY = Math.round(y);
-			for (int bit = 1; bit <= BUTTON_TERTIARY; bit <<= 1) {
-				if ((buttons & bit) != 0) {
-					processor.touchUp(screenX, screenY, 0, libGdxButton(bit));
+			final TouchTarget target = TouchTarget.of(processor);
+			if (target != null) {
+				target.cancelPointerDrag();
+			}
+			else {
+				for (int bit = 1; bit <= BUTTON_TERTIARY; bit <<= 1) {
+					if ((buttons & bit) != 0) {
+						processor.touchCancelled(Math.round(x), Math.round(y), 0, libGdxButton(bit));
+					}
 				}
 			}
 		}

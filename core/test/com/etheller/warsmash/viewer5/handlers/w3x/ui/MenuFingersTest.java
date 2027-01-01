@@ -16,6 +16,7 @@ import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.WarsmashGdxMenuScreen;
 import com.etheller.warsmash.WarsmashGdxMultiScreenGame;
 import com.etheller.warsmash.input.touch.ControlScheme;
@@ -23,8 +24,10 @@ import com.etheller.warsmash.input.touch.PointerEvent;
 import com.etheller.warsmash.input.touch.PointerEvent.Action;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.input.touch.TouchSettings;
+import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
+import com.etheller.warsmash.parsers.fdf.frames.ListBoxFrame;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.SimpleScene;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
@@ -103,6 +106,33 @@ class MenuFingersTest {
 		finger(0, Action.UP, this.first, 0, 1050);
 		assertEquals(List.of("first"), this.pressed);
 		nothingHeld();
+	}
+
+	private static final class CountedList extends ListBoxFrame {
+		private int rows;
+
+		private CountedList() {
+			super(null, null, null, null);
+		}
+
+		@Override
+		public void scrollItems(final GameUI gameUI, final Viewport viewport, final int items) {
+			this.rows += items;
+		}
+	}
+
+	@Test
+	void aFineWheelScrollsAListAsFarAsItIsTurned() {
+		final CountedList list = TestObjects.allocate(CountedList.class);
+		TestObjects.set(list, "visible", true);
+		TestObjects.set(list, "renderBounds", new Rectangle(300, 500, 700, 100));
+		this.stage.root.add(list);
+		for (int i = 0; i < 16; i++) {
+			this.menu.scrolled(this.first[0], this.first[1], 0.125f);
+		}
+		assertEquals(2, list.rows);
+		this.menu.scrolled(this.first[0], this.first[1], -3);
+		assertEquals(-1, list.rows);
 	}
 
 	@Test

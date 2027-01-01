@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import com.badlogic.gdx.Application;
 import com.badlogic.gdx.Gdx;
@@ -18,7 +19,6 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.parsers.fdf.GameUI;
@@ -32,6 +32,7 @@ import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.SafeParse;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.Scene;
@@ -122,13 +123,13 @@ final class MeleeUIMinimapPanel {
 
 	/** The picture the map has for its minimap; null when it has none or one that does not read. */
 	static Texture mapPicture(final DataSource data) {
-		final String path = data.has("war3mapMap.tga") ? "war3mapMap.tga" : "war3mapMap.blp";
+		if (!data.has("war3mapMap.tga")) {
+			final String path = "war3mapMap.blp";
+			return ImageUtils.findPicture(data, path) == null ? null : ImageUtils.getAnyExtensionTexture(data, path);
+		}
+		final String path = "war3mapMap.tga";
 		try (InputStream stream = data.getResourceAsStream(path)) {
-			if (stream == null) {
-				return null;
-			}
-			return path.endsWith(".blp") ? ImageUtils.getAnyExtensionTexture(data, path)
-					: ImageUtils.getTextureNoColorCorrection(TgaFile.readTGAPixels(path, stream));
+			return stream == null ? null : ImageUtils.getTextureNoColorCorrection(TgaFile.readTGAPixels(path, stream));
 		}
 		catch (final IOException e) {
 			Log.error("Could not load the minimap file " + path);
@@ -167,6 +168,7 @@ final class MeleeUIMinimapPanel {
 		minimap.setBlight(war3MapViewer.terrain, blightColor(war3MapViewer));
 		minimap.setMaskedAreasPartiallyVisible(war3MapViewer.isMaskedAreasPartiallyVisible());
 		minimap.setFrameSource(war3MapViewer::getPresentation, war3MapViewer::uiFrameSource);
+		followSkips();
 		final Element fogOfWar = war3MapViewer.miscData == null ? null : war3MapViewer.miscData.get("FogOfWar");
 		if (fogOfWar != null) {
 			minimap.setCreepColors(rgb(fogOfWar, "FogColorCreepNormal", 50), rgb(fogOfWar, "FogColorCreepAllied", 50));
@@ -280,7 +282,9 @@ final class MeleeUIMinimapPanel {
 				: this.ui.war3MapViewer.simulation.getPlayer(playerIndex).getColor());
 		pingMinimap(x, y, MINIMAP_SIGNAL_SECONDS, (rgba >>> 24) & 0xFF, (rgba >>> 16) & 0xFF, (rgba >>> 8) & 0xFF,
 				MINIMAP_ALLY_PING_BIRTH, MINIMAP_ALLY_PING_STAND, MINIMAP_ALLY_PING_DEATH);
-		this.ui.war3MapViewer.getUiSounds().getSound("MapPing").play(this.ui.uiScene.audioContext, 0, 0, 0);
+		if (!this.ui.war3MapViewer.isFastForwarding()) {
+			this.ui.war3MapViewer.getUiSounds().getSound("MapPing").play(this.ui.uiScene.audioContext, 0, 0, 0);
+		}
 	}
 
 	/**
@@ -301,7 +305,7 @@ final class MeleeUIMinimapPanel {
 
 	void setMinimapTerrain(final boolean shown) {
 		GameOptions.get().setMinimapTerrain(shown);
-		GameOptions.get().save();
+		GameOptions.get().saveInBackground();
 		this.ui.meleeUIMinimap.setTerrainVisible(shown);
 		this.minimapTerrainRedraw.run();
 	}
@@ -310,7 +314,7 @@ final class MeleeUIMinimapPanel {
 	void setAllyColorFilterByPlayer(final int state) {
 		final int mode = state % AllyColorFilter.MODE_COUNT;
 		GameOptions.get().setAllyFilter(mode);
-		GameOptions.get().save();
+		GameOptions.get().saveInBackground();
 		this.ui.war3MapViewer.getAllyColorFilter().setState(mode);
 	}
 
@@ -366,14 +370,14 @@ final class MeleeUIMinimapPanel {
 	void setMinimapCreeps(final boolean shown) {
 		this.creepCampsByScript = null;
 		GameOptions.get().setMinimapCreeps(shown);
-		GameOptions.get().save();
+		GameOptions.get().saveInBackground();
 		this.creepCampsRefreshMillis = 0;
 		this.minimapCreepRedraw.run();
 	}
 
 	void setFormationMovement(final boolean on) {
 		GameOptions.get().setFormationMovement(on);
-		GameOptions.get().save();
+		GameOptions.get().saveInBackground();
 		this.formationRedraw.run();
 	}
 
@@ -428,11 +432,8 @@ final class MeleeUIMinimapPanel {
 		}
 		this.creepCampsRefreshMillis = currentMillis + CREEP_CAMPS_REFRESH_MILLIS;
 		this.creepCampsArea.set(area);
-		final Element misc = this.ui.war3MapViewer.miscData.get("Misc");
 		final Element minimap = this.ui.war3MapViewer.miscData.get("Minimap");
-		final float linkDistance = (misc != null) && misc.hasField("CreepCampPathingCellDistance")
-				? misc.getFieldFloatValue("CreepCampPathingCellDistance") * 32
-				: 26 * 32;
+		final float linkDistance = creepCampLinkDistance();
 		final List<CreepCamps.Creep> creeps = new ArrayList<>();
 		if (simFrame != null) {
 			final UnitFrameState units = simFrame.units;
@@ -471,7 +472,7 @@ final class MeleeUIMinimapPanel {
 		if (!this.creepCampsStarted) {
 			this.creepCampsStarted = true;
 			final List<CreepCamps.Creep> initialCreeps = this.ui.war3MapViewer.takeInitialCreeps();
-			// A loaded game has no record of the placed creeps: its camps start from the creeps there are.
+			// A game loaded from an older save has no record of the placed creeps: its camps start from the creeps there are.
 			this.creepCamps.start(initialCreeps.isEmpty() ? creeps : initialCreeps, linkDistance);
 		}
 		// Creeps that chase or wander away from their camp must not show as a new camp: the player would see
@@ -479,11 +480,13 @@ final class MeleeUIMinimapPanel {
 		this.creepCamps.update(creeps, linkDistance);
 		final CPlayerFogOfWar fogOfWar = this.ui.meleeUIMinimap.getFogOfWar();
 		final PathingGrid pathingGrid = simulation.getPathingGrid();
-		this.creepCamps.forgetEmpty((camp) -> CFogState.VISIBLE.equals(fogOfWar.getFogState(simulation,
-				pathingGrid.getFogOfWarIndexX(camp.x), pathingGrid.getFogOfWarIndexY(camp.y))));
+		final Predicate<CreepCamps.Camp> inSight = (camp) -> CFogState.VISIBLE.equals(fogOfWar.getFogState(simulation,
+				pathingGrid.getFogOfWarIndexX(camp.x), pathingGrid.getFogOfWarIndexY(camp.y)));
+		this.creepCamps.forgetEmpty(inSight);
 		int c = 0;
 		for (final CreepCamps.Camp camp : this.creepCamps.getCamps()) {
-			if (!this.ui.meleeUIMinimap.showsPoint(camp.x, camp.y)) {
+			// Measured on 1.29: a camp in sight has no mark, its creeps have dots there; out of sight the mark is back.
+			if (!this.ui.meleeUIMinimap.showsPoint(camp.x, camp.y) || inSight.test(camp)) {
 				continue;
 			}
 			final int levels = camp.getLevels();
@@ -515,6 +518,38 @@ final class MeleeUIMinimapPanel {
 		}
 		for (; c < this.creepCampFrames.size(); c++) {
 			this.creepCampFrames.get(c).setVisible(false);
+		}
+	}
+
+	private float creepCampLinkDistance() {
+		final Element misc = this.ui.war3MapViewer.miscData.get("Misc");
+		return (misc != null) && misc.hasField("CreepCampPathingCellDistance")
+				? misc.getFieldFloatValue("CreepCampPathingCellDistance") * 32
+				: 26 * 32;
+	}
+
+	/** Of a loaded game too the minimap must not tell which camps were cleared, or creeps moved, out of sight. */
+	void captureCreepCamps(final SavedInterfaceState state) {
+		if (!this.creepCampsStarted) {
+			final List<CreepCamps.Creep> initialCreeps = this.ui.war3MapViewer.takeInitialCreeps();
+			if (initialCreeps.isEmpty()) {
+				return;
+			}
+			// Their button is off: the game knows them for when it is turned on.
+			this.creepCampsStarted = true;
+			this.creepCamps.start(initialCreeps, creepCampLinkDistance());
+		}
+		final CSimulation simulation = this.ui.war3MapViewer.simulation;
+		state.creepCamps = this.creepCamps.capture(key -> {
+			final CUnit unit = simulation.getUnit((int) (key >>> 32));
+			return (unit == null) || unit.isDead() || (unit.getCreationSerial() != (int) key) ? null : unit;
+		});
+	}
+
+	void restoreCreepCamps(final SavedInterfaceState state) {
+		if (state.creepCamps != null) {
+			this.creepCampsStarted = true;
+			this.creepCamps.restore(state.creepCamps, this.ui.war3MapViewer.simulation::getUnit);
 		}
 	}
 
@@ -780,6 +815,14 @@ final class MeleeUIMinimapPanel {
 		this.ui.getCameraManager().setQuickPosition(x, y);
 	}
 
+	/** The ping of an advisor's warning, which also sets where the key that jumps to the last alert goes. */
+	void advisorPing(final float x, final float y) {
+		final int[] color = pingColor("PingAdvisorColor", 255, 255, 0);
+		pingMinimap(x, y, ATTACK_PING_SECONDS, color[0], color[1], color[2], MINIMAP_PING_BIRTH,
+				MINIMAP_PING_STAND, MINIMAP_PING_DEATH);
+		this.ui.getCameraManager().setQuickPosition(x, y);
+	}
+
 	/** Whether an alert may follow the last one of its kind, that long after it and that far from it. */
 	static boolean isAlertDue(final float since, final float dx, final float dy, final float notifyDelay,
 			final boolean own) {
@@ -903,7 +946,7 @@ final class MeleeUIMinimapPanel {
 		ping.blue = blue;
 		ping.sequence = sequence;
 		ping.deathSequence = deathSequence;
-		ping.expireMillis = TimeUtils.millis() + (long) (duration * 1000);
+		ping.expireMillis = SteadyClock.millis() + (long) (duration * 1000);
 		this.minimapPings.add(ping);
 	}
 
@@ -925,9 +968,21 @@ final class MeleeUIMinimapPanel {
 		this.pingScene.camera.copyProjection(interfaceScene.camera);
 	}
 
+	void followSkips() {
+		this.ui.war3MapViewer.getSkippedMoments()
+				.atEnd(steps -> agePings(Math.round(steps * WarsmashConstants.SIMULATION_STEP_TIME * 1000.0)));
+	}
+
+	/** Takes from the pings on the screen the time a skip passed over, or gives back that of a screen that was away. */
+	void agePings(final long millis) {
+		for (final MinimapPing ping : this.minimapPings) {
+			ping.expireMillis -= millis;
+		}
+	}
+
 	List<SavedMinimapPing> capturePings() {
 		final List<SavedMinimapPing> pings = new ArrayList<>();
-		final long now = TimeUtils.millis();
+		final long now = SteadyClock.millis();
 		for (final MinimapPing ping : this.minimapPings) {
 			if (!ping.dying && (now < ping.expireMillis)) {
 				final SavedMinimapPing saved = new SavedMinimapPing();

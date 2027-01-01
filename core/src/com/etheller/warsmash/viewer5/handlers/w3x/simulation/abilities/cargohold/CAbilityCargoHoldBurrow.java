@@ -65,7 +65,7 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 		super.onRemove(game, unit);
 		if (isEmpty()) {
 			// after the workers are out: the last one to leave disables the attacks
-			unit.setDisableAttacks(false);
+			unit.setDisableAttacks(hasAnotherEmptyHold(unit));
 		}
 	}
 
@@ -73,7 +73,17 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 	public void onRemoveDisabled(final CSimulation game, final CUnit unit) {
 		super.onRemoveDisabled(game, unit);
 		// after the workers are out: the last one to leave disables the attacks
-		unit.setDisableAttacks(false);
+		unit.setDisableAttacks(hasAnotherEmptyHold(unit));
+	}
+
+	private boolean hasAnotherEmptyHold(final CUnit unit) {
+		for (final CAbility ability : unit.getAbilities()) {
+			if ((ability != this) && (ability instanceof CAbilityCargoHoldBurrow) && !ability.isDisabled()
+					&& ((CAbilityCargoHoldBurrow) ability).isEmpty()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	@Override
@@ -155,7 +165,7 @@ public class CAbilityCargoHoldBurrow extends CAbilityCargoHold implements CAbili
 			final boolean ignoreRange) {
 		if ((worker == burrow) || worker.isDead() || worker.isHidden()
 				|| (worker.getPlayerIndex() != burrow.getPlayerIndex()) || burrow.isConstructingOrUpgrading()
-				|| !hasCapacity(worker.getUnitType().getCargoSize())
+				|| !hasCapacity(worker.getCargoSize())
 				|| !worker.canBeTargetedBy(game, burrow, getTargetsAllowed())) {
 			return false;
 		}

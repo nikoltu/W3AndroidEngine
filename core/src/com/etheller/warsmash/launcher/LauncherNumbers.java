@@ -52,6 +52,11 @@ public final class LauncherNumbers {
 		return text.toString();
 	}
 
+	/** A share of a hundred: 45 %. */
+	public static String percent(final long value) {
+		return LauncherText.get("options_percent", value);
+	}
+
 	/** A count of weighted wins: whole when it is whole, else with its two decimals (0.25, 1.75). */
 	public static String wins(final double value) {
 		if (Math.abs(value - Math.rint(value)) < 1e-9) {

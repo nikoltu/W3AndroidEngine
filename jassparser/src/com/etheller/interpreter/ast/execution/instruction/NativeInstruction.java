@@ -2,6 +2,7 @@ package com.etheller.interpreter.ast.execution.instruction;
 
 import java.util.List;
 
+import com.etheller.interpreter.ast.execution.JassStackFrame;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.function.NativeJassFunction;
 import com.etheller.interpreter.ast.util.JassProfiler;
@@ -32,9 +33,15 @@ public class NativeInstruction implements JassInstruction {
 		final JassValue nativeReturnValue = nativeFromId.call(arguments, thread.globalScope, thread.triggerScope);
 		if (JassProfiler.ENABLED) {
 			JassProfiler.exitNative(thread);
+			thread.stackFrame.push(nativeReturnValue);
+			ReturnInstruction.INSTANCE.run(thread);
+			return;
 		}
+		// The return of a function without locals.
+		final JassStackFrame finishing = thread.stackFrame;
+		thread.stackFrame = finishing.stackBase;
+		thread.instructionPtr = finishing.returnAddressInstructionPtr;
 		thread.stackFrame.push(nativeReturnValue);
-		ReturnInstruction.INSTANCE.run(thread);
-
+		thread.globalScope.getCapturingThreads().endCall(finishing);
 	}
 }

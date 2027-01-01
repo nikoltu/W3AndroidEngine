@@ -14,6 +14,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.etheller.interpreter.ast.util.JassStrings;
+
 /** The file a cache is saved to drops the spaces of mission names and keys; the cache in memory keeps them. */
 class CGameCacheFileNamesTest {
 	private byte[] file;
@@ -71,6 +73,37 @@ class CGameCacheFileNamesTest {
 		assertTrue(cache.save());
 		CGameCache.reloadAllFromDisk();
 		assertEquals(3, cache.getInteger("a/b", "c/d"));
+	}
+
+	@Test
+	void textsOfAnyLengthAreSaved() {
+		final StringBuilder text = new StringBuilder();
+		while (text.length() < (JassStrings.LONGEST - 2)) {
+			text.append("a\u00e4\u4e2d\uD83D\uDE00\uDCFF");
+		}
+		final String longest = JassStrings.cut(text.toString());
+		final CGameCache cache = new CGameCache("long.w3v");
+		cache.storeString("m", "k", longest);
+		cache.storeInteger(longest, longest, 4);
+		cache.storeInteger("m", "after", 5);
+		new CGameCache(longest).storeInteger("m", "k", 6);
+		assertTrue(cache.save());
+		CGameCache.reloadAllFromDisk();
+		assertEquals(longest, cache.getString("m", "k"));
+		assertEquals(4, cache.getInteger(longest, longest));
+		assertEquals(5, cache.getInteger("m", "after"));
+		assertEquals(6, new CGameCache(longest).getInteger("m", "k"));
+	}
+
+	@Test
+	void aTextStoredAsNullIsNullInASavedGameAndAReplay() throws Exception {
+		final CGameCache cache = new CGameCache("null.w3v");
+		cache.storeString("m", "null", null);
+		cache.storeString("m", "empty", "");
+		CGameCache.restoreSnapshot(CGameCache.snapshot());
+		assertNull(cache.getString("m", "null"));
+		assertTrue(cache.hasString("m", "null"));
+		assertEquals("", cache.getString("m", "empty"));
 	}
 
 	@Test

@@ -129,7 +129,7 @@ class LauncherTranslationTest {
 	private static final Set<String> SAME_IN_ALL = names("app_name lan_tab_ip launcher_reforged options_reforged_locked "
 			+ "options_graphics_hd options_graphics_hd_locked options_packer options_license_value options_vsync "
 			+ "options_dev glue_campaign_version_reforged update_github mapdl_src_epicwar mapdl_src_hive "
-			+ "mapdl_src_wc3maps lan_game_line lan_map_progress lan_load_percent lan_lobby_title options_texture_512 "
+			+ "mapdl_src_wc3maps lan_game_line lan_load_percent lan_lobby_title options_texture_512 "
 			+ "options_texture_1024 options_texture_2048 options_scale_100 options_scale_85 options_scale_70 "
 			+ "options_scale_50 options_cap_30 options_cap_40 options_cap_45 options_cap_60 options_cap_90 "
 			+ "options_cap_120 options_dp options_percent update_failed_detail import_percent "
@@ -139,7 +139,7 @@ class LauncherTranslationTest {
 	static {
 		final String latin = "options_ms lan_delay options_source_mpq import_source setup_name setup_name_reforged "
 				+ "setup_name_unknown import_seconds import_minutes options_ui_auto lan_load_ready "
-				+ "lan_wait_row lan_wait_count ";
+				+ "lan_wait_row lan_wait_count seconds_short ";
 		final String names = "profile_reign profile_frozen launcher_edition_tip map_folder_reign map_folder_frozen "
 				+ "setup_edition_tft setup_edition_roc profile_mode_lan ";
 		final String definitive = "options_graphics_de options_graphics_de_locked ";
@@ -153,31 +153,31 @@ class LauncherTranslationTest {
 				+ "replay_computer glue_computer_normal glue_key_neutral glue_team glue_team_format profile_team "
 				+ "glue_color_orange lan_host options_scheme_touch options_version options_engine options_layout_smart "
 				+ "options_cell_launcher options_cell_magnet profile_name profile_mission profile_xp_mission "
-				+ "profile_mode_melee glue_rank_elite glue_rank_gladiator glue_rank_champion"));
-		SAME_IN.put("es", names(spanish + "options_cell_launcher options_group_experimental options_general"));
+				+ "profile_mode_melee glue_rank_elite glue_rank_gladiator glue_rank_champion lan_map_progress"));
+		SAME_IN.put("es", names(spanish + "options_cell_launcher options_group_experimental options_general lan_map_progress"));
 		SAME_IN.put("es-rMX", names(spanish + "options_cell_launcher options_group_experimental options_general "
-				+ "lan_level_normal profile_mode_melee"));
+				+ "lan_level_normal profile_mode_melee lan_map_progress"));
 		SAME_IN.put("fr", names(latin + names + words + classic + "lan_level_normal glue_normal options_interface data_folder_version "
 				+ "options_source options_version options_arena_follow_distance controls_card_construction "
 				+ "glue_key_options glue_race glue_score glue_color_orange glue_color_turquoise profile_portrait "
 				+ "profile_hours profile_missions profile_mission profile_xp_mission profile_xp_performance "
-				+ "profile_match_total glue_rank_challenger glue_rank_rival glue_rank_champion"));
+				+ "replay_production profile_match_total glue_rank_challenger glue_rank_rival glue_rank_champion"));
 		SAME_IN.put("it", names(latin + names + words + classic
-				+ "lan_tag_host data_folder_files_one profile_xp_result options_arena_camera lan_computer replay_computer lan_host lan_no game_no "
-				+ "options_interface options_scheme_touch options_cell_launcher profile_hours"));
-		SAME_IN.put("ko", names(names + definitive + "lan_wait_count profile_xp_result options_ms"));
+				+ "lan_tag_host data_folder_files_one data_folder_import_package_one mapdl_downloads_short_one profile_xp_result options_arena_camera lan_computer replay_computer lan_host lan_no game_no "
+				+ "options_interface options_scheme_touch options_cell_launcher profile_hours lan_map_progress"));
+		SAME_IN.put("ko", names(names + definitive + "lan_wait_count profile_xp_result options_ms lan_map_progress"));
 		SAME_IN.put("pl", names(latin + names + words + classic
 				+ "profile_xp_result options_interface options_folder options_cell_launcher "
-				+ "glue_rank_gladiator"));
+				+ "glue_rank_gladiator lan_map_progress"));
 		SAME_IN.put("pt-rBR", names(latin + names + words + classic
-				+ "profile_xp_result mapdl_downloads_short lan_speed_normal lan_level_normal glue_normal "
+				+ "profile_xp_result mapdl_downloads_short mapdl_downloads_short_one lan_speed_normal lan_level_normal glue_normal "
 				+ "options_interface options_cell_launcher options_group_experimental profile_hours profile_mode_melee "
-				+ "profile_match_total glue_rank_rival glue_rank_elite"));
+				+ "profile_match_total glue_rank_rival glue_rank_elite lan_map_progress"));
 		SAME_IN.put("ru", names(names + definitive + classic
 				+ "lan_wait_count profile_xp_result options_source_mpq import_source setup_name setup_name_reforged "
 				+ "setup_name_unknown lan_load_ready game_ok glue_ok options_report_ok"));
-		SAME_IN.put("zh-rCN", names(definitive + "lan_load_ready options_report_ok"));
-		SAME_IN.put("zh-rTW", names(definitive));
+		SAME_IN.put("zh-rCN", names(definitive + "lan_load_ready options_report_ok lan_map_progress"));
+		SAME_IN.put("zh-rTW", names(definitive + " lan_map_progress"));
 	}
 	/** A run of plain words long enough that no translation shares it with English by chance. */
 	private static final Pattern ENGLISH_WORDS = Pattern.compile("(?=\\b([a-z]+(?: [a-z]+){3})\\b)");
@@ -252,6 +252,42 @@ class LauncherTranslationTest {
 			}
 		}
 		assertTrue(wrong.isEmpty(), wrong.size() + " texts:\n" + String.join("\n", wrong));
+	}
+
+	/** The pages the maps and campaigns are fetched with, and what tells them of a fault. */
+	private static final String[] DOWNLOAD_PAGES = { "../android/src/com/etheller/warsmash/android/MapsPage.java",
+			"../desktop/src/com/etheller/warsmash/desktop/launcher/MapsDesktopPage.java",
+			"src/com/etheller/warsmash/launcher/MapSources.java", "src/com/etheller/warsmash/launcher/MapDownloads.java",
+			"src/com/etheller/warsmash/launcher/CustomContent.java" };
+
+	/** A text asked for by a name that is not there shows the name; the desktop finds that out only on the screen. */
+	@Test
+	void everyTextOfTheDownloadPagesIsThereInEveryLanguage() throws IOException {
+		final Set<String> asked = new TreeSet<>();
+		for (final String page : DOWNLOAD_PAGES) {
+			final Matcher names = Pattern.compile("R\\.string\\.(\\w+)|\"((?:mapdl|game_import|campaign_import)_\\w+)\"")
+					.matcher(new String(Files.readAllBytes(new File(page).toPath()), StandardCharsets.UTF_8));
+			while (names.find()) {
+				asked.add(names.group(1) != null ? names.group(1) : names.group(2));
+			}
+		}
+		assertTrue(asked.size() > 50, "the texts asked for: " + asked);
+		final Set<String> missing = new TreeSet<>();
+		int languages = 0;
+		for (final File folder : new File(RESOURCES).listFiles((parent, name) -> name.startsWith("values"))) {
+			final File file = new File(folder, "strings.xml");
+			if (file.isFile()) {
+				languages++;
+				final Map<String, String> own = texts(file);
+				for (final String name : asked) {
+					if (own.getOrDefault(name, "").isEmpty()) {
+						missing.add(folder.getName() + " " + name);
+					}
+				}
+			}
+		}
+		assertEquals(12, languages);
+		assertEquals(Collections.emptySet(), missing);
 	}
 
 	/** The window that names a folder of the player's names the storage it lies in, in the launcher's language too. */

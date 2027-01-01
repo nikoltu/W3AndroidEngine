@@ -10,12 +10,12 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.etheller.warsmash.input.touch.OnscreenKeyboard;
 import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.FocusableFrame;
 
 public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFrame {
@@ -30,6 +30,14 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 	private boolean focused = false;
 	private boolean enabled = true;
 	private int cursorIndex;
+	/** The first letter that is shown: a text wider than the box is shown as far as it fits around the cursor. */
+	private int shownFrom;
+	// what the shown part was last found for
+	private String fittedText;
+	private String fittedPart;
+	private int fittedCursor;
+	private float fittedWidth;
+	private BitmapFont fittedFont;
 	/** The frames the definition gives it, in the order of the definition, as scripts count them. */
 	private final List<UIFrame> scriptChildren = new ArrayList<>();
 
@@ -43,10 +51,16 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 	private Runnable onEnter;
 	private Runnable scriptOnEnter;
 	private CharacterFilter filter = CharacterFilter.DEFAULT;
+	/** The most characters that can be typed, 0 for no end. */
+	/** A whole book in the clipboard would stand still in a box without a limit. */
+	private static final int PASTED_MOST = 4096;
+	private int maxLength;
 	/** The key held down that moves or deletes, 0 for none, and the seconds until it does so again. */
 	private int heldKey;
 	private float repeatIn;
 	private boolean drawnElsewhere;
+	/** The Enter key was told, and the line break it types is still to come. */
+	private boolean enterTold;
 
 	public EditBoxFrame(final String name, final UIFrame parent, final float editBorderSize,
 			final Color editCursorColor) {
@@ -94,15 +108,15 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		if (this.editTextFrame == null) {
 			return;
 		}
+		showPart(glyphLayout);
 		this.editTextFrame.render(batch, baseFont, glyphLayout);
 		if (this.focused) {
-			final long time = TimeUtils.millis();
+			final long time = SteadyClock.millis();
 			if ((time % 500) > 250) {
 				final BitmapFont frameFont = this.editTextFrame.getFrameFont();
 				frameFont.setColor(this.editCursorColor);
-				final int cursorRenderPosition = Math.min(this.cursorIndex,
+				final int cursorRenderPosition = Math.min(this.cursorIndex - this.shownFrom,
 						this.editTextFrame.getDisplayText().length());
-				this.cursorIndex = cursorRenderPosition;
 				glyphLayout.setText(frameFont, this.editTextFrame.getDisplayText().substring(0, cursorRenderPosition));
 				final float cursorXOffset = glyphLayout.width;
 				glyphLayout.setText(frameFont, "|");
@@ -111,6 +125,59 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 						this.editTextFrame.getFramePointY(FramePoint.LEFT) + ((frameFont.getCapHeight()) / 2));
 			}
 		}
+	}
+
+	/** Shows as much of the text as the box has room for, with the cursor in it while the box is written in. */
+	private void showPart(final GlyphLayout glyphLayout) {
+		final StringFrame shown = this.editTextFrame;
+		final String text = shown.getText();
+		this.cursorIndex = Math.min(this.cursorIndex, text.length());
+		final int cursor = this.focused ? this.cursorIndex : 0;
+		final float width = shown.getRenderBounds().width;
+		final BitmapFont font = shown.getFrameFont();
+		if (text.equals(this.fittedText) && (cursor == this.fittedCursor) && (width == this.fittedWidth)
+				&& (font == this.fittedFont) && ((this.fittedPart == null) || this.fittedPart.equals(shown.getDisplayText()))) {
+			return;
+		}
+		if (this.fittedPart != null) {
+			shown.setText(text, this.gameUI, this.viewport);
+			this.fittedPart = null;
+		}
+		this.fittedText = text;
+		this.fittedCursor = cursor;
+		this.fittedWidth = width;
+		this.fittedFont = font;
+		// the stars of a password have their own width
+		final String full = shown.getDisplayText().length() == text.length() ? shown.getDisplayText() : text;
+		if ((this.gameUI == null) || (width <= 0) || !isWider(glyphLayout, font, full, 0, full.length(), width)) {
+			this.shownFrom = 0;
+			return;
+		}
+		int from = Math.min(this.shownFrom, cursor);
+		while (isWider(glyphLayout, font, full, from, cursor, width)) {
+			from++;
+		}
+		// what is deleted at the end lets the letters before it in again
+		while ((from > 0) && !isWider(glyphLayout, font, full, from - 1, full.length(), width)) {
+			from--;
+		}
+		int to = cursor;
+		while ((to < full.length()) && !isWider(glyphLayout, font, full, from, to + 1, width)) {
+			to++;
+		}
+		this.shownFrom = from;
+		this.fittedPart = full.substring(from, to);
+		shown.setDisplayText(this.fittedPart);
+		shown.positionBounds(this.gameUI, this.viewport);
+	}
+
+	private static boolean isWider(final GlyphLayout glyphLayout, final BitmapFont font, final String text,
+			final int from, final int to, final float width) {
+		if (from >= to) {
+			return false;
+		}
+		glyphLayout.setText(font, text.substring(from, to));
+		return glyphLayout.width > width;
 	}
 
 	/** While the box is shown at another place of the screen than its own, which stays empty. */
@@ -171,8 +238,9 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 			return false;
 		}
 		final boolean repeats = (keycode == Input.Keys.LEFT) || (keycode == Input.Keys.RIGHT)
-				|| (keycode == Input.Keys.BACKSPACE);
+				|| (keycode == Input.Keys.BACKSPACE) || (keycode == Input.Keys.FORWARD_DEL);
 		this.heldKey = repeats ? keycode : 0;
+		this.enterTold = keycode == Input.Keys.ENTER;
 		this.repeatIn = REPEAT_DELAY;
 		switch (keycode) {
 		case Input.Keys.LEFT: {
@@ -190,16 +258,23 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 			final int cursorIndex = Math.min(this.cursorIndex, prevTextLength);
 			if (cursorIndex >= 1) {
 				this.cursorIndex = cursorIndex - 1;
-				final String newText = prevText.substring(0, cursorIndex - 1)
-						+ prevText.substring(cursorIndex, prevTextLength);
-				this.editTextFrame.setText(newText, this.gameUI, this.viewport);
-				if (this.onChange != null) {
-					this.onChange.run();
-				}
-				if (this.scriptOnChange != null) {
-					this.scriptOnChange.run();
-				}
+				changeText(prevText.substring(0, cursorIndex - 1) + prevText.substring(cursorIndex, prevTextLength));
 			}
+			break;
+		}
+		case Input.Keys.FORWARD_DEL: {
+			final String prevText = this.editTextFrame.getText();
+			if (this.cursorIndex < prevText.length()) {
+				changeText(prevText.substring(0, this.cursorIndex) + prevText.substring(this.cursorIndex + 1));
+			}
+			break;
+		}
+		case Input.Keys.HOME: {
+			this.cursorIndex = 0;
+			break;
+		}
+		case Input.Keys.END: {
+			this.cursorIndex = this.editTextFrame.getText().length();
 			break;
 		}
 		case Input.Keys.ENTER: {
@@ -217,14 +292,42 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		case Input.Keys.V: {
 			if (Gdx.input.isKeyPressed(Input.Keys.CONTROL_LEFT) || Gdx.input.isKeyPressed(Input.Keys.CONTROL_RIGHT)) {
 				final String contents = Gdx.app.getClipboard().getContents();
-				for (int i = 0; (contents != null) && (i < contents.length()); i++) {
-					keyTyped(contents.charAt(i));
+				if (contents != null) {
+					paste(contents);
 				}
 			}
 			break;
 		}
 		}
 		return false;
+	}
+
+	/** At once: a long text would be broken into lines, drawn and told to the script again for each of its letters. */
+	private void paste(final String contents) {
+		final String prevText = this.editTextFrame.getText();
+		final int room = (this.maxLength > 0 ? this.maxLength : Integer.MAX_VALUE) - prevText.length();
+		final StringBuilder allowed = new StringBuilder();
+		for (int i = 0; (i < Math.min(contents.length(), PASTED_MOST)) && (allowed.length() < room); i++) {
+			final char character = contents.charAt(i);
+			if (this.filter.allow(character)) {
+				allowed.append(character);
+			}
+		}
+		if (allowed.length() > 0) {
+			final int cursorIndex = Math.min(this.cursorIndex, prevText.length());
+			this.cursorIndex = cursorIndex + allowed.length();
+			changeText(prevText.substring(0, cursorIndex) + allowed + prevText.substring(cursorIndex));
+		}
+	}
+
+	private void changeText(final String newText) {
+		this.editTextFrame.setText(newText, this.gameUI, this.viewport);
+		if (this.onChange != null) {
+			this.onChange.run();
+		}
+		if (this.scriptOnChange != null) {
+			this.scriptOnChange.run();
+		}
 	}
 
 	/** libGDX tells of no repeated press: a desktop only types the letter again, and Android nothing at all. */
@@ -261,22 +364,20 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 		// The on-screen keyboard's Enter arrives as a typed line break rather than as the Enter key.
 		if (TouchInputRouter.isActive() && ((character == '\n') || (character == '\r'))) {
 			Gdx.input.setOnscreenKeyboardVisible(false);
+			if (!this.enterTold && (this.scriptOnEnter != null)) {
+				this.scriptOnEnter.run();
+			}
+			this.enterTold = false;
 			return false;
 		}
-		if (this.filter.allow(character)) {
+		if (this.filter.allow(character) && !isFull()) {
 			final String prevText = this.editTextFrame.getText();
 			final int prevTextLength = prevText.length();
 			final int cursorIndex = Math.min(this.cursorIndex, prevTextLength);
 			final String newText = prevText.substring(0, cursorIndex) + character
 					+ prevText.substring(cursorIndex, prevTextLength);
-			this.editTextFrame.setText(newText, this.gameUI, this.viewport);
-			this.cursorIndex++;
-			if (this.onChange != null) {
-				this.onChange.run();
-			}
-			if (this.scriptOnChange != null) {
-				this.scriptOnChange.run();
-			}
+			this.cursorIndex = cursorIndex + 1;
+			changeText(newText);
 		}
 		return false;
 	}
@@ -287,13 +388,13 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 			if ((this.editTextFrame == null) || (this.glyphLayout == null)) {
 				return this;
 			}
-			final String text = this.editTextFrame.getText();
+			final String text = this.fittedPart != null ? this.fittedPart : this.editTextFrame.getText();
 			int indexFound = -1;
 			final float fpXOfEditText = this.editTextFrame.getFramePointX(FramePoint.LEFT);
 			float lastX = 0;
 			for (int i = 0; i < text.length(); i++) {
 				final BitmapFont frameFont = this.editTextFrame.getFrameFont();
-				this.glyphLayout.setText(frameFont, this.editTextFrame.getText().substring(0, i));
+				this.glyphLayout.setText(frameFont, text.substring(0, i));
 				final float x = fpXOfEditText + this.glyphLayout.width;
 				if (((x + lastX) / 2) > screenX) {
 					indexFound = i - 1;
@@ -304,11 +405,19 @@ public class EditBoxFrame extends AbstractRenderableFrame implements FocusableFr
 			if (indexFound == -1) {
 				indexFound = text.length();
 			}
-			this.cursorIndex = indexFound;
+			this.cursorIndex = this.shownFrom + indexFound;
 
 			return this;
 		}
 		return super.touchDown(screenX, screenY, button);
+	}
+
+	private boolean isFull() {
+		return (this.maxLength > 0) && (this.editTextFrame.getText().length() >= this.maxLength);
+	}
+
+	public void setMaxLength(final int maxLength) {
+		this.maxLength = maxLength;
 	}
 
 	/** The frame that holds the text, null while the box has none. */

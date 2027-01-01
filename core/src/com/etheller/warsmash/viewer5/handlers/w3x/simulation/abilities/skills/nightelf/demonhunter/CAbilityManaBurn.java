@@ -75,7 +75,13 @@ public class CAbilityManaBurn extends CAbilityTargetSpellBase implements SavedAd
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit != null) {
 			final SimulationRenderComponentLightning lightning = simulation.createLightning(caster, lightningName,

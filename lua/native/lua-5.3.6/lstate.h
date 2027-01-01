@@ -201,6 +201,7 @@ struct lua_State {
   unsigned short nCcalls;  /* number of nested C calls */
   l_signalT hookmask;
   lu_byte allowhook;
+  lu_byte wcshown;  /* WC: a script got this thread as a value, so the engine must not use it again */
 };
 
 

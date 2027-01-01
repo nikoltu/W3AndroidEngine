@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.graphics.Color;
@@ -24,6 +25,8 @@ import com.etheller.warsmash.parsers.fdf.frames.GlueButtonFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CMultiboard;
@@ -33,6 +36,15 @@ import com.sun.management.ThreadMXBean;
 /** What the player sees of a map's boards and timers while the map changes them. */
 class ShownBoardsTest {
 	private final InterfaceStage stage = new InterfaceStage(1600, 1200, 1);
+
+	@BeforeEach
+	void nameTheDefaultIcon() {
+		skin().setField("MultiboardDefaultIcon", ImageUtils.DEFAULT_ICON_PATH);
+	}
+
+	private Element skin() {
+		return (Element) TestObjects.get(this.stage.root, "skin");
+	}
 
 	@AfterEach
 	void close() {
@@ -66,6 +78,63 @@ class ShownBoardsTest {
 		assertTrue(this.stage.root.getFrameByName("SmashMultiboardCell1", 0).isVisible());
 		final UIFrame beyond = this.stage.root.getFrameByName("SmashMultiboardCell3", 0);
 		assertTrue((beyond == null) || !beyond.isVisible(), "a cell past the board's edge is not drawn");
+	}
+
+	private float drawnWidth(final StringFrame cell, final String text) {
+		final GlyphLayout layout = new GlyphLayout();
+		layout.setText(cell.getFrameFont(), text);
+		return layout.width;
+	}
+
+	/** The text the only cell of a board shows, which is that many times as wide as the text. */
+	private String shownIn(final String text, final float share) {
+		final CMultiboard board = shownBoard(1, 1);
+		board.setItemsWidth(0.1f);
+		board.setItemsValue("0");
+		this.stage.frame();
+		final StringFrame cell = (StringFrame) this.stage.root.getFrameByName("SmashMultiboardCell0", 0);
+		board.setItemsWidth((drawnWidth(cell, text) * share) / GameUI.convertX(this.stage.viewport, 1f));
+		board.setItemsValue(text);
+		this.stage.frame();
+		return cell.getText();
+	}
+
+	@Test
+	void theTextOfAVeryWideCellEndsWithItsCell() {
+		final String digits = "0123456789".repeat(5);
+		assertEquals(digits, shownIn(digits, 1.01f), "it fits");
+		final String shown = shownIn(digits, 1 / 1.07f);
+		final StringFrame cell = (StringFrame) this.stage.root.getFrameByName("SmashMultiboardCell0", 0);
+		final float width = drawnWidth(cell, digits) / 1.07f;
+		assertTrue(digits.startsWith(shown), shown);
+		assertTrue(drawnWidth(cell, shown.substring(0, shown.length() - 1)) < width, "the last digit starts in the cell");
+		assertTrue(drawnWidth(cell, shown) > (width - drawnWidth(cell, "0")), "and the cell is full");
+	}
+
+	@Test
+	void theDigitsOfACellOfUsualWidthStayWhole() {
+		assertEquals("12345", shownIn("12345", 1.01f));
+		assertEquals("12345", shownIn("12345", 1 / 1.07f));
+	}
+
+	/** The edge of the board, not the cell, ends the text, and all that has room there is shown. */
+	@Test
+	void theTextOfACellCutByTheBoardReachesItsEdge() {
+		final CMultiboard board = shownBoard(2, 1);
+		board.setItemsWidth(0.4f);
+		board.setItemsValue("0");
+		this.stage.frame();
+		final StringFrame cell = (StringFrame) this.stage.root.getFrameByName("SmashMultiboardCell0", 0);
+		final float digit = drawnWidth(cell, "00") - drawnWidth(cell, "0");
+		final CMultiboard.Item wide = board.getRows().get(1).get(0);
+		wide.width = 1.0f;
+		wide.value = "0".repeat(200);
+		board.setTitle("changed");
+		this.stage.frame();
+		final float room = GameUI.convertX(this.stage.viewport, 0.4f);
+		final float shown = drawnWidth(cell, text("SmashMultiboardCell1"));
+		assertTrue(shown > (room - digit), shown + " of " + room);
+		assertTrue(shown < (room + (2 * digit)), shown + " of " + room);
 	}
 
 	private String text(final String name) {
@@ -149,6 +218,13 @@ class ShownBoardsTest {
 	}
 
 	@Test
+	void dataWithoutADefaultIconLeavesTheCellEmpty() {
+		TestObjects.set(this.stage.root, "skin", new Element("Skin", new DataTable(null)));
+		assertEquals(null, TestObjects.call(this.stage.multiboard, "iconPath",
+				new Class<?>[] { CMultiboard.Item.class }, new CMultiboard.Item()));
+	}
+
+	@Test
 	void aColoredCellIsCutBetweenItsLetters() {
 		final CMultiboard board = shownBoard(1, 2);
 		board.getItem(0, 0).value = "|cffff0000Strength|r";
@@ -156,7 +232,7 @@ class ShownBoardsTest {
 		board.getItem(0, 1).value = "|cff00ff00W|r";
 		board.getItem(0, 1).width = 0.0001f;
 		this.stage.frame();
-		assertEquals("|cffff0000Stren", text("SmashMultiboardCell0"));
+		assertEquals("|cffff0000Streng", text("SmashMultiboardCell0"));
 		assertEquals("|cff00ff00W", text("SmashMultiboardCell1"));
 	}
 
@@ -306,12 +382,13 @@ class ShownBoardsTest {
 		board.setItemsValue("a");
 		this.stage.frame();
 		final StringFrame last = (StringFrame) this.stage.root.getFrameByName("SmashMultiboardCell3", 0);
-		final float x = last.getFramePointX(FramePoint.LEFT);
+		final UIFrame first = this.stage.root.getFrameByName("SmashMultiboardCell2", 0);
+		final float apart = last.getFramePointX(FramePoint.LEFT) - first.getFramePointX(FramePoint.LEFT);
 		board.getItem(1, 0).width = 0.09f;
 		board.getItem(1, 1).valueColor = 0x00FF00FF;
 		board.itemChanged();
 		this.stage.frame();
-		assertTrue(last.getFramePointX(FramePoint.LEFT) > x);
+		assertTrue((last.getFramePointX(FramePoint.LEFT) - first.getFramePointX(FramePoint.LEFT)) > apart);
 		assertEquals(Color.GREEN, last.getColor());
 		board.getItem(1, 1).showValue = false;
 		board.itemChanged();

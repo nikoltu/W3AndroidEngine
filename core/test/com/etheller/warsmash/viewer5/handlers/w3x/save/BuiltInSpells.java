@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.save;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,7 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbility
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
 /** One spell, of the engine's own classes or of the behaviour files, with a caster in reach of all kinds of targets. */
-final class BuiltInSpells extends BehaviorSpells {
+class BuiltInSpells extends BehaviorSpells {
 	private final String id;
 
 	private static final Map<String, String> DATA = new HashMap<>();
@@ -43,6 +45,7 @@ final class BuiltInSpells extends BehaviorSpells {
 			}
 		}
 		game.close();
+		assertTrue(codes.size() >= 240, "abilities: " + codes.size());
 		codes.sort(null);
 		return codes;
 	}
@@ -69,22 +72,33 @@ final class BuiltInSpells extends BehaviorSpells {
 
 	@Override
 	String abilities() {
-		final StringBuilder text = new StringBuilder("\n[" + this.id + "]\ncode=" + this.id + "\nlevels=1\n");
-		final String[] data = DATA.getOrDefault(this.id, "1,1,1,1,1,1,1,1,1").split(",");
-		for (int i = 0; i < data.length; i++) {
-			text.append("Data").append((char) ('A' + i)).append("1=").append(data[i]).append('\n');
-		}
 		if (KINDS.containsKey(this.id)) {
 			return super.abilities();
 		}
-		return super.abilities() + "[Advc]\ncode=Advc\nlevels=1\nDataA1=1\n" + text + "Rng1=600\nDur1=2\nHeroDur1=2\nArea1=300\nCost1=10\nCool1=3\nCast1=0\n"
-				+ "BuffID1=B" + this.id.substring(1) + ",C" + this.id.substring(1) + ",D" + this.id.substring(1) + "\nEfctID1=X"
-				+ this.id.substring(1) + "\nUnitID1=x001\nMissilespeed=900\nMissileHoming=1\n"
+		return super.abilities() + "[Advc]\ncode=Advc\nlevels=1\nDataA1=1\n" + row(this.id);
+	}
+
+	/** The data of an ability that the engine has a class of its own for. */
+	static String row(final String id) {
+		final StringBuilder text = new StringBuilder("\n[" + id + "]\ncode=" + id + "\nlevels=1\n");
+		final String[] data = DATA.getOrDefault(id, "1,1,1,1,1,1,1,1,1").split(",");
+		for (int i = 0; i < data.length; i++) {
+			text.append("Data").append((char) ('A' + i)).append("1=").append(data[i]).append('\n');
+		}
+		return text + "Rng1=600\nDur1=2\nHeroDur1=2\nArea1=300\nCost1=10\nCool1=3\nCast1=0\n"
+				+ "BuffID1=B" + id.substring(1) + ",C" + id.substring(1) + ",D" + id.substring(1) + "\nEfctID1=X"
+				+ id.substring(1) + "\nUnitID1=x001\nMissilespeed=900\nMissileHoming=1\n"
 				+ "targs1=ground,air,structure,ward,enemy,friend,self,neutral,organic,mechanical,hero,nonhero,alive,dead,vuln,invu,tree,player\n";
 	}
 
 	/** Orders the ability at the first of the targets it takes, with a reason if there is none. */
 	static String order(final ContinuedGame game, final CUnit caster, final CAbility ability, final int order, final CWidget... targets) {
+		return orderAt(game, caster, ability, order, 1250, 1050, targets);
+	}
+
+	/** The same, a spell that takes only a point at that one. */
+	static String orderAt(final ContinuedGame game, final CUnit caster, final CAbility ability, final int order, final float x,
+			final float y, final CWidget... targets) {
 		final int player = caster.getPlayerIndex();
 		final BooleanAbilityActivationReceiver use = BooleanAbilityActivationReceiver.INSTANCE;
 		ability.checkCanUse(game.game, caster, player, order, false, use);
@@ -101,9 +115,9 @@ final class BuiltInSpells extends BehaviorSpells {
 			}
 		}
 		final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> atPoint = BooleanAbilityTargetCheckReceiver.getInstance();
-		ability.checkCanTarget(game.game, caster, player, order, false, new AbilityPointTarget(1250, 1050), atPoint.reset());
+		ability.checkCanTarget(game.game, caster, player, order, false, new AbilityPointTarget(x, y), atPoint.reset());
 		if (atPoint.isTargetable()) {
-			game.order(caster, name, order, 1250, 1050, false);
+			game.order(caster, name, order, x, y, false);
 			return null;
 		}
 		final BooleanAbilityTargetCheckReceiver<Void> alone = BooleanAbilityTargetCheckReceiver.getInstance();

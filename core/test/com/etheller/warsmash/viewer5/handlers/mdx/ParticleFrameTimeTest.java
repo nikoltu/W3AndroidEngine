@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.WarsmashConstants;
+import com.etheller.warsmash.viewer5.WorldScene;
 
 /** A frame counts for at most half a second in the births and the movement of a model's particles, and never back. */
 class ParticleFrameTimeTest {
@@ -73,6 +74,7 @@ class ParticleFrameTimeTest {
 		final MdxComplexInstance instance = TestObjects.allocate(MdxComplexInstance.class);
 		instance.sequence = -1;
 		instance.allowParticleSpawn = true;
+		instance.scene = TestObjects.allocate(WorldScene.class);
 		final ParticleEmitterObject emitterObject = TestObjects.allocate(ParticleEmitterObject.class);
 		TestObjects.set(emitterObject, "emissionRate", RATE);
 		emitterObject.internalModel = TestObjects.allocate(MdxModel.class);

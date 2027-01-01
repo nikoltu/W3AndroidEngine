@@ -77,6 +77,21 @@ class SingleStringFrameLayoutTest {
 		assertEquals(asked + others, this.letters.asked);
 	}
 
+	/** The letters the layout holds are moved, which only a label that puts them in their places again would show. */
+	@Test
+	void theLettersOfAnUnchangedLabelArePutInTheirPlacesOnce() {
+		final SingleStringFrame label = label(TextJustify.LEFT, TextJustify.TOP);
+		label.setFontShadowColor(Color.BLACK);
+		final float[] first = draw(label);
+		for (final String kept : new String[] { "textLayout", "shadowLayout" }) {
+			final GlyphLayout layout = (GlyphLayout) TestObjects.get(TestObjects.get(label, kept), "layout");
+			layout.runs.first().glyphs.first().xoffset = 5;
+		}
+		assertArrayEquals(first, draw(label));
+		label.getRenderBounds().x++;
+		assertEquals(first[0] + 6, draw(label)[0]);
+	}
+
 	@Test
 	void everyJustificationStaysInItsPlace() {
 		for (int frame = 0; frame < 2; frame++) {

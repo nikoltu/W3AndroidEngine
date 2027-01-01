@@ -23,16 +23,24 @@ public class MpqDataSourceDescriptor implements DataSourceDescriptor {
 	@Override
 	public DataSource createDataSource() {
 		try {
-			SeekableByteChannel sbc;
-			sbc = new FileReadChannel(new File(this.mpqFilePath));
-			return new MpqDataSource(new MPQArchive(sbc), sbc);
+			final SeekableByteChannel sbc = new FileReadChannel(new File(this.mpqFilePath));
+			try {
+				return new MpqDataSource(new MPQArchive(sbc), sbc);
+			}
+			catch (final IOException | MPQException | RuntimeException e) {
+				sbc.close();
+				throw e;
+			}
 		}
-		catch (final IOException e) {
-			throw new RuntimeException(e);
+		catch (final IOException | MPQException e) {
+			throw new RuntimeException(this.mpqFilePath + ": " + reason(e), e);
 		}
-		catch (final MPQException e) {
-			throw new RuntimeException(e);
-		}
+	}
+
+	/** Many failures of a file have its path for their whole message. */
+	private String reason(final Exception e) {
+		return (e.getMessage() == null) || e.getMessage().equals(this.mpqFilePath) ? e.getClass().getSimpleName()
+				: e.getMessage();
 	}
 
 	@Override

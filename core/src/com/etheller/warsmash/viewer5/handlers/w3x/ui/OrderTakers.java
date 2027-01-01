@@ -4,14 +4,18 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbilityView;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.build.AbstractCAbilityBuild;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.queue.CAbilityQueue;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.COrder;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityActivationReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbilityTargetCheckReceiver;
@@ -102,7 +106,56 @@ final class OrderTakers {
 	List<Taker> choose(final List<CUnit> selected) {
 		final List<Taker> takers = find(selected);
 		takers.sort(BEST_FIRST);
-		return this.shownAbility.isUniqueCast() ? takers.subList(0, 1) : takers;
+		if (this.shownAbility instanceof CAbilityQueue) {
+			// A building with a full queue refuses without a word.
+			takers.sort(Comparator.comparing(OrderTakers::isQueueFull));
+		}
+		if (this.shownAbility.isUniqueCast() || isResearch()) {
+			return takers.subList(0, 1);
+		}
+		return takers.subList(0, Math.max(1, Math.min(takers.size(), trainableCount())));
+	}
+
+	/** How many of a thing the player may still train, so that no further building is asked only to refuse it. */
+	private int trainableCount() {
+		final War3ID type = new War3ID(this.orderId);
+		if (!(this.shownAbility instanceof CAbilityQueue)
+				|| !((CAbilityQueue) this.shownAbility).getUnitsTrained().contains(type)) {
+			return Integer.MAX_VALUE;
+		}
+		final CUnitType unitType = this.game.getUnitData().getUnitType(type);
+		if (unitType == null) {
+			return Integer.MAX_VALUE;
+		}
+		final CPlayer player = this.game.getPlayer(this.shown.getPlayerIndex());
+		int count = Integer.MAX_VALUE;
+		final int ofType = player.getTechtreeMaxAllowed(type);
+		if (ofType >= 0) {
+			count = ofType - player.getTechtreeUnlockedOrInProgress(type);
+			for (final CUnit hero : player.getHeroes()) {
+				if (hero.isDead() && hero.getTypeId().equals(type)) {
+					count--;
+				}
+			}
+		}
+		if (unitType.isHero()) {
+			final int heroes = player.getTechtreeMaxAllowed(War3ID.fromString("HERO"));
+			if (heroes >= 0) {
+				count = Math.min(count, heroes - player.getHeroCount(this.game, true));
+			}
+		}
+		return count;
+	}
+
+	private static boolean isQueueFull(final Taker taker) {
+		final War3ID[] queue = taker.unit.getBuildQueue();
+		return queue[queue.length - 1] != null;
+	}
+
+	/** A player researches a thing once at a time: every building but the first would refuse it. */
+	private boolean isResearch() {
+		return (this.shownAbility instanceof CAbilityQueue)
+				&& ((CAbilityQueue) this.shownAbility).getResearchesAvailable().contains(new War3ID(this.orderId));
 	}
 
 	/**
@@ -139,7 +192,11 @@ final class OrderTakers {
 				add(taker, true, ready, refused);
 			}
 		}
-		return ready.isEmpty() ? refused : ready;
+		if (ready.isEmpty()) {
+			// The shown unit is refused for the target: one that would be refused for its cost gives no second reason.
+			return first == null ? refused.subList(0, 1) : refused;
+		}
+		return ready;
 	}
 
 	/** Of the abilities of one unit: one it can use now, then one that takes the widget itself, then the later one. */

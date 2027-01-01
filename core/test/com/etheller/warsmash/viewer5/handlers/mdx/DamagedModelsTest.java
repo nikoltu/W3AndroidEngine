@@ -1,19 +1,23 @@
 package com.etheller.warsmash.viewer5.handlers.mdx;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.FutureTask;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.testing.TestObjects;
 import com.hiveworkshop.rms.parsers.mdlx.InterpolationType;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxAttachment;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxBone;
@@ -106,6 +110,44 @@ class DamagedModelsTest {
 			assertFalse(plays(".mdx", other, "no model"));
 			assertFalse(plays(".mdl", other, "no model"));
 		}
+	}
+
+	/** On a thread with as little room for calls inside calls as a phone may give. */
+	@Test
+	void bonesHangOnEachOtherThousandsDeep() throws Exception {
+		final MdlxModel model = model(800);
+		for (int i = 0; i < 5000; i++) {
+			final MdlxBone bone = new MdlxBone();
+			id(model, bone, "Bone" + i, i == 0 ? 0 : model.pivotPoints.size() - 1);
+			model.bones.add(bone);
+		}
+		final FutureTask<Boolean> played = new FutureTask<>(() -> plays(".mdx", bytes(model.saveMdx()), "deep"));
+		new Thread(null, played, "small", 1 << 18).start();
+		assertTrue(played.get());
+	}
+
+	/** Every model of a scene adds up all its lights. */
+	@Test
+	void aLightOfNoNumberDoesNotReachTheOtherLights() {
+		this.bench = new ModelBench();
+		for (final boolean damaged : new boolean[] { false, true }) {
+			final MdlxModel file = model(800);
+			file.lights.get(0).intensity = damaged ? Float.NaN : 7;
+			final MdxComplexInstance instance = (MdxComplexInstance) this.bench
+					.load("Light" + damaged + ".mdx", bytes(file.saveMdx())).addInstance();
+			instance.setLocation(new float[] { 0, 0, 0 });
+			this.bench.scene.addInstance(instance);
+			instance.setSequence(0);
+		}
+		this.bench.frame(0.1f);
+		final FloatBuffer lights = (FloatBuffer) TestObjects
+				.get(TestObjects.get(this.bench.scene, "lightManager"), "lightDataCopyHeap");
+		int seven = 0;
+		for (int i = 0; i < lights.limit(); i++) {
+			assertTrue(Float.isFinite(lights.get(i)), "number " + i);
+			seven += lights.get(i) == 7 ? 1 : 0;
+		}
+		assertEquals(1, seven);
 	}
 
 	@Test

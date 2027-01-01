@@ -24,6 +24,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuff;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 
 public class ABTimedBuff extends ABGenericTimedBuff {
+	private static final float MOST_SCALED = 1e9f;
 
 	private List<ABAction> onAddActions;
 	private List<ABAction> onRemoveActions;
@@ -191,11 +192,28 @@ public class ABTimedBuff extends ABGenericTimedBuff {
 		}
 		if (this.stateMods != null) {
 			for (StateModBuff mod : this.stateMods) {
-				unit.removeStateModBuff(mod);
-				unit.computeUnitState(game, mod.getBuffType());
+				if (!isHeldByAnother(unit, mod)) {
+					unit.removeStateModBuff(mod);
+					unit.computeUnitState(game, mod.getBuffType());
+				}
 			}
 		}
 		forgetPeriodicTicks(unit);
+	}
+
+	/** An ability that makes its states once gives the same ones with the buff of each of its levels. */
+	private boolean isHeldByAnother(final CUnit unit, final StateModBuff mod) {
+		final List<CAbility> abilities = unit.getAbilities();
+		for (int i = 0, n = abilities.size(); i < n; i++) {
+			final CAbility ability = abilities.get(i);
+			if ((ability != this) && (ability instanceof ABTimedBuff)) {
+				final ABTimedBuff other = (ABTimedBuff) ability;
+				if (!other.removed && (other.stateMods != null) && other.stateMods.contains(mod)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private void takeValue(final String key) {
@@ -335,7 +353,12 @@ public class ABTimedBuff extends ABGenericTimedBuff {
 			return;
 		}
 		for (final NonStackingStatBuff buff : this.statBuffs) {
-			buff.setValue(buff.getValue() * factor);
+			final float scaled = buff.getValue() * factor;
+			// A map's data may let it grow without end: it stays as it is before it is no number any more.
+			if (!(Math.abs(scaled) <= MOST_SCALED)) {
+				continue;
+			}
+			buff.setValue(scaled);
 			if (buff.getBuffType().isHeroStat()) {
 				unit.computeDerivedHeroFields(game, buff.getBuffType());
 			}

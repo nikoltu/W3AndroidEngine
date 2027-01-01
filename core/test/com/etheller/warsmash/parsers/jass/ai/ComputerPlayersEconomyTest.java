@@ -640,6 +640,28 @@ class ComputerPlayersEconomyTest {
 	}
 
 	@Test
+	void aHeroFinishesHisSpellBeforeHeFetchesAnItem() throws Exception {
+		final Match match = new Match(0, false);
+		final Side side = match.sides[0];
+		run(match, 2);
+		side.ai.createCaptains();
+		final CUnit hero = match.unit("Hero", 0, 900, 1700);
+		TestObjects.set(hero.getUnitType(), "castPoint", 1f);
+		hero.getHeroData().selectHeroSkill(match.game, hero, War3ID.fromString("AHwe"));
+		run(match, 5);
+		while ((side.ai.ticks % 10) != 8) {
+			match.game.update();
+		}
+		match.game.createItem(War3ID.fromString("ring"), hero.getX(), hero.getY() + 800);
+		assertTrue(hero.order(match.game, OrderIds.waterelemental, null));
+		match.game.update();
+		assertEquals(OrderIds.waterelemental, hero.getCurrentOrderId());
+		final float mana = hero.getMana();
+		run(match, 2);
+		assertTrue(hero.getMana() < mana, "the spell was cast");
+	}
+
+	@Test
 	void aHeroOnItsWayToAnEnemyIsNotCalledOffForAnItem() throws Exception {
 		final Match match = new Match(0, false);
 		final Side side = match.sides[0];

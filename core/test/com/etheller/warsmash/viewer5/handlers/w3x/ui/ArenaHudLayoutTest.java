@@ -212,6 +212,43 @@ class ArenaHudLayoutTest {
 	}
 
 	@Test
+	void minionButtonsStandClearOfTheRowOfASelectionOfSeveral() {
+		final List<String> wrong = new ArrayList<>();
+		for (final float[][] screens : new float[][][] { SCREENS, NARROW_SCREENS }) {
+			for (final float[] screen : screens) {
+				for (int variant = 0; variant < 4; variant++) {
+					final boolean raceBars = (variant & 1) != 0;
+					final float gap = (variant & 2) != 0 ? 1.33f : 1f;
+					final ArenaHudLayout layout = new ArenaHudLayout();
+					layout.setFrames(raceBars);
+					layout.layout(screen[0], screen[1], screen[2], screen[3], gap);
+					for (final boolean items : new boolean[] { true, false }) {
+						layout.showItems(items);
+						final String at = " at " + screen[0] + "x" + screen[1] + " gap " + gap + " race bars " + raceBars
+								+ " items " + items;
+						for (int i = 0; i < ArenaHudLayout.MINION_SLOTS; i++) {
+							final float[] near = layout.minions[i];
+							final float[] far = layout.minionsFar[i];
+							if (!onScreen(near, screen) || !onScreen(far, screen)) {
+								wrong.add("minion " + i + " off the screen" + at);
+							}
+							for (int j = 0; j < ArenaHudLayout.ROW_SLOTS; j++) {
+								if (boxCircle(layout.row[j], near)) {
+									wrong.add("minion " + i + " on unit " + j + at);
+								}
+								if (boxCircle(layout.row[j], far)) {
+									wrong.add("far minion " + i + " on unit " + j + at);
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		assertTrue(wrong.isEmpty(), String.join("\n", wrong));
+	}
+
+	@Test
 	void denyIsSmallerThanAttackAndStandsClearOfTheOtherButtons() {
 		for (final float[] screen : SCREENS) {
 			for (final float gap : new float[] { 1f, 1.33f }) {

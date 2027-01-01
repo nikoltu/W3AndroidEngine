@@ -7,6 +7,7 @@ import com.etheller.warsmash.parsers.jass.JassTextGenerator;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
@@ -107,7 +108,7 @@ public class ABActionCreateLocationTargetedPseudoProjectile implements ABSingleA
 			isProvideCounts = this.provideCounts.callback(game, caster, localStore, castId);
 		}
 
-		final GameObject editorData = (GameObject) localStore.get(ABLocalStoreKeys.ABILITYEDITORDATA);
+		final GameObject editorData = ScriptFieldOverlay.ofBehaviorStore(localStore);
 
  		if (this.speed != null) {
  			theSpeed = this.speed.callback(game, caster, localStore, castId);

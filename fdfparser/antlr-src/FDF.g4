@@ -19,12 +19,15 @@ UnicodeBOM :
 
 	
 statement:
-	STRING_LIST OPEN_CURLY (ID STRING_LITERAL COMMA)*? CLOSE_CURLY # StringListStatement
+	STRING_LIST OPEN_CURLY string_list_entry* CLOSE_CURLY # StringListStatement
 	|
 	INCLUDE_FILE STRING_LITERAL COMMA? # IncludeStatement
 	|
 	frame # FrameStatement
 	; 
+
+string_list_entry:
+	ID STRING_LITERAL COMMA?;
 	
 frame:
 	frame_type_qualifier OPEN_CURLY frame_element* CLOSE_CURLY # AnonymousCompDefinition
@@ -72,6 +75,8 @@ frame_element:
 	ID STRING_LITERAL COMMA FLOAT COMMA STRING_LITERAL COMMA? # FontElement
 	|
 	ID FLOAT FLOAT FLOAT COMMA? # Vector3Element
+	|
+	ID FLOAT COMMA FLOAT COMMA FLOAT COMMA? # Vector3CommaElement
 	|
 	ID text_justify COMMA? # TextJustifyElement
 	|

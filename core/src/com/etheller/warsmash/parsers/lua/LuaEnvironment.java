@@ -5,24 +5,30 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
-import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 
+import com.badlogic.gdx.utils.IntIntMap;
+
+import com.etheller.interpreter.ast.execution.FailurePlace;
 import com.etheller.interpreter.ast.execution.JassThread;
 import com.etheller.interpreter.ast.execution.ScriptWatch;
 import com.etheller.interpreter.ast.function.JassParameter;
 import com.etheller.interpreter.ast.function.NativeJassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.interpreter.ast.scope.trigger.Trigger;
 import com.etheller.interpreter.ast.scope.trigger.TriggerBooleanExpression;
 import com.etheller.interpreter.ast.util.CAllocatedHandle;
 import com.etheller.interpreter.ast.util.CHandle;
 import com.etheller.interpreter.ast.util.HandleReferences;
 import com.etheller.interpreter.ast.util.JassNumbers;
+import com.etheller.interpreter.ast.util.JassLog;
+import com.etheller.interpreter.ast.util.JassSettings;
 import com.etheller.interpreter.ast.util.JassStrings;
 import com.etheller.interpreter.ast.value.ArrayJassValue;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
@@ -40,7 +46,11 @@ import com.etheller.warsmash.lua.LuaFunction;
 import com.etheller.warsmash.lua.LuaNativeError;
 import com.etheller.warsmash.lua.LuaRandomSource;
 import com.etheller.warsmash.lua.LuaState;
+import com.etheller.warsmash.lua.LuaSyntaxException;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
+import com.etheller.warsmash.parsers.jass.triggers.TriggerPart;
 import com.etheller.warsmash.util.Log;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
 /**
@@ -57,6 +67,10 @@ public final class LuaEnvironment implements AutoCloseable {
 
 		/** The text a script prints. */
 		void print(String text);
+
+		/** The map's own script is in Lua, not JASS written out as Lua: the game does what it does for such maps only. */
+		default void mapIsInLua() {
+		}
 
 		/** The seconds of game time, for os.clock. */
 		double gameSeconds();
@@ -91,7 +105,7 @@ public final class LuaEnvironment implements AutoCloseable {
 
 		/** The id a script was given of the object, 0 for none. */
 		default int handleIdOf(final Object handle) {
-			return handle instanceof CHandle ? ((CHandle) handle).getHandleId() : 0;
+			return handle instanceof CHandle ? ((CHandle) handle).getScriptHandleId() : 0;
 		}
 
 		/** The script let go of the object: the game's own tables of script handles let go of it too. */
@@ -340,8 +354,19 @@ public final class LuaEnvironment implements AutoCloseable {
 	 */
 	private static final long OPERATION_LIMIT = Long.getLong("warsmash.lua.operations", 4_000_000_000L);
 
+	/**
+	 * The limit of a map in JASS that is written out as Lua, for each thread: such a map was made with the limit of JASS,
+	 * and some start work they expect to be cut off. An operation of JASS is at most 2.2 instructions here (measured over
+	 * the statements of EndlessLoopsBothWaysTest), so that a thread which comes to its end in JASS does here too.
+	 */
+	private static final long LUA_PER_JASS = 8;
+	private static final long JASS_OPERATION_LIMIT = JassSettings.OP_LIMIT * LUA_PER_JASS;
+
 	/** Logs {@link #statistics()} once a minute of game time, to find what a long game keeps. */
 	private static final boolean MEMORY_LOG = Boolean.getBoolean("warsmash.lua.memlog");
+
+	/** Functions may be made without end: how many are remembered at most as held in the script's state. */
+	private static final int HELD_THERE_LIMIT = 4096;
 
 	/** Whether the script destroyed objects that held code, and when last. */
 	private boolean codeDropped;
@@ -351,6 +376,11 @@ public final class LuaEnvironment implements AutoCloseable {
 	private final GlobalScope globalScope;
 	private final Host host;
 	private final LuaHandles handles = new LuaHandles();
+	/** The natives Lua answers itself (see {@link #runNew}), their ids in the Lua state and the types of what they give. */
+	private final String[] answeredNatives = { "GetEnumUnit", "GetEnumItem", "GetEnumDestructable", "GetFilterUnit",
+			"GetFilterItem", "GetFilterDestructable" };
+	private final int[] answeredFunctions = { -1, -1, -1, -1, -1, -1 };
+	private final HandleJassType[] answeredTypes = new HandleJassType[6];
 	/**
 	 * The scripts are JASS written out as Lua: their functions are always there, like the one condition the engine keeps
 	 * for each, so what holds them is not counted.
@@ -362,15 +392,26 @@ public final class LuaEnvironment implements AutoCloseable {
 	private final Deque<LuaContinuation> running = new ArrayDeque<>();
 	private final List<String> nativeNames = new ArrayList<>();
 	private final java.util.Set<String> missingReported = new java.util.HashSet<>();
-	/** The continuations that have a coroutine, in the order they got it. */
-	private final Set<LuaContinuation> live = new LinkedHashSet<>();
+	/** The first and the last of the continuations that have a coroutine, in the order they got it. */
+	private LuaContinuation firstLive;
+	private LuaContinuation lastLive;
 	/** The engine's functions and tables that calls of natives need, by their references in the Lua state. */
 	private int retainFunction;
 	private int releaseFunction;
 	private int trackFunction;
 	private int timerFunction;
+	private int refsTable;
 	private int codesTable;
 	private int idsTable;
+	/**
+	 * What a running thread or native holds is counted here, as nearly all of it ends before anything in the script's
+	 * state asks: {@link #tellHeldCode} adds it to the counts there before something does.
+	 */
+	private final IntIntMap heldHere = new IntIntMap();
+	/** The functions seen to be held in the script's state too, by the {@link #heldThereTime} when they were. */
+	private final IntIntMap heldThere = new IntIntMap();
+	/** Goes up whenever something there may have let go of a function. */
+	private int heldThereTime;
 	/** The lists of arguments of the running natives, the outermost first, and spare ones. */
 	private final List<List<JassValue>> argumentLists = new ArrayList<>();
 
@@ -393,7 +434,10 @@ public final class LuaEnvironment implements AutoCloseable {
 		bindNatives();
 		this.lua.register("ExecuteFunc", this::executeFunc);
 		registerEngine("__report", state -> {
-			Log.error(state.getTop() > 0 ? state.display(1) : "script error");
+			final String failure = state.getTop() > 0 ? state.display(1) : "script error";
+			Log.error(failure);
+			// A player's report carries the script logs.
+			JassLog.report(new IllegalStateException(failure));
 			return 0;
 		});
 		runEngine(BOOTSTRAP);
@@ -411,7 +455,7 @@ public final class LuaEnvironment implements AutoCloseable {
 			// a handle prints as its type and a number, as the game's own handles do
 			final HandleJassValue handle = this.handles.get(state.toLightUserdata(1));
 			final String type = handle == null ? "userdata" : handle.getType().getName();
-			state.pushString(type + ": " + String.format("%016X", 0x1FB8F8D0000L + (state.toLightUserdata(1) * 16)));
+			state.pushString(type + ": " + String.format(Locale.ROOT, "%016X", 0x1FB8F8D0000L + (state.toLightUserdata(1) * 16)));
 			return 1;
 		});
 		this.lua.load("local _ENV, handle = ... debug.setmetatable(handle, {__tostring = __wc_tostring})", "=wc");
@@ -432,9 +476,17 @@ public final class LuaEnvironment implements AutoCloseable {
 	 * @return true if the script held it
 	 */
 	boolean released(final Object javaValue) {
+		final List<TriggerPart> parts = this.handles.takeParts(javaValue);
 		if (!this.handles.release(javaValue, this.host::handleIdOf)) {
 			return false;
 		}
+		for (final TriggerPart part : parts) {
+			// One the script never asked the id of has none yet, and gets it when the script does.
+			if (!this.mapInJass && (this.host.handleIdOf(part) > 0)) {
+				released(part);
+			}
+		}
+		this.lua.forgetAnswers();
 		this.host.forgetHandle(javaValue);
 		return true;
 	}
@@ -514,6 +566,8 @@ public final class LuaEnvironment implements AutoCloseable {
 		getEngine("__wc_timer");
 		this.timerFunction = this.lua.reference();
 		getEngine("__wc");
+		this.lua.getField(-1, "refs");
+		this.refsTable = this.lua.reference();
 		this.lua.getField(-1, "codes");
 		this.codesTable = this.lua.reference();
 		this.lua.getField(-1, "ids");
@@ -616,6 +670,15 @@ public final class LuaEnvironment implements AutoCloseable {
 	void setMapInJass() {
 		this.mapInJass = true;
 		this.handles.setReuseIds(true);
+		if (OPERATION_LIMIT > JASS_OPERATION_LIMIT) {
+			this.lua.setOperationLimitOfEachResume(JASS_OPERATION_LIMIT);
+			// The variables of a script in JASS and its main function are threads of their own. Registered here, after all
+			// others: a save knows the functions by their order.
+			registerEngine("__renew", state -> {
+				this.lua.setOperationLimitOfEachResume(JASS_OPERATION_LIMIT);
+				return 0;
+			});
+		}
 	}
 
 	LuaState lua() {
@@ -651,6 +714,7 @@ public final class LuaEnvironment implements AutoCloseable {
 	/** The functions of the triggers and conditions that were destroyed go, if nothing else holds them. */
 	private void sweepDroppedCode() {
 		this.codeDropped = false;
+		tellHeldCode();
 		getEngine("__wc_sweep");
 		this.lua.call(0, 0);
 	}
@@ -658,6 +722,7 @@ public final class LuaEnvironment implements AutoCloseable {
 	/** What the script holds: its memory in kilobytes, the functions kept as code, the handles it has met. */
 	public String statistics() {
 		final long kilobytes = this.lua.getMemoryUsed() / 1024;
+		tellHeldCode();
 		getEngine("__wc_stats");
 		this.lua.call(0, 1);
 		final String counts = this.lua.toStringValue(-1);
@@ -679,10 +744,7 @@ public final class LuaEnvironment implements AutoCloseable {
 			if ((function == null) || "ExecuteFunc".equals(entry.getValue())) {
 				continue;
 			}
-			if ((function.getImplementation() == null) && !this.host.isLobby()) {
-				continue;
-			}
-			if (function.getImplementation() == null) {
+			if ((function.getImplementation() == null) && this.host.isLobby()) {
 				// A script's top level calls natives while the lobby reads it (Filter, Condition, ...), before the
 				// game's natives exist; those calls do nothing.
 				final String missing = entry.getValue();
@@ -697,7 +759,36 @@ public final class LuaEnvironment implements AutoCloseable {
 				continue;
 			}
 			this.nativeNames.add(entry.getValue());
-			this.lua.register(entry.getValue(), new LuaNative(function));
+			final LuaNative luaNative = new LuaNative(function);
+			this.lua.register(entry.getValue(), luaNative);
+			final int calculation = calculationOf(entry.getValue());
+			if (calculation != 0) {
+				this.lua.setPlain(luaNative, calculation);
+			}
+			for (int i = 0; i < this.answeredNatives.length; i++) {
+				if (this.answeredNatives[i].equals(entry.getValue()) && (function.getReturnType() instanceof HandleJassType)) {
+					this.answeredFunctions[i] = this.lua.functionId(luaNative);
+					this.answeredTypes[i] = (HandleJassType) function.getReturnType();
+				}
+			}
+		}
+	}
+
+	/** What the native only calculates, 0 for all others. */
+	private static int calculationOf(final String nativeName) {
+		switch (nativeName) {
+		case "I2S":
+			return LuaState.PLAIN_INTEGER_TO_TEXT;
+		case "I2R":
+			return LuaState.PLAIN_INTEGER_TO_REAL;
+		case "R2I":
+			return LuaState.PLAIN_REAL_TO_INTEGER;
+		case "StringLength":
+			return LuaState.PLAIN_TEXT_LENGTH;
+		case "SubString":
+			return LuaState.PLAIN_TEXT_PART;
+		default:
+			return 0;
 		}
 	}
 
@@ -859,6 +950,13 @@ public final class LuaEnvironment implements AutoCloseable {
 					// One function has one condition: made again after it was destroyed, it is there again.
 					LuaEnvironment.this.handles.giveAgain((HandleJassValue) result);
 				}
+				if (isSet(result) && !arguments.isEmpty()
+						&& (((HandleJassValue) result).getJavaValue() instanceof TriggerPart) && isSet(arguments.get(0))
+						&& (((HandleJassValue) arguments.get(0)).getJavaValue() instanceof Trigger)) {
+					LuaEnvironment.this.handles.partOf(
+							(Trigger) ((HandleJassValue) arguments.get(0)).getJavaValue(),
+							(TriggerPart) ((HandleJassValue) result).getJavaValue());
+				}
 				if (!LuaEnvironment.this.mapInJass) {
 					followCode(arguments, result, held);
 				}
@@ -883,8 +981,11 @@ public final class LuaEnvironment implements AutoCloseable {
 				return returnJassValue(returned);
 			}
 			state.setTop(0);
-			getEngine("__wc_count");
-			state.call(0, 0);
+			// A map in JASS has a limit its threads do reach, and what this runs is counted to it.
+			if (LuaEnvironment.this.mapInJass || state.hasUncountedLocals()) {
+				getEngine("__wc_count");
+				state.call(0, 0);
+			}
 			return state.yield(pushJassValue(returned) ? 1 : 0);
 		}
 
@@ -941,6 +1042,7 @@ public final class LuaEnvironment implements AutoCloseable {
 			this.codeDropped = true;
 			this.codeDroppedAt = this.host.gameSeconds();
 		}
+		tellHeldCode();
 		this.lua.pushReference(this.trackFunction);
 		this.lua.pushInteger(kind);
 		for (int i = 0; i < 2; i++) {
@@ -970,7 +1072,37 @@ public final class LuaEnvironment implements AutoCloseable {
 		if (this.mapInJass) {
 			return;
 		}
-		this.lua.callReference(this.retainFunction, id);
+		this.heldHere.getAndIncrement(id, 0, 1);
+	}
+
+	/** Before anything in the script's state asks what holds a function, or lets go of one. */
+	private void tellHeldCode() {
+		this.heldThereTime++;
+		if (this.heldHere.size == 0) {
+			return;
+		}
+		for (final IntIntMap.Entry entry : this.heldHere) {
+			for (int i = 0; i < entry.value; i++) {
+				this.lua.callReference(this.retainFunction, entry.key);
+			}
+		}
+		this.heldHere.clear();
+	}
+
+	private boolean isHeldThere(final int id) {
+		if (this.heldThere.get(id, this.heldThereTime - 1) == this.heldThereTime) {
+			return true;
+		}
+		this.lua.pushReference(this.refsTable);
+		final boolean held = this.lua.getIndex(-1, id) != LuaState.TYPE_NIL;
+		this.lua.pop(2);
+		if (held) {
+			if (this.heldThere.size >= HELD_THERE_LIMIT) {
+				this.heldThere.clear();
+			}
+			this.heldThere.put(id, this.heldThereTime);
+		}
+		return held;
 	}
 
 	/** A thread that runs the function holds it until the thread ends. */
@@ -982,6 +1114,18 @@ public final class LuaEnvironment implements AutoCloseable {
 		if (this.mapInJass) {
 			return;
 		}
+		final int here = this.heldHere.get(id, 0);
+		if (here > 1) {
+			this.heldHere.put(id, here - 1);
+			return;
+		}
+		if (here == 1) {
+			this.heldHere.remove(id, 0);
+			if (isHeldThere(id)) {
+				return;
+			}
+		}
+		this.heldThereTime++;
 		this.lua.callReference(this.releaseFunction, id);
 	}
 
@@ -997,6 +1141,7 @@ public final class LuaEnvironment implements AutoCloseable {
 			}
 			return;
 		}
+		tellHeldCode();
 		this.lua.pushReference(this.timerFunction);
 		this.lua.pushInteger(this.handles.idOf((HandleJassValue) arguments.get(0)));
 		if (held.isEmpty()) {
@@ -1015,6 +1160,7 @@ public final class LuaEnvironment implements AutoCloseable {
 
 	private void forgetTimerCode(final List<JassValue> arguments) {
 		if (isSet(arguments.get(0))) {
+			tellHeldCode();
 			getEngine("__wc_timer_drop");
 			this.lua.pushInteger(this.handles.idOf((HandleJassValue) arguments.get(0)));
 			this.lua.call(1, 0);
@@ -1042,6 +1188,7 @@ public final class LuaEnvironment implements AutoCloseable {
 		}
 		this.lua.pop(1);
 		for (final long number : expired) {
+			tellHeldCode();
 			getEngine("__wc_timer_drop");
 			this.lua.pushInteger(number);
 			this.lua.call(1, 0);
@@ -1107,6 +1254,13 @@ public final class LuaEnvironment implements AutoCloseable {
 					return handle;
 				}
 				if (this.handles.isReleased(number)) {
+					if (this.mapInJass) {
+						// Some natives of JASS still answer for an effect, a quest or an item that is destroyed.
+						final HandleJassValue destroyed = this.handles.destroyedButHeld(number, handleType);
+						if (destroyed != null) {
+							return destroyed;
+						}
+					}
 					return handleType.getNullValue();
 				}
 			}
@@ -1252,7 +1406,7 @@ public final class LuaEnvironment implements AutoCloseable {
 		final String name = state.toStringValue(1);
 		final LuaCodeJassValue code = this.mapInJass ? getScriptFunction(name) : getGlobalFunction(name);
 		if (code == null) {
-			Log.info("ExecuteFunc (\"" + name + "\"): no such function");
+			this.globalScope.logUnknownFunction(name);
 		}
 		else {
 			final JassThread current = this.globalScope.getCurrentThread();
@@ -1321,6 +1475,30 @@ public final class LuaEnvironment implements AutoCloseable {
 		return this.lua.newCoroutineOf(this.codesTable, id);
 	}
 
+	/**
+	 * Runs the function with the number in the coroutine, and has Lua itself answer the calls for the thing of an
+	 * enumeration or a filter, which nearly every such function makes: a call of Java costs more than the rest of it.
+	 */
+	int runNew(final LuaCoroutine coroutine, final int id, final TriggerExecutionScope scope) {
+		if ((scope instanceof CommonTriggerExecutionScope) && (this.globalScope.getScriptWatch() == null)) {
+			final CommonTriggerExecutionScope common = (CommonTriggerExecutionScope) scope;
+			final int ofEnum = placeOfAnswer(common.getEnumUnit(), common.getEnumItem(), 0);
+			final long enumId = this.handles.knownIdOf(ofEnum == 0 ? common.getEnumUnit()
+					: ofEnum == 1 ? common.getEnumItem() : common.getEnumDestructable(), this.answeredTypes[ofEnum]);
+			final int ofFilter = placeOfAnswer(common.getFilterUnit(), common.getFilterItem(), 3);
+			final long filterId = this.handles.knownIdOf(ofFilter == 3 ? common.getFilterUnit()
+					: ofFilter == 4 ? common.getFilterItem() : common.getFilterDestructable(),
+					this.answeredTypes[ofFilter]);
+			this.lua.answerNext(enumId == 0 ? -1 : this.answeredFunctions[ofEnum], enumId,
+					filterId == 0 ? -1 : this.answeredFunctions[ofFilter], filterId);
+		}
+		return this.lua.runForFirstResult(coroutine, this.codesTable, id);
+	}
+
+	private static int placeOfAnswer(final Object unit, final Object item, final int first) {
+		return unit != null ? first : item != null ? first + 1 : first + 2;
+	}
+
 	// --- running scripts
 
 	/**
@@ -1337,7 +1515,13 @@ public final class LuaEnvironment implements AutoCloseable {
 
 	/** Compiles the text and keeps the function under this name in the engine's table, which scripts do not see. */
 	public void defineChunk(final String name, final byte[] source, final String chunkName) {
-		this.lua.load(source, "=" + chunkName);
+		try {
+			this.lua.load(source, "=" + chunkName);
+		}
+		catch (final LuaSyntaxException e) {
+			// The refusal of a compiled chunk names no place.
+			throw e.getMessage().startsWith(chunkName) ? e : new LuaSyntaxException(chunkName + ": " + e.getMessage());
+		}
 		pushEngine();
 		this.lua.pushValue(-2);
 		this.lua.setField(-2, name);
@@ -1411,19 +1595,48 @@ public final class LuaEnvironment implements AutoCloseable {
 	}
 
 	void started(final LuaContinuation continuation) {
-		this.live.add(continuation);
+		continuation.earlier = this.lastLive;
+		if (this.lastLive == null) {
+			this.firstLive = continuation;
+		}
+		else {
+			this.lastLive.later = continuation;
+		}
+		this.lastLive = continuation;
 	}
 
 	void finished(final LuaContinuation continuation) {
-		this.live.remove(continuation);
+		if ((continuation.earlier == null) && (this.firstLive != continuation)) {
+			// of the game before another was loaded, or without a coroutine
+			return;
+		}
+		if (continuation.earlier == null) {
+			this.firstLive = continuation.later;
+		}
+		else {
+			continuation.earlier.later = continuation.later;
+		}
+		if (continuation.later == null) {
+			this.lastLive = continuation.earlier;
+		}
+		else {
+			continuation.later.earlier = continuation.earlier;
+		}
+		continuation.earlier = null;
+		continuation.later = null;
 	}
 
 	/** What a saved game keeps of the script: the Lua state and the engine objects the script holds. */
 	public static final class Snapshot {
 		byte[] state;
+		/** Of the numbers whose page is not packed. */
 		List<HandleJassValue> handles;
 		/** The handle ids the destroyed objects of the numbers had; null in saves from before they were let go. */
 		int[] releasedHandleIds;
+		@SavedDefault("null")
+		byte[][] packedHandles;
+		@SavedDefault("null")
+		List<HandleJassType> packedHandleTypes;
 	}
 
 	/**
@@ -1434,7 +1647,10 @@ public final class LuaEnvironment implements AutoCloseable {
 		sweepDroppedCode();
 		final int base = this.lua.getTop();
 		final long objects = this.lua.objectCount();
-		final List<LuaContinuation> waiting = new ArrayList<>(this.live);
+		final List<LuaContinuation> waiting = new ArrayList<>();
+		for (LuaContinuation continuation = this.firstLive; continuation != null; continuation = continuation.later) {
+			waiting.add(continuation);
+		}
 		getEngine("__wc_capture");
 		this.lua.newTable();
 		for (int i = 0; i < waiting.size(); i++) {
@@ -1448,8 +1664,10 @@ public final class LuaEnvironment implements AutoCloseable {
 		final int permanents = pushPermanents();
 		final Snapshot snapshot = new Snapshot();
 		snapshot.state = this.lua.persist(root, permanents, objects);
-		snapshot.handles = this.handles.snapshot();
-		snapshot.releasedHandleIds = this.handles.snapshotReleasedIds();
+		snapshot.handles = this.handles.numbers().openHandles();
+		snapshot.releasedHandleIds = this.handles.numbers().openIds();
+		snapshot.packedHandles = this.handles.numbers().packedPages();
+		snapshot.packedHandleTypes = this.handles.numbers().types();
 		this.lua.setTop(base);
 		return snapshot;
 	}
@@ -1523,7 +1741,11 @@ public final class LuaEnvironment implements AutoCloseable {
 	 */
 	public void restore(final Snapshot snapshot, final Collection<LuaContinuation> continuations) {
 		final int base = this.lua.getTop();
-		this.live.clear();
+		while (this.firstLive != null) {
+			finished(this.firstLive);
+		}
+		this.heldHere.clear();
+		this.heldThere.clear();
 		final long objects = this.lua.objectCount();
 		final int permanents = pushPermanents();
 		this.lua.unpersist(snapshot.state, permanents, objects);
@@ -1548,16 +1770,30 @@ public final class LuaEnvironment implements AutoCloseable {
 				continuation.attach(coroutine);
 			}
 		}
-		this.handles.restore(snapshot.handles, snapshot.releasedHandleIds);
-		this.host.forEachUnreturnedHandle(this.handles::notReturned);
+		this.handles.numbers().restore(snapshot.handles, snapshot.releasedHandleIds, snapshot.packedHandles,
+				snapshot.packedHandleTypes);
+		this.handles.restored();
+		final List<CHandle> notReturned = new ArrayList<>();
+		this.host.forEachUnreturnedHandle(handle -> notReturned.add((CHandle) handle));
 		for (final TriggerBooleanExpression condition : this.globalScope.getFunctionBoolExprs()) {
 			if (condition instanceof CHandle) {
-				this.handles.notReturned(condition);
+				notReturned.add((CHandle) condition);
 			}
 		}
+		this.handles.notReturned(notReturned);
 		// The loaded game has a handle allocator of its own.
 		this.host.watchReleases(this::gameReleased);
 		this.lua.setTop(base);
+	}
+
+	/** The function of the script a suspended coroutine waits in, and its line. */
+	String placeOf(final LuaCoroutine coroutine) {
+		getEngine("__wc_traceback");
+		this.lua.pushCoroutine(coroutine);
+		this.lua.call(1, 1);
+		final String traceback = this.lua.toStringValue(-1);
+		this.lua.pop(1);
+		return FailurePlace.inTraceback(traceback);
 	}
 
 	void enter(final LuaContinuation continuation) {

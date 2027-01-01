@@ -18,6 +18,14 @@ public class ConditionalBranchInstruction implements JassInstruction {
 		this.takenOpCost = takenOpCost;
 	}
 
+	int getJumpDistance() {
+		return this.jumpDistance;
+	}
+
+	int getTakenOpCost() {
+		return this.takenOpCost;
+	}
+
 	@Override
 	public void run(final JassThread thread) {
 		final JassValue topStackValue = thread.stackFrame.pop();

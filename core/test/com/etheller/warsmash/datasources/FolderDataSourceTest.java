@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -36,6 +37,16 @@ class FolderDataSourceTest {
 			Files.write(new File(folder, "b.txt").toPath(), new byte[] { 2 });
 			assertTrue(source.getListfile().contains("b.txt"), "round " + i);
 		}
+	}
+
+	/** The folder is on a card or a drive that was pulled out when it was looked at. */
+	@Test
+	void aFolderThatWasNotThereIsReadOnceItIsBack() throws Exception {
+		final File away = new File(this.temp, "away");
+		assertTrue(this.game.renameTo(away));
+		assertFalse(new FolderDataSource(this.game.toPath()).has("units\\unitdata.slk"));
+		assertTrue(away.renameTo(this.game));
+		assertTrue(new FolderDataSource(this.game.toPath()).has("units\\unitdata.slk"));
 	}
 
 	@Test
@@ -140,6 +151,23 @@ class FolderDataSourceTest {
 		final List<String> expected = new ArrayList<>();
 		list(this.game.toPath(), this.game.toPath(), expected);
 		assertEquals(expected, new ArrayList<>(restart(this.game).getListfile()));
+	}
+
+	@Test
+	void whichOfTwoFilesOfOneNameIsReadDoesNotDependOnTheOrderOfTheFolder() throws Exception {
+		assumeFalse(new File(this.temp.getPath().toUpperCase()).exists(), "names differ in more than their case here");
+		final String[] names = { "Units/x.txt", "units/x.txt", "UNITS/x.txt", "a/One.txt", "a/one.txt", "a/ONE.txt" };
+		final File forwards = new File(this.temp, "forwards");
+		final File backwards = new File(this.temp, "backwards");
+		for (int i = 0; i < names.length; i++) {
+			write(forwards, names[i]);
+			write(backwards, names[names.length - 1 - i]);
+		}
+		for (final File folder : new File[] { forwards, backwards }) {
+			final FolderDataSource source = new FolderDataSource(folder.toPath());
+			assertEquals(new File(folder, "units/x.txt"), source.getFile("uNITS\\X.txt"));
+			assertEquals(new File(folder, "a/one.txt"), source.getFile("a\\oNE.txt"));
+		}
 	}
 
 	private static void list(final Path root, final Path dir, final List<String> into) throws Exception {

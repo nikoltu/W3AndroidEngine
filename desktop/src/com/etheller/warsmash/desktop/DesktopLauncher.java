@@ -6,17 +6,17 @@ import static org.lwjgl.openal.AL10.alListener;
 
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.PrintStream;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 import org.lwjgl.BufferUtils;
-import org.lwjgl.openal.AL;
+import org.lwjgl.opengl.ARBGetProgramBinary;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
@@ -30,6 +30,7 @@ import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.backends.lwjgl.LwjglApplication;
 import com.badlogic.gdx.backends.lwjgl.LwjglApplicationConfiguration;
+import com.badlogic.gdx.backends.lwjgl.LwjglFileHandle;
 import com.badlogic.gdx.backends.lwjgl.LwjglNativesLoader;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.BuildInfo;
@@ -50,9 +51,11 @@ import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.GraphicsSettings;
 import com.etheller.warsmash.desktop.launcher.LauncherScreen;
 import com.etheller.warsmash.desktop.launcher.LauncherWindow;
+import com.etheller.warsmash.desktop.launcher.PlainStartPage;
 import com.etheller.warsmash.launcher.CustomContent;
 import com.etheller.warsmash.launcher.CustomFolderChooser;
 import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.LauncherStarts;
 import com.etheller.warsmash.launcher.MapListCache;
 import com.etheller.warsmash.launcher.RenderScaleStore;
 import com.etheller.warsmash.launcher.SkinArt;
@@ -60,6 +63,7 @@ import com.etheller.warsmash.launcher.SkinChoice;
 import com.etheller.warsmash.movie.GdxMoviePlayer;
 import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
+import com.etheller.warsmash.units.ObjectTableFiles;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.WarsmashConstants;
@@ -70,6 +74,7 @@ import com.etheller.warsmash.viewer5.gl.ANGLEInstancedArrays;
 import com.etheller.warsmash.viewer5.gl.AudioExtension;
 import com.etheller.warsmash.viewer5.gl.DynamicShadowExtension;
 import com.etheller.warsmash.viewer5.gl.Extensions;
+import com.etheller.warsmash.viewer5.gl.ProgramBinaryExtension;
 import com.etheller.warsmash.viewer5.gl.WireframeExtension;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 
@@ -180,22 +185,39 @@ public class DesktopLauncher {
 		if (!noLogs) {
 			new File("Logs").mkdir();
 			try {
-				System.setOut(new PrintStream(
-						new FileOutputStream(new File("Logs/" + System.currentTimeMillis() + ".out.log"))));
+				System.setOut(RunLogs.begin(new File("Logs"), System.currentTimeMillis(), RunLogs.OUT));
 			}
 			catch (final FileNotFoundException e) {
 				Log.error(e);
 			}
 			try {
-				System.setErr(new PrintStream(
-						new FileOutputStream(new File("Logs/" + System.currentTimeMillis() + ".err.log"))));
+				System.setErr(RunLogs.begin(new File("Logs"), System.currentTimeMillis(), RunLogs.ERR));
 			}
 			catch (final FileNotFoundException e) {
 				Log.error(e);
 			}
 		}
 		if (!noLogs) {
+			final List<File> sessions = DesktopSessionLog.sessions();
 			DesktopSessionLog.startCopying();
+			DesktopCrashLogs.watch();
+			if (DesktopSessionLog.enabled()) {
+				DesktopCrashLogs.recordNativeCrash(new File("").getAbsoluteFile(), DesktopCrashLogs.folder(), sessions);
+			}
+		}
+		// Without a map to load the program opens on its launcher; -glue opens the engine's own menu instead.
+		final boolean showLauncher = !glueMenu && !launcherMode && (fileToLoad == null) && (replayToPlay == null);
+		final LauncherStarts starts = new LauncherStarts(preferencesFile(config, "WarsmashLauncherCrashes"));
+		if (showLauncher) {
+			DesktopCrashLogs.watch(starts);
+			if (starts.isPlainPageDue()) {
+				final KeptPreferences launcher = new KeptPreferences(preferencesFile(config, LauncherScreen.PREFERENCES));
+				if (!new PlainStartPage(launcher, title()).show()) {
+					return;
+				}
+				starts.plainPageAnswered();
+			}
+			starts.launcherStarts();
 		}
 		com.etheller.warsmash.viewer5.handlers.w3x.replay.BugShot.setEncoder(DesktopSessionLog::jpeg);
 		loadExtensions();
@@ -208,15 +230,17 @@ public class DesktopLauncher {
 		if (fileToLoad != null) {
 			Log.info("About to run loading file: " + fileToLoad);
 		}
-		// Without a map to load the program opens on its launcher; -glue opens the engine's own menu instead.
-		final boolean showLauncher = !glueMenu && !launcherMode && (fileToLoad == null) && (replayToPlay == null);
 		if (showLauncher) {
 			LauncherWindow.configure(config, window);
 		}
 		final WarsmashGdxMultiScreenGame warsmashGdxMultiScreenGame = new WarsmashGdxMultiScreenGame();
+		if (!noLogs && DesktopSessionLog.enabled()) {
+			warsmashGdxMultiScreenGame.keepSlowness(
+					com.etheller.warsmash.launcher.SessionLog.slowness(DesktopSessionLog.folder()));
+		}
 		com.etheller.warsmash.movie.Movies.setOldVideoSupport(() -> true);
 		warsmashGdxMultiScreenGame.setMoviePlayer(new GdxMoviePlayer(new FfmpegMovieDecoders()));
-		config.title = "Warsmash-Re " + BuildInfo.current().displayVersion();
+		config.title = title();
 		new LwjglApplication(warsmashGdxMultiScreenGame, config);
 		final String finalFileToLoad = fileToLoad;
 		final String finalReplayToPlay = replayToPlay;
@@ -231,11 +255,12 @@ public class DesktopLauncher {
 		Gdx.app.postRunnable(new Runnable() {
 			@Override
 			public void run() {
+				WindowsGraphicsChoice.logCard();
 				if (showLauncher) {
 					warsmashGdxMultiScreenGame
-							.setScreen(new LauncherScreen(warsmashGdxMultiScreenGame, warsmashIni, finalIniPath));
+							.setScreen(new LauncherScreen(warsmashGdxMultiScreenGame, warsmashIni, finalIniPath, starts));
 				}
-				else if ((finalFileToLoad != null) && finalFileToLoad.toLowerCase().endsWith(".toc")) {
+				else if ((finalFileToLoad != null) && finalFileToLoad.toLowerCase(Locale.ROOT).endsWith(".toc")) {
 					warsmashGdxMultiScreenGame.setScreen(new WarsmashGdxFDFTestRenderScreen(warsmashIni,
 							warsmashGdxMultiScreenGame, finalFileToLoad));
 				}
@@ -289,6 +314,15 @@ public class DesktopLauncher {
 		});
 	}
 
+	private static String title() {
+		return "Warsmash-Re " + BuildInfo.current().displayVersion();
+	}
+
+	/** A file beside the preferences, which libGDX only opens once its window is there. */
+	private static File preferencesFile(final LwjglApplicationConfiguration config, final String name) {
+		return new LwjglFileHandle(new File(config.preferencesDirectory, name), config.preferencesFileType).file();
+	}
+
 	/** Always installed: the Options page can switch to the touch scheme without a restart. */
 	public static void installTouchInput(final DataTable warsmashIni) {
 		final Element touchSettings = warsmashIni.get("Touch");
@@ -308,6 +342,7 @@ public class DesktopLauncher {
 	static void keepListsIn(final File mapList) {
 		MapListCache.setShared(mapList);
 		FolderIndexStore.use(new File(mapList.getAbsoluteFile().getParentFile(), "folder-index"));
+		ObjectTableFiles.use(new File(mapList.getAbsoluteFile().getParentFile(), "object-tables"));
 	}
 
 	public static DataTable loadWarsmashIni(final String iniPath) {
@@ -488,6 +523,23 @@ public class DesktopLauncher {
 				GL11.glDrawBuffer(mode);
 			}
 		};
+		Extensions.programBinaries = new ProgramBinaryExtension() {
+			@Override
+			public void glProgramParameteri(final int program, final int pname, final int value) {
+				ARBGetProgramBinary.glProgramParameteri(program, pname, value);
+			}
+
+			@Override
+			public void glGetProgramBinary(final int program, final IntBuffer length, final IntBuffer binaryFormat,
+					final ByteBuffer binary) {
+				ARBGetProgramBinary.glGetProgramBinary(program, length, binaryFormat, binary);
+			}
+
+			@Override
+			public void glProgramBinary(final int program, final int binaryFormat, final ByteBuffer binary) {
+				ARBGetProgramBinary.glProgramBinary(program, binaryFormat, binary);
+			}
+		};
 		Extensions.wireframeExtension = new WireframeExtension() {
 			@Override
 			public void glPolygonMode(final int face, final int mode) {
@@ -538,6 +590,17 @@ public class DesktopLauncher {
 			}
 
 			@Override
+			public long playPanned(final Sound buffer, final float volume, final float pitch, final float pan,
+					final boolean looping) {
+				return ((OpenALSound) buffer).playInWorld(volume, pitch, looping);
+			}
+
+			@Override
+			public boolean placesInWorld(final Sound buffer) {
+				return !(buffer instanceof OpenALSound) || ((OpenALSound) buffer).isMono();
+			}
+
+			@Override
 			public void setPosition(final Sound buffer, final long id, final float x, final float y, final float z,
 					final float maxDistance, final float refDistance) {
 				if (buffer instanceof OpenALSound) {
@@ -551,6 +614,11 @@ public class DesktopLauncher {
 			}
 
 			@Override
+			public long decodedBytes(final Sound sound) {
+				return sound instanceof OpenALSound ? ((OpenALSound) sound).decodedBytes() : 0;
+			}
+
+			@Override
 			public void seek(final Sound buffer, final long id, final float seconds) {
 				if (buffer instanceof OpenALSound) {
 					((OpenALSound) buffer).setOffset(id, seconds);
@@ -560,7 +628,8 @@ public class DesktopLauncher {
 			@Override
 			public AudioContext createContext(final boolean world) {
 				Listener listener;
-				if (world && AL.isCreated()) {
+				if (world && (Gdx.audio instanceof OpenALAudio)) {
+					final OpenALAudio audio = (OpenALAudio) Gdx.audio;
 					listener = new Listener() {
 						private float x;
 						private float y;
@@ -574,7 +643,9 @@ public class DesktopLauncher {
 							position.put(0, x);
 							position.put(1, y);
 							position.put(2, z);
-							alListener(AL_POSITION, position);
+							if (audio.hasDevice()) {
+								alListener(AL_POSITION, position);
+							}
 						}
 
 						@Override
@@ -601,7 +672,9 @@ public class DesktopLauncher {
 							orientation.put(3, upX);
 							orientation.put(4, upY);
 							orientation.put(5, upZ);
-							alListener(AL_ORIENTATION, orientation);
+							if (audio.hasDevice()) {
+								alListener(AL_ORIENTATION, orientation);
+							}
 						}
 
 						@Override

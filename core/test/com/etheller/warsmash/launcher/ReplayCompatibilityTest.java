@@ -80,7 +80,7 @@ class ReplayCompatibilityTest {
 		assertEquals(2, replays.size());
 		for (final GameCatalog.ReplayEntry entry : replays) {
 			assertFalse(entry.damaged, entry.name);
-			assertTrue(entry.unsupported, entry.name);
+			assertTrue(entry.isKindUnsupported(), entry.name);
 			assertEquals("0.5.67", entry.version);
 			assertFalse(entry.playable(), entry.name);
 			assertFalse(entry.canTryAnyway(), entry.name);
@@ -103,7 +103,7 @@ class ReplayCompatibilityTest {
 	void aReplayOfThisSimulationVersionIsNotMarked() throws Exception {
 		write("Now", CReplay.SIMULATION_VERSION);
 		final GameCatalog.ReplayEntry entry = replays().get(0);
-		assertFalse(entry.unsupported);
+		assertFalse(entry.isKindUnsupported());
 		// Its map is gone here, which the player may still try anyway, as before.
 		assertFalse(entry.playable());
 		assertTrue(entry.canTryAnyway());
@@ -133,21 +133,21 @@ class ReplayCompatibilityTest {
 			GameCatalog.ReplayEntry entry = replays().get(0);
 			assertTrue(entry.canTryAnyway());
 			assertFalse(entry.otherVersion);
-			assertEquals("replay_unplayable[Gone – map_issue_missing]", entry.problemText("other version"));
+			assertEquals("replay_unplayable[replay_map_missing[Gone]]", entry.problemText("other version"));
 
 			final byte[] map = { 1, 2, 3 };
 			final File maps = new File(this.temp, "data/Maps");
 			maps.mkdirs();
 			Files.write(new File(maps, "Gone.w3x").toPath(), map);
 			entry = replays().get(0);
-			assertEquals("replay_unplayable[the map Maps\\Gone.w3x is not the one the game was played on]",
+			assertEquals("replay_unplayable[replay_map_changed[Gone]]",
 					entry.problemText("other version"));
 
 			final CRC32 crc = new CRC32();
 			crc.update(map);
 			writeOwn("Gone", (int) crc.getValue(), map.length);
 			entry = replays().get(0);
-			assertEquals("replay_unplayable[lan_reject_data]", entry.problemText("other version"));
+			assertEquals("replay_unplayable[replay_other_data]", entry.problemText("other version"));
 		}
 		finally {
 			LauncherText.use((LauncherText.Source) null);
@@ -166,9 +166,9 @@ class ReplayCompatibilityTest {
 		try {
 			new File(this.temp, "data/Maps").mkdirs();
 			writeOwn("Gone", 0, 1);
-			assertEquals("replay_unplayable[Gone – map_issue_missing]", problemInTheMenu("Gone"));
+			assertEquals("replay_unplayable[replay_map_missing[Gone]]", problemInTheMenu("Gone"));
 			Files.write(new File(this.temp, "data/Maps/Gone.w3x").toPath(), new byte[] { 1, 2, 3 });
-			assertEquals("replay_unplayable[the map Maps\\Gone.w3x is not the one the game was played on]",
+			assertEquals("replay_unplayable[replay_map_changed[Gone]]",
 					problemInTheMenu("Gone"));
 			write("Version", CReplay.SIMULATION_VERSION);
 			assertEquals("other version", problemInTheMenu("Version"));
@@ -281,7 +281,7 @@ class ReplayCompatibilityTest {
 			assertFalse(entry.canTryAnyway(), entry.name);
 			// The data's text for another version asks whether to play anyway, which such a file cannot.
 			final String problem = LauncherText
-					.get(entry.name.equals("Newer") ? "replay_other_version" : "replay_damaged");
+					.get(entry.name.equals("Newer") ? "replay_newer_version" : "replay_damaged");
 			assertEquals(problem, entry.problemText("other version"));
 			assertEquals(problem, problemInTheMenu(entry.name));
 		}
@@ -302,7 +302,7 @@ class ReplayCompatibilityTest {
 		LauncherText.use(NAMES);
 		try {
 			write("Now", CReplay.SIMULATION_VERSION);
-			assertEquals("replay_unplayable[Gone – map_issue_missing]", replays().get(0).problemText("other version"));
+			assertEquals("replay_unplayable[replay_map_missing[Gone]]", replays().get(0).problemText("other version"));
 			final File map = new File(this.temp, "data/Maps/Gone.w3x");
 			map.getParentFile().mkdirs();
 			Files.write(map.toPath(), new byte[] { 1 });

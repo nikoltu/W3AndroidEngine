@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
+import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraBlockers;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedInterfaceState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CheckpointSaves;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.CommandButtonEffect;
@@ -25,6 +26,9 @@ public final class ScriptUiState {
 	private boolean uiAutoPosition = true;
 	private boolean terrainShown = true;
 	private boolean skyBoxShown = true;
+	private int minShadowPointLights;
+	private float cameraFocalDistance;
+	private float depthOfFieldScale;
 	private boolean clientActive = true;
 	private boolean pauseThematicMusicOnFocusLost;
 	private String minimapTerrainTexture;
@@ -32,12 +36,14 @@ public final class ScriptUiState {
 	private int commandButtonEffectsVersion;
 	private final CheckpointSaves checkpointSaves = new CheckpointSaves();
 	private Runnable frameFlush;
+	private Runnable frameRelay;
 	private Consumer<List<Object>> frameRegistrationRestore;
 	private FrameSaver frameSaver;
 	private UIFrame worldFrame;
 	/** By what changed, so a text a script sets every second is kept once. */
 	private final Map<Long, List<ScriptIconChange>> iconChanges = new LinkedHashMap<>();
 	private Consumer<ScriptIconChange> iconChangeRestore;
+	private Consumer<CameraBlockers> cameraBlockerRestore;
 
 	/** The Frame API's part in a saved game: its frames are written apart from the game and made before it is read. */
 	public interface FrameSaver {
@@ -59,6 +65,9 @@ public final class ScriptUiState {
 		boolean isGone(UIFrame frame);
 
 		UIFrame frameOf(int id);
+
+		/** Whether the script showed the frame by itself after it had hidden all of the game's. */
+		boolean isShownAgain(UIFrame frame);
 	}
 
 	public ScriptSwitches getSwitches() {
@@ -91,6 +100,9 @@ public final class ScriptUiState {
 		setTargetIndicatorEnabled(!state.targetIndicatorHidden);
 		setTerrainShown(!state.terrainHidden);
 		setSkyBoxShown(!state.skyBoxHidden);
+		setMinShadowPointLights(this.switches.minShadowPointLights);
+		setCameraFocalDistance(this.switches.cameraFocalDistance);
+		setDepthOfFieldScale(this.switches.depthOfFieldScale);
 		setPauseThematicMusicOnFocusLost(state.musicHeldOnFocusLost);
 		setMinimapTerrainTexture(state.minimapTerrainTexture);
 		if (state.checkpointSaves != null) {
@@ -100,6 +112,9 @@ public final class ScriptUiState {
 			for (final CommandButtonEffect effect : state.commandButtonEffects) {
 				addCommandButtonEffect(effect);
 			}
+		}
+		if (this.cameraBlockerRestore != null) {
+			this.cameraBlockerRestore.accept(this.switches.copyCameraBlockers());
 		}
 		if ((state.iconChanges != null) && (this.iconChangeRestore != null)) {
 			for (final ScriptIconChange change : state.iconChanges) {
@@ -111,6 +126,11 @@ public final class ScriptUiState {
 	/** Where a loaded game hands the texts, icons and button places its script had changed back to the natives. */
 	public void setIconChangeRestore(final Consumer<ScriptIconChange> iconChangeRestore) {
 		this.iconChangeRestore = iconChangeRestore;
+	}
+
+	/** Where a loaded game hands the camera the areas its script keeps it out of. */
+	public void setCameraBlockerRestore(final Consumer<CameraBlockers> cameraBlockerRestore) {
+		this.cameraBlockerRestore = cameraBlockerRestore;
 	}
 
 	/** On the thread of the scripts, while a save may be written on another. */
@@ -142,6 +162,18 @@ public final class ScriptUiState {
 	public void setFrameFlush(final Runnable frameFlush) {
 		SimThreadGuard.assertGl();
 		this.frameFlush = frameFlush;
+	}
+
+	/** Called when the screen got another size, after the interface has laid itself out. */
+	public void setFrameRelay(final Runnable frameRelay) {
+		SimThreadGuard.assertGl();
+		this.frameRelay = frameRelay;
+	}
+
+	public void relayFrames() {
+		if (this.frameRelay != null) {
+			this.frameRelay.run();
+		}
 	}
 
 	public void setFrameSaver(final FrameSaver frameSaver) {
@@ -224,6 +256,11 @@ public final class ScriptUiState {
 		return this.originFramesHidden;
 	}
 
+	/** Whether the frame of the game is one that a script hid with all the others and has not shown by itself since. */
+	public boolean isHiddenWithOriginFrames(final UIFrame frame) {
+		return this.originFramesHidden && ((this.frameSaver == null) || !this.frameSaver.isShownAgain(frame));
+	}
+
 	public void setOriginFramesHidden(final boolean originFramesHidden) {
 		SimThreadGuard.assertGl();
 		this.originFramesHidden = originFramesHidden;
@@ -254,6 +291,39 @@ public final class ScriptUiState {
 	public void setSkyBoxShown(final boolean skyBoxShown) {
 		SimThreadGuard.assertGl();
 		this.skyBoxShown = skyBoxShown;
+	}
+
+	/** How many point lights the script wants to cast shadows, however few the player chose. */
+	public int getMinShadowPointLights() {
+		return this.minShadowPointLights;
+	}
+
+	public void setMinShadowPointLights(final int minShadowPointLights) {
+		SimThreadGuard.assertGl();
+		this.minShadowPointLights = minShadowPointLights;
+	}
+
+	/** Whether what a script set blurs anything of the world. */
+	public boolean isCameraFocused() {
+		return (this.cameraFocalDistance > 0) && (this.depthOfFieldScale != 0);
+	}
+
+	public float getCameraFocalDistance() {
+		return this.cameraFocalDistance;
+	}
+
+	public void setCameraFocalDistance(final float cameraFocalDistance) {
+		SimThreadGuard.assertGl();
+		this.cameraFocalDistance = cameraFocalDistance;
+	}
+
+	public float getDepthOfFieldScale() {
+		return this.depthOfFieldScale;
+	}
+
+	public void setDepthOfFieldScale(final float depthOfFieldScale) {
+		SimThreadGuard.assertGl();
+		this.depthOfFieldScale = depthOfFieldScale;
 	}
 
 	/** Whether the window or app has the user's attention; the backend tells it on every focus change. */

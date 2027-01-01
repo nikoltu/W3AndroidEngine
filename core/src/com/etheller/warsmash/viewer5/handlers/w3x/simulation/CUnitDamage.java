@@ -231,9 +231,17 @@ final class CUnitDamage {
 		final CDamageEvent damagingEvent = new CDamageEvent(self, source, true, (flags != null) && flags.isAttack(),
 				(flags != null) && flags.isRanged(), damage, attackType, damageType, weaponSoundType);
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitDamageScope(JassGameEventsWar3.EVENT_UNIT_DAMAGING,
-						event.getTrigger(), damagingEvent, null));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitDamageScope(JassGameEventsWar3.EVENT_UNIT_DAMAGING,
+							event.getTrigger(), damagingEvent, null);
+				}
+				event.fire(self, scope);
 			}
 		}
 		if (playerListens) {
@@ -261,9 +269,17 @@ final class CUnitDamage {
 		final CDamageEvent damagedEvent = new CDamageEvent(self, source, false, false, false, 0f, CAttackType.SPELLS,
 				CDamageType.MAGIC, "WHOKNOWS");
 		if (eventList != null) {
+			CommonTriggerExecutionScope scope = null;
 			for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-				event.fire(self, CommonTriggerExecutionScope.unitDamageScope(JassGameEventsWar3.EVENT_UNIT_DAMAGED,
-						event.getTrigger(), damagedEvent, null));
+				if (!event.isListening()) {
+					continue;
+				}
+				scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+				if (scope == null) {
+					scope = CommonTriggerExecutionScope.unitDamageScope(JassGameEventsWar3.EVENT_UNIT_DAMAGED,
+							event.getTrigger(), damagedEvent, null);
+				}
+				event.fire(self, scope);
 			}
 		}
 		if (playerListens) {
@@ -359,6 +375,39 @@ final class CUnitDamage {
 				&& !(flags instanceof CSpellDamageFlags));
 	}
 
+	private static float fireDamagedEvents(final CUnit self, final CSimulation simulation, final CUnit source,
+			final CDamageFlags flags, final CAttackType attackType, final CDamageType damageType,
+			final String weaponSoundType, final float damage) {
+		final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_DAMAGED);
+		final CPlayer owner = simulation.getPlayer(self.getPlayerIndex());
+		final boolean playerListens = (owner != null) && owner.hasPlayerEvents(JassGameEventsWar3.EVENT_PLAYER_UNIT_DAMAGED);
+		if (((eventList != null) && !eventList.isEmpty()) || playerListens) {
+			final CDamageEvent damagedEvent = new CDamageEvent(self, source, false,
+					(flags != null) && flags.isAttack(), (flags != null) && flags.isRanged(), damage,
+					attackType, damageType, weaponSoundType);
+			if (eventList != null) {
+				CommonTriggerExecutionScope scope = null;
+				for (final CWidgetEvent event : CEventLists.firing(eventList)) {
+					if (!event.isListening()) {
+						continue;
+					}
+					scope = CommonTriggerExecutionScope.forNextTrigger(scope, event.getTrigger());
+					if (scope == null) {
+						scope = CommonTriggerExecutionScope.unitDamageScope(JassGameEventsWar3.EVENT_UNIT_DAMAGED,
+								event.getTrigger(), damagedEvent, null);
+					}
+					event.fire(self, scope);
+				}
+			}
+			if (playerListens) {
+				owner.fireUnitDamageEvents(damagedEvent, JassGameEventsWar3.EVENT_PLAYER_UNIT_DAMAGED);
+			}
+			// BlzSetEventDamage in a damage trigger changes the damage this hit deals.
+			return CWidget.finiteDamage(damagedEvent.getDamage());
+		}
+		return damage;
+	}
+
 	private static boolean isDeadOrGone(final CUnit self, final CSimulation simulation) {
 		return self.isDead() || isGone(self, simulation);
 	}
@@ -376,6 +425,7 @@ final class CUnitDamage {
 	static float damage(final CUnit self, final CSimulation simulation, final CUnit source, final CDamageFlags flags,
 			CAttackType attackType, CDamageType damageType, String weaponSoundType, float damage,
 			float bonusDamage) {
+		boolean critical = simulation.takeHitCritical();
 		// A unit that left the game takes nothing, also from a missile or timer that still holds it.
 		if (isDeadOrGone(self, simulation)) {
 			return 0;
@@ -400,6 +450,7 @@ final class CUnitDamage {
 					&& (damage > 0) && CUnitBonuses.isSpellDamage(flags, attackType);
 			if (raisedSpell) {
 				damage = CWidget.finiteDamage(CUnitBonuses.spellDamage(simulation, source, damage));
+				critical |= simulation.takeHitCritical();
 			}
 			// The damaging event runs before armor and resistance: its triggers may change the amount and the types.
 			final CDamageEvent damagingEvent = fireDamagingEvents(self, simulation, source, flags, attackType,
@@ -493,25 +544,8 @@ final class CUnitDamage {
 			if (isGone(self, simulation)) {
 				return 0;
 			}
-			final List<CWidgetEvent> eventList = self.getEventList(JassGameEventsWar3.EVENT_UNIT_DAMAGED);
-			final CPlayer owner = simulation.getPlayer(self.getPlayerIndex());
-			final boolean playerListens = (owner != null) && owner.hasPlayerEvents(JassGameEventsWar3.EVENT_PLAYER_UNIT_DAMAGED);
-			if (((eventList != null) && !eventList.isEmpty()) || playerListens) {
-				final CDamageEvent damagedEvent = new CDamageEvent(self, source, false,
-						(flags != null) && flags.isAttack(), (flags != null) && flags.isRanged(), trueDamage,
-						attackType, damageType, weaponSoundType);
-				if (eventList != null) {
-					for (final CWidgetEvent event : CEventLists.firing(eventList)) {
-						event.fire(self, CommonTriggerExecutionScope.unitDamageScope(
-								JassGameEventsWar3.EVENT_UNIT_DAMAGED, event.getTrigger(), damagedEvent, null));
-					}
-				}
-				if (playerListens) {
-					owner.fireUnitDamageEvents(damagedEvent, JassGameEventsWar3.EVENT_PLAYER_UNIT_DAMAGED);
-				}
-				// BlzSetEventDamage in a damage trigger changes the damage this hit deals.
-				trueDamage = CWidget.finiteDamage(damagedEvent.getDamage());
-			}
+			trueDamage = fireDamagedEvents(self, simulation, source, flags, attackType, damageType, weaponSoundType,
+					trueDamage);
 
 			// A trigger of the events may have killed or removed the unit: it does not die of this hit once more.
 			if (!isDeadOrGone(self, simulation)) {
@@ -534,10 +568,20 @@ final class CUnitDamage {
 				}
 				killed = self.isDead();
 				self.stateNotifier.lifeChanged();
+				if (trueDamage > 0) {
+					simulation.unitHurtEvent(self, source, trueDamage, critical);
+				}
 				CUnitStats.checkStateEvents(self, false);
 				if (raisedSpell && (trueDamage > 0)) {
 					CUnitBonuses.stealLifeBySpell(simulation, source, trueDamage);
 				}
+			}
+		}
+		else {
+			// Measured on 1.29: a hit on an invulnerable unit fires its damage event with no damage.
+			fireDamagedEvents(self, simulation, source, flags, attackType, damageType, weaponSoundType, 0);
+			if (isGone(self, simulation)) {
+				return 0;
 			}
 		}
 		final CListenerWalk takenWalk = simulation.getListenerWalk();

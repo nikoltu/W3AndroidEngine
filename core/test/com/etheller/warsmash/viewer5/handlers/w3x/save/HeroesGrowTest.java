@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
@@ -28,6 +29,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUni
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CDamageType;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandErrorListener;
 
 /** Heroes on their way from the first level to the last: experience, skills, attributes, other types, the game cache. */
 class HeroesGrowTest {
@@ -511,6 +513,95 @@ class HeroesGrowTest {
 			CGameCache.setDisk(null);
 			CGameCache.restoreSnapshot(caches);
 		}
+	}
+
+	/** Heroes with charged items, and with one skill of the other missions unknown here. */
+	private static class NextMission extends Heroes {
+		private final String unknown;
+		private final int slots;
+
+		private NextMission(final String unknown, final int slots, final String... misc) {
+			super(misc);
+			this.unknown = unknown;
+			this.slots = slots;
+		}
+
+		@Override
+		String items() {
+			return super.items().replace(this.unknown + "]", "zzzz]") + String.join("\n", "", "[xi04]", "HP=75", "droppable=1", "usable=1", "uses=1",
+					"stackMax=10", "class=Charged", "[xi05]", "HP=75", "droppable=1", "abilList=AI05", "class=Permanent", "");
+		}
+
+		@Override
+		String units() {
+			return super.units().replace(this.unknown + "]", "zzzz]");
+		}
+
+		@Override
+		String abilities() {
+			return super.abilities().replace(this.unknown + "]", "zzzz]").replace("[AInv]\ncode=AInv\nlevels=1\nDataA1=6",
+					"[AInv]\ncode=AInv\nlevels=1\nDataA1=" + this.slots) + "\n[AI05]\ncode=AIml\nlevels=1\nDataA1=250";
+		}
+	}
+
+	private static String items(final CUnit hero) {
+		final StringBuilder items = new StringBuilder();
+		for (int i = 0; i < hero.getInventoryData().getItemCapacity(); i++) {
+			final CItem item = hero.getInventoryData().getItemInSlot(i);
+			items.append(item == null ? "-" : item.getTypeId() + ":" + item.getCharges()).append(' ');
+		}
+		return items.toString();
+	}
+
+	@Test
+	void theStacksOfAStoredHeroAreAsTheyWere() throws IOException {
+		final ContinuedGame game = game(new NextMission("none", 6));
+		final CUnit hero = game.place("Xh01", 0, 1000, 1000);
+		final int[] charges = { 10, 10, 3 };
+		final CItem[] stacks = new CItem[charges.length];
+		for (int i = 0; i < stacks.length; i++) {
+			stacks[i] = item(game, "xi04");
+			stacks[i].setCharges(charges[i]);
+			hero.getInventoryData().giveItem(game.game, hero, stacks[i], i * 2, false);
+		}
+		hero.getInventoryData().giveItem(game.game, hero, item(game, "xi05"), 3, false);
+		stacks[0].setCharges(2);
+		stacks[1].setCharges(4);
+		assertEquals("xi04:2 - xi04:4 xi05:0 xi04:3 - ", items(hero));
+		final ContinuedGame next = game(new NextMission("none", 6));
+		assertEquals(items(hero), items(new CStoredUnit(hero).restore(next.game, 0, 1000, 1000, 0)));
+		game.close();
+		next.close();
+	}
+
+	@Test
+	void aStoredHeroComesBackWhereItsSkillItemOrTypeIsUnknown() throws IOException {
+		final ContinuedGame game = game(new NextMission("none", 6));
+		final CUnit hero = game.place("Xh01", 0, 1000, 1000);
+		game.call("SetHeroLevel", hero, 10, true);
+		for (final String skill : new String[] { "AHs1", "AHs1", "AHs2" }) {
+			game.call("SelectHeroSkill", hero, id(skill));
+		}
+		hero.getInventoryData().giveItem(game.game, hero, item(game, "xi01"), 1, false);
+		hero.getInventoryData().giveItem(game.game, hero, item(game, "xi05"), 2, false);
+		final CStoredUnit stored = new CStoredUnit(hero);
+		final String[] unknown = { "AHs1", "xi01", "Xh01" };
+		final String[] back = { "skills 010 - xi01:0 xi05:0 - - - ", "skills 210 - - xi05:0 - - - ", "none" };
+		for (int i = 0; i < unknown.length; i++) {
+			final ContinuedGame next = game(new NextMission(unknown[i], 6));
+			final List<String> errors = new ArrayList<>();
+			TestObjects.set(next.game, "commandErrorListener", Proxy.newProxyInstance(getClass().getClassLoader(),
+					new Class<?>[] { CommandErrorListener.class }, (proxy, method, arguments) -> {
+						errors.add(method.getName() + " " + Arrays.toString(arguments));
+						return null;
+					}));
+			final CUnit restored = stored.restore(next.game, 0, 1000, 1000, 0);
+			assertEquals(back[i], restored == null ? "none"
+					: state(restored).substring(state(restored).indexOf("skills")) + " " + items(restored));
+			assertEquals("[]", errors.toString());
+			next.close();
+		}
+		game.close();
 	}
 
 	private static final class Life extends Heroes {

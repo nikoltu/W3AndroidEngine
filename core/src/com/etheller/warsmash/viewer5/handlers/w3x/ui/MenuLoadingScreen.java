@@ -45,7 +45,6 @@ import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.StandardObjectData;
 import com.etheller.warsmash.units.custom.WTS;
-import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.lan.LanGameStart;
 import com.etheller.warsmash.launcher.lan.LanText;
@@ -61,6 +60,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManagerEntry;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRacePreference;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.MapPreview;
 
 import net.warsmash.uberserver.LobbyPlayerType;
 
@@ -109,7 +109,7 @@ final class MenuLoadingScreen {
 	private String previewedBackground;
 	/** The part of the loading bar the menu build filled before the map itself loads. */
 	private float loadingBarStart;
-	private float loadingBarShown;
+	private final LoadingBarMotion barMotion = new LoadingBarMotion();
 	private boolean loadingMapDone;
 	private boolean continueTapped;
 	private float tapPulse;
@@ -233,9 +233,9 @@ final class MenuLoadingScreen {
 
 	/** This player has loaded and the others have not: the bar says so, pulsing as the tap prompt does. */
 	void showWaitingForPlayers(final float deltaTime) {
+		setLoadingProgress(1, deltaTime);
 		if (!this.waitingTextShown) {
 			this.waitingTextShown = true;
-			setLoadingRatio(1.0f);
 			this.menu.rootFrame.setText(this.loadingBarText, LauncherText.inGame("lan_waiting_for_players"));
 		}
 		pulseBarText(deltaTime);
@@ -380,11 +380,9 @@ final class MenuLoadingScreen {
 	}
 
 	/** The bar while the map loads: the part the preview filled, then the map loader's own progress. */
-	void setLoadingProgress(final float completionRatio) {
-		// The loader queues prewarm and preload tasks while it runs, which lowers its ratio; the bar never goes back.
-		this.loadingBarShown = Math.max(this.loadingBarShown,
-				this.loadingBarStart + ((1 - this.loadingBarStart) * completionRatio));
-		setLoadingRatio(this.loadingBarShown);
+	void setLoadingProgress(final float completionRatio, final float deltaTime) {
+		setLoadingRatio(this.barMotion.next(
+				this.loadingBarStart + ((1 - this.loadingBarStart) * completionRatio), deltaTime));
 	}
 
 	void clearReforgedLoading() {
@@ -456,7 +454,6 @@ final class MenuLoadingScreen {
 	/** Fills the screen for the map being loaded; a previewed screen goes on with its bar. */
 	void showMap(final War3Map map, final War3MapW3i mapInfo, final DataTable worldEditData, final WTS wts,
 			final int localPlayerIndex) {
-		this.loadingBarShown = 0;
 		final int campaignBackground = mapInfo.getCampaignBackground();
 		final String mapModel = mapLoadingModel(mapInfo);
 		if (mapModel != null) {
@@ -465,6 +462,7 @@ final class MenuLoadingScreen {
 				this.loadingBarStart = 0;
 			}
 			setLoadingRatio(this.loadingBarStart);
+			this.barMotion.begin(this.loadingBarStart);
 		}
 		else if (campaignBackground == -1) {
 			final String background = meleeLoadingBackground(map,
@@ -480,12 +478,14 @@ final class MenuLoadingScreen {
 				this.loadingBarStart = 0;
 			}
 			setLoadingRatio(this.loadingBarStart);
+			this.barMotion.begin(this.loadingBarStart);
 		}
 		else if (!this.previewingLoading) {
 			fillCampaignLoadingScreen(worldEditData, campaignBackground, mapInfo, wts);
 			this.loadingBarStart = 0;
 			// The bar still holds the last mission's full tap-to-continue state until the first progress arrives.
 			setLoadingRatio(0);
+			this.barMotion.begin(0);
 		}
 		// A previewed screen has been shown since the menu started building; only its bar goes on.
 		this.previewingLoading = false;
@@ -1127,12 +1127,7 @@ final class MenuLoadingScreen {
 			minimapTexture = this.menu.rootFrame.loadTexture("ui\\widgets\\glues\\minimap-unknown.blp");
 		}
 		else {
-			try {
-				minimapTexture = ImageUtils.getAnyExtensionTexture(map, "war3mapPreview.blp");
-			}
-			catch (final Exception exc) {
-				minimapTexture = ImageUtils.getAnyExtensionTexture(map, "war3mapMap.blp");
-			}
+			minimapTexture = MapPreview.of(map);
 			this.loadingMinimapUnmanagedTexture = minimapTexture;
 		}
 		this.loadingMinimapTexture.setTexture(minimapTexture);

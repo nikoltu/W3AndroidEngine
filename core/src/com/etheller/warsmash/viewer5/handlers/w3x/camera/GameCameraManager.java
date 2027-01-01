@@ -10,8 +10,8 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
-import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.input.touch.EdgeScroll;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
@@ -22,6 +22,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 public final class GameCameraManager extends CameraManager {
 	private final QuickPositions quickPositions = new QuickPositions();
 	private static final float TWO_PI = (float) Math.PI * 2;
+	/** What rounding leaves of a way, in radians or units: there may be no rate left to go it at. */
+	private static final float LEAST_WAY = 1e-6f;
 	// Reforged map cameras may set near Z to 0, which makes the projection matrix non-invertible.
 	private static final float MIN_NEAR_Z = 16f;
 	// Measured on 1.29: the game camera keeps far Z at 100 or more, the field of view between 20 and 120 degrees and
@@ -32,6 +34,24 @@ public final class GameCameraManager extends CameraManager {
 	private static final float MIN_DISTANCE = 100f;
 	private static final float ZOFFSET_APPLY_SECONDS = 0.001f;
 	private static final float PAN_SPEED = 3000f;
+	/** A script's reals go past what a float holds; a camera that took one of those would never move again. */
+	private static final float REACH = 1e7f;
+	/** The part of a preset step before the nearest and farthest view in which a pinch slows down to a stop. */
+	private static final float ZOOM_SOFT_STEPS = 0.5f;
+	private static final float ZOOM_AT_LIMIT = 0.001f;
+	/** The time in which a pinched view comes nearer to where the fingers want it by a factor of e. */
+	private static final float PINCH_SECONDS = 0.08f;
+	/** The slowest a pinched view goes, for it to arrive: units and radians a second. */
+	private static final float PINCH_LEAST_DISTANCE = 10f;
+	private static final float PINCH_LEAST_ANGLE = 0.005f;
+	/** The time over which the speed of the fingers is taken, and the one in which the glide after them slows by e. */
+	private static final float GLIDE_MEASURE_SECONDS = 0.05f;
+	private static final float GLIDE_SECONDS = 0.1f;
+	/** Slower than this, as the logarithm of the size of the ground a second, a glide is at its end. */
+	private static final float GLIDE_LEAST = 0.02f;
+	private static final int ZOOM_SEARCH_STEPS = 24;
+	/** Nearer to the horizon than this the ground under the fingers is too far away to hold on to. */
+	private static final double PINCH_LEAST_SLOPE = 0.05;
 	// CameraSetSmoothingFactor: seconds the player's own camera movement takes to follow the keys per unit of the
 	// factor. Not measured.
 	private static final float SMOOTHING_SECONDS = 0.1f;
@@ -48,9 +68,45 @@ public final class GameCameraManager extends CameraManager {
 	private final CameraRates cameraRates;
 	public final CameraPanControls cameraPanControls;
 	private Rectangle cameraBounds;
+	private CameraBlockers blockers;
+	/** Where the camera last was by right: a script may put it into a blocker, any other move there is held back. */
+	private float allowedX;
+	private float allowedY;
 	private int currentPreset = 0;
 	/** Where between the presets a pinch has left the zoom; whole while the wheel or keys choose a preset. */
 	private float zoomPosition = 0;
+	/** Two fingers zoom, or the view has not come to rest yet after they have lifted. */
+	private boolean pinched;
+	private boolean pinchHeld;
+	/** Whether they hold a point of the ground; something else may have taken the camera from them. */
+	private boolean pinchOnGround;
+	/** Where in the picture they are, from -1 to 1, and how far above the target the ground there lies. */
+	private float pinchScreenX;
+	private float pinchScreenY;
+	private float pinchHeight;
+	private float pinchGroundX;
+	private float pinchGroundY;
+	/** Where the hold has last put the camera. */
+	private float pinchTargetX;
+	private float pinchTargetY;
+	/** What {@link #findPinchedGround} has found. */
+	private float groundFromTargetX;
+	private float groundFromTargetY;
+	/** Two fingers give the size of the ground itself and the wheel glides; else both as the original's rates have it. */
+	private boolean smoothZoom;
+	/** The fingers of a pinch are both down; what they zoomed since the last frame and how fast, as logarithms. */
+	private boolean spreadHeld;
+	private float spreadWay;
+	private float glideSpeed;
+	/** A finger drags the camera; how fast it goes, and where the last frame has left it. */
+	private boolean dragHeld;
+	private float dragSpeedX;
+	private float dragSpeedY;
+	private float draggedX;
+	private float draggedY;
+	/** How far the fingers of a pinch have taken the camera since the last frame, apart from what the zoom moved it. */
+	private float pinchWayX;
+	private float pinchWayY;
 	private final CameraSetup blendedSetup = new CameraSetup(0, 0, 0, 0, 0, 0, 0, 0);
 	private float fov;
 	/**
@@ -160,6 +216,11 @@ public final class GameCameraManager extends CameraManager {
 		}
 	}
 
+	/** The areas the player's own moves and a followed unit do not take the camera into, or null for none. */
+	public void setBlockers(final CameraBlockers blockers) {
+		this.blockers = blockers;
+	}
+
 	@Override
 	public void updateCamera() {
 		if (this.stepClock == null) {
@@ -168,10 +229,13 @@ public final class GameCameraManager extends CameraManager {
 			return;
 		}
 		syncToGameStep();
+		// A step that is late, or that a slow frame has dropped, must not leave the lead too long for good: the camera
+		// would wait for each step then and jump with it.
+		this.renderLead = Math.min(WarsmashConstants.SIMULATION_STEP_TIME, this.renderLead);
 		// The game moves the camera a step at a time; the frame shows it part of the way into the next step, so it
 		// moves smoothly between steps.
 		this.renderState.save(this);
-		advance(Math.min(WarsmashConstants.SIMULATION_STEP_TIME, this.renderLead));
+		advance(this.renderLead);
 		this.shownTargetHeight = this.target.z;
 		placeCamera(this.noisyEye, this.noisyTarget);
 		this.renderState.restore(this);
@@ -260,16 +324,28 @@ public final class GameCameraManager extends CameraManager {
 	/**
 	 * Time of the frame: how far into the next game step the frame shows the camera, or, while the game is paused
 	 * (no steps), the camera moving on its own time as in the original.
+	 *
+	 * @param gameSeconds the time that passes in the game meanwhile, which its speed makes longer or shorter
 	 */
-	public void frameTime(final float deltaTime, final boolean gamePaused) {
+	public void frameTime(final float deltaTime, final float gameSeconds, final boolean gamePaused) {
+		glideDrag(deltaTime);
+		if (this.pinched) {
+			syncToGameStep();
+			followPinch(deltaTime);
+		}
 		if (gamePaused) {
 			syncToGameStep();
 			this.renderLead = 0;
 			advance(deltaTime);
 		}
 		else {
-			this.renderLead = Math.min(2 * WarsmashConstants.SIMULATION_STEP_TIME, this.renderLead + deltaTime);
+			this.renderLead = Math.min(2 * WarsmashConstants.SIMULATION_STEP_TIME, this.renderLead + gameSeconds);
 		}
+	}
+
+	/** {@link #frameTime(float, float, boolean)} of a game at its usual speed. */
+	public void frameTime(final float deltaTime, final boolean gamePaused) {
+		frameTime(deltaTime, deltaTime, gamePaused);
 	}
 
 	private void advance(final float deltaTime) {
@@ -284,6 +360,7 @@ public final class GameCameraManager extends CameraManager {
 			if ((this.target.x == this.panDestination.x) && (this.target.y == this.panDestination.y)) {
 				clearPan();
 			}
+			allowTarget();
 		}
 		if (this.zOffsetDestination != null) {
 			this.targetZOffset = applyAtRate(this.targetZOffset, this.zOffsetDestination, this.zOffsetRate,
@@ -292,8 +369,9 @@ public final class GameCameraManager extends CameraManager {
 				this.zOffsetDestination = null;
 			}
 		}
+		letGoneUnitsGo();
 		followTargetController();
-		clampTargetToBounds();
+		limitTarget(this.targetControllerUnit != null);
 		moveFields(setup, cameraRate, deltaTime);
 		this.sourceNoise.advance(deltaTime);
 		this.targetNoise.advance(deltaTime);
@@ -304,6 +382,16 @@ public final class GameCameraManager extends CameraManager {
 			this.rotateElapsed += deltaTime;
 		}
 		updateView();
+	}
+
+	/** A unit that is no longer in the game would hold the camera where it was for good. */
+	private void letGoneUnitsGo() {
+		if ((this.targetControllerUnit != null) && this.targetControllerUnit.isGoneFromWorld()) {
+			releaseTargetController();
+		}
+		if ((this.orientUnit != null) && this.orientUnit.isGoneFromWorld()) {
+			this.orientUnit = null;
+		}
 	}
 
 	private void followTargetController() {
@@ -321,13 +409,18 @@ public final class GameCameraManager extends CameraManager {
 	private void moveFields(final CameraSetup cameraPreset, final CameraRates cameraRate, final float deltaTime) {
 		this.horizontalAngle = applyAtRateAngle(this.horizontalAngle, horizontalAngleOf(cameraPreset),
 				(float) Math.toRadians(cameraRate.rotation), deltaTime);
-		this.distance = applyAtRate(this.distance, distanceOf(cameraPreset), cameraRate.distance, deltaTime);
-		this.verticalAngle = applyAtRateAngle(this.verticalAngle, verticalAngleOf(cameraPreset),
-				(float) Math.toRadians(cameraRate.aoa), deltaTime);
 		final float farZTarget = farZOf(cameraPreset);
 		this.farZ = (this.farZ < 0) || (cameraRate == CameraRates.INFINITY) ? farZTarget
 				: applyAtRate(this.farZ, farZTarget, this.farZRate, deltaTime);
-		this.fov = applyAtRate(this.fov, fovOf(cameraPreset), (float) Math.toRadians(cameraRate.fov / 2), deltaTime);
+		// what a script sets it reads back at once
+		this.pinched &= (this.customSetup == null) && (cameraRate != CameraRates.INFINITY);
+		if (!this.pinched) {
+			this.distance = applyAtRate(this.distance, distanceOf(cameraPreset), cameraRate.distance, deltaTime);
+			this.verticalAngle = applyAtRateAngle(this.verticalAngle, verticalAngleOf(cameraPreset),
+					(float) Math.toRadians(cameraRate.aoa), deltaTime);
+			this.fov = applyAtRate(this.fov, fovOf(cameraPreset), (float) Math.toRadians(cameraRate.fov / 2),
+					deltaTime);
+		}
 		this.roll = applyAtRateAngle(this.roll, localRadians(cameraPreset.getRoll()),
 				(float) Math.toRadians(cameraRate.roll), deltaTime);
 		this.localPitch = applyAtRateAngle(this.localPitch, localRadians(cameraPreset.getLocalPitch()),
@@ -336,6 +429,95 @@ public final class GameCameraManager extends CameraManager {
 				(float) Math.toRadians(cameraRate.localYaw), deltaTime);
 		this.localRoll = applyAtRateAngle(this.localRoll, localRadians(cameraPreset.getLocalRoll()),
 				(float) Math.toRadians(cameraRate.localRoll), deltaTime);
+	}
+
+	/** A part of the way there, and at least so much of it. */
+	private static float easeTo(final float oldValue, final float newValue, final float part, final float least) {
+		return applyAtRate(oldValue, newValue, Math.max(Math.abs(newValue - oldValue) * part, least), 1);
+	}
+
+	private static float easeToAngle(final float oldValue, final float newValue, final float part, final float least) {
+		final float way = Math.abs(newValue - oldValue) % TWO_PI;
+		return applyAtRateAngle(oldValue, newValue, Math.max(Math.min(way, TWO_PI - way) * part, least), 1);
+	}
+
+	/**
+	 * The view follows two fingers that zoom, and comes to rest after they have lifted: with the frames and not with the
+	 * steps of the game, as the fingers move with them. The point of the ground they took stays under them. What else
+	 * moves the camera takes it from them.
+	 */
+	private void followPinch(final float deltaTime) {
+		if (this.customSetup != null) {
+			this.pinched = false;
+			return;
+		}
+		if (this.pinchOnGround && isTakenFromPinch()) {
+			this.pinchOnGround = false;
+			stopGlide();
+		}
+		glide(deltaTime);
+		final CameraSetup setup = getCurrentSetup();
+		final float part = 1f - (float) StrictMath.exp(-deltaTime / PINCH_SECONDS);
+		this.distance = easeTo(this.distance, distanceOf(setup), part, PINCH_LEAST_DISTANCE * deltaTime);
+		this.verticalAngle = easeToAngle(this.verticalAngle, verticalAngleOf(setup), part,
+				PINCH_LEAST_ANGLE * deltaTime);
+		this.fov = easeTo(this.fov, fovOf(setup), part, PINCH_LEAST_ANGLE * deltaTime);
+		if (this.pinchOnGround) {
+			this.pinchOnGround = findPinchedGround(this.pinchScreenX, this.pinchScreenY);
+			if (this.pinchOnGround) {
+				this.target.x = this.pinchGroundX - this.groundFromTargetX;
+				this.target.y = this.pinchGroundY - this.groundFromTargetY;
+				limitTarget(false);
+				this.pinchTargetX = this.target.x;
+				this.pinchTargetY = this.target.y;
+			}
+		}
+		updateView();
+		this.pinched = this.pinchHeld || (this.glideSpeed != 0) || (this.distance != distanceOf(setup))
+				|| (this.verticalAngle != verticalAngleOf(setup)) || (this.fov != fovOf(setup));
+	}
+
+	private boolean isTakenFromPinch() {
+		return (this.panDestination != null) || (this.targetControllerUnit != null)
+				|| (this.target.x != this.pinchTargetX) || (this.target.y != this.pinchTargetY);
+	}
+
+	/**
+	 * How far from the camera's target the ground under a point of the picture lies, in the groundFromTarget fields. Worked
+	 * out from the camera's current values, which the last picture need not show yet.
+	 *
+	 * @param screenX from -1 at the left edge of the picture to 1
+	 * @param screenY from -1 at its lower edge to 1
+	 * @return false when there is no ground there to hold on to
+	 */
+	private boolean findPinchedGround(final float screenX, final float screenY) {
+		if ((this.camera == null) || (this.cinematicCamera != null) || (this.orientUnit != null)
+				|| this.rotateModeActive || (this.roll != 0) || (this.localPitch != 0) || (this.localYaw != 0)
+				|| (this.localRoll != 0)) {
+			return false;
+		}
+		final double sinVertical = StrictMath.sin(this.verticalAngle);
+		final double cosVertical = StrictMath.cos(this.verticalAngle);
+		if (sinVertical < STRAIGHT_DOWN_SINE) {
+			return false;
+		}
+		// Before the turn about the vertical the eye is at (0, -sin, cos) times the distance and looks along
+		// (0, sin, -cos), with (1, 0, 0) to the right and (0, cos, sin) up.
+		final double halfHeight = StrictMath.tan(this.fov / 2) * this.projectionHeightScale;
+		final double right = screenX * halfHeight * this.camera.getAspect();
+		final double up = screenY * halfHeight;
+		final double down = cosVertical - (up * sinVertical);
+		if (down < PINCH_LEAST_SLOPE) {
+			return false;
+		}
+		final double length = ((this.distance * cosVertical) - this.pinchHeight) / down;
+		final double aside = right * length;
+		final double along = ((sinVertical + (up * cosVertical)) * length) - (this.distance * sinVertical);
+		final double sinHorizontal = StrictMath.sin(this.horizontalAngle);
+		final double cosHorizontal = StrictMath.cos(this.horizontalAngle);
+		this.groundFromTargetX = (float) ((aside * cosHorizontal) - (along * sinHorizontal));
+		this.groundFromTargetY = (float) ((aside * sinHorizontal) + (along * cosHorizontal));
+		return true;
 	}
 
 	private float horizontalAngleOf(final CameraSetup cameraPreset) {
@@ -381,6 +563,10 @@ public final class GameCameraManager extends CameraManager {
 				&& (this.localRoll == localRadians(setup.getLocalRoll()));
 	}
 
+	static float inReach(final float value) {
+		return Math.max(-REACH, Math.min(REACH, value));
+	}
+
 	private static float localRadians(final float degrees) {
 		return (float) Math.toRadians(normalizeDegrees(degrees));
 	}
@@ -394,7 +580,7 @@ public final class GameCameraManager extends CameraManager {
 		}
 		else if (this.groundHeight != null) {
 			this.target.z = this.groundHeight.at(this.target.x, this.target.y)
-					+ this.presets[this.currentPreset].getHeight() + this.targetZOffset;
+					+ presetHeight() + this.targetZOffset;
 		}
 		// Scripts read the eye position, so it is worked out the same on every platform rather than by the
 		// platform's own sine in a quaternion: (0, 0, 1) turned about x by the vertical angle, then about z.
@@ -685,6 +871,13 @@ public final class GameCameraManager extends CameraManager {
 		return presetSetup(this.presetCameras);
 	}
 
+	private float presetHeight() {
+		final int lower = (int) Math.floor(this.zoomPosition);
+		final float height = this.presets[lower].getHeight();
+		final float part = this.zoomPosition - lower;
+		return part == 0 ? height : height + ((this.presets[lower + 1].getHeight() - height) * part);
+	}
+
 	private CameraSetup presetSetup(final CameraSetup[] setups) {
 		final int lower = (int) Math.floor(this.zoomPosition);
 		final float part = this.zoomPosition - lower;
@@ -747,12 +940,12 @@ public final class GameCameraManager extends CameraManager {
 
 	public void setSourceNoise(final float magnitude, final float velocity, final boolean verticalOnly) {
 		syncToGameStep();
-		this.sourceNoise.set(magnitude, velocity, verticalOnly);
+		this.sourceNoise.set(inReach(magnitude), inReach(velocity), verticalOnly);
 	}
 
 	public void setTargetNoise(final float magnitude, final float velocity, final boolean verticalOnly) {
 		syncToGameStep();
-		this.targetNoise.set(magnitude, velocity, verticalOnly);
+		this.targetNoise.set(inReach(magnitude), inReach(velocity), verticalOnly);
 	}
 
 	/**
@@ -861,6 +1054,8 @@ public final class GameCameraManager extends CameraManager {
 		private float localYaw;
 		private float localRoll;
 		private final Vector3 target = new Vector3();
+		private float allowedX;
+		private float allowedY;
 		private float targetZOffset;
 		private Float zOffsetDestination;
 		private Vector2 panDestination;
@@ -887,6 +1082,8 @@ public final class GameCameraManager extends CameraManager {
 			this.localYaw = camera.localYaw;
 			this.localRoll = camera.localRoll;
 			this.target.set(camera.target);
+			this.allowedX = camera.allowedX;
+			this.allowedY = camera.allowedY;
 			this.targetZOffset = camera.targetZOffset;
 			this.zOffsetDestination = camera.zOffsetDestination;
 			this.panDestination = camera.panDestination;
@@ -913,6 +1110,8 @@ public final class GameCameraManager extends CameraManager {
 			camera.localYaw = this.localYaw;
 			camera.localRoll = this.localRoll;
 			camera.target.set(this.target);
+			camera.allowedX = this.allowedX;
+			camera.allowedY = this.allowedY;
 			camera.targetZOffset = this.targetZOffset;
 			camera.zOffsetDestination = this.zOffsetDestination;
 			camera.panDestination = this.panDestination;
@@ -940,11 +1139,13 @@ public final class GameCameraManager extends CameraManager {
 		}
 		rate *= deltaTime;
 		final float deltaDistance = newValue - oldValue;
-		if (Math.abs(deltaDistance) < rate) {
+		if (Math.abs(deltaDistance) < Math.max(rate, LEAST_WAY)) {
 			return newValue;
 		}
 		else {
-			return oldValue + (Math.signum(deltaDistance) * rate);
+			final float moved = oldValue + (Math.signum(deltaDistance) * rate);
+			// a step too small to show in the value would leave it where it is for good
+			return (moved == oldValue) && (rate > 0) ? Math.nextAfter(oldValue, newValue) : moved;
 		}
 	}
 
@@ -960,7 +1161,8 @@ public final class GameCameraManager extends CameraManager {
 			deltaDistance %= TWO_PI;
 		}
 		final float absDistance = Math.abs(deltaDistance);
-		if ((absDistance <= rate) || ((TWO_PI - absDistance) <= rate)) {
+		final float reached = Math.max(rate, LEAST_WAY);
+		if ((absDistance <= reached) || ((TWO_PI - absDistance) <= reached)) {
 			return newValue;
 		}
 		else {
@@ -1071,10 +1273,56 @@ public final class GameCameraManager extends CameraManager {
 				this.smoothVelocityX = velocityX;
 				this.smoothVelocityY = velocityY;
 			}
-			this.target.add(moveX * scrollFactor * deltaTime, moveY * scrollFactor * deltaTime, 0);
+			final boolean coasting = (velocityX == 0) && (velocityY == 0) && (this.blockers != null)
+					&& (this.target.x == this.allowedX) && (this.target.y == this.allowedY)
+					&& this.blockers.covers(this.allowedX, this.allowedY);
+			scrollTurned(this.target, moveX * scrollFactor * deltaTime, moveY * scrollFactor * deltaTime,
+					this.horizontalAngle);
+			if (coasting) {
+				// The rest of a smoothed scroll must not throw the camera out of where a script has just put it.
+				allowTarget();
+			}
 		}
 		this.cameraPanControls.endFrame();
+		limitTarget(false);
+	}
+
+	/**
+	 * Moves the target right and forward as the camera sees them: up on the screen is north only while the camera
+	 * looks north, which is the horizontal angle zero.
+	 */
+	static void scrollTurned(final Vector3 target, final float right, final float forward, final float horizontalAngle) {
+		if ((right == 0) && (forward == 0)) {
+			return;
+		}
+		final float sin = (float) StrictMath.sin(horizontalAngle);
+		final float cos = (float) StrictMath.cos(horizontalAngle);
+		target.add((right * cos) - (forward * sin), (right * sin) + (forward * cos), 0);
+	}
+
+	private void allowTarget() {
+		this.allowedX = this.target.x;
+		this.allowedY = this.target.y;
+	}
+
+	/**
+	 * Keeps the target in the camera bounds and, where something other than a script moved it, out of the blockers. The
+	 * interface also sets the target directly, so a move is told by the target not being where it was allowed last.
+	 */
+	private void limitTarget(final boolean following) {
+		final boolean moved = following || (this.target.x != this.allowedX) || (this.target.y != this.allowedY);
 		clampTargetToBounds();
+		if (moved && (this.blockers != null) && this.blockers.covers(this.target.x, this.target.y)) {
+			if (this.blockers.findOutside(this.target.x, this.target.y, this.cameraBounds)) {
+				this.target.x = this.blockers.getOutsideX();
+				this.target.y = this.blockers.getOutsideY();
+			}
+			else {
+				this.target.x = this.allowedX;
+				this.target.y = this.allowedY;
+			}
+		}
+		allowTarget();
 	}
 
 	private void clampTargetToBounds() {
@@ -1108,14 +1356,319 @@ public final class GameCameraManager extends CameraManager {
 			this.currentPreset = this.presets.length - 1;
 		}
 		this.zoomPosition = this.currentPreset;
+		letZoomRest();
 		clearCustomSetup();
 	}
 
-	/** A pinch: the zoom moves by a part of a preset step and rests between presets where the fingers stop. */
+	/** The wheel has chosen a view: the camera goes there at its own rate, or glides as after a pinch. */
+	private void letZoomRest() {
+		this.pinched = this.smoothZoom;
+		this.pinchHeld = false;
+		this.pinchOnGround = false;
+		stopGlide();
+	}
+
+	public void setSmoothZoom(final boolean smoothZoom) {
+		this.smoothZoom = smoothZoom;
+	}
+
+	public boolean isSmoothZoom() {
+		return this.smoothZoom;
+	}
+
+	/** A touchpad or a fine wheel: the zoom moves by a part of a preset step and rests between presets. */
 	public void zoomed(final float amount) {
 		this.zoomPosition = Math.max(0, Math.min(this.presets.length - 1, this.zoomPosition - amount));
 		this.currentPreset = Math.round(this.zoomPosition);
+		letZoomRest();
 		clearCustomSetup();
+	}
+
+	/**
+	 * A pinch: the zoom moves by a part of a preset step and rests between presets where the fingers stop. The view
+	 * follows it softly, and the ground under the middle of the fingers stays there.
+	 *
+	 * @param screenX the middle of the fingers, as {@link com.etheller.warsmash.viewer5.Camera#screenToWorldRay} takes it
+	 * @param height  how far above the camera's target the ground there lies
+	 */
+	public void pinched(final float amount, final float screenX, final float screenY, final float height) {
+		syncToGameStep();
+		clearCustomSetup();
+		if (!this.pinched || !this.pinchOnGround) {
+			takePinchedGround(screenX, screenY, height);
+		}
+		final int last = this.presets.length - 1;
+		this.zoomPosition = amount > 0 ? nearLimit(this.zoomPosition, amount)
+				: last - nearLimit(last - this.zoomPosition, -amount);
+		this.currentPreset = Math.round(this.zoomPosition);
+	}
+
+	/**
+	 * Two fingers zoom, and the ground between them grows with the distance between them, within the nearest and the
+	 * farthest view.
+	 *
+	 * @param ratio how many times as far apart they are as at the last call
+	 * @see #pinched
+	 */
+	public void spread(final float ratio, final float screenX, final float screenY, final float height) {
+		syncToGameStep();
+		clearCustomSetup();
+		if (!this.pinched || !this.pinchOnGround) {
+			takePinchedGround(screenX, screenY, height);
+		}
+		final float way = (float) StrictMath.log(ratio);
+		this.spreadHeld = true;
+		this.spreadWay += way;
+		zoomBy(way);
+	}
+
+	/** One of the two fingers has lifted: the zoom glides out at the speed it had. */
+	public void endSpread() {
+		this.spreadHeld = false;
+	}
+
+	/** The zoom stops where it is, for a scene that takes the camera. */
+	public void stopGlide() {
+		this.spreadHeld = false;
+		this.spreadWay = 0;
+		this.glideSpeed = 0;
+		stopDragGlide();
+	}
+
+	private void stopDragGlide() {
+		this.dragHeld = false;
+		this.pinchWayX = 0;
+		this.pinchWayY = 0;
+		this.dragSpeedX = 0;
+		this.dragSpeedY = 0;
+	}
+
+	/** In every frame in which fingers drag the camera: let go, it glides on as softly as the zoom does. */
+	public void holdDrag() {
+		if (!this.smoothZoom) {
+			return;
+		}
+		if (!this.dragHeld) {
+			stopDragGlide();
+			this.dragHeld = true;
+			this.draggedX = this.target.x;
+			this.draggedY = this.target.y;
+		}
+	}
+
+	private void glideDrag(final float deltaTime) {
+		if (!(deltaTime > 0) || (!this.dragHeld && (this.dragSpeedX == 0) && (this.dragSpeedY == 0))) {
+			return;
+		}
+		syncToGameStep();
+		if ((this.panDestination != null) || (this.targetControllerUnit != null) || (this.customSetup != null)) {
+			stopDragGlide();
+			return;
+		}
+		final float wayX = this.target.x - this.draggedX;
+		final float wayY = this.target.y - this.draggedY;
+		if (this.dragHeld) {
+			final float part = 1f - (float) StrictMath.exp(-deltaTime / GLIDE_MEASURE_SECONDS);
+			this.dragSpeedX += (((this.pinched ? this.pinchWayX : wayX) / deltaTime) - this.dragSpeedX) * part;
+			this.dragSpeedY += (((this.pinched ? this.pinchWayY : wayY) / deltaTime) - this.dragSpeedY) * part;
+			this.pinchWayX = 0;
+			this.pinchWayY = 0;
+		}
+		else if (((wayX != 0) || (wayY != 0)) && !this.pinched) {
+			// something else has moved the camera
+			stopDragGlide();
+			return;
+		}
+		else {
+			final float left = (float) StrictMath.exp(-deltaTime / GLIDE_SECONDS);
+			final float stepX = this.dragSpeedX * GLIDE_SECONDS * (1f - left);
+			final float stepY = this.dragSpeedY * GLIDE_SECONDS * (1f - left);
+			this.dragSpeedX *= left;
+			this.dragSpeedY *= left;
+			if (this.pinched && this.pinchOnGround) {
+				if (isTakenFromPinch()) {
+					stopDragGlide();
+					return;
+				}
+				// the zoom still glides and keeps its point of the ground under the fingers' last place: both go on
+				this.pinchGroundX += stepX;
+				this.pinchGroundY += stepY;
+			}
+			else {
+				this.target.x += stepX;
+				this.target.y += stepY;
+				limitTarget(false);
+			}
+			final float least = GLIDE_LEAST * this.distance;
+			if (((this.dragSpeedX * this.dragSpeedX) + (this.dragSpeedY * this.dragSpeedY)) < (least * least)) {
+				this.dragSpeedX = 0;
+				this.dragSpeedY = 0;
+			}
+		}
+		this.draggedX = this.target.x;
+		this.draggedY = this.target.y;
+	}
+
+	private void glide(final float deltaTime) {
+		if (!(deltaTime > 0)) {
+			return;
+		}
+		if (this.spreadHeld || (this.spreadWay != 0)) {
+			final float part = 1f - (float) StrictMath.exp(-deltaTime / GLIDE_MEASURE_SECONDS);
+			this.glideSpeed += ((this.spreadWay / deltaTime) - this.glideSpeed) * part;
+			this.spreadWay = 0;
+		}
+		else if (this.glideSpeed != 0) {
+			final float left = (float) StrictMath.exp(-deltaTime / GLIDE_SECONDS);
+			zoomBy(this.glideSpeed * GLIDE_SECONDS * (1f - left));
+			this.glideSpeed *= left;
+		}
+		if (!this.spreadHeld && (Math.abs(this.glideSpeed) < GLIDE_LEAST)) {
+			this.glideSpeed = 0;
+		}
+	}
+
+	/** Shows the ground larger by e to the power of this, at once; what was still on its way before stays so. */
+	private void zoomBy(final float way) {
+		final float steps = stepsFor(way);
+		if (steps == 0) {
+			return;
+		}
+		final CameraSetup from = getCurrentSetup();
+		final float distanceFrom = distanceOf(from);
+		final float verticalFrom = verticalAngleOf(from);
+		final float fovFrom = fovOf(from);
+		final int last = this.presets.length - 1;
+		this.zoomPosition = steps < 0 ? nearLimit(this.zoomPosition, -steps)
+				: last - nearLimit(last - this.zoomPosition, steps);
+		this.currentPreset = Math.round(this.zoomPosition);
+		final CameraSetup to = getCurrentSetup();
+		this.distance += distanceOf(to) - distanceFrom;
+		this.verticalAngle += verticalAngleOf(to) - verticalFrom;
+		this.fov += fovOf(to) - fovFrom;
+	}
+
+	/** How many presets further the ground is larger by e to the power of this, going on alike beyond the last. */
+	private float stepsFor(final float way) {
+		final float now = this.zoomPosition;
+		final int last = this.presets.length - 1;
+		final double wanted = StrictMath.log(groundSize(now)) - way;
+		final double atFirst = StrictMath.log(groundSize(0));
+		final double atLast = StrictMath.log(groundSize(last));
+		if (!(Math.abs(atLast - atFirst) > 1e-6)) {
+			return 0;
+		}
+		final boolean rising = atLast > atFirst;
+		if ((wanted <= atFirst) == rising) {
+			return -now - (float) (Math.abs(atFirst - wanted) * last / Math.abs(atLast - atFirst));
+		}
+		if ((wanted >= atLast) == rising) {
+			return (last - now) + (float) (Math.abs(wanted - atLast) * last / Math.abs(atLast - atFirst));
+		}
+		float low = 0;
+		float high = last;
+		for (int i = 0; i < ZOOM_SEARCH_STEPS; i++) {
+			final float middle = (low + high) / 2;
+			if ((StrictMath.log(groundSize(middle)) < wanted) == rising) {
+				low = middle;
+			}
+			else {
+				high = middle;
+			}
+		}
+		return ((low + high) / 2) - now;
+	}
+
+	/** How much ground a part of the picture's height shows where the fingers are, with the zoom at this position. */
+	private double groundSize(final float position) {
+		final float before = this.zoomPosition;
+		this.zoomPosition = position;
+		final CameraSetup setup = getCurrentSetup();
+		final float angle = verticalAngleOf(setup);
+		final double height = distanceOf(setup) * StrictMath.cos(angle);
+		final double halfHeight = StrictMath.tan(fovOf(setup) / 2);
+		this.zoomPosition = before;
+		final double down = StrictMath.cos(angle)
+				- (this.pinchScreenY * halfHeight * this.projectionHeightScale * StrictMath.sin(angle));
+		return Math.max(1, height - this.pinchHeight) * halfHeight / Math.max(PINCH_LEAST_SLOPE, down);
+	}
+
+	/** Fingers that take the camera while it still comes to rest after a pinch hold the ground under them from then on. */
+	public void catchPinched(final float screenX, final float screenY, final float height) {
+		if (this.pinched) {
+			syncToGameStep();
+			takePinchedGround(screenX, screenY, height);
+		}
+	}
+
+	private void takePinchedGround(final float screenX, final float screenY, final float height) {
+		if (!this.spreadHeld) {
+			stopGlide();
+		}
+		this.pinched = true;
+		this.pinchHeld = true;
+		this.pinchHeight = height;
+		this.pinchScreenX = pictureX(screenX);
+		this.pinchScreenY = pictureY(screenY);
+		this.pinchOnGround = (this.targetControllerUnit == null) && findPinchedGround(this.pinchScreenX, this.pinchScreenY);
+		this.pinchGroundX = this.target.x + this.groundFromTargetX;
+		this.pinchGroundY = this.target.y + this.groundFromTargetY;
+		this.pinchTargetX = this.target.x;
+		this.pinchTargetY = this.target.y;
+	}
+
+	/**
+	 * The middle of the fingers of a pinch has moved, and takes the ground along.
+	 *
+	 * @param factor how far the ground goes for each unit the fingers go
+	 * @return false when no pinch holds the ground
+	 */
+	public boolean dragPinched(final float screenX, final float screenY, final float factor) {
+		if (!this.pinched || !this.pinchHeld || !this.pinchOnGround) {
+			return false;
+		}
+		final float x = pictureX(screenX);
+		final float y = pictureY(screenY);
+		if ((factor != 1) || this.dragHeld) {
+			this.pinchOnGround = findPinchedGround(this.pinchScreenX, this.pinchScreenY);
+			final float fromX = this.groundFromTargetX;
+			final float fromY = this.groundFromTargetY;
+			this.pinchOnGround &= findPinchedGround(x, y);
+			this.pinchGroundX += (1 - factor) * (this.groundFromTargetX - fromX);
+			this.pinchGroundY += (1 - factor) * (this.groundFromTargetY - fromY);
+			this.pinchWayX -= factor * (this.groundFromTargetX - fromX);
+			this.pinchWayY -= factor * (this.groundFromTargetY - fromY);
+		}
+		this.pinchScreenX = x;
+		this.pinchScreenY = y;
+		return this.pinchOnGround;
+	}
+
+	/** No finger holds the camera any more: it comes to rest with the ground staying where they left it. */
+	public void letPinchGo() {
+		this.dragHeld = false;
+		this.pinchHeld = false;
+		this.spreadHeld = false;
+	}
+
+	private float pictureX(final float screenX) {
+		return ((2 * (screenX - this.camera.rect.x)) / this.camera.rect.width) - 1;
+	}
+
+	/** Without the part of the viewport under the framed picture, see {@link #resize(Rectangle, float)}. */
+	private float pictureY(final float screenY) {
+		final float below = this.camera.getBelow();
+		return ((2 * (screenY - this.camera.rect.y - below)) / (this.camera.rect.height - below)) - 1;
+	}
+
+	/** What is left of the way to the nearest or farthest view: the last part of it is shorter the less there is. */
+	private static float nearLimit(final float left, final float amount) {
+		final float free = Math.max(0, left - ZOOM_SOFT_STEPS);
+		if (amount <= free) {
+			return left - amount;
+		}
+		final float soft = (float) ((left - free) * StrictMath.exp((free - amount) / ZOOM_SOFT_STEPS));
+		return soft < ZOOM_AT_LIMIT ? 0 : soft;
 	}
 
 	public boolean keyDown(final int keycode) {
@@ -1202,8 +1755,8 @@ public final class GameCameraManager extends CameraManager {
 			final boolean inheritOrientation) {
 		syncToGameStep();
 		this.targetControllerUnit = targetControllerUnit;
-		this.targetControllerXOffset = xoffset;
-		this.targetControllerYOffset = yoffset;
+		this.targetControllerXOffset = inReach(xoffset);
+		this.targetControllerYOffset = inReach(yoffset);
 		this.targetControllerInheritOrientation = inheritOrientation;
 
 	}
@@ -1215,8 +1768,8 @@ public final class GameCameraManager extends CameraManager {
 	public void setOrientController(final RenderUnit unit, final float xoffset, final float yoffset) {
 		syncToGameStep();
 		this.orientUnit = unit;
-		this.orientXOffset = xoffset;
-		this.orientYOffset = yoffset;
+		this.orientXOffset = inReach(xoffset);
+		this.orientYOffset = inReach(yoffset);
 	}
 
 	/**
@@ -1232,10 +1785,10 @@ public final class GameCameraManager extends CameraManager {
 			current = currentRotateAngle();
 		}
 		this.rotateModeActive = true;
-		this.rotatePivotX = x;
-		this.rotatePivotY = y;
+		this.rotatePivotX = inReach(x);
+		this.rotatePivotY = inReach(y);
 		this.rotateFrom = current;
-		this.rotateTo = current + radians;
+		this.rotateTo = current + inReach(radians);
 		this.rotateDuration = duration;
 		this.rotateElapsed = 0;
 	}
@@ -1251,7 +1804,7 @@ public final class GameCameraManager extends CameraManager {
 	public void setTargetZOffset(final float targetZOffset) {
 		syncToGameStep();
 		this.zOffsetDestination = null;
-		this.targetZOffset = targetZOffset;
+		this.targetZOffset = inReach(targetZOffset);
 	}
 
 	public void setTargetZOffset(final float targetZOffset, final float duration) {
@@ -1260,8 +1813,9 @@ public final class GameCameraManager extends CameraManager {
 			setTargetZOffset(targetZOffset);
 			return;
 		}
-		final float rate = Math.abs((targetZOffset - this.targetZOffset) / duration);
-		this.zOffsetDestination = targetZOffset;
+		final float destination = inReach(targetZOffset);
+		final float rate = Math.abs((destination - this.targetZOffset) / duration);
+		this.zOffsetDestination = destination;
 		this.zOffsetRate = rate;
 	}
 
@@ -1329,8 +1883,9 @@ public final class GameCameraManager extends CameraManager {
 	 * SetCameraField: one field of the game camera moves linearly to the value over the duration (angles in
 	 * degrees), the others keep going where they were going.
 	 */
-	public void setField(final CCameraField field, final float value, final float duration) {
+	public void setField(final CCameraField field, final float given, final float duration) {
 		syncToGameStep();
+		final float value = inReach(given);
 		if (field == CCameraField.ZOFFSET) {
 			setTargetZOffset(value, duration);
 			return;
@@ -1432,12 +1987,13 @@ public final class GameCameraManager extends CameraManager {
 		setField(field, current + offset, duration);
 	}
 
-	public void applyCameraSetupForceDuration(final CustomCameraSetup cameraSetup, final boolean doPan,
+	public void applyCameraSetupForceDuration(final CustomCameraSetup given, final boolean doPan,
 			final float forceDuration) {
 		syncToGameStep();
-		if (cameraSetup == null) {
+		if (given == null) {
 			return;
 		}
+		final CustomCameraSetup cameraSetup = given.inReach();
 		this.customSetup = cameraSetup;
 		this.cameraType = cameraSetup.getCameraType();
 		setTargetZOffset(setupHeight(cameraSetup), forceDuration);
@@ -1445,7 +2001,7 @@ public final class GameCameraManager extends CameraManager {
 		if (forceDuration > 0) {
 			this.customCameraRates = ratesTowards(cameraSetup, forceDuration);
 			if (doPan) {
-				panToTimed(cameraSetup.getDestPositionX(), cameraSetup.getDestPositionY(), forceDuration);
+				scriptPanToTimed(cameraSetup.getDestPositionX(), cameraSetup.getDestPositionY(), forceDuration);
 			}
 		}
 		else {
@@ -1463,6 +2019,9 @@ public final class GameCameraManager extends CameraManager {
 	 * while the eye was still close to the target, under the ground.
 	 */
 	private CameraRates ratesTowards(final CameraSetup setup, final float duration) {
+		if (duration <= 0) {
+			return CameraRates.INFINITY;
+		}
 		final float aoaRate = angleBetween(setup.getAoa(), currentAoaDegrees()) / duration;
 		final float rotationRate = angleBetween(setup.getRotation(), currentRotationDegrees()) / duration;
 		final float fovDegrees = Math.min(MAX_FOV, Math.max(MIN_FOV, setup.getFov()));
@@ -1473,6 +2032,20 @@ public final class GameCameraManager extends CameraManager {
 				localDegreesTo(setup.getLocalPitch(), this.localPitch) / duration,
 				localDegreesTo(setup.getLocalYaw(), this.localYaw) / duration,
 				localDegreesTo(setup.getLocalRoll(), this.localRoll) / duration);
+	}
+
+	/** As {@link #ratesTowards}, each field in its own time and those without one at once. */
+	private CameraRates ownRatesTowards(final CustomCameraSetup setup) {
+		return new CameraRates(
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.ANGLE_OF_ATTACK)).aoa,
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.FIELD_OF_VIEW)).fov,
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.ROTATION)).rotation,
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.TARGET_DISTANCE)).distance,
+				this.cameraRates.forward, this.cameraRates.strafe,
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.ROLL)).roll,
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.LOCAL_PITCH)).localPitch,
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.LOCAL_YAW)).localYaw,
+				ratesTowards(setup, setup.getFieldDuration(CCameraField.LOCAL_ROLL)).localRoll);
 	}
 
 	private float farZRateTowards(final float farZ, final float duration) {
@@ -1491,18 +2064,33 @@ public final class GameCameraManager extends CameraManager {
 		return Math.min(difference, 360 - difference);
 	}
 
-	public void applyCameraSetup(CustomCameraSetup cameraSetup, boolean doPan, boolean panTimed) {
+	public void applyCameraSetup(final CustomCameraSetup given, boolean doPan, boolean panTimed) {
 		syncToGameStep();
+		if (given == null) {
+			return;
+		}
+		final CustomCameraSetup cameraSetup = given.inReach();
 		this.rotateModeActive = false;
 		this.customSetup = cameraSetup;
-		this.farZRate = Float.POSITIVE_INFINITY;
+		this.farZRate = farZRateTowards(cameraSetup.getFarZ(), cameraSetup.getFieldDuration(CCameraField.FARZ));
 		this.cameraType = cameraSetup.getCameraType();
 		// Measured on 1.29: the angles, distance and field of view are the setup's in the same call, the height of the
-		// setup's target a step later.
-		moveFields(cameraSetup, CameraRates.INFINITY, 0);
-		setTargetZOffset(setupHeight(cameraSetup), ZOFFSET_APPLY_SECONDS);
+		// setup's target a step later. The script can give each a time of its own.
+		if (cameraSetup.hasFieldDurations()) {
+			this.customCameraRates = ownRatesTowards(cameraSetup);
+			moveFields(cameraSetup, this.customCameraRates, 0);
+		}
+		else {
+			moveFields(cameraSetup, CameraRates.INFINITY, 0);
+		}
+		setTargetZOffset(setupHeight(cameraSetup),
+				Math.max(ZOFFSET_APPLY_SECONDS, cameraSetup.getFieldDuration(CCameraField.ZOFFSET)));
 		if (doPan) {
-			if (panTimed) {
+			if (panTimed && (cameraSetup.getDestDuration() > 0)) {
+				scriptPanToTimed(cameraSetup.getDestPositionX(), cameraSetup.getDestPositionY(),
+						cameraSetup.getDestDuration());
+			}
+			else if (panTimed) {
 				panTo(cameraSetup.getDestPositionX(), cameraSetup.getDestPositionY());
 			}
 			else {
@@ -1546,16 +2134,39 @@ public final class GameCameraManager extends CameraManager {
 		this.targetControllerUnit = null;
 	}
 
-	public void panToTimed(float x, float y, float duration) {
+	/** A pan the player makes: it ends outside the blockers, or is not made when there is no place for it. */
+	public void panToTimed(final float x, final float y, final float duration) {
 		syncToGameStep();
 		releaseTargetController();
-		if (duration == 0) {
+		if (duration <= 0) {
+			clearPan();
+			this.target.x = inReach(x);
+			this.target.y = inReach(y);
+			return;
+		}
+		if (this.blockers != null) {
+			final Vector2 place = clampToBounds(new Vector2(x, y));
+			if (this.blockers.covers(place.x, place.y)) {
+				if (this.blockers.findOutside(place.x, place.y, this.cameraBounds)) {
+					scriptPanToTimed(this.blockers.getOutsideX(), this.blockers.getOutsideY(), duration);
+				}
+				return;
+			}
+		}
+		scriptPanToTimed(x, y, duration);
+	}
+
+	/** A pan a script makes, which no blocker holds back. */
+	public void scriptPanToTimed(float x, float y, float duration) {
+		syncToGameStep();
+		releaseTargetController();
+		if (duration <= 0) {
 			setTarget(x, y);
 		}
 		else {
-			this.panDestination = clampToBounds(new Vector2(x, y));
-			final float yRate = (y - this.target.y) / duration;
-			final float xRate = (x - this.target.x) / duration;
+			this.panDestination = clampToBounds(new Vector2(inReach(x), inReach(y)));
+			final float yRate = (inReach(y) - this.target.y) / duration;
+			final float xRate = (inReach(x) - this.target.x) / duration;
 			this.panRate = new Vector2(Math.abs(xRate), Math.abs(yRate));
 		}
 	}
@@ -1565,15 +2176,17 @@ public final class GameCameraManager extends CameraManager {
 	private void setTarget(float x, float y) {
 		releaseTargetController();
 		clearPan();
-		this.target.x = x;
-		this.target.y = y;
+		this.target.x = inReach(x);
+		this.target.y = inReach(y);
+		allowTarget();
 	}
 
+	/** A pan a script makes, which no blocker holds back. */
 	public void panTo(float x, float y) {
 		syncToGameStep();
 		releaseTargetController();
 		clearPan();
-		this.panDestination = clampToBounds(new Vector2(x, y));
+		this.panDestination = clampToBounds(new Vector2(inReach(x), inReach(y)));
 		// Measured on 1.29: a pan goes straight to the point, 3000 a second along the way, whatever the rates.
 		final float dx = Math.abs(this.panDestination.x - this.target.x);
 		final float dy = Math.abs(this.panDestination.y - this.target.y);
@@ -1591,7 +2204,18 @@ public final class GameCameraManager extends CameraManager {
 		clearPan();
 	}
 
+	/** A jump the player makes: it ends outside the blockers. */
 	public void jumpTo(final float x, final float y) {
+		syncToGameStep();
+		releaseTargetController();
+		clearPan();
+		this.target.x = x;
+		this.target.y = y;
+		limitTarget(false);
+	}
+
+	/** A jump a script makes, which no blocker holds back. */
+	public void scriptJumpTo(final float x, final float y) {
 		syncToGameStep();
 		releaseTargetController();
 		clearPan();
@@ -1679,8 +2303,10 @@ public final class GameCameraManager extends CameraManager {
 		this.started = true;
 		this.target.x = saved.targetX;
 		this.target.y = saved.targetY;
+		allowTarget();
 		this.currentPreset = Math.min(saved.currentPreset, this.presets.length - 1);
 		this.zoomPosition = Math.min(saved.zoomPosition, this.presets.length - 1);
+		this.pinched = false;
 		this.horizontalAngle = saved.horizontalAngle;
 		this.verticalAngle = saved.verticalAngle;
 		this.distance = saved.distance;
@@ -1745,7 +2371,7 @@ public final class GameCameraManager extends CameraManager {
 	 * @return false when nothing has set a quick position yet
 	 */
 	public boolean jumpToQuickPosition() {
-		final int place = this.quickPositions.press(TimeUtils.millis());
+		final int place = this.quickPositions.press(SteadyClock.millis());
 		if (place < 0) {
 			return false;
 		}

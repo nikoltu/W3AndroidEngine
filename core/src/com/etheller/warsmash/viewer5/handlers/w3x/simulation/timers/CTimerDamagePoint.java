@@ -37,11 +37,14 @@ public class CTimerDamagePoint extends CTimer {
 		this.weaponType = weaponType;
 	}
 
-	/** Damages every unit within the radius of its edge (measured on 1.29), the source and its allies included. */
+	/** Damages every unit within the radius of its edge (measured on 1.29), the source and its allies included,
+	 * but none that is invulnerable. */
 	public void damage(final CSimulation simulation) {
 		final List<CUnit> targets = new ArrayList<>();
 		simulation.getWorldCollision().enumUnitsInRange(this.x, this.y, this.radius, (unit) -> {
-			targets.add(unit);
+			if (!unit.isInvulnerable()) {
+				targets.add(unit);
+			}
 			return false;
 		});
 		for (final CUnit target : targets) {

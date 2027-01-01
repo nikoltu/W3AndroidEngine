@@ -85,6 +85,7 @@ public class MeleeAllianceDialog {
 	private final Texture[] delayMarks = new Texture[LanDelay.GOOD + 1];
 	private boolean availableShown;
 	private long availableCheckedAt;
+	private long leaversCheckedAt;
 
 	public MeleeAllianceDialog(final GameUI rootFrame, final Viewport uiViewport, final CSimulation simulation,
 			final CPlayer localPlayer, final boolean campaignGame, final CPlayerUnitOrderListener commandListener) {
@@ -197,6 +198,33 @@ public class MeleeAllianceDialog {
 				row.showDelay();
 				row.showName();
 				row.slot.positionBounds(this.rootFrame, this.uiViewport);
+			}
+		}
+	}
+
+	/**
+	 * Every frame of the game's interface: nothing more can be agreed with or sent to a player who leaves while the
+	 * window is open, and what was meant for them is there for the others. Looked at as {@link #isAvailable} does.
+	 */
+	void followLeavers() {
+		if (!isVisible()) {
+			return;
+		}
+		if (!this.simulationThreaded.getAsBoolean()) {
+			closeRowsOfLeavers();
+			return;
+		}
+		final long now = System.nanoTime();
+		if (((now - this.leaversCheckedAt) >= AVAILABLE_RECHECK_NANOS)
+				&& this.availabilityHold.test(this::closeRowsOfLeavers)) {
+			this.leaversCheckedAt = now;
+		}
+	}
+
+	private void closeRowsOfLeavers() {
+		for (final Row row : this.listed) {
+			if (row.open && !row.isInGame()) {
+				row.close();
 			}
 		}
 	}
@@ -322,6 +350,17 @@ public class MeleeAllianceDialog {
 		return true;
 	}
 
+	/** How many rows are shown of a list that has more of them, or 0. */
+	int getScrolledRows() {
+		final int shown = rowsThatFit();
+		return this.listed.size() > shown ? shown : 0;
+	}
+
+	/** The height of those rows together. */
+	float getRowsHeight() {
+		return GameUI.convertY(this.uiViewport, rowsThatFit() * ROW_HEIGHT);
+	}
+
 	private void showRows() {
 		{
 			this.listed.clear();
@@ -331,6 +370,9 @@ public class MeleeAllianceDialog {
 					row.refresh();
 				}
 				else {
+					// what was meant for a player who left no longer counts against what the others can get
+					row.gold = 0;
+					row.lumber = 0;
 					row.slot.setVisible(false);
 				}
 			}
@@ -462,6 +504,7 @@ public class MeleeAllianceDialog {
 		private int sentTick = -1;
 		private int gold;
 		private int lumber;
+		private boolean open;
 
 		private Row(final CPlayer other) {
 			this.other = other;
@@ -533,6 +576,12 @@ public class MeleeAllianceDialog {
 					GameUI.convertY(MeleeAllianceDialog.this.uiViewport, FIRST_ROW_TOP - (rowIndex * ROW_HEIGHT))));
 		}
 
+		private void close() {
+			this.open = false;
+			this.ally.setEnabled(false);
+			updateEnabled();
+		}
+
 		private boolean isInGame() {
 			return (this.other.getSlotState() == CPlayerSlotState.PLAYING) && !this.other.isObserver();
 		}
@@ -540,7 +589,7 @@ public class MeleeAllianceDialog {
 		private boolean canTrade() {
 			final CSimulation simulation = MeleeAllianceDialog.this.simulation;
 			final boolean[] result = new boolean[1];
-			MeleeAllianceDialog.this.simulationHold.accept(() -> result[0] = !simulation.isResourceTradingLocked()
+			MeleeAllianceDialog.this.simulationHold.accept(() -> result[0] = this.open && !simulation.isResourceTradingLocked()
 					&& (!simulation.isResourceTradingAlliesOnly() || this.ally.isChecked()));
 			return result[0];
 		}
@@ -554,6 +603,7 @@ public class MeleeAllianceDialog {
 			showDelay();
 			// A script renames players, and a loaded game's names are read after the dialog is built.
 			showName();
+			this.open = true;
 			this.gold = 0;
 			this.lumber = 0;
 			updateTradeTexts();
@@ -578,8 +628,8 @@ public class MeleeAllianceDialog {
 
 		// Vision and units can only be shared with an ally, as in the original game.
 		private void updateEnabled() {
-			this.vision.setEnabled(this.ally.isChecked());
-			this.units.setEnabled(this.ally.isChecked());
+			this.vision.setEnabled(this.open && this.ally.isChecked());
+			this.units.setEnabled(this.open && this.ally.isChecked());
 			final boolean canTrade = canTrade();
 			if (!canTrade) {
 				this.gold = 0;

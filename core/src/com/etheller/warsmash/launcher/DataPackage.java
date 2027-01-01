@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.EOFException;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -14,9 +15,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -56,6 +60,9 @@ public final class DataPackage implements Closeable {
 	public static final String LANGUAGE_MARKER = "w3-datapacker-language.txt";
 	/** The folder of the language layers inside the Classic data. */
 	private static final String LOCALES = "_locales";
+	/** What a computer adds to a folder it shows or zips; no part of a package, whose marker does not count it. */
+	private static final Pattern SYSTEM_FILE = Pattern
+			.compile("(?i)(?:.*/)?(?:__MACOSX/.*|\\.DS_Store|\\._[^/]*|Thumbs\\.db|desktop\\.ini)");
 	private static final Pattern LANGUAGE_FOLDER = Pattern.compile("(?i)_locales/([a-z]{4})\\.w3mod/.+");
 	/** The folders of the graphics sets inside the Classic data, as the engine reads them. */
 	private static final String[] SET_FOLDERS = { LayeredDataSource.DE_PACKAGE, LayeredDataSource.HD_PACKAGE };
@@ -87,6 +94,8 @@ public final class DataPackage implements Closeable {
 		NOT_ZIP,
 		/** A zip without the packer's marker. */
 		NO_MARKER,
+		/** A zip without the packer's marker that holds other zips. */
+		ZIP_IN_ZIP,
 		/** The marker counts other files than the zip holds: a package that was cut short. */
 		INCOMPLETE,
 		/** A file would land outside the folder. */
@@ -104,9 +113,16 @@ public final class DataPackage implements Closeable {
 		NO_CLASSIC_LANGUAGE,
 		/** A graphics set or language pack, and the Classic folder in use cannot be written to. */
 		NOT_WRITABLE,
-		/** A file could not be read or written. */
+		/** A file could not be written. */
 		IO,
-		CANCELLED
+		/** The zip can no longer be read: its card was taken out, or the program that lends it is gone. */
+		SOURCE_LOST,
+		/** Another import writes the game data folder. */
+		BUSY,
+		CANCELLED,
+		LOW_MEMORY,
+		/** The system wants the import to end; what was unpacked is kept for {@link #stoppedImport} to go on with. */
+		STOPPED
 	}
 
 	/** Why an import stopped, with the file or the sizes it is about. */
@@ -133,9 +149,11 @@ public final class DataPackage implements Closeable {
 	}
 
 	private final ZipFile zip;
-	/** A folder the whole package lies in ("w3-data-classic/"), or empty. */
+	/** The folder, or folder in a folder, the whole package lies in ("w3-data-classic/"), or empty. */
 	private final String root;
 	private final List<ZipArchiveEntry> files = new ArrayList<>();
+	/** Where each file goes, below the target. */
+	private final Map<ZipArchiveEntry, String> paths = new IdentityHashMap<>();
 	/** Null for a graphics set. */
 	private final ZipArchiveEntry marker;
 	/** The package folder of the graphics set this zip holds ("_de.w3mod"); null for a Classic package. */
@@ -179,12 +197,12 @@ public final class DataPackage implements Closeable {
 		ZipArchiveEntry found = null;
 		boolean languageMarker = false;
 		final List<ZipArchiveEntry> all = Collections.list(zip.getEntriesInPhysicalOrder());
+		all.removeIf(entry -> SYSTEM_FILE.matcher(entry.getName().replace('\\', '/')).matches());
 		for (final ZipArchiveEntry entry : all) {
 			final String name = entry.getName().replace('\\', '/');
 			final String lower = name.toLowerCase(Locale.ROOT);
 			final boolean isLanguage = lower.endsWith(LANGUAGE_MARKER);
 			if (!entry.isDirectory() && (lower.endsWith(MARKER) || isLanguage)
-					&& (name.indexOf('/') == name.lastIndexOf('/'))
 					&& ((found == null) || (name.length() < found.getName().length()))) {
 				found = entry;
 				languageMarker = isLanguage;
@@ -203,12 +221,13 @@ public final class DataPackage implements Closeable {
 			this.root = markerName.substring(0,
 					markerName.length() - (languageMarker ? LANGUAGE_MARKER : MARKER).length());
 			if (!this.root.isEmpty() && !this.root.endsWith("/")) {
-				throw new ImportException(Problem.NO_MARKER, "");
+				throw noMarker(all);
 			}
 			this.language = languageMarker ? languageCode(all, this.root, markerName) : "";
 		}
 		long bytes = 0;
 		final Set<String> names = new HashSet<>();
+		final Map<String, String> folders = new HashMap<>();
 		for (final ZipArchiveEntry entry : all) {
 			final String name = entry.getName().replace('\\', '/');
 			if (entry.isDirectory()) {
@@ -225,6 +244,7 @@ public final class DataPackage implements Closeable {
 				throw new ImportException(Problem.UNSUPPORTED, name);
 			}
 			this.files.add(entry);
+			this.paths.put(entry, inOneSpelling(name.substring(this.root.length()), folders));
 			bytes += Math.max(0, entry.getSize());
 		}
 		this.totalBytes = bytes;
@@ -343,7 +363,7 @@ public final class DataPackage implements Closeable {
 
 	/**
 	 * The folder a zip without a marker lies in when all its files are in graphics set folders, either at its top or in
-	 * one folder it was zipped with; a zip of anything else is not a package.
+	 * the folders it was zipped with; a zip of anything else is not a package.
 	 */
 	private static String setRoot(final List<ZipArchiveEntry> all) throws ImportException {
 		String root = null;
@@ -353,17 +373,31 @@ public final class DataPackage implements Closeable {
 			}
 			final String name = entry.getName().replace('\\', '/');
 			if (root == null) {
-				final int slash = name.indexOf('/');
-				root = (setFolderOf(name) != null) || (slash < 0) ? "" : name.substring(0, slash + 1);
+				int at = 0;
+				while ((setFolderOf(name.substring(at)) == null) && (name.indexOf('/', at) >= 0)) {
+					at = name.indexOf('/', at) + 1;
+				}
+				root = name.substring(0, at);
 			}
 			if (!name.startsWith(root) || (setFolderOf(name.substring(root.length())) == null)) {
-				throw new ImportException(Problem.NO_MARKER, "");
+				throw noMarker(all);
 			}
 		}
 		if (root == null) {
-			throw new ImportException(Problem.NO_MARKER, "");
+			throw noMarker(all);
 		}
 		return root;
+	}
+
+	/** A zip that is no package; often it was zipped again, and the package is the zip inside. */
+	private static ImportException noMarker(final List<ZipArchiveEntry> all) {
+		for (final ZipArchiveEntry entry : all) {
+			if (!entry.isDirectory() && entry.getName().toLowerCase(Locale.ROOT).endsWith(".zip")) {
+				final String name = entry.getName().replace('\\', '/');
+				return new ImportException(Problem.ZIP_IN_ZIP, name.substring(name.lastIndexOf('/') + 1));
+			}
+		}
+		return new ImportException(Problem.NO_MARKER, "");
 	}
 
 	/**
@@ -436,6 +470,23 @@ public final class DataPackage implements Closeable {
 		return (dot < 0 ? name : name.substring(0, dot)).toUpperCase(Locale.ROOT);
 	}
 
+	/** The path with its folders as the first file in each of them has them: "UI" and "ui" are one to the game. */
+	private static String inOneSpelling(final String path, final Map<String, String> folders) {
+		final int slash = path.lastIndexOf('/');
+		if (slash < 0) {
+			return path;
+		}
+		final String folder = path.substring(0, slash);
+		String known = folders.get(folder);
+		if (known == null) {
+			final String above = inOneSpelling(folder, folders);
+			final String lower = above.toLowerCase(Locale.ROOT);
+			known = folders.computeIfAbsent(lower, key -> above);
+			folders.put(folder, known);
+		}
+		return known + path.substring(slash);
+	}
+
 	/** A relative path that stays inside the folder it is unpacked into. */
 	private static boolean isSafe(final String name) {
 		if (name.isEmpty() || name.startsWith("/") || (name.indexOf(':') >= 0) || (name.indexOf('\0') >= 0)) {
@@ -464,6 +515,17 @@ public final class DataPackage implements Closeable {
 	 */
 	public File importInto(final File target, final Progress progress, final BooleanSupplier cancelled)
 			throws ImportException {
+		return importInto(target, progress, cancelled, () -> false);
+	}
+
+	/**
+	 * The same for an import the system may stop. Goes on with the files that one of this package left, if it was
+	 * announced with {@link #noteResumable}; each of them is checked against the zip first.
+	 *
+	 * @param stopped asked between blocks; true ends the import with {@link Problem#STOPPED}
+	 */
+	public File importInto(final File target, final Progress progress, final BooleanSupplier cancelled,
+			final BooleanSupplier stopped) throws ImportException {
 		final File parent = target.getAbsoluteFile().getParentFile();
 		if (parent == null) {
 			throw new ImportException(Problem.NOT_WRITABLE, target.getPath());
@@ -473,31 +535,44 @@ public final class DataPackage implements Closeable {
 			final File staging = beside(target, UNPACKING);
 			deleteAll(finishStopped(target));
 			checkWhole(target);
+			final Stopped note = stoppedNote(target);
+			final boolean resumable = (note != null) && note.contents.equals(contents());
+			if (!resumable) {
+				deleteTree(staging);
+			}
+			final long needed = neededBytes() - (staging.exists() ? bytesIn(staging) : 0);
 			if (addsToClassic()) {
-				return importSet(target, staging, progress, cancelled);
+				return importSet(target, staging, needed, progress, cancelled, stopped, resumable);
 			}
 			final File stoppedBuild = GameImport.staging(target);
-			if ((parent.getUsableSpace() < neededBytes()) && stoppedBuild.isDirectory()
-					&& ((parent.getUsableSpace() + bytesIn(stoppedBuild)) >= neededBytes())) {
+			if ((parent.getUsableSpace() < needed) && stoppedBuild.isDirectory()
+					&& ((parent.getUsableSpace() + bytesIn(stoppedBuild)) >= needed)) {
 				GameImport.forget(target, true);
 			}
-			checkSpace(parent);
+			checkSpace(parent, needed);
+			boolean keep = false;
 			try {
-				unpack(staging, progress, cancelled);
+				unpack(staging, progress, cancelled, stopped);
 				commitStaged(staging, target, true);
 			}
+			catch (final ImportException e) {
+				keep = resumable && (e.problem == Problem.STOPPED);
+				throw e;
+			}
 			finally {
-				deleteTree(staging);
+				if (!keep) {
+					deleteTree(staging);
+				}
 			}
 			GameImport.forget(target, true);
 			return target;
 		}
 	}
 
-	private void checkSpace(final File folder) throws ImportException {
+	private static void checkSpace(final File folder, final long needed) throws ImportException {
 		final long free = folder.getUsableSpace();
-		if (free < neededBytes()) {
-			throw new ImportException(Problem.NO_SPACE, free + " / " + neededBytes());
+		if (free < needed) {
+			throw new ImportException(Problem.NO_SPACE, free + " / " + needed);
 		}
 	}
 
@@ -524,7 +599,7 @@ public final class DataPackage implements Closeable {
 	private static ProgramLock lock(final File target) throws ImportException {
 		final ProgramLock lock = ProgramLock.tryTake(target);
 		if (lock == null) {
-			throw new ImportException(Problem.IO, target.getName());
+			throw new ImportException(Problem.BUSY, target.getName());
 		}
 		return lock;
 	}
@@ -608,6 +683,91 @@ public final class DataPackage implements Closeable {
 		}
 	}
 
+	/** An import that was cut off and can go on. */
+	public static final class Stopped {
+		/** The package, as the player knows it. */
+		public final String name;
+		/** Where the launcher finds it again. */
+		public final String source;
+		private final String contents;
+
+		private Stopped(final String name, final String source, final String contents) {
+			this.name = name;
+			this.source = source;
+			this.contents = contents;
+		}
+	}
+
+	/** What tells this package's files from those of every other one. */
+	private String contents() {
+		final CRC32 crc = new CRC32();
+		for (final ZipArchiveEntry entry : this.files) {
+			crc.update((this.paths.get(entry) + "|" + entry.getSize() + "|" + entry.getCrc() + "\n")
+					.getBytes(StandardCharsets.UTF_8));
+		}
+		return this.files.size() + "-" + this.totalBytes + "-" + Long.toHexString(crc.getValue());
+	}
+
+	/**
+	 * As {@link #noteImport(File, String)}, for a launcher that can find the package again by itself: what the import
+	 * has unpacked when it is cut off stays, and the next import of the package goes on with it. What another package
+	 * left is removed.
+	 *
+	 * @param source where the package is, in one line
+	 */
+	public void noteResumable(final File target, final String name, final String source) {
+		final File parent = target.getAbsoluteFile().getParentFile();
+		if (parent == null) {
+			return;
+		}
+		parent.mkdirs();
+		try (ProgramLock lock = ProgramLock.tryTake(target)) {
+			if (lock == null) {
+				return;
+			}
+			final String contents = contents();
+			final Stopped before = stoppedNote(target);
+			if (!beside(target, MERGING).exists() && ((before == null) || !before.contents.equals(contents))) {
+				deleteTree(beside(target, UNPACKING));
+			}
+			try {
+				AtomicFileWrite.writeSynced(beside(target, NOTE), (name.replaceAll("[\r\n]", " ") + "\n" + source + "\n"
+						+ contents).getBytes(StandardCharsets.UTF_8));
+			}
+			catch (final IOException e) {
+				// The import goes on; it only starts anew after a killed process.
+				beside(target, NOTE).delete();
+			}
+		}
+	}
+
+	private static Stopped stoppedNote(final File target) {
+		final File note = beside(target, NOTE);
+		if (!note.isFile()) {
+			return null;
+		}
+		try {
+			final String[] lines = new String(Files.readAllBytes(note.toPath()), StandardCharsets.UTF_8).split("\n", -1);
+			return lines.length == 3 ? new Stopped(lines[0], lines[1], lines[2]) : null;
+		}
+		catch (final IOException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * The import into the target that was cut off and can go on: {@link #importInto} with the package of its source
+	 * does that. Null when there is none, or another program is at it.
+	 */
+	public static Stopped stoppedImport(final File target) {
+		if (target.getAbsoluteFile().getParentFile() == null) {
+			return null;
+		}
+		try (ProgramLock lock = ProgramLock.tryTake(target)) {
+			return (lock == null) || beside(target, MERGING).isFile() ? null : stoppedNote(target);
+		}
+	}
+
 	private static final String KEY_LAST_TARGET = "lastImportTarget";
 
 	/**
@@ -651,9 +811,10 @@ public final class DataPackage implements Closeable {
 				// Under way, or a set whose files are all unpacked, which recover adds to its end.
 				return null;
 			}
-			final String name = new String(Files.readAllBytes(note.toPath()), StandardCharsets.UTF_8);
+			final String text = new String(Files.readAllBytes(note.toPath()), StandardCharsets.UTF_8);
 			note.delete();
-			return name;
+			final int end = text.indexOf('\n');
+			return end < 0 ? text : text.substring(0, end);
 		}
 		catch (final IOException e) {
 			return null;
@@ -684,7 +845,9 @@ public final class DataPackage implements Closeable {
 		}
 		final List<File> leftovers = new ArrayList<>();
 		if (finishMerge(target)) {
-			leftovers.add(beside(target, UNPACKING));
+			if (stoppedNote(target) == null) {
+				leftovers.add(beside(target, UNPACKING));
+			}
 			leftovers.add(beside(target, UNDO));
 		}
 		if (DataFolderCheck.detect(target) != DataFolderCheck.Kind.NONE) {
@@ -702,7 +865,9 @@ public final class DataPackage implements Closeable {
 		final File[] listed = target.getAbsoluteFile().getParentFile().listFiles();
 		if (listed != null) {
 			for (final File file : listed) {
-				if (file.getName().startsWith(target.getName() + REMOVING)) {
+				// The list of a set's files has a name of its own until it is written.
+				if (file.getName().startsWith(target.getName() + REMOVING)
+						|| file.getName().startsWith(target.getName() + MERGING + ".")) {
 					leftovers.add(file);
 				}
 			}
@@ -778,8 +943,9 @@ public final class DataPackage implements Closeable {
 	 * files of the same names; the files of the target that the set does not have stay. A set that cannot be added to
 	 * its end is taken out again.
 	 */
-	private File importSet(final File target, final File staging, final Progress progress,
-			final BooleanSupplier cancelled) throws ImportException {
+	private File importSet(final File target, final File staging, final long needed, final Progress progress,
+			final BooleanSupplier cancelled, final BooleanSupplier stopped, final boolean resumable)
+			throws ImportException {
 		if (DataFolderCheck.detect(target) == DataFolderCheck.Kind.NONE) {
 			throw this.language.isEmpty() ? new ImportException(Problem.NO_CLASSIC, setName())
 					: new ImportException(Problem.NO_CLASSIC_LANGUAGE, this.language);
@@ -788,17 +954,18 @@ public final class DataPackage implements Closeable {
 		if (!target.canWrite() || !stagingParent.canWrite()) {
 			throw new ImportException(Problem.NOT_WRITABLE, target.getName());
 		}
-		checkSpace(stagingParent);
+		checkSpace(stagingParent, needed);
 		// What was kept of the folder is checked now, while nothing of the import is in it yet.
 		DataFolderCheck.beforeImport(target);
 		final DataFolderCheck.Tally added = new DataFolderCheck.Tally();
 		final File undo = beside(target, UNDO);
 		boolean done = false;
+		boolean keep = false;
 		try {
-			unpack(staging, progress, cancelled);
+			unpack(staging, progress, cancelled, stopped);
 			final List<String> paths = new ArrayList<>();
 			for (final ZipArchiveEntry entry : this.files) {
-				final String path = entry.getName().replace('\\', '/').substring(this.root.length());
+				final String path = this.paths.get(entry);
 				// The marker of a language pack says what the pack is; the Classic marker of the target stays.
 				if (path.indexOf('/') > 0) {
 					paths.add(path);
@@ -823,9 +990,13 @@ public final class DataPackage implements Closeable {
 			}
 			done = true;
 		}
+		catch (final ImportException e) {
+			keep = resumable && (e.problem == Problem.STOPPED);
+			throw e;
+		}
 		finally {
 			// Files that could be neither added nor taken out again stay for the next start.
-			if (!beside(target, MERGING).exists()) {
+			if (!keep && !beside(target, MERGING).exists()) {
 				deleteTree(staging);
 				deleteTree(undo);
 			}
@@ -1014,8 +1185,41 @@ public final class DataPackage implements Closeable {
 		return to.renameTo(undo) && from.renameTo(to);
 	}
 
-	private void unpack(final File staging, final Progress progress, final BooleanSupplier cancelled)
+	private static void checkWanted(final BooleanSupplier cancelled, final BooleanSupplier stopped)
 			throws ImportException {
+		if (cancelled.getAsBoolean()) {
+			throw new ImportException(Problem.CANCELLED, "");
+		}
+		if (stopped.getAsBoolean()) {
+			throw new ImportException(Problem.STOPPED, "");
+		}
+	}
+
+	/** Whether a file that an import left behind is this one, whole; a power loss can leave zeros under its length. */
+	private static boolean isUnpacked(final File file, final ZipArchiveEntry entry, final byte[] buffer,
+			final BooleanSupplier cancelled, final BooleanSupplier stopped) throws ImportException {
+		if ((entry.getCrc() == -1) || !file.isFile() || (file.length() != entry.getSize())) {
+			return false;
+		}
+		final CRC32 crc = new CRC32();
+		try (InputStream in = new FileInputStream(file)) {
+			for (int read = in.read(buffer); read != -1; read = in.read(buffer)) {
+				checkWanted(cancelled, stopped);
+				crc.update(buffer, 0, read);
+			}
+		}
+		catch (final ImportException e) {
+			throw e;
+		}
+		catch (final IOException e) {
+			return false;
+		}
+		return crc.getValue() == entry.getCrc();
+	}
+
+	private void unpack(final File staging, final Progress progress, final BooleanSupplier cancelled,
+			final BooleanSupplier stopped) throws ImportException {
+		final boolean resumes = staging.isDirectory();
 		final byte[] buffer = new byte[BUFFER];
 		final CRC32 crc = new CRC32();
 		final List<ZipArchiveEntry> ordered = new ArrayList<>(this.files);
@@ -1027,16 +1231,20 @@ public final class DataPackage implements Closeable {
 		int count = 0;
 		progress.update(0, this.totalBytes, 0, ordered.size());
 		for (final ZipArchiveEntry entry : ordered) {
-			final String name = entry.getName().replace('\\', '/').substring(this.root.length());
+			final String name = this.paths.get(entry);
 			final File file = new File(staging, name);
+			if (resumes && isUnpacked(file, entry, buffer, cancelled, stopped)) {
+				bytes += entry.getSize();
+				count++;
+				progress.update(bytes, this.totalBytes, count, ordered.size());
+				continue;
+			}
 			file.getParentFile().mkdirs();
 			crc.reset();
 			long written = 0;
 			try (InputStream in = this.zip.getInputStream(entry); OutputStream out = new FileOutputStream(file)) {
 				for (int read = read(in, buffer, name); read != -1; read = read(in, buffer, name)) {
-					if (cancelled.getAsBoolean()) {
-						throw new ImportException(Problem.CANCELLED, "");
-					}
+					checkWanted(cancelled, stopped);
 					written += read;
 					// The space was checked for the sizes the zip states.
 					if ((entry.getSize() != ArchiveEntry.SIZE_UNKNOWN) && (written > entry.getSize())) {
@@ -1076,7 +1284,7 @@ public final class DataPackage implements Closeable {
 			throw new ImportException(Problem.DAMAGED, name, e);
 		}
 		catch (final IOException | RuntimeException e) {
-			throw new ImportException(Problem.IO, name, e);
+			throw new ImportException(Problem.SOURCE_LOST, name, e);
 		}
 	}
 

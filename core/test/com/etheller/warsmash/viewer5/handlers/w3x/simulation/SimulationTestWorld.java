@@ -4,9 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -18,6 +16,7 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +35,7 @@ import com.etheller.warsmash.util.GameDataConstants;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.RenderCorners;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedObjectGraph;
@@ -97,6 +97,8 @@ abstract class SimulationTestWorld {
 	CSimulation game;
 	PathingGrid grid;
 
+	final Map<War3ID, Integer> formationRanks = new HashMap<>();
+
 	final class Types extends CUnitData {
 		private Types() {
 			super(null, null, null, null, null, 0, 1);
@@ -115,6 +117,11 @@ abstract class SimulationTestWorld {
 		@Override
 		public float[] getTintingColor(final War3ID rawcode) {
 			return new float[] { 1, 1, 1, 1 };
+		}
+
+		@Override
+		public int getFormationRank(final War3ID typeId) {
+			return SimulationTestWorld.this.formationRanks.getOrDefault(typeId, 0);
 		}
 
 		@Override
@@ -351,7 +358,10 @@ abstract class SimulationTestWorld {
 		TestObjects.set(abilityData, "this$0", this);
 		TestObjects.set(this.game, "abilityData", abilityData);
 		TestObjects.set(this.game.getUnitData(), "abilityData", abilityData);
-		TestObjects.set(this.game, "terrainData", TestObjects.allocate(CTerrainData.class));
+		final CTerrainData terrain = TestObjects.allocate(CTerrainData.class);
+		// a ground without corners, which a save writes too
+		TestObjects.set(terrain, "cornerArrays", new RenderCorners(new CTerrainCorner[1][0], new float[0]));
+		TestObjects.set(this.game, "terrainData", terrain);
 		TestObjects.set(this.game, "seededRandom", new Random(1));
 		TestObjects.set(this.game, "combatRandom", new Random(1));
 		final GameDataConstants gameData = TestObjects.allocate(GameDataConstants.class);
@@ -523,6 +533,8 @@ abstract class SimulationTestWorld {
 				"globalScope", "terrainData", "commandErrorListener", "destructableData", "itemData" }) {
 			notSaved.put(field, TestObjects.get(this.game, field));
 		}
+		// a table of the ticks of every game, not a state of this one; it would be most of the save of so small a world
+		notSaved.put("unit clock", TestObjects.get(this.game, "unitClock"));
 		notSavedToo(notSaved);
 		this.types.forEach((id, type) -> notSaved.put(id.toString(), type));
 		this.destructableTypes.forEach((id, type) -> notSaved.put("destructable " + id, type));
@@ -538,13 +550,14 @@ abstract class SimulationTestWorld {
 				}
 			}
 		}
+		final Map<Object, String> names = new IdentityHashMap<>();
+		notSaved.forEach((name, object) -> names.putIfAbsent(object, name));
 		final SavedObjectGraph.Rules rules = new SavedObjectGraph.Rules() {
 			@Override
 			public String externalName(final Object object) {
-				for (final Map.Entry<String, Object> entry : notSaved.entrySet()) {
-					if (entry.getValue() == object) {
-						return entry.getKey();
-					}
+				final String name = names.get(object);
+				if (name != null) {
+					return name;
 				}
 				return Proxy.isProxyClass(object.getClass()) ? SILENT + object.getClass().getInterfaces()[0].getName() : null;
 			}
@@ -581,8 +594,9 @@ abstract class SimulationTestWorld {
 			public void reportDropped(final Class<?> holder, final String field, final Object object) {
 			}
 		};
-		final ByteArrayOutputStream saved = new ByteArrayOutputStream();
-		final SavedObjectGraph.Writer writer = new SavedObjectGraph.Writer(rules, new DataOutputStream(saved));
+		// as the game writes it
+		final SavedObjectGraph.Bytes saved = new SavedObjectGraph.Bytes(1 << 16);
+		final SavedObjectGraph.Writer writer = new SavedObjectGraph.Writer(rules, new SavedObjectGraph.BytesData(saved));
 		this.game.getHandleIdAllocator().beginSave();
 		writer.writeRoot(this.game);
 		this.game = (CSimulation) new SavedObjectGraph.Reader(rules, writer.finishTable(),

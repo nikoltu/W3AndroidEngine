@@ -8,12 +8,22 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 public interface CSound {
 	void start(int gameTurnTick);
 
+	/** Script state as {@link #start(int)}; what is heard may fade in at the sound's own rate. */
+	default void start(final int gameTurnTick, final boolean fadeIn) {
+		start(gameTurnTick);
+	}
+
 	/** A start that scripts see as any other and nobody hears; {@link #resumeAfterLoad} makes the sound heard later. */
 	default void startUnheard(final int gameTurnTick) {
 		start(gameTurnTick);
 	}
 
 	void stop();
+
+	/** Script state as {@link #stop()}; what is heard may fade out at the sound's own rate. */
+	default void stop(final boolean fadeOut) {
+		stop();
+	}
 
 	/** In seconds: the SetSoundDuration value, else the length of the file. */
 	float getDuration();
@@ -83,6 +93,22 @@ public interface CSound {
 	void killWhenDone();
 
 	boolean isKilled(int gameTurnTick);
+
+	/** SetSoundFacialAnimationLabel: the name of the face's animation in its set; empty for the line's own name. */
+	default void setFacialAnimationLabel(final String label) {
+	}
+
+	default String getFacialAnimationLabel() {
+		return "";
+	}
+
+	/** SetSoundFacialAnimationSetFilepath: the set the face's animation is in; empty for the speaker's own. */
+	default void setFacialAnimationSetPath(final String path) {
+	}
+
+	default String getFacialAnimationSetPath() {
+		return "";
+	}
 
 	default void setDialogueSpeakerNameKey(final String key) {
 	}

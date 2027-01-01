@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,6 +25,9 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.TextureData;
 import com.etheller.warsmash.input.touch.TouchLayout;
+import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
+import com.etheller.warsmash.parsers.fdf.frames.SetPoint;
+import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.FrameTemplateEnvironment;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -220,6 +224,54 @@ class UnitDataPanelTest {
 		final CUnit building = unit(BUILDING);
 		building.setInvulnerable(this.game, true);
 		shows(building, "Bench Hall", "");
+	}
+
+	private void fits(final StringFrame frame, final float room) {
+		assertTrue(frame.getPredictedViewportWidth() <= (room + 0.5f),
+				frame.getName() + " " + frame.getPredictedViewportWidth() + " over " + room + ": " + frame.getText());
+	}
+
+	@Test
+	void longNamesAndLargeNumbersStayInThePanel() {
+		final float panel = this.ui.smashSimpleInfoPanel.getAssignedWidth();
+		final float column = GameUI.convertX(this.ui.uiViewport, 0.1f);
+		final String name = "The Everlasting Keeper of the Northern Frozen Wastes and of All the Lands beyond Them";
+		final RenderUnit own = (RenderUnit) this.world.things.get("own");
+		this.ui.rootFrame.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+		final String[] values = { "attack1InfoPanelIconValue", "armorInfoPanelIconValue", "strengthValue", "agilityValue",
+				"intelligenceValue" };
+		for (final String value : values) {
+			final StringFrame frame = (StringFrame) TestObjects.get(this.ui.infoPanel, value);
+			frame.addSetPoint(new SetPoint(FramePoint.TOPLEFT, this.ui.smashSimpleInfoPanel, FramePoint.TOPLEFT,
+					(value.startsWith("a") && !value.startsWith("agi") ? 0 : column) + (column * 0.4f), -20));
+			frame.positionBounds(this.ui.rootFrame, this.ui.uiViewport);
+		}
+		select(unit(UNIT, "Name", name, "dmgplus1", "1999999999", "def", "1999999999"), own);
+		fits(this.ui.simpleNameValue, panel);
+		fits((StringFrame) TestObjects.get(this.ui.infoPanel, values[0]), column * 0.6f);
+		fits((StringFrame) TestObjects.get(this.ui.infoPanel, values[1]), column * 0.6f);
+		select(unit(HERO, "Name", name, "Propernames", name, "nameCount", "1", "STR", "19999999", "AGI", "19999999", "INT",
+				"19999999"), own);
+		fits(this.ui.simpleNameValue, panel);
+		fits(this.ui.simpleClassValue, panel);
+		for (int i = 2; i < values.length; i++) {
+			fits((StringFrame) TestObjects.get(this.ui.infoPanel, values[i]), column * 0.6f);
+		}
+		select(unit(UNIT), own);
+		assertEquals("Bench Soldier", this.ui.simpleNameValue.getText());
+	}
+
+	@Test
+	void theTipOfAButtonGoesWithTheLastUnit() {
+		final CUnit unit = unit(UNIT);
+		select(unit, (RenderUnit) this.world.things.get("own"));
+		final CommandCardIcon button = this.ui.commandCard[0][0];
+		button.setVisible(true);
+		TestObjects.set(this.ui, "mouseOverUIFrame", button);
+		this.ui.tooltipFrame.setVisible(true);
+		unit.kill(this.game);
+		select(unit, null);
+		assertFalse(this.ui.tooltipFrame.isVisible());
 	}
 
 	/** A unit that was killed is no longer shown, whatever its life was. */

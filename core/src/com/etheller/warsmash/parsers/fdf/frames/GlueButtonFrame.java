@@ -31,6 +31,7 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 	private ButtonListener buttonListener = ButtonListener.DO_NOTHING;
 	private Runnable scriptOnClick;
 	private ButtonListener scriptButtonListener = ButtonListener.DO_NOTHING;
+	private boolean pressTold;
 
 	public GlueButtonFrame(final String name, final UIFrame parent) {
 		super(name, parent);
@@ -182,6 +183,7 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 				this.activeChild = this.controlPushedBackdrop;
 			}
 			this.buttonListener.mouseDown(gameUI, uiViewport);
+			this.pressTold = true;
 			this.scriptButtonListener.mouseDown(gameUI, uiViewport);
 		}
 	}
@@ -193,6 +195,12 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 				this.activeChild = this.controlBackdrop;
 			}
 			this.buttonListener.mouseUp(gameUI, uiViewport);
+			this.pressTold = false;
+			this.scriptButtonListener.mouseUp(gameUI, uiViewport);
+		}
+		else if (this.pressTold) {
+			// Disabled while it was held: a script that was told of the press is told of its end too.
+			this.pressTold = false;
 			this.scriptButtonListener.mouseUp(gameUI, uiViewport);
 		}
 	}
@@ -204,6 +212,11 @@ public class GlueButtonFrame extends AbstractRenderableFrame implements Clickabl
 				this.activeChild = this.controlBackdrop;
 			}
 			this.buttonListener.mouseCalledOff(gameUI, uiViewport);
+			this.pressTold = false;
+			this.scriptButtonListener.mouseCalledOff(gameUI, uiViewport);
+		}
+		else if (this.pressTold) {
+			this.pressTold = false;
 			this.scriptButtonListener.mouseCalledOff(gameUI, uiViewport);
 		}
 	}

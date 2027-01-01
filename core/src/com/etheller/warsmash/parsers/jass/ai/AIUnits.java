@@ -38,7 +38,7 @@ final class AIUnits {
 	 */
 	static List<CUnit> inClaimOrder(final AIController ai) {
 		final List<CUnit> units = new ArrayList<>();
-		for (final CUnit unit : ai.simulation.getUnits()) {
+		for (final CUnit unit : ai.simulation.getUnitsOf(ai.playerIndex)) {
 			if (ai.isOurs(unit)) {
 				units.add(unit);
 			}

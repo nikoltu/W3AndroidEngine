@@ -60,11 +60,11 @@ public final class LauncherStrings {
 	/** A size in bytes as people read it: 850 MB, 1.9 GB. */
 	public static String size(final long bytes) {
 		if (bytes < 1000) {
-			return bytes + " B";
+			return bytes + " " + units()[0];
 		}
-		final String[] units = { "kB", "MB", "GB", "TB" };
+		final String[] units = units();
 		double value = bytes / 1000.0;
-		int unit = 0;
+		int unit = 1;
 		while ((value >= 1000) && (unit < (units.length - 1))) {
 			value /= 1000;
 			unit++;
@@ -72,8 +72,54 @@ public final class LauncherStrings {
 		return LauncherNumbers.decimals(value, value < 10 ? 1 : 0) + " " + units[unit];
 	}
 
+	private static String[] units() {
+		switch (LauncherLanguage.current()) {
+		case "frFR":
+			return new String[] { "o", "ko", "Mo", "Go", "To" };
+		case "ruRU":
+			return new String[] { "Б", "кБ", "МБ", "ГБ", "ТБ" };
+		default:
+			return new String[] { "B", "kB", "MB", "GB", "TB" };
+		}
+	}
+
 	/** A text with its %1$s / %1$d arguments filled in. */
 	public String get(final String name, final Object... arguments) {
-		return String.format(Locale.ROOT, get(name), arguments);
+		final String text = get(name);
+		final String filled = filled(text, arguments);
+		return filled != null ? filled : String.format(Locale.ROOT, text, arguments);
+	}
+
+	/**
+	 * The pages ask for their texts with every frame, for which a format is too dear: %1$s, %1$d and %% are filled in
+	 * here. Null when the text holds anything else.
+	 */
+	private static String filled(final String text, final Object[] arguments) {
+		final StringBuilder filled = new StringBuilder(text.length() + 16);
+		int from = 0;
+		for (int at = text.indexOf('%'); at >= 0; at = text.indexOf('%', from)) {
+			filled.append(text, from, at);
+			if (text.startsWith("%%", at)) {
+				filled.append('%');
+				from = at + 2;
+				continue;
+			}
+			if (((at + 3) >= text.length()) || (text.charAt(at + 2) != '$')) {
+				return null;
+			}
+			final int number = text.charAt(at + 1) - '1';
+			if ((number < 0) || (number >= arguments.length)) {
+				return null;
+			}
+			final Object argument = arguments[number];
+			final boolean whole = (argument instanceof Integer) || (argument instanceof Long);
+			final char kind = text.charAt(at + 3);
+			if (!((kind == 'd') && whole) && !((kind == 's') && (whole || (argument instanceof String)))) {
+				return null;
+			}
+			filled.append(argument);
+			from = at + 4;
+		}
+		return filled.append(text, from, text.length()).toString();
 	}
 }

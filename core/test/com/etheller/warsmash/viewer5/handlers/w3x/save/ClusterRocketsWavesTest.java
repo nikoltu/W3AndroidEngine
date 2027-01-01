@@ -12,6 +12,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
@@ -79,19 +80,29 @@ class ClusterRocketsWavesTest {
 		assertTrue(ItemsInTheirEventsTest.flag(
 				game.call("IssuePointOrderById", caster, OrderIds.clusterrockets, target.getX(), target.getY())));
 		final int[] events = new int[1];
+		final List<Integer> told = new ArrayList<>();
 		target.addEvent(new CWidgetEvent(null, target, null, JassGameEventsWar3.EVENT_UNIT_DAMAGED, null) {
 			@Override
 			public void fire(final CWidget triggerWidget, final TriggerExecutionScope scope) {
-				events[0]++;
+				if (((CommonTriggerExecutionScope) scope).getDamageEvent().getDamage() == 0) {
+					told.add(game.game.getGameTurnTick());
+				}
+				else {
+					events[0]++;
+				}
 			}
 		});
 		final List<Integer> hits = new ArrayList<>();
 		int cast = -1;
+		int stunEnd = -1;
 		float life = target.getLife();
 		for (int i = 0; i < 100; i++) {
 			game.playTo(game.game.getGameTurnTick() + 1);
 			if ((cast < 0) && !story.flights.isEmpty()) {
 				cast = game.game.getGameTurnTick();
+			}
+			if (!hits.isEmpty() && (stunEnd < 0) && !stunned(target)) {
+				stunEnd = game.game.getGameTurnTick();
 			}
 			if (target.getLife() < life) {
 				assertEquals(2.5f, life - target.getLife(), 0.01f);
@@ -102,6 +113,8 @@ class ClusterRocketsWavesTest {
 			}
 		}
 		assertEquals(hits.size(), events[0], "one event for each hit");
+		assertEquals(1, told.size(), "one of no damage");
+		assertEquals(stunEnd, told.get(0), 1, "when the stun is over");
 		assertEquals(6, story.flights.size());
 		final Set<String> sides = new HashSet<>();
 		for (final AbilityTarget flight : story.flights) {

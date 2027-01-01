@@ -10,7 +10,6 @@ import java.io.StringReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,6 +35,7 @@ import com.etheller.warsmash.parsers.w3x.wpm.War3MapWpm;
 import com.etheller.warsmash.testing.BehaviorsAhead;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.TextTables;
 import com.etheller.warsmash.units.StandardObjectData.WarcraftData;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.GameDataConstants;
@@ -235,9 +235,7 @@ public final class OldSaveWorld {
 	}
 
 	public static DataTable table(final String text) throws IOException {
-		final DataTable table = new DataTable(StringBundle.EMPTY);
-		table.readTXT(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), true);
-		return table;
+		return TextTables.table(text);
 	}
 
 	public static WarcraftData objects(final String text) throws IOException {
@@ -305,7 +303,7 @@ public final class OldSaveWorld {
 		known.put("own4", footprint(4));
 		known.put("ring8", ring());
 		known.put("yard12", yard(12, 2));
-		BehaviorsAhead.handToNextWorld();
+		BehaviorsAhead.handToNextWorld(abilities);
 		return new CSimulation(config, 25, 1, gameData(), table(misc), objects(units), objects(items),
 				objects(destructables), objects(abilities), objects(upgrades), new DataTable(StringBundle.EMPTY),
 				renderer, textures, new PathingGrid(wpm, new float[] { 0, 0 }),
@@ -409,7 +407,7 @@ public final class OldSaveWorld {
 		final SavedGameRules rules = new SavedGameRules(this.viewer, scopes(), this.ai);
 		for (final CDestructable destructable : this.game.getDestructables()) {
 			final Integer savedAs = this.savedDestructables.get(destructable);
-			rules.nameDestructable(destructable, savedAs == null ? destructable.getHandleId() : savedAs);
+			rules.nameDestructable(destructable, savedAs == null ? destructable.getScriptHandleId() : savedAs);
 		}
 		return rules;
 	}
@@ -649,7 +647,7 @@ public final class OldSaveWorld {
 			final CDestructable again = this.game.internalCreateDestructable(destructable.getDestType().getTypeId(), destructable.getX(),
 					destructable.getY(), null, null);
 			again.setUnitAnimationListener(ANIMATIONS);
-			this.savedDestructables.put(again, destructable.getHandleId());
+			this.savedDestructables.put(again, destructable.getScriptHandleId());
 		}
 		load(file, formatVersion);
 		this.savedDestructables.clear();

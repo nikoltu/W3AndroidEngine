@@ -48,11 +48,15 @@ public final class DataContentCheck {
 
 	private static final String[] SCRIPTS = { "Scripts\\common.j", "Scripts\\Blizzard.j" };
 	/**
-	 * Files the game and the launcher open without a fallback: the scripts, the skin list and its misc data, and the
-	 * command texts. Without one of them the launcher art step or the first map fails.
+	 * Files the game and the launcher open without a fallback: the scripts, the skin list and its misc data, the
+	 * command texts, the list of the interface's windows and the constants a map is read with. Without one of them the
+	 * launcher art step or the first map fails; without one of the tables no unit has a body, life or spells.
 	 */
 	private static final String[] REQUIRED = { "Scripts\\common.j", "Scripts\\Blizzard.j", "UI\\war3skins.txt",
 		"UI\\MiscData.txt", "Units\\CommandFunc.txt", "Units\\CommandStrings.txt",
+		"UI\\FrameDef\\FrameDef.toc", "UI\\WorldEditData.txt", "Units\\MiscData.txt", "Units\\UnitGlobalStrings.txt",
+		"Units\\UnitUI.slk", "Units\\UnitBalance.slk", "Units\\UnitAbilities.slk", "Units\\UnitWeapons.slk",
+		"Units\\AbilityData.slk",
 		// One file of the base archive and two of the last patch of a version: game data extracted without that
 		// archive or patch lacks them, and then fails on the first map (a terrain model) or in the menu (a minimap
 		// texture); a texture is also found as .dds or .tga.

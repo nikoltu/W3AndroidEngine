@@ -63,11 +63,19 @@ final class NativeTestWorld {
 
 	/** What the render side is asked that this world answers all the same. */
 	final Set<String> renderAnswers = new HashSet<>();
+	/** What the interface answers, by the name of its method; it answers nothing else. */
+	final java.util.Map<String, java.util.function.Function<Object[], Object>> interfaceAnswers = new HashMap<>();
 	final JassProgram program;
 	final War3MapViewer viewer;
 	final CSimulation game;
+	/** Plays what the natives tell the render side, when it likes; null for nobody. */
+	java.util.function.Consumer<Runnable> renderSide;
+	/** Hears what the interface is told; null for nobody. */
+	java.util.function.BiConsumer<String, Object[]> interfaceCalls;
 	/** How often a native told the render side to do something. */
 	int renderEvents;
+	/** Each time the interface was told to end the game: whether with the score screen. */
+	final java.util.List<Object> gamesEnded = new java.util.ArrayList<>();
 
 	NativeTestWorld() throws Exception {
 		this(false);
@@ -90,6 +98,9 @@ final class NativeTestWorld {
 			@Override
 			public void emit(final RenderEvent event) {
 				NativeTestWorld.this.renderEvents++;
+				if (NativeTestWorld.this.renderSide != null) {
+					NativeTestWorld.this.renderSide.accept((Runnable) event.o0);
+				}
 			}
 		}, new LocalUiLink.RenderCaller() {
 			@Override
@@ -112,7 +123,8 @@ final class NativeTestWorld {
 		final DataSource noFiles = (DataSource) Proxy.newProxyInstance(getClass().getClassLoader(),
 				new Class<?>[] { DataSource.class },
 				(proxy, method, args) -> method.getReturnType() == boolean.class ? (Object) false
-						: method.getReturnType() == DataSource.class ? proxy : null);
+						: method.getReturnType() == DataSource.class ? proxy
+								: method.getName().equals("getListfile") ? java.util.List.of("some.txt") : null);
 		TestObjects.set(this.viewer, "dataSource", noFiles);
 		final HashMap<String, Object> tables = new HashMap<>();
 		for (final String file : new String[] { "Splats\\LightningData.slk", "Splats\\UberSplatData.slk",
@@ -138,11 +150,20 @@ final class NativeTestWorld {
 		TestObjects.set(environment, "tempRect", new Rectangle());
 		TestObjects.set(environment, "meleeUI", Proxy.newProxyInstance(getClass().getClassLoader(),
 				new Class<?>[] { WarsmashUI.class }, (proxy, method, args) -> {
+					if (method.getName().equals("endGame")) {
+						this.gamesEnded.add(args[0]);
+					}
+					if ((this.interfaceCalls != null) && (method.getReturnType() == void.class)) {
+						this.interfaceCalls.accept(method.getName(), args);
+					}
 					if (method.getReturnType() == void.class) {
 						return null;
 					}
 					if ((this.commands != null) && method.getName().equals("getUnitOrderListener")) {
 						return this.commands;
+					}
+					if (this.interfaceAnswers.containsKey(method.getName())) {
+						return this.interfaceAnswers.get(method.getName()).apply(args);
 					}
 					throw new RenderSideAsked();
 				}));

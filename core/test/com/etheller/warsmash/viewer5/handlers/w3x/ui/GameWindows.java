@@ -54,6 +54,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.HeroSystemsModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplay;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayPlayback;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayStates;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CGameplayConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CLeaderboard;
@@ -252,6 +253,9 @@ final class GameWindows implements AutoCloseable {
 		TestObjects.set(ui, "selectedUnits", new ArrayList<>());
 		TestObjects.set(ui, "dragSelectPreviewUnits", new HashSet<>());
 		TestObjects.set(ui, "draggingMouseButton", -1);
+		if (ui.modalFrames == null) {
+			TestObjects.set(ui, "modalFrames", new UIFrame[0]);
+		}
 		allies();
 		chat();
 		this.hud.stage.questDialog();
@@ -263,6 +267,19 @@ final class GameWindows implements AutoCloseable {
 		final MeleeUIInput input = new MeleeUIInput(ui);
 		TestObjects.set(ui, "input", input);
 		return input;
+	}
+
+	/** The windows that were made are the game's own from now on, with nothing behind them to press. */
+	void stackWindows() {
+		final List<UIFrame> windows = new ArrayList<>();
+		for (final UIFrame window : new UIFrame[] { this.ui.allianceDialog.getFrame(), this.ui.questDialog.getFrame(),
+				this.ui.chat.getDialogFrame(), this.ui.messageLog.getFrame(), this.ui.smashEscMenu }) {
+			if (window != null) {
+				windows.add(window);
+			}
+		}
+		TestObjects.set(this.ui, "modalFrames", windows.toArray(new UIFrame[0]));
+		TestObjects.set(this.ui, "modalFramesShown", new boolean[windows.size()]);
 	}
 
 	/** Where the middle of a frame is on the screen, in pixels with y down. */
@@ -312,6 +329,7 @@ final class GameWindows implements AutoCloseable {
 			final Object owner = button.equals("Quests") ? this.ui : this.ui.menus;
 			TestObjects.set(owner, button.toLowerCase(Locale.ROOT) + "Button", this.root.getFrameByName("Top" + button, 0));
 		}
+		TestObjects.set(this.ui.menus, "savesFromMenu", new HashSet<>());
 		this.ui.menus.createEscMenu();
 	}
 
@@ -336,7 +354,7 @@ final class GameWindows implements AutoCloseable {
 		OnscreenKeyboard.setCoveredHeightPixels(Math.round(part * Gdx.graphics.getHeight()));
 		chat().followKeyboard();
 		if (this.ui.gameMenu != null) {
-			this.ui.menus.followKeyboard();
+			this.ui.menus.updateGameMenu();
 		}
 	}
 
@@ -368,10 +386,18 @@ final class GameWindows implements AutoCloseable {
 	}
 
 	ReplayPanel replayCard() throws IOException {
+		return replayCard(null, false);
+	}
+
+	/** @param arriving whether the replay is on its way to where the watcher went back to */
+	ReplayPanel replayCard(final ReplayStates states, final boolean arriving) throws IOException {
 		final CReplay replay = TestObjects.allocate(CReplay.class);
 		TestObjects.set(replay, "endTick", 40000);
+		TestObjects.set(replay, "commands", new ArrayList<>());
 		final ReplayPlayback playback = TestObjects.allocate(ReplayPlayback.class);
 		TestObjects.set(playback, "replay", replay);
+		TestObjects.set(playback, "states", states);
+		TestObjects.set(playback, "arriving", arriving);
 		TestObjects.set(this.hud.stage.viewer, "fastForwardTarget", 0);
 		final GameCameraManager camera = TestObjects.allocate(GameCameraManager.class);
 		TestObjects.set(camera, "target", new Vector3());

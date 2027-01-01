@@ -31,6 +31,8 @@ public abstract class CTimer implements SavedAddedFields {
 	private static final float SCRIPT_TIMER_PART = 120f;
 	/** Float steps in a second between 256 and 512 s, where the largest sums within a span lie. */
 	private static final double PART_SUM_STEPS = 0x1p15;
+	/** More steps than any game lasts, and few enough that the step a game has reached can be added to them. */
+	private static final int MOST_STEPS = 1 << 30;
 
 	private int engineFireTick;
 	private double dueTime;
@@ -89,6 +91,14 @@ public abstract class CTimer implements SavedAddedFields {
 	 * leaves it out, so a build that does that work somewhere else hashes the same.
 	 */
 	public boolean isRenderOnly() {
+		return false;
+	}
+
+	/**
+	 * Whether a script may start the timer for one player only. The checksum of the game leaves it out: what it does to
+	 * the game shows in the other parts.
+	 */
+	public boolean isScripted() {
 		return false;
 	}
 
@@ -234,7 +244,8 @@ public abstract class CTimer implements SavedAddedFields {
 	 * millisecond.
 	 */
 	private double dueAfter(final double startTime, final float length) {
-		float remaining = Math.max(length, MIN_EXACT_LENGTH);
+		// A script's real past the float range is an infinite float, which has no rest after its whole parts.
+		float remaining = Math.min(Math.max(length, MIN_EXACT_LENGTH), Float.MAX_VALUE);
 		double time = startTime;
 		if (isCountedInParts(remaining)) {
 			final int parts = ((int) remaining) / (int) SCRIPT_TIMER_PART;
@@ -283,13 +294,13 @@ public abstract class CTimer implements SavedAddedFields {
 	/** Whole simulation steps in a length of seconds, the part of a step left over dropped. */
 	public static int wholeSteps(final double seconds) {
 		final double steps = seconds / WarsmashConstants.SIMULATION_STEP_TIME;
-		return (int) (steps + stepSlack(steps));
+		return (int) Math.min(MOST_STEPS, steps + stepSlack(steps));
 	}
 
 	/** Simulation steps needed to cover a length of seconds, a part of a step counted as a whole one. */
 	public static int ceilSteps(final double seconds) {
 		final double steps = seconds / WarsmashConstants.SIMULATION_STEP_TIME;
-		return (int) Math.ceil(steps - stepSlack(steps));
+		return (int) Math.min(MOST_STEPS, Math.ceil(steps - stepSlack(steps)));
 	}
 
 	/**
@@ -345,9 +356,9 @@ public abstract class CTimer implements SavedAddedFields {
 			this.pausedElapsed = getElapsed(simulation);
 			this.pausedRemaining = getRemaining(simulation);
 		}
-		// 1.29: a resumed periodic timer fires after what was left, once more after a full period, then stops and
-		// reads as paused again.
-		this.resumedFiresLeft = (this.repeats && firesAgainAfterResume()) ? 2 : 1;
+		// 1.29: a resumed timer, periodic or not, fires after what was left, once more after a full period, then stops
+		// and reads as paused again.
+		this.resumedFiresLeft = firesAgainAfterResume() ? 2 : 1;
 		this.sequence = simulation.nextTimerSequence();
 		schedule(simulation, now(simulation), this.pausedRemaining);
 	}
@@ -436,7 +447,7 @@ public abstract class CTimer implements SavedAddedFields {
 				return;
 			}
 		}
-		if (repeats) {
+		if (repeats || (this.resumedFiresLeft > 0)) {
 			// The next period counts from this expiry and keeps the timer's place among timers due at the same time.
 			if (isExactTiming() && (this.timeoutTime >= MIN_SAME_TICK_TIMEOUT)) {
 				schedule(simulation, firedAt, this.timeoutTime);

@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
+
+import com.etheller.warsmash.testing.TestObjects;
 
 class SimFrameRingTest {
 	private final RenderEventPool pool = new RenderEventPool();
@@ -119,6 +122,24 @@ class SimFrameRingTest {
 			frame.addEvent(event);
 		}
 		assertEquals(created, pool.createdCount());
+	}
+
+	@Test
+	void theEventsOfTheStartOfAMapAreLetGoAndThoseInUseAreNot() {
+		final SimFrameRing ring = new SimFrameRing(3, pool);
+		final int[] createdAt = new int[2];
+		for (int step = 0; step < 1000; step++) {
+			final SimFrame frame = ring.beginWrite();
+			for (int i = step == 0 ? 9000 : 500 + (step % 7); i > 0; i--) {
+				frame.addEvent(pool.obtain());
+			}
+			ring.publish();
+			ring.release(step);
+			createdAt[step / 500] = pool.createdCount();
+		}
+		assertEquals(createdAt[0], createdAt[1], "a battle makes none");
+		final int free = ((ArrayDeque<?>) TestObjects.get(pool, "free")).size();
+		assertTrue(free < 1500, "free: " + free);
 	}
 
 	@Test

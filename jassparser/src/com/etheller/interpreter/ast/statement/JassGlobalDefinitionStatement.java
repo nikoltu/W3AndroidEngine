@@ -14,9 +14,11 @@ public class JassGlobalDefinitionStatement implements JassStatement {
 	private final String identifier;
 	private final JassExpression expression;
 	private final JassTypeToken type;
+	private final int lineNo;
 
-	public JassGlobalDefinitionStatement(final EnumSet<JassQualifier> qualifiers, final String identifier,
-			final JassTypeToken type, final JassExpression expression) {
+	public JassGlobalDefinitionStatement(final int lineNo, final EnumSet<JassQualifier> qualifiers,
+			final String identifier, final JassTypeToken type, final JassExpression expression) {
+		this.lineNo = lineNo;
 		this.qualifiers = qualifiers;
 		this.identifier = identifier;
 		this.type = type;
@@ -24,7 +26,7 @@ public class JassGlobalDefinitionStatement implements JassStatement {
 	}
 
 	public JassGlobalDefinitionStatement withoutValue() {
-		return new JassGlobalDefinitionStatement(this.qualifiers, this.identifier, this.type, null);
+		return new JassGlobalDefinitionStatement(this.lineNo, this.qualifiers, this.identifier, this.type, null);
 	}
 
 	/** Makes the global in the scope, with no value set yet. */
@@ -53,6 +55,10 @@ public class JassGlobalDefinitionStatement implements JassStatement {
 
 	public JassExpression getExpression() {
 		return this.expression;
+	}
+
+	public int getLineNo() {
+		return this.lineNo;
 	}
 
 	public JassTypeToken getType() {

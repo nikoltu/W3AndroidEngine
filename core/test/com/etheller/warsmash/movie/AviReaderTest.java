@@ -2,6 +2,7 @@ package com.etheller.warsmash.movie;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -42,6 +43,23 @@ class AviReaderTest {
 	}
 
 	@Test
+	void aMovieCutShortInsideItsSoundKeepsTheSoundBefore() throws IOException {
+		final File file = movie();
+		final byte[] whole = Files.readAllBytes(file.toPath());
+		int second = 0;
+		while ((whole[second] != 14) || (whole[second + 1] != 15)) {
+			second++;
+		}
+		Files.write(file.toPath(), Arrays.copyOf(whole, second + 1));
+		try (AviReader reader = new AviReader(file)) {
+			final ByteArrayOutputStream sound = new ByteArrayOutputStream();
+			assertEquals(4, reader.writeSound(Channels.newChannel(sound)));
+			assertArrayEquals(new byte[] { 11, 12, 13, 14 }, sound.toByteArray());
+			assertEquals(0, frame(reader));
+		}
+	}
+
+	@Test
 	void anMpeg4MovieGoesOnFromAKeyFrame() throws IOException {
 		try (AviReader reader = new AviReader(movie())) {
 			assertEquals(0, reader.seekMpeg4KeyFrame(1));
@@ -51,6 +69,18 @@ class AviReaderTest {
 			assertArrayEquals(KEY, Arrays.copyOf(read.array(), read.position()));
 			assertEquals(3, frame(reader));
 			assertEquals(-1, frame(reader));
+		}
+	}
+
+	@Test
+	void aSlowDeviceGoesOnFromTheLastKeyFrameThatIsDue() throws IOException {
+		try (AviReader reader = new AviReader(movie())) {
+			assertEquals(0, frame(reader));
+			assertFalse(reader.skipToKeyFrame(1));
+			assertTrue(reader.skipToKeyFrame(3));
+			assertEquals(2, frame(reader));
+			assertFalse(reader.skipToKeyFrame(50));
+			assertEquals(3, frame(reader));
 		}
 	}
 

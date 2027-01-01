@@ -28,6 +28,11 @@ public final class SavedInterfaceState {
 	/** False while ShowInterface(false) keeps the game interface away, as in cinematic mode; true in older saves. */
 	@SavedDefault("true")
 	public boolean interfaceShown = true;
+	/** The seconds the fade of a ShowInterface still takes and how much of the interface it shows; 0 for no fade. */
+	@SavedDefault("0")
+	public float interfaceFadeLeft;
+	@SavedDefault("0")
+	public float interfaceFadeOpacity;
 	public boolean cinematicPanelsHidden;
 	public boolean subtitlesForced;
 	/** The cinematic filter, see CineFilter.capture; null in saves from before it was kept. */
@@ -67,6 +72,9 @@ public final class SavedInterfaceState {
 	/** SetMusicVolume, 0 to 127; full in saves from before it was kept. */
 	@SavedDefault("127")
 	public int musicVolume = 127;
+	/** SetThematicMusicVolume, 0 to 127; -1 while no script has set it, when thematic music is as loud as the other. */
+	@SavedDefault("-1")
+	public int thematicMusicVolume = -1;
 	/** Whether a script stopped the music, which ResumeMusic starts again. */
 	public boolean musicStopped;
 	public int allyColorFilterState;
@@ -88,6 +96,9 @@ public final class SavedInterfaceState {
 	public float sceneDuration;
 	public float sceneVoiceover;
 	public float sceneElapsed;
+	/** Where the line was put, as the interface can come or go under it: 1 the cinematic panel, 0 over the console. */
+	@SavedDefault("-1")
+	public int sceneInPanel = -1;
 	/** EnableOcclusion, EnableWorldFogBoundary and SetWaterDeforms; on in saves from before they were kept. */
 	@SavedDefault("true")
 	public boolean occlusion = true;
@@ -149,4 +160,18 @@ public final class SavedInterfaceState {
 	public CQuest selectedQuest;
 	/** The pings running on the minimap, oldest first; null in saves from before they were kept. */
 	public List<SavedMinimapPing> minimapPings;
+	/** The creep camps the player knows of; null while there are none yet and in saves from before they were kept. */
+	@SavedDefault("null")
+	public List<SavedCreepCamp> creepCamps;
+	/**
+	 * The ChangeLevel and EndGame that wait for a full screen cinematic to end, in their order: the next map, null for
+	 * EndGame, and whether the score screen comes before it. Null for none and in saves from before they were kept.
+	 */
+	@SavedDefault("null")
+	public String[] waitingExitLevels;
+	@SavedDefault("null")
+	public boolean[] waitingExitScoreScreens;
+	/** SetReservedLocalHeroButtons; saves from before it was kept have the count a game starts with. */
+	@SavedDefault("3")
+	public int reservedLocalHeroButtons = 3;
 }

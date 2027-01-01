@@ -89,19 +89,68 @@ dependencies {
     api "com.github.nikoltu:W3AndroidEngine_Extractor_toolkit:$w3packerVersion"
     testImplementation platform("org.junit:junit-bom:6.1.3")
     testImplementation "org.junit.jupiter:junit-jupiter"
+    // Counts what the methods execute, for the baseline profile of the Android app (ExecutedCode).
+    testImplementation "org.ow2.asm:asm:9.10.1"
+    // The clock of the network tests.
+    testImplementation files({ rootProject.project(":shared").sourceSets.test.output.classesDirs }) { builtBy ":shared:testClasses" }
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+// Each takes seven seconds or more, the longest come first. A class that is missing here is only dealt out later.
+def longTests = """
+        MixedLongGameTest LanEnduranceTest OddValuesGameTest DamageLifeTest InterruptedAttackTest
+        DamageInItsEventsTest AttackSavedInItsEventsTest AttackInItsEventsTest MissileInItsEventsTest
+        ShoreTransportsTest GroupThroughTest LanBadNetworkTest DamageSavedInItsEventsTest
+        BehaviorSavesTest AbilityCheckTest StandingUnitsTest BehaviorBuffsTest OddSpellsGameTest
+        TwoProgramsProfileTest WalksOverRandomMapsTest BuffLifeTest SightTableTest DamagedArchiveTest
+        ChannelLifeTest PathSearchAnswersTest ProductionInItsEventsTest OrdersOfAnyKindTest
+        OutsideQuestionsWriteTest StoppedImportTest ContinuedGameTest GestureEndTest SpellPlacedUnitsTest
+        FormLifeTest TreeLifeTest OddAbilityDataTest OutsideQuestionsTest HandleIdsGivenBackTest
+        BehaviorCastsTest AIEndurancePlayTest CreepCampStatesTest StepBenchmarkTest QuadtreeIdentityTest
+        OneAnswerTest LuaEnvironmentTest ItemsUsedTest SavedOrderQueuesTest BuiltInSpellEventsTest
+        TwoPlayersNativesTest LuaHandlesHeldTest AbilityEditorFieldsTest ChangedWalkTest ThreeHourGameTest
+        CPathfindingTurnsTest SkeletonsOutOfViewTest TownsByChanceTest SpellMissileTargetChangeTest
+        AbilityLevelOutsideTest LongComputerGamesTest ChangedWhileWalkedTest SharedSearchStoryTest
+        ScriptedInTheMiddleTest HudPartsTest SavedInTheMiddleTest LuaByHandBothRunsTest PlayerLeavesTest
+        BuildingsToTheEndTest GameWindowsTest ConstructionActsTest LuaMapScriptSharingTest
+        ComputerPlayersSaveTest PlayerStateActsTest AbilityLifeTest MineLifeTest PageLabelRoomTest
+        SeededGamesTest CreepCampChangesTest PathSearchSpeedTest DamagedModelsTest BoneAtlasTest
+        WorldFrameStateTest EveryEventBothWaysTest PassiveAbilitiesTest ProgramLockTest DamagedMatchLogTest
+        """.split()
+
 test {
     useJUnitPlatform()
+    // The classes are dealt out to the forks in turn, whatever they take, so the long ones go first, there and back:
+    // the fork that got the longest of one turn gets the shortest of the next.
+    def forks = providers.gradleProperty('testForks').getOrElse('1') as int
+    def classes = sourceSets.test.output.classesDirs.singleFile
+    def turns = longTests.collate(forks).withIndex().collectMany { turn, i -> i % 2 == 0 ? turn : turn.reverse() }
+    testClassesDirs = files(turns.collect { name -> fileTree(classes) { include "**/${name}.class" } },
+            fileTree(classes) { exclude longTests.collect { "**/${it}.class".toString() } })
     // The tests that build whole worlds and interfaces run beside each other in one process.
-    maxHeapSize = '1g'
+    maxHeapSize = providers.gradleProperty('testHeap').getOrElse('1g')
     // One after the other unless the machine has cores and memory to spare: -PtestForks=3.
-    maxParallelForks = providers.gradleProperty('testForks').getOrElse('1') as int
+    maxParallelForks = forks
     // Every test fails on an error the game would log and survive, see NoSurvivedErrors.
     systemProperty "junit.jupiter.extensions.autodetection.enabled", "true"
+    // How many random games RandomGamesTest searches for faults, from which number on, and of which kinds: -PrandomGames=5000;
+    // so SpellPairsTest with -PrandomPairs=5000 and RandomMachinesTest with -PrandomMachines=500.
+    // -PkeptGames=renew writes the games of KeptGamesTest anew.
+    ['randomGames', 'randomGamesFrom', 'randomGamesOf', 'randomPairs', 'randomMachines', 'keptGames'].each { name ->
+        systemProperty "warsmash.${name}", providers.gradleProperty(name).getOrElse('0')
+    }
     // The null-argument tests need the line of every NullPointerException, also after the JIT would drop the trace.
     jvmArgs '-XX:-OmitStackTraceInFastThrow'
+    // Each fork would collect with a thread for every core of the machine and keep more memory for it.
+    jvmArgs '-XX:+UseSerialGC'
+    // Every test brings other classes, for which the compiler makes the same methods anew again and again, about as long
+    // as the tests run. Where it has no cores to itself, only what runs ten times as often as usual is worth its last
+    // stage, with less put into one another; where it has, that would cost a little.
+    if (forks * 2 > Runtime.runtime.availableProcessors()) {
+        jvmArgs '-XX:Tier4InvocationThreshold=50000', '-XX:Tier4MinInvocationThreshold=6000',
+                '-XX:Tier4CompileThreshold=150000', '-XX:Tier4BackEdgeThreshold=400000',
+                '-XX:InlineSmallCode=1000', '-XX:FreqInlineSize=120'
+    }
     // Tests of the Lua bridge load the library the lua module builds for this machine.
     dependsOn ":lua:buildNativeDesktop"
     doFirst {

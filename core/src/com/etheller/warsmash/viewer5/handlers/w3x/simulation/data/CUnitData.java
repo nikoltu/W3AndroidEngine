@@ -184,6 +184,10 @@ public class CUnitData {
 	private static final String MOVE_FLOOR = "moveFloor"; // replaced from 'umvf'
 	private static final String MOVE_TYPE = "movetp"; // replaced from 'umvt'
 	private static final String COLLISION_SIZE = "collision"; // replaced from 'ucol'
+	private static final String REPULSE = "repulse";
+	private static final String REPULSE_PARAM = "repulseParam";
+	private static final String REPULSE_GROUP = "repulseGroup";
+	private static final String REPULSE_PRIO = "repulsePrio";
 	private static final String CLASSIFICATION = "type"; // replaced from 'utyp'
 	private static final String DEATH_TIME = "death"; // replaced from 'udtm'
 	private static final String TARGETED_AS = "targType"; // replaced from 'utar'
@@ -222,6 +226,7 @@ public class CUnitData {
 
 	private static final String REQUIRE_PLACE = "requirePlace"; // replaced from 'upar'
 	private static final String PREVENT_PLACE = "preventPlace"; // replaced from 'upap'
+	private static final String REQUIRE_WATER_RADIUS = "requireWaterRadius"; // replaced from 'upaw'
 
 	private static final String UNIT_LEVEL = "level"; // replaced from 'ulev'
 
@@ -281,8 +286,14 @@ public class CUnitData {
 	private Map<War3ID, String> techEquivalentNames = Collections.emptyMap();
 	private Map<War3ID, List<War3ID>> unitIdToUpgradedFrom;
 	private int lightweightScannedKeyCount = -1;
+	/** Null after a load. */
+	@SavedTransient
+	private Map<Class<?>, Map<EnumSet<?>, EnumSet<?>>> sharedSets;
 	@SavedTransient
 	private transient Iterator<String> lightweightScan;
+	/** The ids it goes over; the data makes a new set of thousands of them each time it is asked. */
+	@SavedTransient
+	private transient Set<String> lightweightScanKeys;
 	private final CAbilityData abilityData;
 	private final CUpgradeData upgradeData;
 	private CItemData itemData;
@@ -307,7 +318,8 @@ public class CUnitData {
 			final HandleIdAllocator handleIdAllocator, final int editorConfigHitPointPercent,
 			final int editorConfigManaAmount) {
 		final GameObject unitType = this.unitData.get(typeId.asStringValue());
-		final int handleId = handleIdAllocator.createHandleId();
+		final int handleId = handleIdAllocator.createWidgetNumber();
+		final int scriptHandleId = handleIdAllocator.createHandleId();
 
 		final CUnitType unitTypeInstance = getUnitTypeInstance(typeId, buildingPathingPixelMap, unitType);
 		final float life = editorConfigHitPointPercent > 0
@@ -331,6 +343,7 @@ public class CUnitData {
 		final CUnit unit = new CUnit(handleId, playerIndex, x, y, life, typeId, facing,
 				editorConfigManaAmount >= 0 ? editorConfigManaAmount : manaInitial, unitTypeInstance.getMaxLife(),
 				lifeRegen, manaMaximum, speed, maxSpeed, minSpeed, unitTypeInstance);
+		unit.setScriptHandleId(scriptHandleId);
 		return unit;
 	}
 
@@ -677,7 +690,8 @@ public class CUnitData {
 	}
 
 	private CUnitType parseUnitType(final War3ID typeId, final ArgbImage buildingPathingPixelMap,
-			final GameObject unitType) {
+			final GameObject row) {
+		final GameObject unitType = row.forManyReads();
 		final String legacyName = getLegacyName(unitType);
 		final int life = unitType.getFieldAsInteger(HIT_POINT_MAXIMUM, 0);
 		final float lifeRegen = unitType.getFieldAsFloat(HIT_POINT_REGEN, 0);
@@ -700,7 +714,7 @@ public class CUnitData {
 		final float moveHeight = unitType.getFieldAsFloat(MOVE_HEIGHT, 0);
 		final float moveFloor = unitType.getFieldAsFloat(MOVE_FLOOR, 0);
 		final String movetp = unitType.getFieldAsString(MOVE_TYPE, 0);
-		final float collisionSize = unitType.getFieldAsFloat(COLLISION_SIZE, 0);
+		final float collisionSize = Math.max(0, unitType.getFieldAsFloat(COLLISION_SIZE, 0));
 		final float propWindow = unitType.getFieldAsFloat(PROPULSION_WINDOW, 0);
 		final float turnRate = unitType.getFieldAsFloat(TURN_RATE, 0);
 
@@ -734,8 +748,8 @@ public class CUnitData {
 		// note: uamn expected type int below, not exactly sure why that decision was
 		// made but I'll support it
 		final float minimumAttackRange = unitType.getFieldAsInteger(MINIMUM_ATTACK_RANGE, 0);
-		final EnumSet<CTargetType> targetedAs = CTargetType
-				.parseTargetTypeSet(unitType.getFieldAsList(TARGETED_AS));
+		final EnumSet<CTargetType> targetedAs = shared(CTargetType.class, CTargetType
+				.parseTargetTypeSet(unitType.getFieldAsList(TARGETED_AS)));
 		final List<String> classificationStringList = unitType.getFieldAsList(CLASSIFICATION);
 		final EnumSet<CUnitClassification> classifications = EnumSet.noneOf(CUnitClassification.class);
 		if (!classificationStringList.isEmpty()) {
@@ -849,10 +863,10 @@ public class CUnitData {
 			requirementTiers.add(tierRequirements);
 		}
 
-		final EnumSet<CBuildingPathingType> preventedPathingTypes = CBuildingPathingType
-				.parsePathingTypeListSet(unitType.getFieldAsList(PREVENT_PLACE));
-		final EnumSet<CBuildingPathingType> requiredPathingTypes = CBuildingPathingType
-				.parsePathingTypeListSet(unitType.getFieldAsList(REQUIRE_PLACE));
+		final EnumSet<CBuildingPathingType> preventedPathingTypes = shared(CBuildingPathingType.class,
+				CBuildingPathingType.parsePathingTypeListSet(unitType.getFieldAsList(PREVENT_PLACE)));
+		final EnumSet<CBuildingPathingType> requiredPathingTypes = shared(CBuildingPathingType.class,
+				CBuildingPathingType.parsePathingTypeListSet(unitType.getFieldAsList(REQUIRE_PLACE)));
 
 		final String raceString = unitType.getFieldAsString(UNIT_RACE, 0);
 		final CUnitRace unitRace = CUnitRace.parseRace(raceString);
@@ -868,8 +882,8 @@ public class CUnitData {
 
 		final CUnitType unitTypeInstance = new CUnitType(unitName, legacyName, typeId, life, lifeRegen, manaRegen, lifeRegenType,
 				manaInitial, manaMaximum, speed, maxSpeed, minSpeed, defense, defaultAutocastAbilityId, abilityList,
-				isBldg, movementType, moveHeight, collisionSize, classifications, attacks, attacksEnabled,
-				armorType, raise, decay, defenseType, impactZ, buildingPathingPixelMap, deathTime, targetedAs,
+				isBldg, movementType, moveHeight, collisionSize, shared(CUnitClassification.class, classifications),
+				attacks, attacksEnabled, armorType, raise, decay, defenseType, impactZ, buildingPathingPixelMap, deathTime, targetedAs,
 				acquisitionRange, minimumAttackRange, structuresBuilt, unitsTrained, unitsSold, researchesAvailable,
 				upgradesUsed, dependencyOr, upgradeClassToType, upgradesTo, itemsSold, itemsMade, unitRace,
 				goldCost, lumberCost, foodUsed, foodMade, buildTime, goldRepairCost, lumberRepairCost, repairTime,
@@ -881,6 +895,9 @@ public class CUnitData {
 				goldBountyAwardedSides, lumberBountyAwardedBase, lumberBountyAwardedDice, lumberBountyAwardedSides,
 				neutralBuildingShowMinimapIcon, tilesets, special);
 		unitTypeInstance.setMoveFloor(moveFloor);
+		unitTypeInstance.setRepulsion(unitType.getFieldAsBoolean(REPULSE, 0),
+				unitType.getFieldAsInteger(REPULSE_PARAM, 0), unitType.getFieldAsInteger(REPULSE_GROUP, 0),
+				unitType.getFieldAsInteger(REPULSE_PRIO, 0));
 		unitTypeInstance.setCanSleep(unitType.getFieldAsBoolean(CAN_SLEEP, 0));
 		unitTypeInstance.setHideOnMinimap(unitType.getFieldAsBoolean(HIDE_ON_MINIMAP, 0));
 		unitTypeInstance.setSelectionCircleOnWater(unitType.getFieldAsBoolean(SELECTION_CIRCLE_ON_WATER, 0));
@@ -892,6 +909,7 @@ public class CUnitData {
 				unitType.getFieldAsFloat(PROJECTILE_LAUNCH_Y, 0));
 		unitTypeInstance.setOccluderHeight(unitType.getFieldAsFloat(OCCLUDER_HEIGHT, 0));
 		unitTypeInstance.setCargoSize(unitType.getFieldAsInteger(CARGO_SIZE, 0));
+		unitTypeInstance.setRequireWaterRadius(unitType.getFieldAsFloat(REQUIRE_WATER_RADIUS, 0));
 		unitTypeInstance.setStock(stockMaxOf(unitType),
 				unitType.getFieldAsInteger(STOCK_REPLENISH_INTERVAL, 0),
 				unitType.getFieldAsInteger(STOCK_START_DELAY, 0), unitType.getFieldAsInteger(STOCK_INITIAL, 0));
@@ -1074,8 +1092,8 @@ public class CUnitData {
 		final int range = unitType.getFieldAsInteger(keys.range, 0);
 		final float rangeMotionBuffer = unitType.getFieldAsFloat(keys.rangeBuffer, 0);
 		boolean showUI = unitType.getFieldAsBoolean(keys.showUi, 0);
-		final EnumSet<CTargetType> targetsAllowed = CTargetType
-				.parseTargetTypeSet(unitType.getFieldAsList(keys.targetsAllowed));
+		final EnumSet<CTargetType> targetsAllowed = shared(CTargetType.class, CTargetType
+				.parseTargetTypeSet(unitType.getFieldAsList(keys.targetsAllowed)));
 		final String weaponSound = unitType.getFieldAsString(keys.weaponSound, 0);
 		final String weaponTypeName = unitType.getFieldAsString(keys.weaponType, 0);
 		CWeaponType weaponType = CWeaponType.NONE;
@@ -1099,6 +1117,19 @@ public class CUnitData {
 				damageSpillDistance, damageSpillRadius, damageUpgradeAmount, maximumNumberOfTargets, projectileArc,
 				projectileArt, projectileHomingEnabled, projectileSpeed, range, rangeMotionBuffer, showUI,
 				targetsAllowed, weaponSound, weaponType, attackIndex);
+	}
+
+	/**
+	 * One set for all types and attacks with the same ones: they are only replaced, never changed. By kind, as the empty
+	 * sets of two kinds are equal and still not the same.
+	 */
+	@SuppressWarnings("unchecked")
+	private <E extends Enum<E>> EnumSet<E> shared(final Class<E> kind, final EnumSet<E> set) {
+		if (this.sharedSets == null) {
+			this.sharedSets = new HashMap<>();
+		}
+		final EnumSet<?> known = this.sharedSets.computeIfAbsent(kind, key -> new HashMap<>()).putIfAbsent(set, set);
+		return known == null ? set : (EnumSet<E>) known;
 	}
 
 	/** Where the second attack's value of a missile field is: a unit without one uses the first attack's. */
@@ -1247,16 +1278,37 @@ public class CUnitData {
 		return this.unitData.get(unitTypeId.asStringValue()).getFieldAsFloat(PROJECTILE_LAUNCH_Z, 0);
 	}
 
+	/** The launch offsets of the unit: those a script gave it, or its type's. */
+	public float getProjectileLaunchX(final CUnit unit) {
+		final Float own = unit.getMissilePoint(PROJECTILE_LAUNCH_X);
+		return own != null ? own : getProjectileLaunchX(unit.getTypeId());
+	}
+
+	public float getProjectileLaunchY(final CUnit unit) {
+		final Float own = unit.getMissilePoint(PROJECTILE_LAUNCH_Y);
+		return own != null ? own : getProjectileLaunchY(unit.getTypeId());
+	}
+
 	/** The height the unit's missiles start at where it is: one that swims has a height of its own for it. */
 	public float getProjectileLaunchZ(final CSimulation simulation, final CUnit unit) {
-		return isSwimming(simulation, unit)
+		final boolean swimming = isSwimming(simulation, unit);
+		final Float own = unit.getMissilePoint(swimming ? PROJECTILE_LAUNCH_SWIM_Z : PROJECTILE_LAUNCH_Z);
+		if (own != null) {
+			return own;
+		}
+		return swimming
 				? this.unitData.get(unit.getTypeId().asStringValue()).getFieldAsFloat(PROJECTILE_LAUNCH_SWIM_Z, 0)
 				: getProjectileLaunchZ(unit.getTypeId());
 	}
 
 	/** The height missiles hit the widget at where it is. */
 	public float getProjectileImpactZ(final CSimulation simulation, final CWidget widget) {
-		return (widget instanceof CUnit) && isSwimming(simulation, (CUnit) widget)
+		final boolean swimming = (widget instanceof CUnit) && isSwimming(simulation, (CUnit) widget);
+		final Float own = swimming ? ((CUnit) widget).getMissilePoint(PROJECTILE_IMPACT_SWIM_Z) : null;
+		if (own != null) {
+			return own;
+		}
+		return swimming
 				? this.unitData.get(((CUnit) widget).getTypeId().asStringValue())
 						.getFieldAsFloat(PROJECTILE_IMPACT_SWIM_Z, 0)
 				: widget.getImpactZ();
@@ -1407,7 +1459,7 @@ public class CUnitData {
 	}
 
 	private CUnitType getUnitTypeInstanceLightweight(final War3ID typeId, final GameObject unitType) {
-		CUnitType unitTypeInstance = this.unitIdToUnitType.get(typeId);
+		CUnitType unitTypeInstance = this.unitIdToUnitTypeLightweight.get(typeId);
 		if (unitTypeInstance == null) {
 			unitTypeInstance = parseUnitType(typeId, null, unitType);
 			this.unitIdToUnitTypeLightweight.put(typeId, unitTypeInstance);
@@ -1466,7 +1518,7 @@ public class CUnitData {
 	 * @return whether every type is made
 	 */
 	public boolean scanUnitTypesLightweightFor(final long nanos) {
-		final Set<String> keys = this.unitData.keySet();
+		final Set<String> keys = keysToScan();
 		if ((this.lightweightScannedKeyCount == keys.size()) || (this.unitIdToUnitTypeLightweight.size() >= keys.size())) {
 			finishLightweightScan(keys);
 			return true;
@@ -1483,6 +1535,18 @@ public class CUnitData {
 		}
 		finishLightweightScan(keys);
 		return true;
+	}
+
+	/** About how many types {@link #scanUnitTypesLightweightFor(long)} still has to make, for the loading bar. */
+	public int unitTypesToScan() {
+		return Math.max(0, keysToScan().size() - this.unitIdToUnitTypeLightweight.size());
+	}
+
+	private Set<String> keysToScan() {
+		if (this.lightweightScanKeys == null) {
+			this.lightweightScanKeys = this.unitData.keySet();
+		}
+		return this.lightweightScanKeys;
 	}
 
 	public Collection<CUnitType> getAllUnitTypesLightweight() {
@@ -1513,6 +1577,7 @@ public class CUnitData {
 			}
 		}
 		this.lightweightScan = null;
+		this.lightweightScanKeys = null;
 		this.lightweightScannedKeyCount = keys.size();
 	}
 

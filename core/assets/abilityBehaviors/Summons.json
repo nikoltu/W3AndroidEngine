@@ -880,14 +880,26 @@
 				"actions": [{
 					"type": "if",
 					"condition": {
-						"type": "isUnitAlive",
-						"unit": {
-							"type": "getStoredUnitByKey",
-							"key": {
-								"type": "rawString",
-								"value": "unit"
-							}
-						}
+						"type": "and",
+						"conditions": [{
+								"type": "notNull",
+								"value": {
+									"type": "getStoredUnitByKey",
+									"key": {
+										"type": "rawString",
+										"value": "unit"
+									}
+								}
+							},{
+								"type": "isUnitAlive",
+								"unit": {
+									"type": "getStoredUnitByKey",
+									"key": {
+										"type": "rawString",
+										"value": "unit"
+									}
+								}
+						}]
 					},
 					"thenActions": [{
 							"type": "addStateModBuff",
@@ -1006,7 +1018,8 @@
 															"iterationActions": [{
 																"type": "addStunBuff",
 																"buffId": {
-																	"type": "getFirstBuffId"
+																	"type": "getWar3IDFromString",
+																	"id": "BPSE"
 																},
 																"unit": {
 																	"type": "getEnumUnit"
@@ -1020,11 +1033,11 @@
 																		}
 																	},
 																	"pass": {
-																		"type": "getAbilityDataAsFloat",
-																		"dataField": "D"
+																		"type": "getAbilityHeroDuration"
 																	},
 																	"fail": {
-																		"type": "getAbilityHeroDuration"
+																		"type": "getAbilityDataAsFloat",
+																		"dataField": "D"
 																	}
 																}
 															}]
@@ -1131,6 +1144,33 @@
 					"value": 2.0
 				}
 			},{
+				"type": "if",
+				"condition": {
+					"type": "isItemAbility"
+				},
+				"thenActions": [{
+						"type": "createUnitAhead",
+						"id": {
+							"type": "getAbilityUnitId"
+						},
+						"loc": {
+							"type": "getStoredLocationByKey",
+							"key": {
+								"type": "rawString",
+								"value": "targetLoc"
+							}
+						}
+					},{
+						"type": "storeValueLocally",
+						"key": {
+							"type": "rawString",
+							"value": "infernal"
+						},
+						"valueToStore": {
+							"type": "getLastCreatedUnit"
+						}
+					}]
+			},{
 				"type": "createTimer",
 				"timeout": {
 					"type": "getAbilityDataAsFloat",
@@ -1164,26 +1204,49 @@
 							}]
 						}]
 					},{
-						"type": "createUnit",
-						"id": {
-							"type": "getAbilityUnitId"
-						},
-						"loc": {
-							"type": "getStoredLocationByKey",
-							"key": {
-								"type": "rawString",
-								"value": "targetLoc"
+						"type": "if",
+						"condition": {
+							"type": "notNull",
+							"value": {
+								"type": "getStoredUnitByKey",
+								"key": {
+									"type": "rawString",
+									"value": "infernal"
+								}
 							}
-						}
-					},{
-						"type": "storeValueLocally",
-						"key": {
-							"type": "rawString",
-							"value": "infernal"
 						},
-						"valueToStore": {
-							"type": "getLastCreatedUnit"
-						}
+						"thenActions": [{
+								"type": "bringUnitAhead",
+								"unit": {
+									"type": "getStoredUnitByKey",
+									"key": {
+										"type": "rawString",
+										"value": "infernal"
+									}
+								}
+						}],
+						"elseActions": [{
+								"type": "createUnit",
+								"id": {
+									"type": "getAbilityUnitId"
+								},
+								"loc": {
+									"type": "getStoredLocationByKey",
+									"key": {
+										"type": "rawString",
+										"value": "targetLoc"
+									}
+								}
+							},{
+								"type": "storeValueLocally",
+								"key": {
+									"type": "rawString",
+									"value": "infernal"
+								},
+								"valueToStore": {
+									"type": "getLastCreatedUnit"
+								}
+							}]
 					},{
 						"type": "if",
 						"condition": {
@@ -1303,6 +1366,36 @@
 	},{
 		"ids": [{"id":"ANdp", "castId": "darkportal"}],
 		"type": "NORMAL_POINTTARGET",
+		"reuseActions": {
+			"arrive": [{
+				"type": "for",
+				"times": {"type": "iMin", "value1": {"type": "getStoredIntegerByKey", "key": {"type": "rawString", "value": "left"}}, "value2": {"type": "rawInteger", "value": 12}},
+				"actions": [{
+					"type": "createUnit",
+					"id": {"type": "getAbilityDataAsRandomIDFromList", "dataField": "A"},
+					"loc": {"type": "getStoredLocationByKey", "key": {"type": "rawString", "value": "targetLoc"}}
+				}]
+			},{
+				"type": "storeValueLocally",
+				"key": {"type": "rawString", "value": "left"},
+				"valueToStore": {"type": "i-", "value1": {"type": "getStoredIntegerByKey", "key": {"type": "rawString", "value": "left"}}, "value2": {"type": "rawInteger", "value": 12}}
+			},{
+				"type": "if",
+				"condition": {"type": "i>", "value1": {"type": "getStoredIntegerByKey", "key": {"type": "rawString", "value": "left"}}, "value2": {"type": "rawInteger", "value": 0}},
+				"thenActions": [{
+					"type": "createTimer",
+					"timeout": {"type": "rawFloat", "value": 0.05},
+					"actions": [{"type": "runReuseAction", "name": {"type": "rawString", "value": "arrive"}}]
+				}],
+				"elseActions": [{
+					"type": "deleteStoredValue",
+					"key": {"type": "rawString", "value": "targetLoc"}
+				},{
+					"type": "deleteStoredValue",
+					"key": {"type": "rawString", "value": "left"}
+				}]
+			}]
+		},
 		"onEndCasting": [{
 				"type": "createTemporarySpellEffectOnUnit",
 				"target": {
@@ -1336,45 +1429,24 @@
 					"type": "getAbilityDuration"
 				},
 				"actions": [{
-							"type": "for",
-							"times": {
-								"type": "randomInteger",
-								"lowerBound": {
-									"type": "getAbilityDataAsInteger",
-									"dataField": "B"
-								},
-								"upperBound": {
-									"type": "i+",
-									"value1": {
-										"type": "getAbilityDataAsInteger",
-										"dataField": "C"
-									},
-									"value2": {
-										"type": "rawInteger",
-										"value": 1
-									}
-								}
-							},
-							"actions": [{
-								"type": "createUnit",
-								"id": {
-									"type": "getAbilityDataAsRandomIDFromList",
-									"dataField": "A"
-								},
-								"loc": {
-									"type": "getStoredLocationByKey",
-									"key": {
-										"type": "rawString",
-										"value": "targetLoc"
-									}
-								}
-							}]
-					},{
-						"type": "deleteStoredValue",
-						"key": {
-							"type": "rawString",
-							"value": "targetLoc"
+					"type": "storeValueLocally",
+					"key": {"type": "rawString", "value": "left"},
+					"valueToStore": {
+						"type": "iMin",
+						"value1": {"type": "rawInteger", "value": 500},
+						"value2": {
+							"type": "randomInteger",
+							"lowerBound": {"type": "getAbilityDataAsInteger", "dataField": "B"},
+							"upperBound": {
+								"type": "i+",
+								"value1": {"type": "getAbilityDataAsInteger", "dataField": "C"},
+								"value2": {"type": "rawInteger", "value": 1}
+							}
 						}
+					}
+				},{
+					"type": "runReuseAction",
+					"name": {"type": "rawString", "value": "arrive"}
 				}]
 			}]
 	},{

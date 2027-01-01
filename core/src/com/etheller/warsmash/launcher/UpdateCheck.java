@@ -35,6 +35,8 @@ public final class UpdateCheck {
 	private static final String TAG_MARKER = "/releases/tag/";
 	private static final String USER_AGENT = "W3AndroidEngine-launcher";
 	private static final int BUFFER = 64 * 1024;
+	/** The server's answer when the asked part begins at or behind the file's end. */
+	private static final int RANGE_REFUSED = 416;
 	/** The API's answer when its limit is reached, before the web route is tried. */
 	private static final Release RATE_LIMITED = unknownRelease();
 	/** Set when the player has closed the prompt of an unknown version; it is not offered again in this session. */
@@ -200,13 +202,13 @@ public final class UpdateCheck {
 	}
 
 	/**
-	 * The build number of a version as the APK carries it: minor * 100 + patch (0.3.11 is 311), with the major number
-	 * above them. Zero when the text has no number. Valid while minor and patch stay below 100. A hotfix keeps the
+	 * The build number of a version as the APK carries it: minor * 10000 + patch (0.7.1095 is 71095), with the major
+	 * number above them. Zero when the text has no number. Valid while minor stays below 100 and patch below 10000. A hotfix keeps the
 	 * code of its base version, so the code alone never tells a hotfix from its base.
 	 */
 	public static int versionCode(final String version) {
 		final int[] numbers = parse(version);
-		return numbers == null ? 0 : (numbers[0] * 10000) + (numbers[1] * 100) + numbers[2];
+		return numbers == null ? 0 : (numbers[0] * 1000000) + (numbers[1] * 10000) + numbers[2];
 	}
 
 	/** Whether the prompt shows: the release is newer than the installed version and not the one the player skipped. */
@@ -260,7 +262,7 @@ public final class UpdateCheck {
 	}
 
 	private static int[] codeRank(final int code) {
-		return code > 0 ? new int[] { code / 10000, (code / 100) % 100, code % 100, 0 } : null;
+		return code > 0 ? new int[] { code / 1000000, (code / 10000) % 100, code % 10000, 0 } : null;
 	}
 
 	private static boolean offers(final int[] installed, final Release release, final String skipped,
@@ -466,13 +468,23 @@ public final class UpdateCheck {
 		}
 	}
 
+	/** How a download reaches the server. */
+	interface Opener {
+		HttpURLConnection open(String address, int timeoutMillis) throws IOException;
+	}
+
 	/**
 	 * Downloads the release's APK into {@code target}, through {@code target}.part: a part left by an earlier try is
-	 * continued when the server allows, and a file of the wrong size is never left as the target.
+	 * continued when the server allows, and a file of the wrong size is never left as the target. A target that is
+	 * already the release's APK by its checksum is taken as it is.
 	 *
 	 * @return null on success, else why it failed (a cancelled download gives an empty text)
 	 */
 	public static String download(final Release release, final File target, final Progress progress) {
+		return download(release, target, progress, UpdateCheck::open);
+	}
+
+	static String download(final Release release, final File target, final Progress progress, final Opener opener) {
 		final File part = new File(target.getPath() + ".part");
 		if (!release.hasApk()) {
 			return LauncherText.get("update_error_no_apk");
@@ -487,23 +499,31 @@ public final class UpdateCheck {
 			if ((folder != null) && !folder.isDirectory() && !folder.mkdirs()) {
 				return LauncherText.get("update_error_folder");
 			}
+			if ((release.apkSha256 != null) && (target.length() == release.apkSize)
+					&& release.apkSha256.equals(sha256(target))) {
+				return null;
+			}
 			if (part.length() > release.apkSize) {
 				part.delete();
 			}
 			long have = part.length();
 			if (have < release.apkSize) {
 				online = true;
-				connection = open(release.apkUrl, 15000);
+				connection = opener.open(release.apkUrl, 15000);
 				if (have > 0) {
 					connection.setRequestProperty("Range", "bytes=" + have + "-");
 				}
 				final int code = connection.getResponseCode();
 				if ((code != HttpURLConnection.HTTP_OK) && (code != HttpURLConnection.HTTP_PARTIAL)) {
+					if (code == RANGE_REFUSED) {
+						part.delete();
+					}
 					return LauncherText.get("update_error_server", code);
 				}
 				if (code == HttpURLConnection.HTTP_OK) {
 					have = 0;
 				}
+				boolean tooLong = false;
 				final InputStream answer = connection.getInputStream();
 				online = false;
 				try (InputStream in = answer; RandomAccessFile out = new RandomAccessFile(part, "rw")) {
@@ -521,12 +541,20 @@ public final class UpdateCheck {
 							return "";
 						}
 						if ((have + read) > release.apkSize) {
+							tooLong = true;
 							break;
 						}
 						out.write(buffer, 0, read);
 						have += read;
 						progress.update(have, release.apkSize);
 					}
+				}
+				if (!tooLong && (have < release.apkSize)) {
+					// The server closed early; the next try goes on from here.
+					return LauncherText.get("update_error_network");
+				}
+				if (tooLong) {
+					part.delete();
 				}
 			}
 			if (part.length() != release.apkSize) {
@@ -547,7 +575,12 @@ public final class UpdateCheck {
 		}
 		catch (final IOException | RuntimeException e) {
 			LauncherLog.i("Update download failed: " + e);
-			return LauncherText.get(online ? "update_error_network" : "update_error_keep");
+			if (online) {
+				return LauncherText.get("update_error_network");
+			}
+			final File folder = target.getAbsoluteFile().getParentFile();
+			final boolean full = (folder != null) && (folder.getUsableSpace() < (release.apkSize - part.length()));
+			return LauncherText.get(full ? "import_fail_space" : "update_error_keep");
 		}
 		finally {
 			if (connection != null) {

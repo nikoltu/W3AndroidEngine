@@ -50,7 +50,7 @@ class HdLightMathTest {
 		for (final boolean menu : new boolean[] { false, true }) {
 			final String shader = MdxShaders.fsHd(menu, false);
 			assertTrue(shader.contains("getEnvironmentMapColor(worldNormal, roughness)"));
-			assertTrue(shader.contains("getEnvironmentMapColor(reflect(-viewDir, worldNormal), roughness)"));
+			assertTrue(shader.contains("getEnvironmentMapColor(mirrored, roughness)"));
 			assertTrue(shader.contains("float level = roughness * u_environmentLevels;"));
 		}
 	}

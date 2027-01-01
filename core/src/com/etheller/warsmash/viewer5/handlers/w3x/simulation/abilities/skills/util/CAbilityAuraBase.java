@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.util;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAreaTargetVisibility;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
@@ -16,12 +17,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 	private static final float AURA_PERIODIC_CHECK_TIME = 2.00f;
 	private static final int AURA_PERIODIC_CHECK_TIME_TICKS = CTimer.ceilSteps(AURA_PERIODIC_CHECK_TIME);
-	/** Measured on 1.29: 0.60 s after the aura is gained. */
-	private static final int FIRST_AREA_CHECK_TICKS = CTimer.wholeSteps(0.6f) - 1;
+	/** Measured on 1.29: 0.50 s after the aura is gained. */
+	private static final int FIRST_AREA_CHECK_TICKS = CTimer.wholeSteps(0.5f) - 1;
 	private War3ID buffId;
 	private SimulationRenderComponent fx;
 	/** 0 until the first tick that the aura works on. */
 	private int nextAreaCheck = 0;
+	/** How many values a script has set, for the buffs that were given before. */
+	@SavedDefault("0")
+	private int valuesSet;
 
 	public CAbilityAuraBase(final int handleId, final War3ID code, final War3ID alias) {
 		super(handleId, code, alias);
@@ -31,6 +35,16 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 	public final void populateData(final GameObject worldEditorAbility, final int level) {
 		this.buffId = AbstractCAbilityTypeDefinition.getBuffId(worldEditorAbility, level);
 		populateAuraData(worldEditorAbility, level);
+	}
+
+	@Override
+	public void setScriptField(final String key, final String value) {
+		super.setScriptField(key, value);
+		this.valuesSet++;
+	}
+
+	int getValuesSet() {
+		return this.valuesSet;
 	}
 
 	@Override
@@ -76,11 +90,13 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 		}
 		final int gameTurnTick = game.getGameTurnTick();
 		if (this.nextAreaCheck == 0) {
-			// Like the auras of the ability templates: the first units join 0.6 s after the aura is gained.
+			// Like the auras of the ability templates: the first units join 0.5 s after the aura is gained.
 			this.nextAreaCheck = gameTurnTick + FIRST_AREA_CHECK_TICKS;
 		}
 		if (gameTurnTick >= nextAreaCheck) {
-			game.getWorldCollision().enumUnitsInRange(source.getX(), source.getY(), getAreaOfEffect(), (enumUnit) -> {
+			// From edge to edge, as the buff looks whether its unit is still near.
+			final float reach = getAreaOfEffect() + source.getUnitType().getCollisionSize();
+			game.getWorldCollision().enumUnitsInRange(source.getX(), source.getY(), reach, (enumUnit) -> {
 				takeIn(game, source, enumUnit);
 				return false;
 			});
@@ -88,7 +104,7 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 		}
 	}
 
-	private void takeIn(final CSimulation game, final CUnit source, final CUnit enumUnit) {
+	void takeIn(final CSimulation game, final CUnit source, final CUnit enumUnit) {
 		if (enumUnit.canBeAreaTargetedBy(game, source, CAreaTargetVisibility.ANY, getTargetsAllowed())) {
 			// TODO: the below system of adding an ability instead leveling it should maybe
 			// be standardized
@@ -100,9 +116,10 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 				addNewBuff = true;
 			}
 			else {
-				if ((existingBuff.getLevel() < level) || ((existingBuff.getLevel() > level)
-						&& (existingBuff instanceof CBuffAuraBase)
-						&& ((CBuffAuraBase) existingBuff).isFrom(this))) {
+				if ((existingBuff.getLevel() < level) || ((existingBuff instanceof CBuffAuraBase)
+						&& ((CBuffAuraBase) existingBuff).isFrom(this)
+						&& ((existingBuff.getLevel() > level) || ((CBuffAuraBase) existingBuff).isOfOldNumbers()
+								|| isForOtherSide(game, source, enumUnit, (CBuffAuraBase) existingBuff)))) {
 					enumUnit.remove(game, existingBuff);
 					addNewBuff = true;
 				}
@@ -122,6 +139,12 @@ public abstract class CAbilityAuraBase extends CAbilityPassiveSpellBase {
 	protected CBuffAuraBase createBuff(final CSimulation game, final int handleId, final CUnit source,
 			final CUnit enumUnit) {
 		return createBuff(handleId, source, enumUnit);
+	}
+
+	/** For such an aura: whether the buff is what it gave the unit before one of the two changed sides. */
+	protected boolean isForOtherSide(final CSimulation game, final CUnit source, final CUnit enumUnit,
+			final CBuffAuraBase buff) {
+		return false;
 	}
 
 	protected abstract CBuffAuraBase createBuff(int handleId, CUnit source, CUnit enumUnit);

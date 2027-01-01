@@ -4,11 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 
 import org.junit.jupiter.api.Test;
 
 import com.etheller.interpreter.ast.scope.GlobalScope;
+import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.interpreter.ast.value.CodeJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
 import com.etheller.warsmash.lua.LuaRandomSource;
@@ -31,9 +34,12 @@ class LuaCodeReleaseTest {
 			"native TriggerAddCondition takes trigger t, boolexpr b returns triggercondition",
 			"native TriggerClearActions takes trigger t returns nothing",
 			"native TriggerClearConditions takes trigger t returns nothing",
+			"native ForForce takes trigger t, code c returns nothing",
+			"native Pass takes nothing returns nothing",
 			"");
 
 	private double time;
+	private LuaEnvironment passing;
 
 	private LuaEnvironment.Host host() {
 		return new LuaEnvironment.Host() {
@@ -75,9 +81,20 @@ class LuaCodeReleaseTest {
 				new Object()));
 		natives.createNative("TriggerClearActions", (arguments, scope, t) -> null);
 		natives.createNative("TriggerClearConditions", (arguments, scope, t) -> null);
+		natives.createNative("ForForce", (arguments, scope, t) -> {
+			((CodeJassValue) arguments.get(1)).callAndExecuteCapturingReturnValue(scope, TriggerExecutionScope.EMPTY,
+					"ForForce", null);
+			return null;
+		});
+		natives.createNative("Pass", (arguments, scope, t) -> {
+			this.time += 0.05;
+			this.passing.updateClock();
+			return null;
+		});
 		new SmashJassParser(new StringReader(COMMON)).scanAndParse("common.j", program);
 		program.initialize();
-		return new LuaEnvironment(globals, host());
+		this.passing = new LuaEnvironment(globals, host());
+		return this.passing;
 	}
 
 	/** What is kept a step later: the triggers that run in a step still find the code they started with. */
@@ -154,6 +171,98 @@ class LuaCodeReleaseTest {
 					"TriggerAddAction(t, function() end)");
 			assertEquals(before + 1, codes(lua));
 		}
+	}
+
+	/** A function runs to its end whatever lets go of it meanwhile, and leaves the tables with the last that held it. */
+	@Test
+	void aRunningFunctionStaysUntilNothingHoldsIt() throws Exception {
+		try (LuaEnvironment lua = environment(new JassProgram())) {
+			final int before = codes(lua);
+			lua.runEngineChunk("function _G.seen(f) return __wc.ids[f] and 'y' or 'n' end _G.log = ''");
+			run(lua,
+					"local none = CreateTrigger()",
+					"function look(f) log = log .. seen(f) end",
+					// only the call holds it, also inside itself
+					"local once, depth = nil, 0",
+					"once = function() depth = depth + 1 look(once)",
+					"  if depth < 3 then ForForce(none, once) look(once) end end",
+					"ForForce(none, once) look(once)",
+					// a trigger that holds it goes while it runs, and time goes on
+					"local t, f = CreateTrigger(), nil",
+					"f = function() TriggerAddAction(t, f) DestroyTrigger(t) look(f) Pass() look(f) end",
+					"ForForce(none, f) look(f)",
+					// what it was added to while it ran holds it from then on
+					"local kept",
+					"local u = CreateTrigger()",
+					"kept = function() TriggerAddAction(u, kept) Pass() look(kept) end",
+					"ForForce(none, kept) look(kept) ForForce(none, function() look(kept) end) look(kept)",
+					"DestroyTrigger(u) look(kept) Pass() look(kept)");
+			lua.lua().getGlobal("log");
+			assertEquals("yyyyynyynyyyyyn", lua.lua().toStringValue(-1));
+			lua.lua().pop(1);
+			assertEquals(before, codes(lua));
+		}
+	}
+
+	/** Units of a group, timers and hits run thousands of functions a second: that asks the script's state nothing. */
+	@Test
+	void whatACallHoldsIsNotCountedInTheScript() throws Exception {
+		try (LuaEnvironment lua = environment(new JassProgram())) {
+			lua.runEngineChunk("_G.calls = 0 for _, name in ipairs({'__wc_retain', '__wc_release'}) do "
+					+ "local f = _ENV[name] _ENV[name] = function(...) _G.calls = _G.calls + 1 "
+					+ "return f(...) end end");
+			lua.restore(lua.capture(), Collections.emptyList());
+			run(lua,
+					"local t = CreateTrigger()",
+					"local f = function() end",
+					"TriggerAddAction(t, f)",
+					"calls = 0",
+					"for i = 1, 1000 do ForForce(t, f) end",
+					"seen = calls",
+					"DestroyTrigger(t)");
+			lua.lua().getGlobal("seen");
+			assertEquals(0, lua.lua().toInteger(-1));
+			lua.lua().pop(1);
+		}
+	}
+
+	/** A save numbers the threads that wait in the order they began, whichever of them ended before. */
+	@Test
+	void threadsThatWaitAreSavedInTheOrderTheyBegan() throws Exception {
+		try (LuaEnvironment lua = environment(new JassProgram())) {
+			final int code = lua.loadChunk("return 1".getBytes(StandardCharsets.UTF_8), "test").getId();
+			final LuaContinuation[] threads = new LuaContinuation[6];
+			for (int i = 0; i < threads.length; i++) {
+				threads[i] = new LuaContinuation(lua, code);
+				if (i == 5) {
+					// ends without having begun
+					lua.finished(threads[i]);
+					continue;
+				}
+				threads[i].attach(lua.newCoroutine(code));
+			}
+			assertEquals("1 2 3 4 5 -1", saved(lua, threads));
+			lua.finished(threads[2]);
+			assertEquals("1 2 3 3 4 -1", saved(lua, threads));
+			lua.finished(threads[0]);
+			lua.finished(threads[4]);
+			lua.finished(threads[4]);
+			assertEquals("1 1 3 2 4 -1", saved(lua, threads));
+			lua.started(threads[0]);
+			assertEquals("3 1 3 2 4 -1", saved(lua, threads));
+			lua.restore(lua.capture(), Collections.emptyList());
+			lua.started(threads[4]);
+			assertEquals("3 1 3 2 1 -1", saved(lua, threads));
+		}
+	}
+
+	private static String saved(final LuaEnvironment lua, final LuaContinuation[] threads) {
+		lua.capture();
+		final StringBuilder places = new StringBuilder();
+		for (final LuaContinuation thread : threads) {
+			places.append(places.length() == 0 ? "" : " ").append(thread.getSaveIndex());
+		}
+		return places.toString();
 	}
 
 	/** The functions of a script written out from JASS are always there: no call into Lua counts what holds them. */

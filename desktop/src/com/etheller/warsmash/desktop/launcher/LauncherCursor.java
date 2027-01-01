@@ -180,6 +180,11 @@ final class LauncherCursor implements CanvasProvider {
 		this.arrowHidden = true;
 	}
 
+	/** Whether only the mouse moves it. */
+	boolean isStill() {
+		return (this.instance == null) || this.instance.isSequenceStill();
+	}
+
 	/** Gives the window its system arrow back, for a screen that draws no cursor of its own. */
 	void showArrow() {
 		if (this.arrowHidden) {

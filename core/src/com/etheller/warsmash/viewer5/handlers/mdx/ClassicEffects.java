@@ -5,19 +5,26 @@ import java.lang.reflect.Array;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.ModelViewer;
+import com.etheller.warsmash.viewer5.handlers.mdx.pkb.PkbCache;
+import com.etheller.warsmash.viewer5.handlers.mdx.pkb.PkbEmitters;
 import com.hiveworkshop.rms.parsers.mdlx.AnimationMap;
 import com.hiveworkshop.rms.parsers.mdlx.InterpolationType;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxAnimatedObject;
@@ -41,7 +48,8 @@ import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxTimeline;
  * ({@code CORN} chunk) that this engine cannot play, so a model with only those draws nothing. The Classic data has
  * the same model with particle emitters, ribbons and event objects, which are drawn instead: a model without any
  * geometry that shows is replaced by the Classic one, and a model with geometry (a doodad, a building, a unit) keeps
- * its own meshes and takes the Classic emitters, attached to the bones of the same name.
+ * its own meshes and takes the Classic emitters, attached to the bones of the same name. A viewer with a
+ * {@link PkbCache} shows the effect files that fit the engine's particles, and these stand-ins only for the others.
  */
 final class ClassicEffects {
 	private ClassicEffects() {
@@ -78,6 +86,22 @@ final class ClassicEffects {
 		}
 	}
 
+	/** Reads the effect files of the model on the helper thread that parsed it. */
+	static void prepare(final PkbCache effectFiles, final DataSource dataSource, final MdlxModel model) {
+		if ((model.getVersion() <= 800) || model.particleEmittersPopcorn.isEmpty() || (emissionScale <= 0)) {
+			return;
+		}
+		final LayeredDataSource layered = findLayered(dataSource);
+		if (layered == null) {
+			return;
+		}
+		for (final MdlxParticleEmitterPopcorn popcorn : model.particleEmittersPopcorn) {
+			if (isPlayable(popcorn)) {
+				effectFiles.prepare(popcorn.path, dataSource, LayeredDataSource.graphicsOf(layered));
+			}
+		}
+	}
+
 	static MdlxModel resolve(final ModelViewer viewer, final String path, final MdlxModel model) {
 		if ((model.getVersion() <= 800) || model.particleEmittersPopcorn.isEmpty() || (path == null)
 				|| path.isEmpty()) {
@@ -85,6 +109,10 @@ final class ClassicEffects {
 		}
 		final LayeredDataSource layered = findLayered(viewer.dataSource);
 		if (layered == null) {
+			return model;
+		}
+		final Set<MdlxParticleEmitterPopcorn> played = playFiles(viewer, LayeredDataSource.graphicsOf(layered), model);
+		if (played.size() == model.particleEmittersPopcorn.size()) {
 			return model;
 		}
 		MdlxModel classic = null;
@@ -105,12 +133,56 @@ final class ClassicEffects {
 		}
 		if (emissionScale > 0) {
 			addHeroGlow(model);
-			final boolean grafted = (classic != null) && graft(model, classic);
+			if (!played.isEmpty() && onlyHeroGlowLeft(model, played)) {
+				return model;
+			}
+			final boolean grafted = (classic != null) && graft(model, classic, played);
 			if (!grafted) {
-				synthesize(viewer, model);
+				synthesize(viewer, model, played);
 			}
 		}
 		return model;
+	}
+
+	/** Whether the effect file of the node is asked for; one that emits nothing by itself would replace a stand-in. */
+	private static boolean isPlayable(final MdlxParticleEmitterPopcorn popcorn) {
+		return !isHeroGlow(popcorn) && !popcorn.path.isEmpty() && (popcorn.emissionRate > 0);
+	}
+
+	/** Adds the emitters of the effect files that the engine can show; the nodes that need no stand-in any more. */
+	private static Set<MdlxParticleEmitterPopcorn> playFiles(final ModelViewer viewer, final GraphicsSet graphics,
+			final MdlxModel model) {
+		final PkbCache effectFiles = viewer.getEffectFiles();
+		final float scale = emissionScale;
+		if ((effectFiles == null) || (scale <= 0)) {
+			return Collections.emptySet();
+		}
+		final Set<MdlxParticleEmitterPopcorn> played = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (final MdlxParticleEmitterPopcorn popcorn : model.particleEmittersPopcorn) {
+			if (!isPlayable(popcorn)) {
+				continue;
+			}
+			final int first = model.particleEmitters2.size();
+			if ((PkbEmitters.add(model, popcorn, effectFiles.find(popcorn.path, viewer.dataSource, graphics),
+					viewer.dataSource) > 0) || effectFiles.isEmptyEffect(popcorn.path, viewer.dataSource, graphics)) {
+				played.add(popcorn);
+			}
+			for (int i = first; i < model.particleEmitters2.size(); i++) {
+				final MdlxParticleEmitter2 emitter = model.particleEmitters2.get(i);
+				emitter.emissionRate *= scale;
+				scaleTimeline(emitter, AnimationMap.KP2E.getWar3id(), scale);
+			}
+		}
+		return played;
+	}
+
+	private static boolean onlyHeroGlowLeft(final MdlxModel model, final Set<MdlxParticleEmitterPopcorn> played) {
+		for (final MdlxParticleEmitterPopcorn popcorn : model.particleEmittersPopcorn) {
+			if (!played.contains(popcorn) && !isHeroGlow(popcorn)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -259,7 +331,7 @@ final class ClassicEffects {
 		}
 		final List<MdlxSequence> off = new ArrayList<>();
 		for (final MdlxSequence sequence : model.sequences) {
-			if (!shownByGuide(glow.animationVisiblityGuide, sequence.name)) {
+			if (!PkbEmitters.shownByGuide(glow.animationVisiblityGuide, sequence.name)) {
 				off.add(sequence);
 			}
 		}
@@ -302,23 +374,6 @@ final class ClassicEffects {
 		model.particleEmitters2.add(emitter);
 	}
 
-	/** Whether the "Always=On,Death=Off" text of a popcorn emitter shows it in a sequence; the later entry counts. */
-	static boolean shownByGuide(final String guide, final String sequenceName) {
-		final String name = sequenceName.trim().toLowerCase(Locale.ROOT);
-		boolean shown = true;
-		for (final String entry : guide.toLowerCase(Locale.ROOT).split(",")) {
-			final int equals = entry.indexOf('=');
-			if (equals == -1) {
-				continue;
-			}
-			final String key = entry.substring(0, equals).trim();
-			if (key.equals("always") || name.equals(key) || name.startsWith(key + " ")) {
-				shown = entry.substring(equals + 1).trim().equals("on");
-			}
-		}
-		return shown;
-	}
-
 	private static int nextObjectId(final MdlxModel model) {
 		int nextId = 0;
 		for (final MdlxGenericObject node : nodes(model)) {
@@ -342,8 +397,13 @@ final class ClassicEffects {
 		return nodes;
 	}
 
-	/** Adds the particle emitters and ribbons of the Classic model to the model; whether there were any. */
-	static boolean graft(final MdlxModel model, final MdlxModel classic) {
+	/**
+	 * Adds the particle emitters and ribbons of the Classic model to the model; whether there were any.
+	 *
+	 * @param played the popcorn emitters whose Classic counterparts are left out
+	 */
+	static boolean graft(final MdlxModel model, final MdlxModel classic,
+			final Set<MdlxParticleEmitterPopcorn> played) {
 		if (classic.particleEmitters.isEmpty() && classic.particleEmitters2.isEmpty()
 				&& classic.ribbonEmitters.isEmpty()) {
 			return false;
@@ -374,6 +434,23 @@ final class ClassicEffects {
 		for (final MdlxGenericObject node : classicNodes) {
 			classicById.put(node.objectId, node);
 		}
+		final List<MdlxParticleEmitterPopcorn> popcorn;
+		if (played.isEmpty()) {
+			popcorn = model.particleEmittersPopcorn;
+		}
+		else {
+			popcorn = new ArrayList<>(model.particleEmittersPopcorn);
+			popcorn.removeAll(played);
+			final Predicate<MdlxGenericObject> replaced = emitter -> isReplaced(
+					nearestNamed(emitter, classicById, idByName), idByName, played, popcorn);
+			classic.particleEmitters.removeIf(replaced);
+			classic.particleEmitters2.removeIf(replaced);
+			classic.ribbonEmitters.removeIf(replaced);
+			if (classic.particleEmitters.isEmpty() && classic.particleEmitters2.isEmpty()
+					&& classic.ribbonEmitters.isEmpty()) {
+				return false;
+			}
+		}
 
 		final SequenceMap sequences = new SequenceMap(classic.sequences, model.sequences, model.globalSequences.size());
 		final int textureBase = model.textures.size();
@@ -402,7 +479,6 @@ final class ClassicEffects {
 			model.pivotPoints.add(new float[3]);
 		}
 		final float scale = emissionScale;
-		final List<MdlxParticleEmitterPopcorn> popcorn = model.particleEmittersPopcorn;
 		for (final MdlxParticleEmitter emitter : classic.particleEmitters) {
 			place(model, emitter, nextId++, classic, classicById, idByName, sequences);
 			emitter.emissionRate *= scale;
@@ -429,6 +505,23 @@ final class ClassicEffects {
 		return true;
 	}
 
+	/** Whether the Classic emitter would stand on the bone of a played effect, and not of one that needs it. */
+	private static boolean isReplaced(final MdlxGenericObject bone, final Map<String, Integer> idByName,
+			final Set<MdlxParticleEmitterPopcorn> played, final List<MdlxParticleEmitterPopcorn> others) {
+		final int parentId = bone == null ? -1 : idByName.get(bone.name.toLowerCase(Locale.ROOT));
+		for (final MdlxParticleEmitterPopcorn other : others) {
+			if ((other.parentId == parentId) && !isHeroGlow(other)) {
+				return false;
+			}
+		}
+		for (final MdlxParticleEmitterPopcorn popcorn : played) {
+			if (popcorn.parentId == parentId) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static void scaleTimeline(final MdlxAnimatedObject object, final War3ID name, final float scale) {
 		if (scale == 1) {
 			return;
@@ -446,7 +539,8 @@ final class ClassicEffects {
 	 * speed and color, with its visibility and rate tracks, so that something shows in its place. The PopcornFX effect
 	 * itself is not played.
 	 */
-	private static void synthesize(final ModelViewer viewer, final MdlxModel model) {
+	private static void synthesize(final ModelViewer viewer, final MdlxModel model,
+			final Set<MdlxParticleEmitterPopcorn> played) {
 		final String texture = viewer.dataSource.findFirst(GLOW_TEXTURE, GLOW_TEXTURE_ALT);
 		if (texture == null) {
 			return;
@@ -467,7 +561,7 @@ final class ClassicEffects {
 			if (count == MAX_FALLBACK_EMITTERS) {
 				break;
 			}
-			if (isHeroGlow(popcorn)) {
+			if (isHeroGlow(popcorn) || played.contains(popcorn)) {
 				continue;
 			}
 			final MdlxTimeline<?> rate = findTimeline(popcorn, AnimationMap.KPPE.getWar3id());
@@ -554,25 +648,27 @@ final class ClassicEffects {
 		to.timelines.add(copy);
 	}
 
+	/** The nearest node up the Classic chain that the model has by name; null when there is none. */
+	private static MdlxGenericObject nearestNamed(final MdlxGenericObject emitter,
+			final Map<Integer, MdlxGenericObject> classicById, final Map<String, Integer> idByName) {
+		int parent = emitter.parentId;
+		while ((parent != -1) && (parent != emitter.objectId)) {
+			final MdlxGenericObject node = classicById.get(parent);
+			if ((node == null) || idByName.containsKey(node.name.toLowerCase(Locale.ROOT))) {
+				return node;
+			}
+			parent = node.parentId;
+		}
+		return null;
+	}
+
 	private static void place(final MdlxModel model, final MdlxGenericObject emitter, final int id,
 			final MdlxModel classic, final Map<Integer, MdlxGenericObject> classicById,
 			final Map<String, Integer> idByName, final SequenceMap sequences) {
 		final int classicId = emitter.objectId;
-		int parent = emitter.parentId;
-		// The nearest bone up the Classic chain that the model has by name.
-		int parentId = -1;
-		while ((parent != -1) && (parent != classicId)) {
-			final MdlxGenericObject node = classicById.get(parent);
-			if (node == null) {
-				break;
-			}
-			final Integer found = idByName.get(node.name.toLowerCase(Locale.ROOT));
-			if (found != null) {
-				parentId = found;
-				break;
-			}
-			parent = node.parentId;
-		}
+		final MdlxGenericObject bone = nearestNamed(emitter, classicById, idByName);
+		final int parent = bone == null ? -1 : bone.objectId;
+		final int parentId = bone == null ? -1 : idByName.get(bone.name.toLowerCase(Locale.ROOT));
 		final float[] pivot = classicId < classic.pivotPoints.size() ? classic.pivotPoints.get(classicId).clone()
 				: new float[3];
 		// The bone of a Reforged model can stand far from where the Classic bone of that name does (a taller body, a

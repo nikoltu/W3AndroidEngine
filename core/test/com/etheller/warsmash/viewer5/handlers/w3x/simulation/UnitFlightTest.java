@@ -530,7 +530,9 @@ class UnitFlightTest {
 
 	private CUnit hero(final War3ID type, final int owner, final float x) {
 		final CUnit unit = create(type, owner, x, Y);
-		unit.getAbilities().add(TestObjects.allocate(CAbilityHero.class));
+		final CAbilityHero hero = TestObjects.allocate(CAbilityHero.class);
+		unit.getAbilities().add(hero);
+		unit.onAbilityListChanged(hero);
 		TestObjects.set(TestObjects.get(unit, "auto"), "autoAttack", false);
 		return unit;
 	}

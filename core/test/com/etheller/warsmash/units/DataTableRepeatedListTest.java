@@ -35,6 +35,14 @@ class DataTableRepeatedListTest {
 	}
 
 	@Test
+	void anEmptyListGivenAgainTakesWhatTheLaterLineNames() throws Exception {
+		final DataTable table = new DataTable(StringBundle.EMPTY);
+		table.readTXT(stream("[nmrk]\r\nSellunits=\r\nSellunits=hfoo,hpea\r\nTrains=\r\nTrains=\r\n"), true);
+		assertEquals(Arrays.asList("hfoo", "hpea"), table.get("nmrk").getFieldAsList("Sellunits"));
+		assertEquals("", table.get("nmrk").getField("Trains"));
+	}
+
+	@Test
 	void aMultiLevelUpgradeKeepsItsEmptyFirstRequirement() throws Exception {
 		final DataTable table = new DataTable(StringBundle.EMPTY);
 		table.readTXT(stream("[Rune]\r\nArt=a.blp,b.blp\r\nButtonpos=0,2\r\nRequirescount=2\r\nRequires=\r\n"

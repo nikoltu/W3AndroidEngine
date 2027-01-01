@@ -22,6 +22,8 @@ public class FontGeneratorHolder {
 	private static final int MAX_READING_SIZE = 32;
 	/** The missing glyph and printable ASCII; accents and other scripts come with the first text that has them. */
 	private static final String BASIC_CHARS = basicChars();
+	/** A font for titles and numbers starts with the missing glyph and the space. */
+	private static final String FIRST_CHARS = "\u0000 ";
 	private final FreeTypeFontGenerator generator;
 	private final IntMap<BitmapFont> sizeToFont;
 	/** The fonts whose users set the scale for each text, by glyph size. */
@@ -144,8 +146,10 @@ public class FontGeneratorHolder {
 
 	/** A font to be drawn at another size than its glyphs', so not at whole pixels only. */
 	private BitmapFont createSmooth(final FreeTypeFontParameter requested, final int glyphSize) {
-		final FreeTypeFontParameter parameter = copyOf(requested);
+		final FreeTypeFontParameter parameter = copyInto(requested,
+				new UnroundedAdvanceFontGenerator.OutlineSpacing());
 		parameter.size = glyphSize;
+		parameter.kerning = false;
 		parameter.minFilter = TextureFilter.Linear;
 		parameter.magFilter = TextureFilter.Linear;
 		final BitmapFont font = create(parameter);
@@ -159,7 +163,13 @@ public class FontGeneratorHolder {
 	 * on the wrong baseline and at the wrong scale.
 	 */
 	private static FreeTypeFontParameter copyOf(final FreeTypeFontParameter source) {
-		final FreeTypeFontParameter copy = new FreeTypeFontParameter();
+		return copyInto(source, source instanceof UnroundedAdvanceFontGenerator.OutlineSpacing
+				? new UnroundedAdvanceFontGenerator.OutlineSpacing()
+				: new FreeTypeFontParameter());
+	}
+
+	private static FreeTypeFontParameter copyInto(final FreeTypeFontParameter source,
+			final FreeTypeFontParameter copy) {
 		copy.size = source.size;
 		copy.mono = source.mono;
 		copy.hinting = source.hinting;
@@ -193,10 +203,15 @@ public class FontGeneratorHolder {
 	private BitmapFont create(final FreeTypeFontParameter requested) {
 		final FreeTypeFontParameter parameter = copyOf(requested);
 		if (FreeTypeFontGenerator.DEFAULT_CHARS.equals(parameter.characters)) {
-			parameter.characters = BASIC_CHARS;
+			parameter.characters = parameter.size > MAX_READING_SIZE ? FIRST_CHARS : BASIC_CHARS;
 		}
 		parameter.incremental = true; //enable incremental to support non-ascii characters like chinese when free-type fonts contains the char.
 		final int limit = FreeTypeFontGenerator.getMaxTextureSize();
+		// a glyph has to fit on a page, with its padding: larger text is drawn from the largest that do
+		final int largest = limit / 2;
+		if (parameter.size > largest) {
+			parameter.size = largest;
+		}
 		int page = pageSize(parameter.size, limit);
 		BitmapFont font;
 		try {
@@ -216,6 +231,9 @@ public class FontGeneratorHolder {
 		}
 		// Warcraft III puts lines one font height apart, closer than the font's own ascent and descent.
 		font.getData().setLineHeight(parameter.size);
+		if (requested.size > parameter.size) {
+			font.getData().setScale((float) requested.size / parameter.size);
+		}
 		return font;
 	}
 
@@ -255,8 +273,14 @@ public class FontGeneratorHolder {
 	 * the memory of the game for a font that uses a few kilobytes of it. The page is the smallest power of two that
 	 * holds the basic set (about 96 glyphs of half a size wide and seven tenths of it high) with a fifth to spare; the
 	 * glyphs of other scripts that come later get further pages.
+	 *
+	 * A font for titles and numbers has only the letters its texts show: the basic set of one of 90 pixels took 8 MB, of
+	 * one of 360 pixels 49 MB, and a script that lets a title grow asks for a font of every size on the way.
 	 */
 	private static int pageSize(final int fontSize, final int limit) {
+		if (fontSize > MAX_READING_SIZE) {
+			return Math.min(limit, Math.max(MIN_PAGE_SIZE, MathUtils.nextPowerOfTwo(2 * fontSize)));
+		}
 		final double size = Math.max(1, fontSize);
 		final double area = 96 * ((0.5 * size) + 2) * ((0.7 * size) + 2) * 1.2;
 		final int wanted = MathUtils.nextPowerOfTwo((int) Math.ceil(Math.sqrt(area)));

@@ -2,11 +2,11 @@ package com.etheller.warsmash.viewer5.gl;
 
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.GL30;
+import com.etheller.warsmash.util.OffHeapBlock;
 
 public class DataTexture {
 	public GL20 gl;
@@ -17,6 +17,7 @@ public class DataTexture {
 	public int height = 0;
 	/** How many uploads in a row may be skipped; a texture the driver lost is refilled by the next one after that. */
 	private static final int REFRESH_UPLOADS = 120;
+	private static final int ZEROS_CHUNK = 1 << 13;
 
 	public DataTexture(final GL20 gl, final int channels, final int width, final int height) {
 		this.gl = gl;
@@ -46,8 +47,10 @@ public class DataTexture {
 			gl.glBindTexture(GL20.GL_TEXTURE_2D, this.texture);
 			// The uploads fill only the rows in use, and a texture made without data holds whatever the driver's
 			// memory held (zeros on a desktop, often not on a phone); the rest is made zero, which reads as no light.
+			final OffHeapBlock zeros = zeros(this.width * this.height * (this.format == GL20.GL_RGB ? 3 : 4));
 			gl.glTexImage2D(GL20.GL_TEXTURE_2D, 0, this.internalFormat, this.width, this.height, 0, this.format,
-					GL20.GL_FLOAT, zeros(this.width * this.height * (this.format == GL20.GL_RGB ? 3 : 4)));
+					GL20.GL_FLOAT, zeros.buffer().asFloatBuffer());
+			zeros.free();
 		}
 
 	}
@@ -58,8 +61,15 @@ public class DataTexture {
 		reserve(this.width, height);
 	}
 
-	private static FloatBuffer zeros(final int floats) {
-		return ByteBuffer.allocateDirect(floats * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+	private static OffHeapBlock zeros(final int floats) {
+		final OffHeapBlock block = OffHeapBlock.allocate(floats * 4);
+		final ByteBuffer buffer = block.buffer();
+		final byte[] none = new byte[Math.min(floats * 4, ZEROS_CHUNK)];
+		while (buffer.hasRemaining()) {
+			buffer.put(none, 0, Math.min(none.length, buffer.remaining()));
+		}
+		buffer.clear();
+		return block;
 	}
 
 	public void dispose() {

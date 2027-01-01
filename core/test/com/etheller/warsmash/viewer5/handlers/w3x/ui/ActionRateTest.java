@@ -48,7 +48,7 @@ class ActionRateTest {
 
 	@Test
 	void whatTheInterfaceOrdersOfItselfIsNoAction() {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		final ActionRate rate = new ActionRate();
 		TestObjects.set(ui, "actionRate", rate);
 		final Graphics before = Gdx.graphics;
@@ -69,7 +69,7 @@ class ActionRateTest {
 
 	@Test
 	void theStickWaitsForASpellButNotForAnOrderTheWalkGoesOnWith() {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		final int[] walksOn = { OrderIds.move, OrderIds.talentChoice(0, 0), OrderIds.talentChoice(59, 15), OrderIds.equipItem(8),
 			OrderIds.stowItem(0), OrderIds.stowItem(999), OrderIds.itemDragFirst(false), OrderIds.itemDragFirst(true) + 8 };
 		for (final int order : walksOn) {
@@ -86,7 +86,7 @@ class ActionRateTest {
 	/** A map that keeps the hero selected by a timer would otherwise count for the player every time. */
 	@Test
 	void whatAScriptSelectsIsNoAction() {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		final ActionRate rate = new ActionRate();
 		TestObjects.set(ui, "actionRate", rate);
 		final MeleeUIInput input = new MeleeUIInput(ui);

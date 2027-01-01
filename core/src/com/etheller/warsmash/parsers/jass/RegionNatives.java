@@ -452,6 +452,9 @@ final class RegionNatives extends CommonNatives {
 					final War3ID goldMineRawcode = War3ID.fromString("ngol");
 					final CUnit blightedMine = this.simulation.createUnitSimple(
 							blightedMineRawcode, player.getId(), (float) x, (float) y, (float) facing);
+					if (blightedMine == null) {
+						return unitType.getNullValue();
+					}
 					// Not createUnitSimple: the blighted mine already stands here, so the hidden one would be moved
 					// off it and its pathing would block building around the Necropolis.
 					final CUnit goldMine = this.simulation.createUnit(goldMineRawcode,

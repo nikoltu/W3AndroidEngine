@@ -4,6 +4,7 @@ import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.StandardOpenOption;
+import java.util.function.BooleanSupplier;
 
 import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.utils.GdxRuntimeException;
@@ -12,6 +13,7 @@ import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ChecksumSteps;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CGameCache;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayHeader;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayRecorder;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.replay.CReplayWriter;
@@ -24,17 +26,21 @@ import net.warsmash.util.FileClaim;
  */
 public final class ReplayRecording implements ReplaySession {
 	private final CReplayRecorder recorder;
+	private final CReplayHeader header;
 	private final FileHandle written;
 	private final FileHandle target;
 	/** Keeps the written file from other programs until it has its place; null for a file that is not shared. */
 	private final FileClaim claim;
+	/** Asked when the game's replay has its place: whether a copy of its own is kept too. */
+	private BooleanSupplier copyKept = () -> false;
 	private boolean closed;
 	private boolean notSaved;
-	private boolean lost;
+	private volatile boolean lost;
 
 	ReplayRecording(final CSimulation simulation, final CReplayHeader header, final FileHandle written,
 			final FileHandle target, final ChecksumSteps checksum, final FileClaim claim) throws IOException {
 		this.claim = claim;
+		this.header = header;
 		this.written = written;
 		this.target = target;
 		written.parent().mkdirs();
@@ -43,7 +49,11 @@ public final class ReplayRecording implements ReplaySession {
 		final CReplayWriter writer = CReplayWriter.inBackground(new BufferedOutputStream(written.write(false)),
 				header);
 		this.recorder = new CReplayRecorder(simulation, writer, checksum);
-		CGameCache.setDisk(this.recorder.recordingDisk(CGameCache.profileDisk()));
+		CGameCache.setDisk(this.recorder.recordingDisk(CGameCache.diskOf(header.isNetworkGame())));
+	}
+
+	void keepCopyIf(final BooleanSupplier kept) {
+		this.copyKept = kept;
 	}
 
 	@Override
@@ -101,11 +111,31 @@ public final class ReplayRecording implements ReplaySession {
 
 	@Override
 	public synchronized void close() {
+		if (endRecording()) {
+			keepFile();
+		}
+	}
+
+	/** The last writes may have to wait for the disk, and the replay is only then on it and can take its place. */
+	@Override
+	public synchronized void closeWithGame() {
+		if (endRecording()) {
+			CSaveStorage.runAfterBackgroundWrites(this::keepFile);
+		}
+	}
+
+	/** @return false when it was closed before */
+	private boolean endRecording() {
 		if (this.closed) {
-			return;
+			return false;
 		}
 		this.closed = true;
 		CGameCache.setDisk(null);
+		this.recorder.finish();
+		return true;
+	}
+
+	private void keepFile() {
 		try {
 			finish();
 		}
@@ -126,7 +156,6 @@ public final class ReplayRecording implements ReplaySession {
 	}
 
 	private void finish() {
-		this.recorder.finish();
 		final boolean complete = this.recorder.isEnded();
 		if (!complete) {
 			// What was written stays as the replay of a game that was cut off, and the replay in the place is another
@@ -162,7 +191,21 @@ public final class ReplayRecording implements ReplaySession {
 				this.lost = true;
 				this.written.delete();
 				marks.delete();
+				return;
 			}
+			keepCopy();
+		}
+	}
+
+	private void keepCopy() {
+		if (!this.copyKept.getAsBoolean()) {
+			return;
+		}
+		try {
+			GameReplays.keepCopy(this.target, this.header);
+		}
+		catch (final IOException | RuntimeException e) {
+			Log.error("No copy of the replay could be kept: " + e.getMessage());
 		}
 	}
 
@@ -188,16 +231,14 @@ public final class ReplayRecording implements ReplaySession {
 	 */
 	public FileHandle saveAs(final String name) {
 		close();
+		CSaveStorage.finishBackgroundWrites();
 		if (!isSaved() || !this.target.exists()) {
 			return null;
 		}
 		final FileHandle copy = GameReplays.folder().child(name + GameReplays.EXTENSION);
 		try {
 			AtomicFileWrite.copy(this.target.file(), copy.file());
-			final FileHandle marks = GameMarks.of(this.target);
-			if (marks.exists()) {
-				AtomicFileWrite.copy(marks.file(), GameMarks.of(copy).file());
-			}
+			GameMarks.follow(this.target.file(), copy.file(), false);
 		}
 		catch (final IOException e) {
 			Log.error("The replay could not be saved as " + name + ": " + e.getMessage());

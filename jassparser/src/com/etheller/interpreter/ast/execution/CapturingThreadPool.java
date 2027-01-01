@@ -53,15 +53,19 @@ public final class CapturingThreadPool {
 	/** The frame for a call the function of the caller's frame makes, with the arguments taken from that frame. */
 	public JassStackFrame beginCall(final JassStackFrame caller, final int argumentCount,
 			final int returnAddressInstructionPtr) {
+		final JassStackFrame frame = takeFrame(argumentCount);
+		frame.beginCall(caller, argumentCount, returnAddressInstructionPtr);
+		return frame;
+	}
+
+	/** An empty frame, for a call whose arguments are put straight into it. */
+	public JassStackFrame takeFrame(final int argumentCount) {
 		if (--this.callsLeft == 0) {
 			this.callsLeft = CALLS_PER_GENERATION;
 			this.idleFrameCount = 0;
 			Arrays.fill(this.idleFrames, null);
 		}
-		final JassStackFrame frame = this.idleFrameCount == 0 ? new JassStackFrame(argumentCount)
-				: this.idleFrames[--this.idleFrameCount];
-		frame.beginCall(caller, argumentCount, returnAddressInstructionPtr);
-		return frame;
+		return this.idleFrameCount == 0 ? new JassStackFrame(argumentCount) : this.idleFrames[--this.idleFrameCount];
 	}
 
 	/**

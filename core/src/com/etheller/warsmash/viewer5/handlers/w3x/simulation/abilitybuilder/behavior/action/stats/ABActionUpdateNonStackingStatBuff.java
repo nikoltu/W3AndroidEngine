@@ -20,6 +20,10 @@ public class ABActionUpdateNonStackingStatBuff implements ABSingleAction {
 	public void runAction(final CSimulation game, final CUnit caster, final Map<String, Object> localStore,
 			final int castId) {
 		final NonStackingStatBuff buffObj = this.buff.callback(game, caster, localStore, castId);
+		if (buffObj == null) {
+			// An ability switched off from the start makes its bonus, with the numbers of then, when it is switched on.
+			return;
+		}
 		buffObj.setValue(this.value.callback(game, caster, localStore, castId));
 	}
 

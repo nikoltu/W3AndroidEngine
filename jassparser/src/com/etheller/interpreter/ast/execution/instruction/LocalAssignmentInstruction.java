@@ -10,10 +10,13 @@ public class LocalAssignmentInstruction implements JassInstruction {
 		this.localId = localId;
 	}
 
+	void run(final JassThread thread, final JassValue value) {
+		thread.stackFrame.assign(this.localId, value);
+	}
+
 	@Override
 	public void run(final JassThread thread) {
-		final JassValue value = thread.stackFrame.pop();
-		thread.stackFrame.assign(this.localId, value);
+		run(thread, thread.stackFrame.pop());
 	}
 
 	@Override

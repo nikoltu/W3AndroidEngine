@@ -7,6 +7,8 @@ import java.util.Arrays;
  * is built. Reader: the render thread.
  */
 public final class PlayerPanelState {
+	/** Whether the panel was written for a player at all: one with nothing left has zero in everything too. */
+	public boolean written;
 	public int playerIndex;
 	public int gold;
 	public int lumber;
@@ -96,6 +98,7 @@ public final class PlayerPanelState {
 	}
 
 	public void clear() {
+		written = false;
 		playerIndex = 0;
 		gold = 0;
 		lumber = 0;
@@ -111,6 +114,7 @@ public final class PlayerPanelState {
 	}
 
 	public void copyFrom(final PlayerPanelState other) {
+		written = other.written;
 		playerIndex = other.playerIndex;
 		gold = other.gold;
 		lumber = other.lumber;

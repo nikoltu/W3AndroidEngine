@@ -8,7 +8,7 @@ import com.etheller.interpreter.ast.util.EventLists;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.trigger.RemovableTriggerEvent;
 import com.etheller.interpreter.ast.scope.trigger.Trigger;
-import com.etheller.interpreter.ast.util.AllocatedHandle;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CommandedHandle;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -23,7 +23,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerJass
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.JassGameEventsWar3;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.FrameTextFit;
 
-public class CScriptDialog extends AllocatedHandle {
+public class CScriptDialog extends CommandedHandle {
 	private static final float LOST_TITLE_HEIGHT = 0.0001f;
 	private final GlobalScope globalScope;
 	private SimpleFrame scriptDialogFrame;
@@ -99,6 +99,16 @@ public class CScriptDialog extends AllocatedHandle {
 
 	public boolean isVisible() {
 		return this.visible;
+	}
+
+	/** The buttons go from the dialog; a script may keep their handles, which then keep no frames in memory. */
+	public List<CScriptDialogButton> takeButtons() {
+		final List<CScriptDialogButton> taken = new ArrayList<>(this.buttons);
+		this.buttons.clear();
+		for (final CScriptDialogButton button : taken) {
+			button.attachFrames(null, null);
+		}
+		return taken;
 	}
 
 	public void reset(final SimpleFrame scriptDialogFrame, final StringFrame scriptDialogTextFrame) {

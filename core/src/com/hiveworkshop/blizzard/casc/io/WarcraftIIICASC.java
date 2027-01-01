@@ -271,7 +271,7 @@ public class WarcraftIIICASC implements AutoCloseable {
 		int productFieldIndex = buildInfo.getFieldIndex("Product");
 		int recordIndex = 0;
 		for (; recordIndex < recordCount; recordIndex += 1) {
-			if (Integer.parseInt(buildInfo.getField(recordIndex, activeFiledIndex)) == 1) {
+			if ("1".equals(buildInfo.getField(recordIndex, activeFiledIndex))) {
 				if(productFieldIndex == -1 || product == null || product.equals(buildInfo.getField(recordIndex, productFieldIndex))) {
 					break;
 				}

@@ -165,6 +165,7 @@ class MapIssueTest {
 			assertEquals(issue, MapIssue.ofFailure(refused));
 			assertEquals(issue, MapIssue.ofFailure(new RuntimeException("wrapped", refused)));
 			assertEquals(issue.english + " (Maps\\a.w3x)", GameResult.describeFailure(refused));
+			assertEquals(issue.message + " (Maps\\a.w3x)", GameResult.describeFailure(refused, (name, places) -> name));
 		}
 		assertEquals(MapIssue.NONE, MapIssue.ofFailure(new java.io.IOException("other")));
 		assertEquals(MapIssue.NONE, MapIssue.ofFailure(null));

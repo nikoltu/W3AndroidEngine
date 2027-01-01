@@ -14,7 +14,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.viewport.Viewport;
-import com.badlogic.gdx.utils.TimeUtils;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.AnchorDefinition;
 import com.etheller.warsmash.parsers.fdf.datamodel.FramePoint;
@@ -29,14 +29,17 @@ import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.parsers.fdf.frames.TextureFrame;
 import com.etheller.warsmash.parsers.fdf.frames.UIFrame;
 import com.etheller.warsmash.util.FastNumberFormat;
+import com.etheller.warsmash.util.SteadyClock;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
+import com.etheller.warsmash.viewer5.handlers.mdx.Sequence;
 import com.etheller.warsmash.viewer5.handlers.mdx.SequenceLoopMode;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.PrimaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
+import com.etheller.warsmash.viewer5.handlers.w3x.IndexedSequence;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.UnitSound;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
@@ -127,6 +130,9 @@ final class MeleeUIInfoPanel {
 
 	final MeleeUI ui;
 
+	/** The attack and the armor of a unit stand in one column, what else it has in another. */
+	private static final float COLUMN_WIDTH = 0.1f;
+
 	MeleeUIInfoPanel(final MeleeUI ui) {
 		this.ui = ui;
 	}
@@ -162,6 +168,7 @@ final class MeleeUIInfoPanel {
 		final float infoPanelUnitDetailHeight = GameUI.convertY(this.ui.uiViewport, 0.120f);
 		this.ui.smashSimpleInfoPanel = (SimpleFrame) this.ui.rootFrame.createSimpleFrame("SmashSimpleInfoPanel",
 				this.ui.rootFrame, 0);
+		this.ui.smashSimpleInfoPanel.setChildrenInLayers(true);
 		this.ui.smashSimpleInfoPanel
 				.addAnchor(new AnchorDefinition(FramePoint.BOTTOM, 0, GameUI.convertY(this.ui.uiViewport, 0.0f)));
 		this.ui.smashSimpleInfoPanel.setWidth(infoPanelUnitDetailWidth);
@@ -421,7 +428,8 @@ final class MeleeUIInfoPanel {
 				final RenderUnit clickUnit = shownInGrid(index);
 				if (clickUnit != null) {
 					if (MeleeUIInfoPanel.this.ui.activeCommand != null) {
-						MeleeUIInfoPanel.this.ui.commands.useActiveCommandOnUnit(MeleeUIInput.isShiftDown(), clickUnit);
+						MeleeUIInfoPanel.this.ui.commands.useActiveCommandOnPicture(MeleeUIInput.isShiftDown(),
+								clickUnit);
 					}
 					else if (!MeleeUIInfoPanel.this.ui.war3MapViewer.scriptUiState.isSelectionEnabled()) {
 						return;
@@ -612,7 +620,7 @@ final class MeleeUIInfoPanel {
 			if (unit.rankArt != null) {
 				this.rankIconBackdrop.setTexture(unit.rankArt, this.ui.rootFrame);
 			}
-			this.ui.rootFrame.setText(this.rankInfoPanelIconValue, unit.rankName);
+			showValue(this.rankInfoPanelIconValue, unit.rankName, 2);
 			this.ui.rootFrame.setText(this.rankInfoPanelIconLevel, Integer.toString(unit.rank));
 			return;
 		}
@@ -626,9 +634,30 @@ final class MeleeUIInfoPanel {
 		}
 	}
 
+	/** A name of a map can be longer than the panel is wide, which has the portrait and the items beside it. */
+	void showTopLine(final StringFrame frame, final String text) {
+		FrameTextFit.line(this.ui.rootFrame, frame, text, this.ui.smashSimpleInfoPanel.getAssignedWidth());
+	}
+
+	/** A value beside its icon ends where its column does. */
+	private void showValue(final StringFrame frame, final String text, final int column) {
+		final float columnRight = this.ui.smashSimpleInfoPanel.getFramePointX(FramePoint.LEFT)
+				+ GameUI.convertX(this.ui.uiViewport, column * COLUMN_WIDTH);
+		FrameTextFit.line(this.ui.rootFrame, frame, text, columnRight - frame.getFramePointX(FramePoint.LEFT));
+	}
+
 	private void showMineGold(final int gold) {
 		this.shownMineGold = gold;
 		this.ui.rootFrame.setText(this.goldInfoPanelIconValue, Integer.toString(gold));
+	}
+
+	private static boolean holds(final UnitDetailsModel d, final int itemHandle) {
+		for (int i = 0; i < d.inventoryCapacity; i++) {
+			if (d.itemHandles[i] == itemHandle) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void updateBuildTimeIndicators() {
@@ -637,6 +666,15 @@ final class MeleeUIInfoPanel {
 		if ((state.activeUnit == 0) || (d.unitHandle != state.activeUnit)
 				|| (state.activeUnit != this.ui.shownHandle())) {
 			return;
+		}
+		if (state.commandCard.buttonCount == 0) {
+			this.ui.commands.closeLostMenu();
+		}
+		if ((this.ui.draggingItem != null) && (this.ui.activeCommandUnit == this.ui.selectedUnit)
+				&& (!holds(d, this.ui.draggingItem.getHandleId()) || !this.ui.unitView.unit(this.ui.selectedUnit)
+						|| !this.ui.unitView.isControlledByLocal())) {
+			// It was used up, sold, handed on or lost while it was carried, or its bearer is not the player's any more.
+			this.ui.commands.cancelCarriedItem();
 		}
 		if ((state.activeUnit != this.shownActiveUnit) || (state.commandCard.layoutVersion != this.shownLayoutVersion)) {
 			// A frame came with another unit or card than the panel shows (the selection leads the frame).
@@ -675,7 +713,7 @@ final class MeleeUIInfoPanel {
 		}
 		this.actionSeconds = seconds;
 		if (seconds > 0) {
-			FrameTextFit.line(this.ui.rootFrame, label, this.actionWord + " (" + seconds + "s)",
+			FrameTextFit.line(this.ui.rootFrame, label, this.actionWord + " (" + LauncherText.inGame("seconds_short", seconds) + ")",
 					this.ui.simpleBuildTimeIndicator.getAssignedWidth());
 		}
 		else {
@@ -689,7 +727,7 @@ final class MeleeUIInfoPanel {
 			final War3MapViewer viewer = this.ui.war3MapViewer;
 			final float timeScale = viewer.getTimeScale();
 			icon.followCooldown(remaining, max, viewer.isGamePaused() ? 0 : timeScale * viewer.getReplaySpeed(),
-					timeScale, TimeUtils.millis());
+					timeScale, SteadyClock.millis());
 		}
 	}
 
@@ -775,10 +813,14 @@ final class MeleeUIInfoPanel {
 		private final EnumSet<AnimationTokens.SecondaryTag> recycleSet = EnumSet
 				.noneOf(AnimationTokens.SecondaryTag.class);
 		private EnumSet<AnimationTokens.SecondaryTag> secondaryTags;
+		/** What the tags of the shown unit were in the last frame: {@link #secondaryTags} are its own, which change. */
+		private final EnumSet<AnimationTokens.SecondaryTag> lastTags = EnumSet
+				.noneOf(AnimationTokens.SecondaryTag.class);
 		private RenderWidget lastUnit;
 		/** The portrait model the unit's picture was made from: a unit that changes type shows the new one. */
 		private MdxModel shownModel;
 		private int shownTeamColor;
+		private float[] shownColor;
 		// If animationTargetDuration is 0, it will play the whole animation.
 		private long portraitTargetDuration = 0;
 		private double portraitCurrentDuration = 0;
@@ -803,19 +845,15 @@ final class MeleeUIInfoPanel {
 				this.portraitScene.removeInstance(this.modelInstance);
 			}
 			this.modelInstance = null;
+			// The next one shown does not say the words of this one.
+			this.portraitTargetDuration = 0;
 			this.portraitCameraManager.setModelInstance(null, null);
 		}
 
 		public void update(final float dt) {
 			this.portraitCurrentDuration += dt * 1000.0;
-			if ((this.shownModel != null) && (this.lastUnit instanceof RenderUnit)) {
-				final MdxModel now = ((RenderUnit) this.lastUnit).getPortraitModel();
-				if ((now != null) && (now != this.shownModel)) {
-					final RenderUnit changed = (RenderUnit) this.lastUnit;
-					this.lastUnit = null;
-					setSelectedUnit(changed);
-				}
-				showTeamColor(portraitTeamColor((RenderUnit) this.lastUnit));
+			if (this.lastUnit instanceof RenderUnit) {
+				followUnit((RenderUnit) this.lastUnit);
 			}
 			if (this.modelInstance != null) {
 				if (this.portraitTargetDuration != 0) {
@@ -841,7 +879,43 @@ final class MeleeUIInfoPanel {
 			this.portraitCameraManager.updateCamera();
 		}
 
-		/** The shown unit can get another owner or colour while it stays selected. */
+		/** The shown unit can change its form, its owner or its looks while it stays selected. */
+		private void followUnit(final RenderUnit unit) {
+			if (unit.getPortraitModel() != this.shownModel) {
+				this.lastUnit = null;
+				setSelectedUnit(unit);
+			}
+			else if (!this.lastTags.equals(unit.getSecondaryAnimationTags())) {
+				// another form of the same model, as the upgraded town halls are
+				this.secondaryTags = unit.getSecondaryAnimationTags();
+				this.lastTags.clear();
+				this.lastTags.addAll(this.secondaryTags);
+				if ((this.modelInstance != null) && (this.portraitTargetDuration == 0) && hasOtherLook()) {
+					this.modelInstance.sequenceEnded = true;
+				}
+			}
+			showTeamColor(portraitTeamColor(unit));
+			if ((this.modelInstance != null) && (this.shownColor != unit.getVertexColoring())) {
+				this.shownColor = unit.getVertexColoring();
+				this.modelInstance.setVertexColor(unit.getPortraitVertexColoring());
+			}
+		}
+
+		/** Whether the model has another animation for the tags than it shows: most changes do not reach the portrait. */
+		private boolean hasOtherLook() {
+			if (this.modelInstance.sequence == -1) {
+				return false;
+			}
+			final List<Sequence> sequences = ((MdxModel) this.modelInstance.model).getSequences();
+			IndexedSequence next = SequenceUtils.selectSequence(PrimaryTag.PORTRAIT, this.secondaryTags, sequences,
+					false);
+			if (next == null) {
+				next = SequenceUtils.selectSequence(PrimaryTag.STAND, this.secondaryTags, sequences, false);
+			}
+			return (next != null) && !next.sequence.getSecondaryTags()
+					.equals(sequences.get(this.modelInstance.sequence).getSecondaryTags());
+		}
+
 		private void showTeamColor(final int teamColor) {
 			if ((this.modelInstance != null) && (teamColor != this.shownTeamColor)) {
 				this.shownTeamColor = teamColor;
@@ -910,6 +984,8 @@ final class MeleeUIInfoPanel {
 				}
 				else {
 					this.secondaryTags = unit.getSecondaryAnimationTags();
+					this.lastTags.clear();
+					this.lastTags.addAll(this.secondaryTags);
 					final MdxModel portraitModel = unit.getPortraitModel();
 					this.shownModel = portraitModel;
 					removeModel();
@@ -919,6 +995,7 @@ final class MeleeUIInfoPanel {
 						this.modelInstance.setBlendTime(portraitModel.blendTime);
 						this.modelInstance.setSequenceLoopMode(SequenceLoopMode.NEVER_LOOP);
 						this.modelInstance.setScene(this.portraitScene);
+						this.shownColor = unit.getVertexColoring();
 						this.modelInstance.setVertexColor(unit.getPortraitVertexColoring());
 						this.shownTeamColor = portraitTeamColor(unit);
 						this.modelInstance.setTeamColor(this.shownTeamColor);
@@ -1198,7 +1275,7 @@ final class MeleeUIInfoPanel {
 			this.ui.simpleInfoPanelDestructableDetail.setVisible(false);
 			this.simpleBuildQueueBackdrop.setVisible(true);
 			this.ui.simpleInfoPanelUnitDetail.setVisible(false);
-			this.ui.rootFrame.setText(this.ui.simpleBuildingNameValue, d.typeName);
+			showTopLine(this.ui.simpleBuildingNameValue, d.typeName);
 			this.ui.rootFrame.setText(this.simpleBuildingDescriptionValue, "");
 
 			this.ui.simpleBuildingBuildTimeIndicator.setVisible(true);
@@ -1300,7 +1377,7 @@ final class MeleeUIInfoPanel {
 				this.ui.selectWorkerInsideFrame.setVisible(false);
 
 				this.ui.simpleClassValue.setVisible(!d.building);
-				this.ui.rootFrame.setText(this.ui.simpleNameValue, d.typeName);
+				showTopLine(this.ui.simpleNameValue, d.typeName);
 				this.ui.rootFrame.setText(this.ui.simpleClassValue, "");
 				this.ui.simpleHeroLevelBar.setVisible(false);
 
@@ -1343,7 +1420,7 @@ final class MeleeUIInfoPanel {
 							: this.damageBackdropsNeutral;
 					this.ui.attack1Icon.setVisible(true);
 					this.attack1IconBackdrop.setTexture(damageBackdrops.getTexture(CAttackType.values()[d.attackTypes[0]]));
-					this.ui.rootFrame.setText(this.attack1InfoPanelIconValue, d.attackTexts[0]);
+					showValue(this.attack1InfoPanelIconValue, d.attackTexts[0], 1);
 					this.ui.attack1InfoPanelIconLevel.setVisible(weaponUpgradeLevelVisible);
 					if (weaponUpgradeLevelVisible) {
 						this.ui.rootFrame.setText(this.ui.attack1InfoPanelIconLevel,
@@ -1354,7 +1431,7 @@ final class MeleeUIInfoPanel {
 					if ((d.attackCount > 1) && !d.hero) {
 						this.ui.attack2Icon.setVisible(d.attackShown[1]);
 						this.attack2IconBackdrop.setTexture(damageBackdrops.getTexture(CAttackType.values()[d.attackTypes[1]]));
-						this.ui.rootFrame.setText(this.attack2InfoPanelIconValue, d.attackTexts[1]);
+						showValue(this.attack2InfoPanelIconValue, d.attackTexts[1], 2);
 						this.ui.attack2InfoPanelIconLevel.setVisible(weaponUpgradeLevelVisible);
 						if (weaponUpgradeLevelVisible) {
 							this.ui.rootFrame.setText(this.ui.attack2InfoPanelIconLevel,
@@ -1396,15 +1473,15 @@ final class MeleeUIInfoPanel {
 					}
 					this.primaryAttributeIcon.setTexture(iconKey, this.ui.rootFrame);
 
-					this.ui.rootFrame.setText(this.strengthValue, d.strengthText);
-					this.ui.rootFrame.setText(this.agilityValue, d.agilityText);
-					this.ui.rootFrame.setText(this.intelligenceValue, d.intelligenceText);
+					showValue(this.strengthValue, d.strengthText, 2);
+					showValue(this.agilityValue, d.agilityText, 2);
+					showValue(this.intelligenceValue, d.intelligenceText, 2);
 					final String infopanelLevelClass = this.ui.rootFrame.getTemplates()
 							.getDecoratedString("INFOPANEL_LEVEL_CLASS").replace("%u", "%d"); // :(
 					this.ui.simpleClassValue.setVisible(true);
-					this.ui.rootFrame.setText(this.ui.simpleClassValue,
+					showTopLine(this.ui.simpleClassValue,
 							String.format(Locale.ROOT, infopanelLevelClass, d.level, unitTypeName));
-					this.ui.rootFrame.setText(this.ui.simpleNameValue, d.name);
+					showTopLine(this.ui.simpleNameValue, d.name);
 					// An illusion hero shows its timed life bar in place of the experience bar.
 					this.ui.simpleHeroLevelBar.setVisible(!d.illusion);
 					this.ui.simpleHeroLevelBar
@@ -1412,9 +1489,9 @@ final class MeleeUIInfoPanel {
 				}
 				else {
 					this.ui.simpleClassValue.setVisible(!d.building);
-					this.ui.rootFrame.setText(this.ui.simpleNameValue, unitTypeName);
+					showTopLine(this.ui.simpleNameValue, unitTypeName);
 					if (d.classText != null) {
-						this.ui.rootFrame.setText(this.ui.simpleClassValue, d.classText);
+						showTopLine(this.ui.simpleClassValue, d.classText);
 					}
 					else {
 						this.ui.rootFrame.setText(this.ui.simpleClassValue, "");
@@ -1457,7 +1534,7 @@ final class MeleeUIInfoPanel {
 				}
 				localArmorIconBackdrop.setTexture(defenseTexture);
 
-				this.ui.rootFrame.setText(localArmorInfoPanelIconValue, d.armorText);
+				showValue(localArmorInfoPanelIconValue, d.armorText, 1);
 				localArmorInfoPanelIconLevel.setVisible(armorUpgradeLevelVisible);
 				if (armorUpgradeLevelVisible) {
 					this.ui.rootFrame.setText(localArmorInfoPanelIconLevel, Integer.toString(d.armorUpgradeLevel));
@@ -1543,7 +1620,7 @@ final class MeleeUIInfoPanel {
 		this.ui.simpleProgressIndicator.setVisible(true);
 		this.ui.simpleProgressIndicator.setValue(TimedLifeBar.fraction(durationRemaining, durationMax));
 		this.ui.simpleClassValue.setVisible(true);
-		this.ui.rootFrame.setText(this.ui.simpleClassValue, toolTip);
+		showTopLine(this.ui.simpleClassValue, toolTip);
 	}
 
 	/** The unit portrait's place in the console, in interface coordinates. */
@@ -1756,11 +1833,14 @@ final class MeleeUIInfoPanel {
 		final RenderUnit preferredSelectionReplacement = this.ui.selectedUnit.getPreferredSelectionReplacement();
 		final List<RenderWidget> newSelection;
 		newSelection = new ArrayList<>(this.ui.selectedUnits);
-		newSelection.remove(this.ui.selectedUnit);
+		final RenderUnit gone = this.ui.selectedUnit;
+		newSelection.remove(gone);
+		// Another that died in the same step would lead as nobody, and nothing would tell of its death again.
+		newSelection.removeIf(unit -> this.ui.unitView.unit((RenderUnit) unit) && this.ui.unitView.isDead());
 		if (preferredSelectionReplacement != null) {
 			newSelection.add(preferredSelectionReplacement);
 		}
-		this.ui.input.selectWidgets(newSelection);
+		this.ui.input.selectWithoutLead(gone, newSelection);
 		this.ui.war3MapViewer.doSelectUnit(newSelection);
 	}
 
@@ -1844,7 +1924,7 @@ final class MeleeUIInfoPanel {
 			// While a command waits for its target the portrait is the selected unit as a target, like its icon in a
 			// multiple selection.
 			if ((MeleeUIInfoPanel.this.ui.activeCommand != null) && (MeleeUIInfoPanel.this.ui.selectedUnit != null)) {
-				MeleeUIInfoPanel.this.ui.commands.useActiveCommandOnUnit(MeleeUIInput.isShiftDown(),
+				MeleeUIInfoPanel.this.ui.commands.useActiveCommandOnPicture(MeleeUIInput.isShiftDown(),
 						MeleeUIInfoPanel.this.ui.selectedUnit);
 			}
 		}

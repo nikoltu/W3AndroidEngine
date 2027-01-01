@@ -42,6 +42,7 @@ import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.util.IdleFrames;
 import com.etheller.warsmash.viewer5.handlers.w3x.ModelCinematic;
 import com.etheller.warsmash.viewer5.handlers.w3x.camera.CustomCameraSetup;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -247,6 +248,7 @@ class KeyboardTest {
 	private WarsmashGdxMapScreen screen() {
 		final WarsmashGdxMapScreen screen = TestObjects.allocate(WarsmashGdxMapScreen.class);
 		TestObjects.set(screen, "viewer", this.world.viewer);
+		TestObjects.set(screen, "idleFrames", new IdleFrames());
 		TestObjects.set(screen, "baseMeleeUI", this.ui);
 		TestObjects.set(screen, "meleeUI", new MeleeToggleUI(this.ui, Arrays.asList(this.ui)));
 		return screen;
@@ -823,6 +825,31 @@ class KeyboardTest {
 		this.ui.minimapSignalTargeting = true;
 		tap(Keys.ESCAPE);
 		assertFalse(this.ui.minimapSignalTargeting, "the signal");
+		assertEquals("[]", down());
+	}
+
+	@Test
+	void theWindowsOwnKeysGiveNoCommand() {
+		unitTypes();
+		hotkeys("B");
+		this.ui.selectedUnits = new ArrayList<>(Arrays.asList(own("own"), own("building")));
+		this.ui.selectedUnit = own("own");
+		final WarsmashGdxMapScreen screen = screen();
+		for (final int[] keys : new int[][] { { Keys.CONTROL_LEFT, Keys.B }, { Keys.ALT_LEFT, Keys.TAB } }) {
+			for (final int key : keys) {
+				this.held.add(key);
+				screen.keyDown(key);
+			}
+			for (final int key : keys) {
+				this.held.remove(key);
+				screen.keyUp(key);
+			}
+		}
+		assertEquals(0, cardAnswers(), "Ctrl and B hold the pointer and press no button");
+		assertEquals("own", this.world.names.get(this.ui.selectedUnit), "Alt and Tab change the window");
+		screen.keyDown(Keys.B);
+		screen.keyUp(Keys.B);
+		assertEquals(1, cardAnswers());
 		assertEquals("[]", down());
 	}
 }

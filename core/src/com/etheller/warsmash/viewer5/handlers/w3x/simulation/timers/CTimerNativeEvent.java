@@ -31,6 +31,11 @@ public class CTimerNativeEvent extends CTimer {
 	}
 
 	@Override
+	public boolean isScripted() {
+		return true;
+	}
+
+	@Override
 	protected boolean isExactTiming() {
 		return true;
 	}

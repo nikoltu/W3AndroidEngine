@@ -166,4 +166,18 @@ class BuildingHeightTest {
 				new Class<?>[] { GameObject.class }, row);
 		assertEquals(4, type.getElevationPoints());
 	}
+
+	@Test
+	void aScriptGivesTheUnitOtherPoints() throws Exception {
+		final War3MapViewer map = map(SLOPE, -1000f);
+		final RenderUnit unit = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(unit, "location", new float[] { X, Y, 0 });
+		TestObjects.set(unit, "facing", 0f);
+		TestObjects.set(unit, "typeData", TestObjects.allocate(RenderUnitType.class));
+		final float centre = map.terrain.getGroundHeight(X, Y);
+		assertEquals(centre, unit.getStandingHeight(map, MovementType.FOOT, false, centre), 0.01f);
+		unit.showScriptField(map, "uept", 2);
+		unit.showScriptField(map, "uerd", 80f);
+		assertEquals(centre + 40, unit.getStandingHeight(map, MovementType.FOOT, false, centre), 0.01f);
+	}
 }

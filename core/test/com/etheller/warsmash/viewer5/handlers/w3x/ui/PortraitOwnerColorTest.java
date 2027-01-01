@@ -16,6 +16,8 @@ import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget.UnitAnimationListenerImpl;
 
 /** A selected unit that is charmed, given away or given another colour by a script. */
 class PortraitOwnerColorTest {
@@ -48,7 +50,15 @@ class PortraitOwnerColorTest {
 		portrait.modelInstance = head;
 		TestObjects.set(portrait, "lastUnit", unit);
 		TestObjects.set(portrait, "secondaryTags", SequenceUtils.EMPTY);
-		TestObjects.set(portrait, "shownModel", TestObjects.allocate(MdxModel.class));
+		final MdxModel model = TestObjects.allocate(MdxModel.class);
+		TestObjects.set(portrait, "shownModel", model);
+		final RenderUnitType type = TestObjects.allocate(RenderUnitType.class);
+		TestObjects.set(type, "portraitModel", model);
+		TestObjects.set(type, "portraitLoaded", true);
+		TestObjects.set(unit, "portraitType", type);
+		final UnitAnimationListenerImpl animations = TestObjects.allocate(UnitAnimationListenerImpl.class);
+		TestObjects.set(animations, "secondaryAnimationTags", SequenceUtils.EMPTY);
+		TestObjects.set(unit, "unitAnimationListenerImpl", animations);
 		portrait.update(0.05f);
 		unit.playerIndex = 3;
 		TestObjects.set(unit, "shownTeamColor", 3);

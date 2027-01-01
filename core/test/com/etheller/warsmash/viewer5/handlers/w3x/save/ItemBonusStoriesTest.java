@@ -43,7 +43,7 @@ class ItemBonusStoriesTest {
 			"regenTick", "lifeRegenGiven", "lifeAfterRegen", "manaRegenGiven", "manaAfterRegen", "newLifeRegenFrom",
 			"newManaRegenFrom");
 
-	private static final class Story extends ContinuedGame.Story {
+	private static class Story extends ContinuedGame.Story {
 		private final int seed;
 
 		private Story(final int seed) {
@@ -184,11 +184,13 @@ class ItemBonusStoriesTest {
 
 	private static void numbers(final Map<String, Object> values, final String of, final Object state)
 			throws IllegalAccessException {
-		for (final Field field : state.getClass().getDeclaredFields()) {
-			if (!Modifier.isStatic(field.getModifiers()) && field.getType().isPrimitive()
-					&& !NO_BONUS.contains(field.getName())) {
-				field.setAccessible(true);
-				values.put(of + "." + field.getName(), field.get(state));
+		for (Class<?> type = state.getClass(); type != Object.class; type = type.getSuperclass()) {
+			for (final Field field : type.getDeclaredFields()) {
+				if (!Modifier.isStatic(field.getModifiers()) && field.getType().isPrimitive()
+						&& !NO_BONUS.contains(field.getName())) {
+					field.setAccessible(true);
+					values.put(of + "." + field.getName(), field.get(state));
+				}
 			}
 		}
 	}
@@ -263,6 +265,50 @@ class ItemBonusStoriesTest {
 			}
 			game.close();
 		}
+		assertEquals("", String.join("\n", faults));
+	}
+
+	private static CUnit carrier(final ContinuedGame game, final int... items) throws IOException {
+		final CUnit hero = game.place("Xh01", 0, 1000, 1000);
+		for (final int item : items) {
+			hero.getInventoryData().giveItem(game.game, hero,
+					game.game.createItem(War3ID.fromString(Story.itemId(item)), 1100, 1000), 0, false);
+		}
+		return hero;
+	}
+
+	@Test
+	void attributesLifeManaArmorSightAndDamageOfEveryItemCount() throws IOException, IllegalAccessException {
+		final ContinuedGame game = new ContinuedGame(new Story(0) {
+			@Override
+			void before(final int step, final ContinuedGame told) {
+			}
+		});
+		game.playTo(5);
+		final String[] sums = { "strength.bonus", "agility.bonus", "intelligence.bonus", "stats.baseMaximumLife",
+				"stats.baseMaximumMana", "defense.currentDefense", "sight", "attack 0.totalTemporaryDamageBonus" };
+		final int[] plain = { 0, 1, 2, 3, 4, 5, 13, 14, 15, 16, 17, 18, 19 };
+		final Map<String, Object> bare = worth(carrier(game));
+		final List<String> faults = new ArrayList<>();
+		for (final int first : plain) {
+			for (final int second : plain) {
+				final Map<String, Object> one = worth(carrier(game, first));
+				final Map<String, Object> other = worth(carrier(game, second));
+				final CUnit hero = carrier(game, first, second, first);
+				hero.getInventoryData().moveItemToSlot(hero.getInventoryData().getItemInSlot(0), 5);
+				final Map<String, Object> all = worth(hero);
+				for (final String sum : sums) {
+					final double none = ((Number) bare.get(sum)).doubleValue();
+					final double expected = (2 * ((Number) one.get(sum)).doubleValue()) + ((Number) other.get(sum)).doubleValue()
+							- (2 * none);
+					// An agility point is a share of a point of armor, rounded in every sum.
+					if (Math.abs(expected - ((Number) all.get(sum)).doubleValue()) > 0.01) {
+						faults.add(GIVES[first] + " twice and " + GIVES[second] + ": " + sum + " " + all.get(sum) + ", not " + expected);
+					}
+				}
+			}
+		}
+		game.close();
 		assertEquals("", String.join("\n", faults));
 	}
 

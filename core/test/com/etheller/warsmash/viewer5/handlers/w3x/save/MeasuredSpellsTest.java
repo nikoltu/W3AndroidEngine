@@ -618,7 +618,8 @@ class MeasuredSpellsTest {
 					War3ID.fromString("Bens"), 10, true, 50));
 			final float pulledDown = this.caster.getFlyHeight();
 			assertTrue(pulledDown <= 50, target);
-			while (finished[0] == 0) {
+			for (int i = 0; finished[0] == 0; i++) {
+				assertTrue(i < (20 * SECOND));
 				this.world.step(1);
 			}
 			this.world.step(SECOND);
@@ -632,7 +633,8 @@ class MeasuredSpellsTest {
 		eachForm((when, order, height) -> {
 			final int[] finished = finishes();
 			orderForm(order);
-			while (finished[0] == 0) {
+			for (int i = 0; finished[0] == 0; i++) {
+				assertTrue(i < (20 * SECOND), when);
 				this.world.step(1);
 			}
 			this.world.game.setUnitFlyHeight(this.caster, 300, 0);

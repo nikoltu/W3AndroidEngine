@@ -59,7 +59,7 @@ class ScriptedAbilities extends BehaviorSpells {
 	}
 
 	/** The rows of the ability, those of a second level twice the first where they are whole numbers. */
-	private static Map<String, String> row(final String id) {
+	static Map<String, String> row(final String id) {
 		final String described = "\n" + (KINDS.containsKey(id) ? new BehaviorSpells(id) : new BuiltInSpells(id)).abilities();
 		final int start = described.indexOf("\n[" + id + "]") + 1;
 		final int end = described.indexOf("\n[", start);
@@ -182,6 +182,11 @@ class ScriptedAbilities extends BehaviorSpells {
 
 	private static String meta(final int field) {
 		return String.format("f%03d", field);
+	}
+
+	/** The code a script reads the first level of this field with, as DataA1. */
+	static String fieldId(final String field) {
+		return meta(java.util.Arrays.asList(NUMBERS).indexOf(field.substring(0, field.length() - 1)));
 	}
 
 	/** Every number of the ability at both of its levels that much larger. */

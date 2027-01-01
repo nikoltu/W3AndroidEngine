@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSet;
@@ -49,13 +50,18 @@ public class StandardObjectData {
 			"Units\\NeutralUpgradeFunc.txt", "Units\\NeutralUpgradeStrings.txt", "Units\\NightElfUpgradeFunc.txt",
 			"Units\\NightElfUpgradeStrings.txt", "Units\\OrcUpgradeFunc.txt", "Units\\OrcUpgradeStrings.txt",
 			"Units\\UndeadUpgradeFunc.txt", "Units\\UndeadUpgradeStrings.txt" };
+	private static final String[] UNIT_TABLES = { "Units\\UnitAbilities.slk", "Units\\UnitBalance.slk",
+			"Units\\UnitData.slk", "Units\\UnitUI.slk", "Units\\UnitWeapons.slk" };
+	/** How many parts {@link #readUnitTable} reads: the tables and the texts. */
+	public static final int UNIT_TABLE_COUNT = UNIT_TABLES.length + 1;
 	private WorldEditStrings worldEditStrings;
 	private DataSource source;
 	private final GraphicsSet graphics;
 	/** The map's own files, or null when the data are not read for a map. */
 	private final DataSource mapFiles;
 	/** The tables whose version in the map was damaged. */
-	private final Set<String> leftOut = new HashSet<>();
+	private final Set<String> leftOut = Collections.synchronizedSet(new HashSet<>());
+	private final AtomicReferenceArray<DataTable> unitTables = new AtomicReferenceArray<>(UNIT_TABLE_COUNT);
 	/** The ability text files as read, until the second table made from them takes it. */
 	private DataTable abilityTexts;
 
@@ -102,7 +108,7 @@ public class StandardObjectData {
 	 */
 	private void keepMapCells(final DataTable target, final String[] skinPaths, final Object... tables)
 			throws IOException {
-		if (this.mapFiles == null) {
+		if ((this.mapFiles == null) || !hasOwnOf(tables)) {
 			return;
 		}
 		DataTable skin = null;
@@ -151,6 +157,17 @@ public class StandardObjectData {
 				}
 			}
 		}
+	}
+
+	/** Whether the map replaces any of the tables; most replace none, and the skins are the largest of the texts. */
+	private boolean hasOwnOf(final Object[] tables) {
+		for (int i = 0; i < tables.length; i += 2) {
+			final String path = (String) tables[i];
+			if (this.mapFiles.has(path) && !this.leftOut.contains(path)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** The row of an object, null where only one of another of the ids, differing in case, is there. */
@@ -248,28 +265,45 @@ public class StandardObjectData {
 		}
 	}
 
+	/**
+	 * Reads the unit table or, for the last, the unit texts with the number, for {@link #getStandardUnits}, which reads
+	 * those itself that are not there: threads may each read one, being most of the text of the object data.
+	 */
+	public void readUnitTable(final int number) throws IOException {
+		final DataTable table = new DataTable(this.worldEditStrings);
+		if (number < UNIT_TABLES.length) {
+			readTable(table, UNIT_TABLES[number]);
+		}
+		else {
+			table.readTXT(this.source, with(UNIT_TEXT_FILES, "Units\\UnitSkin.txt", "Units\\UnitWeaponsFunc.txt",
+					"Units\\UnitWeaponsSkin.txt"));
+		}
+		this.unitTables.set(number, table);
+	}
+
+	private DataTable takeUnitTable(final int number) throws IOException {
+		if (this.unitTables.get(number) == null) {
+			readUnitTable(number);
+		}
+		return this.unitTables.getAndSet(number, null);
+	}
+
 	public WarcraftData getStandardUnits() {
 
-		final DataTable profile = new DataTable(this.worldEditStrings);
-		final DataTable unitAbilities = new DataTable(this.worldEditStrings);
-		final DataTable unitBalance = new DataTable(this.worldEditStrings);
-		final DataTable unitData = new DataTable(this.worldEditStrings);
-		final DataTable unitUI = new DataTable(this.worldEditStrings);
-		final DataTable unitWeapons = new DataTable(this.worldEditStrings);
+		final DataTable profile;
+		final DataTable unitAbilities;
+		final DataTable unitBalance;
+		final DataTable unitData;
+		final DataTable unitUI;
+		final DataTable unitWeapons;
 
 		try {
-			profile.readTXT(this.source, with(UNIT_TEXT_FILES, "Units\\UnitSkin.txt", "Units\\UnitWeaponsFunc.txt",
-					"Units\\UnitWeaponsSkin.txt"));
-
-			readTable(unitAbilities, "Units\\UnitAbilities.slk");
-
-			readTable(unitBalance, "Units\\UnitBalance.slk");
-
-			readTable(unitData, "Units\\UnitData.slk");
-
-			readTable(unitUI, "Units\\UnitUI.slk");
-
-			readTable(unitWeapons, "Units\\UnitWeapons.slk");
+			unitAbilities = takeUnitTable(0);
+			unitBalance = takeUnitTable(1);
+			unitData = takeUnitTable(2);
+			unitUI = takeUnitTable(3);
+			unitWeapons = takeUnitTable(4);
+			profile = takeUnitTable(UNIT_TABLES.length);
 			profile.joinTwins(unitData);
 			fillFromMapTextFiles(profile, unitData.keySet(), UNIT_TEXT_FILES);
 			applyQualities(profile);
@@ -548,6 +582,7 @@ public class StandardObjectData {
 		final DataTable unitMetaData = new DataTable(this.worldEditStrings);
 		try {
 			unitMetaData.readTXT(this.source.getResourceAsStream("UI\\WorldEditData.txt"), true);
+			unitMetaData.fillMissingSections(this.source, "UI\\WorldEditData.txt", "TileSets");
 		}
 		catch (final IOException e) {
 			throw new RuntimeException(e);
@@ -742,6 +777,60 @@ public class StandardObjectData {
 
 		@Override
 		public GameObject getClassic() {
+			return this;
+		}
+
+		@Override
+		public GameObject forManyReads() {
+			return this;
+		}
+	}
+
+	/** An object with its rows, which are found by the hash of its id in each of some ten tables otherwise. */
+	private static final class ObjectWithRows extends WarcraftObject {
+		private final WarcraftObject object;
+		private final Element[] rows;
+
+		private ObjectWithRows(final WarcraftObject object) {
+			super(object.id, object.dataSource);
+			this.object = object;
+			final List<DataTable> tables = object.dataSource.getTables();
+			final Element[] rows = new Element[tables.size()];
+			int count = 0;
+			for (final DataTable table : tables) {
+				final Element row = object.row(table);
+				if (row != null) {
+					rows[count++] = row;
+				}
+			}
+			this.rows = Arrays.copyOf(rows, count);
+		}
+
+		@Override
+		Element row(final DataTable table) {
+			return this.object.row(table);
+		}
+
+		@Override
+		FieldList fieldList(final String field) {
+			final int hash = StringKey.hashOf(field);
+			for (final Element row : this.rows) {
+				final FieldList list = row.fields.get(field, hash);
+				if (list != null) {
+					return list;
+				}
+			}
+			return null;
+		}
+
+		@Override
+		public GameObject getClassic() {
+			final GameObject classic = this.object.getClassic();
+			return classic == this.object ? this : classic;
+		}
+
+		@Override
+		public GameObject forManyReads() {
 			return this;
 		}
 	}
@@ -945,6 +1034,11 @@ public class StandardObjectData {
 				}
 			}
 			return null;
+		}
+
+		@Override
+		public GameObject forManyReads() {
+			return new ObjectWithRows(this);
 		}
 
 		@Override

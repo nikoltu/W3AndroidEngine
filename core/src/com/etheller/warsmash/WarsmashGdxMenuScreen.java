@@ -45,6 +45,7 @@ import com.etheller.warsmash.util.SessionResources;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.util.WarsmashUtils;
 import com.etheller.warsmash.viewer5.Camera;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayStates;
 import com.etheller.warsmash.viewer5.CanvasProvider;
 import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.FogStyle;
@@ -70,6 +71,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ModelCinematic;
 import com.etheller.warsmash.viewer5.handlers.w3x.SequenceUtils;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.HudViewport;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.MapScriptAhead;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameToStartAgain;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.MenuUI;
 
 public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleModelScreen, SliderHost {
@@ -109,6 +113,10 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	private int startupStep;
 	private boolean startupFrameShown;
 	private Consumer<MenuUI> pendingStart;
+	/** Back was pressed before the menu, and with it the loading of the game asked for, was there. */
+	private boolean leaveAsked;
+	private GameToStartAgain gameToStartAgain;
+	private MapScriptAhead scriptAhead;
 	private boolean waitForTap;
 	private boolean reforgedLoadingScreens;
 	private int reforgedPortrait;
@@ -221,11 +229,16 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 			this.startupView = null;
 			this.previewing = false;
 			this.loaded = true;
+			ReplayStates.removeLeft();
 			show();
 			if (this.pendingStart != null) {
 				final Consumer<MenuUI> start = this.pendingStart;
 				this.pendingStart = null;
 				start.accept(this.menuUI);
+				if (this.leaveAsked) {
+					this.leaveAsked = false;
+					this.menuUI.leaveLoading();
+				}
 			}
 			return;
 		}
@@ -306,6 +319,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 				: WarsmashGdxMapScreen.parseDataSources(this.warsmashIni);
 		if (this.startupMap == null) {
 			this.startupView.loadGameTextures(this.codebase, this.reforgedLoadingScreens);
+		}
+		else {
+			this.scriptAhead = MapScriptAhead.start(this.codebase, this.startupMap);
 		}
 	}
 
@@ -399,6 +415,9 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 			this.menuUI.setLauncherPreferences(this.launcherPreferences);
 		}
 		this.menuUI.setMapLoadFailureListener(this::mapLoadFailed);
+		this.menuUI.setLeaveListener(this::loadingLeft);
+		this.menuUI.setScriptAhead(this.scriptAhead);
+		this.scriptAhead = null;
 		this.menuUI.setReforgedLoadingScreens(this.reforgedLoadingScreens);
 		this.menuUI.setReforgedPortrait(this.reforgedPortrait);
 		final ModelInstance libgdxContentInstance = new LibGDXContentLayerModel(null, this.viewer, "",
@@ -667,6 +686,7 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 			listener.gameEnded(ended);
 			return;
 		}
+		this.scene.fogSettings.style = FogStyle.NONE;
 		this.uiScene.show = true;
 		this.menuUI.show();
 		this.menuUI.onReturnFromGame(false);
@@ -1114,6 +1134,26 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		}
 	}
 
+	/**
+	 * What this menu starts in place of one whose context was lost, named before it is built: its context may go too
+	 * before it comes to that.
+	 */
+	public void setGameToStartAgain(final GameToStartAgain again) {
+		this.gameToStartAgain = again;
+		setStartupMap(again.getMap());
+		setStartupSave(again.getSavedGame());
+	}
+
+	/** See {@link MenuUI#gameToStartAgain()}. */
+	public GameToStartAgain gameToStartAgain() {
+		return this.loaded ? this.menuUI.gameToStartAgain() : this.gameToStartAgain;
+	}
+
+	/** The map being loaded or set up, or null. */
+	public String getLoadingMap() {
+		return this.menuUI == null ? null : this.menuUI.loadingMap();
+	}
+
 	public void startMap(final String finalFileToLoad) {
 		startMap(finalFileToLoad, null);
 	}
@@ -1140,8 +1180,10 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 		}
 		whenLoaded(menu -> {
 			menu.setPendingLoad(savedGame, byScript);
+			// A map's own LoadGame, and a game set up again, stay in the campaign that is played.
+			final boolean picked = (savedGame != null) && !byScript && !CSaveStorage.isContinuation(savedGame);
 			// A launcher that shows its own menu gets the screen back instead of the engine's menu.
-			if (!menu.startMap(finalFileToLoad, computerSlots)) {
+			if ((picked && !menu.playCampaignOf(savedGame)) || !menu.startMap(finalFileToLoad, computerSlots)) {
 				menu.setPendingLoad(null, false);
 				if (!mapLoadFailed(finalFileToLoad)) {
 					menu.showMapLoadError();
@@ -1152,13 +1194,14 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 
 	/** Plays a replay file once the menu is built. */
 	public void startReplay(final FileHandle file) {
-		startReplay(file, 0, false);
+		startReplay(file, 0, false, null);
 	}
 
-	/** See {@link MenuUI#startReplay(FileHandle, int, boolean)}. */
-	public void startReplay(final FileHandle file, final int startTick, final boolean forced) {
+	/** See {@link MenuUI#startReplay(FileHandle, int, boolean, ReplayStates)}. */
+	public void startReplay(final FileHandle file, final int startTick, final boolean forced,
+			final ReplayStates states) {
 		whenLoaded(menu -> {
-			if (!menu.startReplay(file, startTick, forced)) {
+			if (!menu.startReplay(file, startTick, forced, states)) {
 				menu.showMapLoadError();
 			}
 		});
@@ -1207,6 +1250,11 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	/** See {@link MenuUI#setLauncherPreferences(String)}; must be set before the menu is built. */
 	public void setLauncherPreferences(final String launcherPreferences) {
 		this.launcherPreferences = launcherPreferences;
+	}
+
+	/** Whether a launcher started the game, and offers the one that is left to go on with. */
+	public boolean isLauncherMode() {
+		return this.launcherMode;
 	}
 
 	/** See {@link MenuUI#setLauncherMode(boolean)}; must be set before the menu is built. */
@@ -1274,6 +1322,27 @@ public class WarsmashGdxMenuScreen implements InputProcessor, Screen, SingleMode
 	}
 
 	/** A launcher showing its own menu hears of a map that cannot be loaded as of a game that ended in an error. */
+	/** Back while a game loads: see {@link MenuUI#leaveLoading()}. */
+	public void leaveLoading() {
+		if (this.loaded) {
+			this.menuUI.leaveLoading();
+		}
+		else {
+			this.leaveAsked = true;
+		}
+	}
+
+	private boolean loadingLeft(final String mapFile) {
+		if (this.gameEndListener == null) {
+			return false;
+		}
+		final GameResult left = new GameResult();
+		left.result = "exit";
+		left.map = mapFile;
+		this.gameEndListener.gameEnded(left);
+		return true;
+	}
+
 	private boolean mapLoadFailed(final String mapFile) {
 		if (this.gameEndListener == null) {
 			return false;

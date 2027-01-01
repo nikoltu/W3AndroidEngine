@@ -83,6 +83,53 @@ class DataPackageTest {
 		assertTrue(new File(target, "units/UnitData.slk").isFile());
 	}
 
+	/** As a computer zips the folder a browser unpacked the package into, with what it adds of its own. */
+	@Test
+	void takesAPackageZippedAgainOnAComputer() throws IOException {
+		for (final String root : new String[] { "", "data/", "Downloads/w3-data-classic/" }) {
+			final Map<String, String> files = gameFiles(root, "3");
+			for (final String added : new String[] { ".DS_Store", "__MACOSX/data/._ui", "units/.DS_Store",
+				"units/Thumbs.db", "desktop.ini" }) {
+				files.put(added.startsWith("__") ? added : root + added, "x");
+			}
+			final File target = new File(this.temp, "data" + root.length());
+			importZip(zip("p.zip", files), target);
+			assertEquals(DataFolderCheck.Kind.FOLDER, DataFolderCheck.detect(target));
+			assertFalse(new File(target, ".DS_Store").exists());
+			assertFalse(new File(target, "__MACOSX").exists());
+		}
+		final File target = new File(this.temp, "data0");
+		importZip(zip("set.zip", setFiles("a/b/", "_de.w3mod", "_hd.w3mod")), target);
+		assertTrue(new File(target, "_de.w3mod/units/fallback.blp").isFile());
+	}
+
+	@Test
+	void foldersSpelledTwiceAreOneFolder() throws IOException {
+		final Map<String, String> files = new LinkedHashMap<>();
+		files.put("UI/war3skins.txt", "x");
+		files.put("Units/Human/a.mdx", "x");
+		files.put("units/UnitData.slk", "x");
+		files.put("ui/WorldEditGameStrings.txt", "x");
+		files.put("UNITS/human/b.mdx", "x");
+		files.put(DataPackage.MARKER, "tool=Reforged Extractor toolkit\nentries=6\n");
+		final File target = new File(this.temp, "data");
+		importZip(zip("p.zip", files), target);
+		assertEquals(3, target.list().length);
+		assertTrue(new File(target, "Units/Human/b.mdx").isFile());
+		assertEquals(DataFolderCheck.Kind.FOLDER, DataFolderCheck.detect(target));
+	}
+
+	@Test
+	void aZipOfAZipSaysWhichOneToImport() throws IOException {
+		final Map<String, String> files = new LinkedHashMap<>();
+		files.put("readme.txt", "x");
+		files.put("games/w3-data-classic.zip", "x");
+		final DataPackage.ImportException e = assertThrows(DataPackage.ImportException.class,
+				() -> DataPackage.open(zip("all.zip", files)));
+		assertEquals(DataPackage.Problem.ZIP_IN_ZIP, e.problem);
+		assertEquals("w3-data-classic.zip", e.file);
+	}
+
 	@Test
 	void refusesZipsThatAreNotWholePackages() throws IOException {
 		final Map<String, String> noMarker = gameFiles("", "3");

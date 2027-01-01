@@ -36,7 +36,9 @@ final class CarriedCommand {
 			final CAbilityView command, final int orderId, final int playerIndex, final Predicate<CUnit> mayOrder) {
 		final int giverIndex = subgroup.indexOf(giver);
 		if ((giverIndex >= 0) && mayOrder.test(giver)) {
-			final CAbility ability = ability(game, giver, true, command, orderId, playerIndex);
+			// A change of form gives the unit another ability of the same kind, to move or to attack.
+			final CAbility ability = ability(game, giver, giver.getAbilities().contains(command), command, orderId,
+					playerIndex);
 			if (ability != null) {
 				return new CarriedCommand(giverIndex, ability);
 			}

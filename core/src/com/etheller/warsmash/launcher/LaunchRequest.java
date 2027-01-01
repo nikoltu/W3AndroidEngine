@@ -129,8 +129,11 @@ public final class LaunchRequest {
 	public static LaunchRequest load(final GameCatalog.SaveEntry entry, final CampaignCatalog catalog) {
 		final LaunchRequest request = new LaunchRequest();
 		request.saveFile = entry.name;
-		request.chosen = entry.file;
-		request.chosenStamp = entry.stamp();
+		if (!CSaveStorage.LEFT_GAME.equals(entry.name)) {
+			// The left game is of no list that could be read again.
+			request.chosen = entry.file;
+			request.chosenStamp = entry.stamp();
+		}
 		request.mapFile = entry.mapFile;
 		if (entry.customCampaign != null) {
 			// The save itself names its campaign's file, which the engine plays before it loads the save.
@@ -276,7 +279,7 @@ public final class LaunchRequest {
 				return menu.startSkirmish(this.customMap, this.slots, this.options);
 			}
 			if (this.replayFile != null) {
-				return menu.startReplay(Gdx.files.absolute(this.replayFile), 0, this.replayForced);
+				return menu.startReplay(Gdx.files.absolute(this.replayFile), 0, this.replayForced, null);
 			}
 		}
 		catch (final RuntimeException e) {

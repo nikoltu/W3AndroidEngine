@@ -139,9 +139,9 @@ class LanDelayTest {
 		final Listening a = new Listening();
 		final Node node = this.env.join(LanTestSupport.clientConfig("A"), a);
 		waitFor("the delay", () -> a.lobby != null && a.inLobby(node.client.participantId()) > 0);
-		Thread.sleep(300);
+		LanTestSupport.sleep(300);
 		final int heard = a.lobbies.get();
-		Thread.sleep(1000);
+		LanTestSupport.sleep(1000);
 		assertTrue(a.lobbies.get() <= heard + 2, (a.lobbies.get() - heard) + " more in a second");
 	}
 }

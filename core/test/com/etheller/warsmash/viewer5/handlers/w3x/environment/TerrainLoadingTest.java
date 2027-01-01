@@ -14,6 +14,7 @@ import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.lang.reflect.Method;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -171,6 +172,35 @@ class TerrainLoadingTest {
 			assertEquals(expected.getFlyerHeight(x, 700, 1), terrain.getFlyerHeight(x, 700, 1));
 		}
 		assertTrue(waited[0], "the loading waited for the surface");
+	}
+
+	@Test
+	void theSurfaceOfFlyersIsThatOfTheStartWhateverTheGroundDoesLater() throws ReflectiveOperationException {
+		final List<float[]> areas = new ArrayList<>();
+		areas.add(new float[] { 500, 500, 900, 900, 700 });
+		final Terrain terrain = ground();
+		final float[] corners = (float[]) TestObjects.get(terrain, "groundCornerHeights");
+		terrain.buildFlyerHeights(6, 3, areas);
+		final List<Float> before = heightsOfFlyers(terrain);
+		// as updateGroundHeights before it writes the first height
+		final Object ground = TestObjects.get(terrain, "flyerGround");
+		final Method keepCorners = ground.getClass().getDeclaredMethod("keepCorners");
+		keepCorners.setAccessible(true);
+		keepCorners.invoke(ground);
+		for (int i = 0; i < corners.length; i++) {
+			corners[i] += 3;
+		}
+		assertEquals(before, heightsOfFlyers(terrain));
+	}
+
+	private static List<Float> heightsOfFlyers(final Terrain terrain) {
+		final List<Float> heights = new ArrayList<>();
+		for (float x = 10; x < 2900; x += 97) {
+			for (int level = 0; level < 4; level++) {
+				heights.add(terrain.getFlyerHeight(x, 700, level));
+			}
+		}
+		return heights;
 	}
 
 	@Test

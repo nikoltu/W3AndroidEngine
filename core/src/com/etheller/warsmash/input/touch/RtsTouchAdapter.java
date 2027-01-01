@@ -48,6 +48,8 @@ public final class RtsTouchAdapter implements GestureListener {
 	private int aimStartCursorX;
 	private int aimStartCursorY;
 	private boolean ghostPlaced;
+	/** The building was ordered where its ghost stands, and with Shift held the next one waits for a place of its own. */
+	private boolean ghostUsed;
 	/** The pointer was moved for a finger, a pen or the ghost since the last hover ended. */
 	private boolean hovers;
 	private float ghostX;
@@ -124,6 +126,7 @@ public final class RtsTouchAdapter implements GestureListener {
 		this.ghostX = x;
 		this.ghostY = y;
 		this.ghostPlaced = true;
+		this.ghostUsed = false;
 	}
 
 	/** Called once a frame after the gestures of the frame. */
@@ -292,6 +295,7 @@ public final class RtsTouchAdapter implements GestureListener {
 				moveTo(processor, this.ghostX, this.ghostY);
 				click(processor, this.ghostX, this.ghostY, Input.Buttons.LEFT);
 				this.ghostPlaced = target.isPlacingBuilding();
+				this.ghostUsed = this.ghostPlaced && isShiftDown();
 				log("tap on ghost -> build" + (this.ghostPlaced ? " refused, ghost kept" : ""));
 			}
 			else {
@@ -317,11 +321,16 @@ public final class RtsTouchAdapter implements GestureListener {
 	 * perhaps under the console, where a click would be one on a button.
 	 */
 	private boolean isTapOnGhost(final TouchTarget target, final float x, final float y) {
-		if (!this.ghostPlaced || (Math.hypot(x - this.ghostX, y - this.ghostY) > this.settings.ghostTapRadiusPx)) {
+		if (!this.ghostPlaced || this.ghostUsed || (Math.hypot(x - this.ghostX, y - this.ghostY) > this.settings.ghostTapRadiusPx)) {
 			return false;
 		}
 		followGhost(target);
 		return !target.isOverInterface(Math.round(this.ghostX), Math.round(this.ghostY));
+	}
+
+	private static boolean isShiftDown() {
+		return VirtualModifiers.isShiftDown() || Gdx.input.isKeyPressed(Input.Keys.SHIFT_LEFT)
+				|| Gdx.input.isKeyPressed(Input.Keys.SHIFT_RIGHT);
 	}
 
 	@Override
@@ -352,6 +361,12 @@ public final class RtsTouchAdapter implements GestureListener {
 			return;
 		}
 		moveTo(processor, x, y);
+		if ((target != null) && target.isPlacingBuilding() && !target.isOverInterface(Math.round(x), Math.round(y))) {
+			// The ghost came to the resting finger and stays there, as after a tap.
+			putGhost(target, x, y);
+			log("ghost held at " + (int) x + "," + (int) y);
+			return;
+		}
 		final int slot = (target == null) ? -1 : target.touchOverlaySlotAt(Math.round(x), Math.round(y));
 		if ((slot >= 0) && (slot != SHIFT_SLOT)) {
 			target.assignControlGroupSlot(slot, VirtualModifiers.isShiftDown());
@@ -634,6 +649,13 @@ public final class RtsTouchAdapter implements GestureListener {
 	}
 
 	@Override
+	public boolean restsOnField(final float x, final float y) {
+		final TouchTarget target = target();
+		return (target != null) && !target.isOverInterface(Math.round(x), Math.round(y))
+				&& (target.touchOverlaySlotAt(Math.round(x), Math.round(y)) < 0);
+	}
+
+	@Override
 	public void boxReady() {
 		if (Gdx.input != null) {
 			Gdx.input.vibrate(BOX_READY_VIBRATION_MS);
@@ -692,10 +714,18 @@ public final class RtsTouchAdapter implements GestureListener {
 	}
 
 	@Override
+	public void zoomEnd() {
+		final TouchTarget target = target();
+		if (target != null) {
+			target.touchZoomEnd();
+		}
+	}
+
+	@Override
 	public void twoFingerTap(final float x, final float y) {
 		final InputProcessor processor = processor();
 		final TouchTarget target = target();
-		if ((processor != null) && (target != null) && target.hasActiveCommand()) {
+		if ((processor != null) && (target != null) && target.hasActiveCommand() && !isPressOutdated(target)) {
 			// The right click calls the command off anywhere but on a button, which would take it for itself.
 			if (!target.isOverClickableUi(Math.round(x), Math.round(y))) {
 				click(processor, x, y, Input.Buttons.RIGHT);

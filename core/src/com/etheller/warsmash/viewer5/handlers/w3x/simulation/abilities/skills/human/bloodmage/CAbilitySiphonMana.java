@@ -143,6 +143,11 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 	}
 
 	@Override
+	protected boolean isStoppedBySpellShield() {
+		return true;
+	}
+
+	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (targetUnit == null) {
@@ -297,7 +302,7 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 			return;
 		}
 		if (life > 0) {
-			ally.setLife(simulation, Math.min(ally.getMaximumLife(), ally.getLife() + life));
+			ally.gainLife(simulation, life);
 		}
 		if (mana > 0) {
 			ally.setMana(Math.min(ally.getMaximumMana(), ally.getMana() + mana));
@@ -379,7 +384,7 @@ public class CAbilitySiphonMana extends CAbilityTargetSpellBase {
 			}
 		}
 		else {
-			caster.setLife(simulation, Math.min(caster.getMaximumLife(), caster.getLife() + life));
+			caster.gainLife(simulation, life);
 		}
 	}
 

@@ -147,8 +147,13 @@ final class TouchLayoutView extends View {
 			this.paint.setStyle(Paint.Style.STROKE);
 			for (int i = 0; i < this.arena.buttons(); i++) {
 				this.arena.button(i, this.circle);
-				canvas.drawCircle(left + (this.circle[0] * (right - left)), bottom - (this.circle[1] * (right - left)),
-						this.circle[2] * (right - left), this.paint);
+				final float radius = this.circle[2] * (right - left);
+				float x = left + (this.circle[0] * (right - left));
+				if (x < (this.picture.left() + radius)) {
+					// as in the game, a button beside the block with no room left of it goes to its right side
+					x = right + radius;
+				}
+				canvas.drawCircle(x, bottom - (this.circle[1] * (right - left)), radius, this.paint);
 			}
 			break;
 		}

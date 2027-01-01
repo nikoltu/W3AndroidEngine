@@ -16,7 +16,8 @@ public class ABCallbackRandomInteger extends ABIntegerCallback {
 	@Override
 	public Integer callback(CSimulation game, CUnit caster, Map<String, Object> localStore, final int castId) {
 		if (bound != null) {
-			return game.getSeededRandom().nextInt(bound.callback(game, caster, localStore, castId));
+			final int count = bound.callback(game, caster, localStore, castId);
+			return count > 0 ? game.getSeededRandom().nextInt(count) : 0;
 		}
 		int low = Integer.MIN_VALUE;
 		int high = Integer.MAX_VALUE;
@@ -26,6 +27,9 @@ public class ABCallbackRandomInteger extends ABIntegerCallback {
 		}
 		if (lowerBound != null) {
 			low = lowerBound.callback(game, caster, localStore, castId);
+		}
+		if (low >= high) {
+			return low;
 		}
 		return RandomBounds.nextInt(game.getSeededRandom(), low, high);
 	}

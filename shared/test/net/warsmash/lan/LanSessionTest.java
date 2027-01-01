@@ -41,7 +41,7 @@ class LanSessionTest {
 				node.client.sendCommand(command(index, i));
 				if (r.nextInt(4) == 0) {
 					try {
-						Thread.sleep(r.nextInt(3));
+						LanTestSupport.sleep(r.nextInt(3));
 					}
 					catch (final InterruptedException e) {
 						return;
@@ -49,7 +49,7 @@ class LanSessionTest {
 				}
 			}
 		}, "test-sender-" + index);
-		t.start();
+		LanTestSupport.start(t);
 		return t;
 	}
 
@@ -118,7 +118,7 @@ class LanSessionTest {
 		final Thread[] senders = { sender(a, 0, perClient, 1), sender(b, 1, perClient, 2),
 				sender(c, 2, perClient, 3) };
 		for (final Thread t : senders) {
-			t.join();
+			LanTestSupport.join(t);
 		}
 		settle(perClient, a, b, c);
 		assertConsistent(perClient, a, b, c);
@@ -202,12 +202,12 @@ class LanSessionTest {
 	void garbageAndSilenceNeverHurtTheHost() throws Exception {
 		this.env.startHost();
 		// silent connection: hello timeout
-		final Socket silent = new Socket("127.0.0.1", this.env.port);
+		final Socket silent = this.env.network().socket("127.0.0.1", this.env.port);
 		silent.setSoTimeout((int) LanTestSupport.scaled(5000));
 		assertEquals(-1, readToEnd(silent));
 		silent.close();
 		// oversize frame
-		final Socket big = new Socket("127.0.0.1", this.env.port);
+		final Socket big = this.env.network().socket("127.0.0.1", this.env.port);
 		big.setSoTimeout((int) LanTestSupport.scaled(5000));
 		final DataOutputStream out = new DataOutputStream(big.getOutputStream());
 		out.writeByte(LanProtocol.HELLO);
@@ -216,7 +216,7 @@ class LanSessionTest {
 		assertEquals(-1, readToEnd(big));
 		big.close();
 		// random bytes
-		final Socket noise = new Socket("127.0.0.1", this.env.port);
+		final Socket noise = this.env.network().socket("127.0.0.1", this.env.port);
 		noise.setSoTimeout((int) LanTestSupport.scaled(5000));
 		final byte[] junk = new byte[500];
 		new Random(5).nextBytes(junk);
@@ -225,7 +225,7 @@ class LanSessionTest {
 		assertEquals(-1, readToEnd(noise));
 		noise.close();
 		// HELLO of a future protocol version gets an answer instead of silence
-		final Socket future = new Socket("127.0.0.1", this.env.port);
+		final Socket future = this.env.network().socket("127.0.0.1", this.env.port);
 		future.setSoTimeout((int) LanTestSupport.scaled(5000));
 		final ByteWriter w = new ByteWriter(100);
 		w.u8(LanProtocol.HELLO).i32(6).i32(LanProtocol.MAGIC).u16(77);
@@ -259,12 +259,12 @@ class LanSessionTest {
 		});
 		assertEquals(LanProtocol.STATE_LOBBY, this.env.host.state());
 		b.client.requestStart(); // not the owner
-		Thread.sleep(50);
+		LanTestSupport.sleep(50);
 		assertEquals(LanProtocol.STATE_LOBBY, this.env.host.state());
 		a.client.requestStart();
 		waitFor("countdown", () -> !b.rec.countdowns.isEmpty());
 		a.client.cancelCountdown();
-		Thread.sleep(500);
+		LanTestSupport.sleep(500);
 		assertEquals(LanProtocol.STATE_LOBBY, this.env.host.state());
 		a.client.requestStart();
 		waitFor("go", () -> a.rec.go && b.rec.go);
@@ -282,7 +282,7 @@ class LanSessionTest {
 		a.client.requestStart();
 		waitFor("countdown", () -> !b.rec.countdowns.isEmpty());
 		final Node c = this.env.joinAndWait("C");
-		Thread.sleep(1000);
+		LanTestSupport.sleep(1000);
 		assertEquals(LanProtocol.STATE_LOBBY, this.env.host.state());
 		c.client.setReady(true);
 		waitFor("ready", () -> a.rec.lobby.slots.get(2).ready);
@@ -305,8 +305,18 @@ class LanSessionTest {
 		this.env.startGame(a, b);
 		a.client.setReady(true);
 		a.client.slotRequest(0, 1, 1, 1, 100);
-		Thread.sleep(100);
+		LanTestSupport.sleep(100);
 		assertTrue(a.client.isConnected());
+	}
+
+	@Test
+	void aNameIsOneLineForEverybody() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A|nHost: kick B");
+		final int id = a.client.participantId();
+		waitFor("lobby", () -> a.rec.lobby != null);
+		assertEquals("A Host: kick B",
+				a.rec.lobby.slots.stream().filter(s -> s.participantId == id).findFirst().get().name);
 	}
 
 	@Test
@@ -439,7 +449,7 @@ class LanSessionTest {
 		final Node a = this.env.joinAndWait("A");
 		this.env.startGame(a);
 		final Thread t = sender(a, 0, 40, 9);
-		t.join();
+		LanTestSupport.join(t);
 		settle(40, a);
 		this.env.host.close();
 		waitFor("host closed", () -> !a.rec.disconnects.isEmpty());

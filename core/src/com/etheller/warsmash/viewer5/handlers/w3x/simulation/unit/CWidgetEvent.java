@@ -36,6 +36,11 @@ public class CWidgetEvent extends RemovableTriggerEvent {
 		return this.trigger;
 	}
 
+	/** False while its trigger is switched off, so that nobody has to tell it anything. */
+	public boolean isListening() {
+		return (this.trigger == null) || this.trigger.isEnabled();
+	}
+
 	public JassGameEventsWar3 getEventType() {
 		return this.eventType;
 	}
@@ -65,8 +70,9 @@ public class CWidgetEvent extends RemovableTriggerEvent {
 	}
 
 	public void fire(final CWidget triggerWidget, final TriggerExecutionScope scope) {
-		this.globalScope.queueTrigger(this.filter, triggerWidget.visit(ScopeBuilder.INSTANCE.reset(scope)),
-				this.trigger, scope, scope);
+		this.globalScope.queueTrigger(this.filter,
+				this.filter == null ? null : triggerWidget.visit(ScopeBuilder.INSTANCE.reset(scope)), this.trigger,
+				scope, scope);
 	}
 
 	public static void releaseStaticReferences() {

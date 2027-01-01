@@ -6,11 +6,13 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.badlogic.gdx.graphics.Color;
+import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.function.ConvertedConstant;
 import com.etheller.interpreter.ast.function.JassFunction;
 import com.etheller.interpreter.ast.scope.GlobalScope;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.interpreter.ast.util.JassProgram;
+import com.etheller.interpreter.ast.util.RealText;
 import com.etheller.interpreter.ast.value.BooleanJassValue;
 import com.etheller.interpreter.ast.value.HandleJassType;
 import com.etheller.interpreter.ast.value.HandleJassValue;
@@ -30,8 +32,10 @@ import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.FogSettings;
+import com.etheller.warsmash.viewer5.handlers.w3x.ScriptSwitches;
 import com.etheller.warsmash.viewer5.handlers.w3x.ScriptUiState;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
+import com.etheller.warsmash.viewer5.handlers.w3x.camera.CameraBlockers;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.LocalUiLink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.RenderCommands;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
@@ -63,6 +67,8 @@ final class ReforgedMiscNatives {
 	private final JassProgram program;
 	private final War3MapViewer viewer;
 	private final CSimulation simulation;
+	private final WarsmashUI ui;
+	private final LocalUiLink link;
 	private final RenderCommands commands;
 	private final SoundVoices voices;
 
@@ -70,9 +76,10 @@ final class ReforgedMiscNatives {
 		this.program = program;
 		this.viewer = viewer;
 		this.simulation = viewer.simulation;
-		final LocalUiLink link = LocalUiLink.of(viewer, ui);
-		this.commands = link.commands();
-		this.voices = new SoundVoices(viewer, ui, link);
+		this.ui = ui;
+		this.link = LocalUiLink.of(viewer, ui);
+		this.commands = this.link.commands();
+		this.voices = new SoundVoices(viewer, ui, this.link);
 	}
 
 	static void register(final JassProgram program, final War3MapViewer viewer, final WarsmashUI ui) {
@@ -85,7 +92,8 @@ final class ReforgedMiscNatives {
 		natives.registerEnvironment();
 		natives.registerClientOnly();
 		natives.registerTriggerState();
-		natives.registerWithoutCounterpart();
+		natives.registerPointLightCount();
+		natives.registerCameraBlockers();
 		natives.registerScriptInterface();
 	}
 
@@ -215,7 +223,16 @@ final class ReforgedMiscNatives {
 		}
 	}
 
-	/** The cooldown natives read the running cooldown, and a change starts one of the new remaining time. */
+	/** The percents are of the length of the running cooldown, which stays what it is: what is set is read again. */
+	private void setPartOfLength(final CUnit unit, final War3ID alias, final float seconds) {
+		final CAbility itemAbility = AbilityNatives.itemAbilityWithCooldown(unit, alias);
+		final War3ID key = runningKey(unit, alias);
+		final int length = Math.round(lengthSeconds(unit, alias) / WarsmashConstants.SIMULATION_STEP_TIME);
+		setRemaining(unit, alias, seconds);
+		unit.keepCooldownLength(itemAbility, key, length);
+	}
+
+	/** The cooldown natives read the running cooldown, and a change of its seconds starts one of the new remaining time. */
 	private void registerCooldowns() {
 		// Percent runs 0 to 100, like the other percent natives (GetUnitLifePercent).
 		add("BlzGetUnitAbilityCooldownPercent", (arguments, globalScope, triggerScope) -> {
@@ -238,7 +255,7 @@ final class ReforgedMiscNatives {
 			final CUnit unit = inGame(object(arguments, 0));
 			if (unit != null) {
 				final War3ID alias = new War3ID(integer(arguments, 1));
-				setRemaining(unit, alias, (lengthSeconds(unit, alias) * real(arguments, 2)) / 100f);
+				setPartOfLength(unit, alias, (lengthSeconds(unit, alias) * real(arguments, 2)) / 100f);
 			}
 			return null;
 		});
@@ -254,7 +271,7 @@ final class ReforgedMiscNatives {
 			final CUnit unit = inGame(object(arguments, 0));
 			if (unit != null) {
 				final War3ID alias = new War3ID(integer(arguments, 1));
-				setRemaining(unit, alias,
+				setPartOfLength(unit, alias,
 						remainingSeconds(unit, alias) + ((lengthSeconds(unit, alias) * real(arguments, 2)) / 100f));
 			}
 			return null;
@@ -291,7 +308,7 @@ final class ReforgedMiscNatives {
 			return IntegerJassValue.of(item == null ? 0 : item.getSkinId().getValue());
 		});
 		add("BlzSetItemSkin", (arguments, globalScope, triggerScope) -> {
-			final CItem item = object(arguments, 0);
+			final CItem item = CommonNatives.inGame(object(arguments, 0));
 			if (item != null) {
 				ItemNatives.setSkin(this.simulation, this.viewer, item, new War3ID(integer(arguments, 1)));
 			}
@@ -333,7 +350,7 @@ final class ReforgedMiscNatives {
 		if (type == null) {
 			return null;
 		}
-		final CAbility ability = type.createAbility(this.simulation.getHandleIdAllocator().createId());
+		final CAbility ability = type.createAbility(this.simulation.getHandleIdAllocator().createAskedId());
 		ability.setIconShowing(false);
 		ability.setItemAbility(item, -1);
 		return ability;
@@ -434,7 +451,7 @@ final class ReforgedMiscNatives {
 
 	private static String number(final float value) {
 		return Math.abs(value - Math.round(value)) < 0.0005f ? Integer.toString(Math.round(value))
-				: Float.toString(Math.round(value * 100f) / 100f);
+				: RealText.of(Math.round(value * 100f) / 100f);
 	}
 
 	/**
@@ -557,9 +574,8 @@ final class ReforgedMiscNatives {
 		add("StartSoundEx", (arguments, globalScope, triggerScope) -> {
 			final CSound sound = object(arguments, 0);
 			final int tick = this.simulation.getGameTurnTick();
-			// A fade in is not supported: the sound starts at its full volume.
 			if (sound != null) {
-				this.voices.start(sound, tick);
+				this.voices.start(sound, tick, bool(arguments, 1));
 			}
 			return null;
 		});
@@ -632,14 +648,35 @@ final class ReforgedMiscNatives {
 		});
 	}
 
-	/**
-	 * Settings of features this engine does not have: height fog, point light shadows and camera blockers.
-	 * A map that sets them runs on; the switches that read back (point light count) keep what was set.
-	 */
-	private void registerWithoutCounterpart() {
-		ignored("no camera blockers in the camera of this engine", "EnableCameraBlocker", "AddCameraBlocker");
+	private void registerCameraBlockers() {
+		this.viewer.scriptUiState
+				.setCameraBlockerRestore(blockers -> this.ui.getCameraManager().setBlockers(blockers));
+		add("AddCameraBlocker", (arguments, globalScope, triggerScope) -> {
+			setCameraBlocker(object(arguments, 0), true);
+			return null;
+		});
+		add("EnableCameraBlocker", (arguments, globalScope, triggerScope) -> {
+			setCameraBlocker(object(arguments, 0), bool(arguments, 1));
+			return null;
+		});
+	}
+
+	private void setCameraBlocker(final Rectangle rect, final boolean enabled) {
+		if (rect == null) {
+			return;
+		}
+		final ScriptSwitches switches = this.viewer.scriptUiState.getSwitches();
+		switches.setCameraBlocker(rect, enabled);
+		final CameraBlockers blockers = switches.copyCameraBlockers();
+		this.link.sendCamera(() -> this.ui.getCameraManager().setBlockers(blockers));
+	}
+
+	/** The point light count reads back what was set. */
+	private void registerPointLightCount() {
 		add("BlzSetMinShadowCastingPointLightCount", (arguments, globalScope, triggerScope) -> {
-			this.viewer.scriptUiState.getSwitches().minShadowPointLights = integer(arguments, 0);
+			final int count = integer(arguments, 0);
+			this.viewer.scriptUiState.getSwitches().minShadowPointLights = count;
+			this.commands.send(() -> this.viewer.scriptUiState.setMinShadowPointLights(count));
 			return null;
 		});
 		add("BlzGetMinShadowCastingPointLightCount", (arguments, globalScope, triggerScope) -> IntegerJassValue

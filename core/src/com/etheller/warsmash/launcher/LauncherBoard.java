@@ -1,5 +1,7 @@
 package com.etheller.warsmash.launcher;
 
+import com.etheller.warsmash.input.touch.ScreenEdges;
+
 /**
  * The launcher's drawing board in design pixels: the tablet board is 2960 x 1848, the phone board 1600 x 720. A
  * device screen shows the whole board scaled to fit; a desktop window instead stretches the board to its own shape
@@ -12,6 +14,8 @@ public final class LauncherBoard {
 	public static final int UI_TABLET_MAX = 115;
 	/** The space between a fact's label and its value, in the text's own size. */
 	public static final float FACT_GAP = 0.5f;
+	/** The board's size in whole pixels differs from the screen's by less than this part of it. */
+	private static final float WHOLE_SCREEN = 0.002f;
 
 	public final boolean tablet;
 	/** The phone shows the profile on Home only and its sections start at the top; the tablet keeps it above them. */
@@ -24,6 +28,8 @@ public final class LauncherBoard {
 	public final float railW, logoX, logoY, logoW, logoH;
 	public final float holderX, holderY, holderW, holderH, holderPitch, quitY;
 	public final float chipX, chipY, chipH, name;
+	/** The line on Home that offers the game left by leaving the program: left of the phone's edition switch. */
+	public final float leftGameX, leftGameY, leftGameW, leftGameH;
 	public final float panelW, panelH, panelFrame, title, body, barInset, barH, buttonH, buttonText;
 	public final float contentX, contentY, contentW, contentH, backX, backY, backW, backH;
 	public final float tabH, tabGap, tabText, rowH, pageFrame, pageInset, labelX, controlX, control, small;
@@ -38,11 +44,36 @@ public final class LauncherBoard {
 	}
 
 	/**
+	 * How many times its own size a device board is shown in this window, whole and clear of the cut-outs and corners:
+	 * the window is another than the screen the board was made for beside another app and after a folding phone is
+	 * opened or closed.
+	 */
+	public float sizeIn(final float windowW, final float windowH, final ScreenEdges edges) {
+		final float height = Math.max(1, windowH);
+		float pixel = Math.min(windowW / this.width, height / this.height);
+		if (Math.abs((pixel / this.scale) - 1) < WHOLE_SCREEN) {
+			pixel = this.scale;
+		}
+		// The rail's captions and the portrait stay clear; the pages' rims may lie under a camera or a corner.
+		final float unit = pixel / height;
+		return (pixel / this.scale) * edges.pageSize(windowW / height, this.width * unit, this.height * unit, 66 * unit,
+				30 * unit, 6 * unit, 18 * unit);
+	}
+
+	/**
 	 * The side in design pixels of the touch box around a mark in a row: 48 dp, but no more than the row is high. The
 	 * dp grow with the display size of the system's settings, the board and the text beside the mark do not.
 	 */
 	public static float markTouch(final float drawn, final float rowH, final float density, final float scale) {
 		return Math.max(drawn, Math.min(rowH, (48 * density) / scale));
+	}
+
+	/**
+	 * Where the touch area of a small button begins in what it lies in, in screen pixels: around the button, moved
+	 * inwards at an edge.
+	 */
+	public static int touchStart(final int at, final int size, final int touch, final int room) {
+		return Math.max(0, Math.min(at - ((touch - size) / 2), room - touch));
 	}
 
 	/** The interface scale a window of this height starts with, in percent. */
@@ -217,6 +248,10 @@ public final class LauncherBoard {
 			this.contentH = tablet ? 1432 : 592;
 		}
 		this.backX = this.contentX;
+		this.leftGameH = tablet ? 112 : 96;
+		this.leftGameX = this.railW + (tablet ? 80 : 32);
+		this.leftGameY = height - this.leftGameH - 44;
+		this.leftGameW = Math.min(tablet ? 1500 : 900, width - this.leftGameX - (tablet ? 80 : 340));
 	}
 
 	/**

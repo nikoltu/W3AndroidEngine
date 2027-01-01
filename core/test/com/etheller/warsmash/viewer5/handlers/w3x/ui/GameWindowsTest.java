@@ -65,7 +65,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.ui.replay.ReplayPanel;
  * adds to them, moves in them and where it puts them.
  */
 class GameWindowsTest {
-	private static final int[][] SHAPES = { { 1080, 1200 }, { 2208, 1840 }, { 1920, 1080 }, { 2400, 1080 } };
+	private static final int[][] SHAPES = { { 1080, 1200 }, { 2208, 1840 }, { 1920, 1080 }, { 2400, 1080 }, { 800, 600 },
+			{ 5120, 1440 } };
 	private static final float SAVE_WINDOW = 0.432f;
 
 	@TempDir
@@ -740,6 +741,89 @@ class GameWindowsTest {
 			assertEquals(height, world.y + world.height, 1, at);
 		});
 		none(faults);
+	}
+
+	/** Over the console, beside it and under it: wherever nothing of the interface stands the world is drawn and pressed. */
+	@Test
+	void theWorldIsWhereverTheInterfaceIsNot() throws IOException {
+		final Set<String> faults = new TreeSet<>();
+		for (final HudStage.Data data : HudStage.Data.values()) {
+			for (final int[] screen : SCREENS) {
+				for (final int size : new int[] { 100, 150 }) {
+					for (final boolean arena : new boolean[] { false, true }) {
+						final String at = " at " + screen[0] + "x" + screen[1] + ", " + size + " %, " + data
+								+ (arena ? ", Hero Arena" : "");
+						final HudStage hud = new HudStage(screen[0], screen[1], size, data, arena, 3,
+								WindowFrames.all(SAVE_WINDOW));
+						try (GameFingers fingers = new GameFingers(new GameWindows(hud, 2, this.saves),
+								arena ? TouchLayout.HERO_ARENA : TouchLayout.SMART)) {
+							world(fingers, at, faults);
+						}
+					}
+				}
+			}
+		}
+		none(faults);
+	}
+
+	private static void world(final GameFingers fingers, final String at, final Set<String> faults) {
+		final HudStage hud = fingers.windows.hud;
+		final MeleeUI ui = hud.stage.ui;
+		if (hud.arena) {
+			OneAnswerTest.heroOnTheConsole(fingers);
+			// the player's own hero is on the bar of the teams, and the stage counts three
+			ui.groups.getHeroBarIcon(0).setVisible(false);
+			ui.groups.getHeroBarIcon(3).setVisible(false);
+		}
+		final int width = Gdx.graphics.getWidth();
+		final int height = Gdx.graphics.getHeight();
+		TestObjects.set(ui, "tempRect", new Rectangle());
+		TestObjects.set(ui, "worldFrameFullScreen", hud.arena);
+		TestObjects.call(ui, "resizeWorldCamera", new Class<?>[] { int.class, int.class }, width, height);
+		TestObjects.call(ui, "updateCoveredWorld", new Class<?>[0]);
+		final Rectangle screen = hud.screen();
+		for (int column = 0; column < 40; column++) {
+			for (int row = 0; row < 40; row++) {
+				final float x = ((column + 0.5f) * width) / 40;
+				final float y = ((row + 0.5f) * height) / 40;
+				final Rectangle point = new Rectangle((screen.x + ((x * screen.width) / width)) - 0.015f,
+						(screen.y + ((y * screen.height) / height)) - 0.015f, 0.03f, 0.03f);
+				boolean free = true;
+				for (final HudStage.Part part : hud.parts()) {
+					// the console goes on to the sides of a wider screen
+					free &= part.name.equals("console") ? (point.y > part.at.height) || ((point.y + 0.03f) < 0)
+							: !part.at.overlaps(point);
+				}
+				if (!free) {
+					continue;
+				}
+				final String where = Math.round(x) + "," + Math.round(y) + at;
+				if (!ui.cameraManager.camera.rect.contains(x, y) || ui.isWorldCovered(x, y)) {
+					faults.add("no world at " + where);
+				}
+				final int down = Math.round(height - y);
+				final Object under = fingers.under(x, down);
+				if ("the stick".equals(under)) {
+					// it is taken a little beside its picture too
+					continue;
+				}
+				if (under != null) {
+					faults.add(under + " at " + where);
+				}
+				final float[] finger = { x, down };
+				if (hud.arena) {
+					// a tap with nothing to order does nothing there
+					fingers.aimCommand();
+				}
+				fingers.down(0, finger);
+				fingers.up(0, finger);
+				// a second tap of the scheme would be another gesture
+				fingers.pass(600);
+				if (!fingers.answered().toString().contains("world")) {
+					faults.add("no answer of the world at " + where);
+				}
+			}
+		}
 	}
 
 	/** A finger that drags near the edges scrolls between the console and the upper edge of the screen. */

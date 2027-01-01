@@ -109,7 +109,7 @@ class BehaviorSpells extends ContinuedGame.Story {
 				"Ablo 0.4,0.25,0.3", "Acri 0.4,0.4,0.4", "ANso 5,1,0.3,0.3,0.3", "AHbn 0.5,1.6", "Aslo 0.5,0.25,0",
 				"Amls 10", "Ahea 25", "Anhe 25", "Ainf 0.1,5,500,5", "Aivs 1", "AEsh 30,10,0.5,3,0.5", "Afae 4,0",
 				"AUsl 1", "Acrs 0.33", "Adis 1,30", "Adch 1,30", "AIdi 1,30", "Adtn 0,30", "Advm 10,10,10,10,30,1",
-				"AOwd 1", "Asta 1,0.5,200,30", "ANin 20,1,0.5", "AUin 20,1,0.5", "ANdp x001,1,1", "ANrc ANin,2",
+				"AOwd 1", "Asta 1,0.5,200,2", "ANin 20,1,0.5", "AUin 20,1,0.5", "ANdp x001,1,1", "ANrc ANin,2",
 				"AOeq 1,30,0.5,100", "ANvc 3,2,1,0.5,30,0.5", "AOsh 30,1000,600,100", "AHfs 10,0.3,5,0.5,0,500",
 				"ANsi 15,0.5,-0.3,-0.3", "AUcs 30,1000,600,100", "AUim 30,600,0.5,1", "Arai 1,1,x001,x001",
 				"AIrd 1,1,x001,x001", "AUcb 2,1,x001,x001,3,0", "Avng 1,1,x001,x001,3,0", "Acan 0.5,300",
@@ -368,7 +368,11 @@ class BehaviorSpells extends ContinuedGame.Story {
 
 	/** What a unit is, apart from where it stands, its life and mana and what it does: every value and the size of every list. */
 	static Map<String, String> state(final CUnit unit) {
-		final Map<String, String> state = new TreeMap<>();
+		return state(unit, new TreeMap<>());
+	}
+
+	/** The same in a map of the caller's, for one that looks after every step and has no use for the order. */
+	static Map<String, String> state(final CUnit unit, final Map<String, String> state) {
 		values(unit, "", state);
 		final List<String> abilities = new ArrayList<>();
 		for (final CAbility ability : unit.getAbilities()) {
@@ -403,11 +407,15 @@ class BehaviorSpells extends ContinuedGame.Story {
 		return text.append(']').toString();
 	}
 
-	private static void values(final Object owner, final String path, final Map<String, String> state) {
+	static void values(final Object owner, final String path, final Map<String, String> state) {
 		try {
-			for (final Field field : FIELDS.computeIfAbsent(owner.getClass(), BehaviorSpells::fields)) {
-				final Object value = field.get(owner);
-				final String name = path + field.getName();
+			final Class<?> type = owner.getClass();
+			final List<Field> fields = FIELDS.computeIfAbsent(type, BehaviorSpells::fields);
+			final List<String> names = NAMES.computeIfAbsent(path, key -> new HashMap<>()).computeIfAbsent(type,
+					key -> names(path, fields));
+			for (int i = 0; i < names.size(); i++) {
+				final Object value = fields.get(i).get(owner);
+				final String name = names.get(i);
 				if (value instanceof float[]) {
 					state.put(name, Arrays.toString((float[]) value));
 				}
@@ -426,7 +434,7 @@ class BehaviorSpells extends ContinuedGame.Story {
 					state.put(name, "size " + size);
 				}
 				else if (PARTS.computeIfAbsent(value.getClass(),
-						type -> type.getSimpleName().matches("CUnit\\w*State|CUnitStats|CUnit\\w*Buffs"))) {
+						part -> part.getSimpleName().matches("CUnit\\w*State|CUnitStats|CUnit\\w*Buffs"))) {
 					values(value, name + ".", state);
 				}
 			}
@@ -437,8 +445,18 @@ class BehaviorSpells extends ContinuedGame.Story {
 	}
 
 	private static final Map<Class<?>, List<Field>> FIELDS = new HashMap<>();
+	/** What the fields are called, by the way to the part and its class. */
+	private static final Map<String, Map<Class<?>, List<String>>> NAMES = new HashMap<>();
 	/** Whether an object of the class is a part of a unit whose fields are looked at as well. */
 	private static final Map<Class<?>, Boolean> PARTS = new HashMap<>();
+
+	private static List<String> names(final String path, final List<Field> fields) {
+		final List<String> names = new ArrayList<>();
+		for (final Field field : fields) {
+			names.add(path + field.getName());
+		}
+		return names;
+	}
 
 	/** All that a unit keeps for itself, apart from what changes in the course of any game. */
 	private static List<Field> fields(final Class<?> owner) {
@@ -456,5 +474,5 @@ class BehaviorSpells extends ContinuedGame.Story {
 	}
 
 	private static final String PASSING = "\\w*[tT]ick|drawnFacing|life\\w*Regen|manaRegenGiven|manaAfterRegen|mana|lifeRegenGiven|life|x|y|facing"
-			+ "|enumStamp|drawnTurnVelocity|creationSerial|spellOwnerChangeStep|visionStamp|lastStep[XY]|cooldownEndTime|seenByPlayers|castOrderId|rawcode\\w*|fadeHoldGeneration|lastStartedOrder|orderNumber|\\w*queuedUnitFoodPaid|\\w*workerInside";
+			+ "|enumStamp|abilityChanges|steppingAbilities\\w*|scriptValue|drawnTurnVelocity|creationSerial|spellOwnerChangeStep|visionStamp|lastStep[XY]|cooldownEndTime|seenByPlayers|castOrderId|rawcode\\w*|fadeHoldGeneration|lastStartedOrder|timesLostToMissiles|orderNumber|\\w*queuedUnitFoodPaid|\\w*workerInside|heroData|heroDataKnown";
 }

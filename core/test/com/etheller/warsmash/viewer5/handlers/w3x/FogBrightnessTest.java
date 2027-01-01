@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CFogState;
 
 /**
@@ -18,10 +20,20 @@ class FogBrightnessTest {
 
 	private static float brightness(final long mapFlags, final boolean fogEnabled, final boolean fogMaskEnabled,
 			final CFogState state) {
+		return brightness(mapFlags, fogEnabled, fogMaskEnabled, state, null);
+	}
+
+	private static float brightness(final long mapFlags, final boolean fogEnabled, final boolean fogMaskEnabled,
+			final CFogState state, final CMapFlag visibility) {
 		final War3MapW3i map = TestObjects.allocate(War3MapW3i.class);
 		TestObjects.set(map, "flags", mapFlags);
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		viewer.lastLoadedMapInformation = map;
+		final War3MapConfig config = new War3MapConfig(2);
+		if (visibility != null) {
+			config.setMapFlag(visibility, true);
+		}
+		TestObjects.set(viewer, "mapConfig", config);
 		viewer.simulation = TestObjects.allocate(CSimulation.class);
 		TestObjects.set(viewer.simulation, "fogEnabled", fogEnabled);
 		TestObjects.set(viewer.simulation, "fogMaskEnabled", fogMaskEnabled);
@@ -43,6 +55,14 @@ class FogBrightnessTest {
 		assertEquals(0.098f, brightness(0x10, true, true, CFogState.MASKED), 0.0005f);
 		assertEquals(0, brightness(0, true, true, CFogState.MASKED));
 		assertEquals(0, brightness(~0x10L, true, true, CFogState.MASKED));
+	}
+
+	@Test
+	void hideTerrainOfTheGameSetupLeavesNothingOfTheUnexploredGround() {
+		assertEquals(0, brightness(0x10, true, true, CFogState.MASKED, CMapFlag.MAP_FOG_HIDE_TERRAIN));
+		assertEquals(0, brightness(0, true, true, CFogState.MASKED, CMapFlag.MAP_FOG_HIDE_TERRAIN));
+		assertEquals(FOGGED, brightness(0x10, true, true, CFogState.FOGGED, CMapFlag.MAP_FOG_HIDE_TERRAIN));
+		assertEquals(0.098f, brightness(0x10, true, true, CFogState.MASKED, CMapFlag.MAP_FOG_MAP_EXPLORED), 0.0005f);
 	}
 
 	@Test

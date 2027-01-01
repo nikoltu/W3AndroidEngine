@@ -69,7 +69,7 @@ class FullInventoryOrderTest {
 		new CPlayerUnitOrderExecutor(game.game, 0).issueTargetOrder(hero.getHandleId(),
 				hero.getInventoryData().getHandleId(), OrderIds.smart, lying.getHandleId(), false);
 		game.playTo(120);
-		assertEquals(List.of("ORDER " + OrderIds.smart + " " + lying.getHandleId()), story.heard);
+		assertEquals(List.of("ORDER " + OrderIds.smart + " " + lying.getScriptHandleId()), story.heard);
 		assertEquals(mapSendsIt ? 1000 : 600, hero.getX(), 40);
 		assertNull(lying.getContainedUnit());
 		assertNull(ItemsInTheirEventsTest.fault(game, false));

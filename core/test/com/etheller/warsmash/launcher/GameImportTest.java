@@ -135,7 +135,7 @@ class GameImportTest {
 	}
 
 	/** A backend that writes nothing: each write waits until it is stopped or let through. */
-	private static final class FakeBackend implements GameImport.Backend {
+	private static class FakeBackend implements GameImport.Backend {
 		final AtomicInteger writes = new AtomicInteger();
 		final AtomicInteger commits = new AtomicInteger();
 		volatile CountDownLatch started = new CountDownLatch(1);
@@ -508,6 +508,39 @@ class GameImportTest {
 		assertEquals("units/unitdata.slk", flow.failedFile());
 		final List<String> log = flow.logLines();
 		assertTrue(log.get(log.size() - 1).contains("units/unitdata.slk"), log.toString());
+	}
+
+	@Test
+	void aGameTooLargeForTheMemoryEndsInAMessageAndCanBeTriedAgain() throws Exception {
+		final boolean[] large = { true };
+		final FakeBackend backend = new FakeBackend() {
+			@Override
+			public GameImport.Plan plan(final File source, final File target) {
+				if (large[0]) {
+					throw new OutOfMemoryError("the index");
+				}
+				return super.plan(source, target);
+			}
+
+			@Override
+			public void write(final int workers) {
+				throw new OutOfMemoryError("an archive");
+			}
+		};
+		final GameImport flow = new GameImport(false);
+		final GameImportRunner runner = new GameImportRunner(flow, backend, new File(this.temp, "data"),
+				() -> 6 * GB, null);
+		runner.plan(new File(this.temp, "game"));
+		waitFor(flow, GameImport.Phase.FAILED);
+		assertEquals(GameImport.Failure.LOW_MEMORY, flow.failure());
+		waitForThread(runner);
+		large[0] = false;
+		runner.plan(new File(this.temp, "game"));
+		waitFor(flow, GameImport.Phase.PLANNED);
+		flow.start();
+		runner.build();
+		waitFor(flow, GameImport.Phase.FAILED);
+		assertEquals(GameImport.Failure.LOW_MEMORY, flow.failure());
 	}
 
 	private static void touch(final File file, final int bytes) throws IOException {

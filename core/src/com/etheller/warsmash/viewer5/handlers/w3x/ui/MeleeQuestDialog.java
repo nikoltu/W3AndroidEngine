@@ -115,6 +115,7 @@ public class MeleeQuestDialog {
 		this.requirementsScrollBar = (ScrollBarFrame) rootFrame.createFrame("QuestItemListScrollBar", this.container,
 				0, 0);
 		this.container.add(this.requirementsScrollBar);
+		asTallAs(this.requirementsScrollBar, this.requirementsContainer);
 		this.requirementsScrollBar.setChangeListener((gameUI, viewport, newValue) -> {
 			final int hidden = Math.max(0, this.requirements.size() - REQUIREMENT_ROWS);
 			this.firstRequirement = Math.round(((100 - newValue) / 100f) * hidden);
@@ -133,6 +134,11 @@ public class MeleeQuestDialog {
 		});
 		this.hasQuests = listsAny();
 		this.container.setVisible(false);
+	}
+
+	/** QuestDialog.fdf places its scroll bars by their top corner only and names no height: each spans its list. */
+	private static void asTallAs(final ScrollBarFrame scrollBar, final UIFrame list) {
+		scrollBar.setHeight(list.getAssignedHeight());
 	}
 
 	private StringFrame createRequirementLine(final int row) {
@@ -187,6 +193,25 @@ public class MeleeQuestDialog {
 		this.requirementsScrollBar.positionBounds(this.rootFrame, this.uiViewport);
 		showRequirementLines();
 		return true;
+	}
+
+	/** How many rows the list under the point shows when it has more of them, or 0. */
+	int scrolledRowsAt(final float uiX, final float uiY) {
+		if (!contains(uiX, uiY)) {
+			return 0;
+		}
+		if (this.mainList.isScrolledAt(uiX, uiY) || this.optionalList.isScrolledAt(uiX, uiY)) {
+			return LIST_ROWS;
+		}
+		return (this.requirements.size() > REQUIREMENT_ROWS)
+				&& isOver(this.requirementsContainer, this.requirementsScrollBar, uiX, uiY) ? REQUIREMENT_ROWS : 0;
+	}
+
+	/** The height of those rows together. */
+	float rowsHeightAt(final float uiX, final float uiY) {
+		return this.mainList.isScrolledAt(uiX, uiY) || this.optionalList.isScrolledAt(uiX, uiY)
+				? GameUI.convertY(this.uiViewport, LIST_ROWS * LIST_ITEM_HEIGHT)
+				: ((AbstractRenderableFrame) this.requirementsContainer).getRenderBounds().height;
 	}
 
 	private static boolean isOver(final UIFrame list, final ScrollBarFrame scrollBar, final float uiX, final float uiY) {
@@ -436,6 +461,7 @@ public class MeleeQuestDialog {
 			this.scrollBar = (ScrollBarFrame) MeleeQuestDialog.this.rootFrame.createFrame(scrollBarName,
 					MeleeQuestDialog.this.container, 0, 0);
 			MeleeQuestDialog.this.container.add(this.scrollBar);
+			asTallAs(this.scrollBar, listContainer);
 			// One for each row on the screen: a frame for each quest of a long log took longer than a frame may.
 			for (int row = 0; row < LIST_ROWS; row++) {
 				this.items.add(new ListItem());
@@ -462,6 +488,10 @@ public class MeleeQuestDialog {
 			}
 			this.hiddenRows = hidden;
 			showItems();
+		}
+
+		private boolean isScrolledAt(final float uiX, final float uiY) {
+			return (this.quests.size() > LIST_ROWS) && isOver(this.listContainer, this.scrollBar, uiX, uiY);
 		}
 
 		private boolean scroll(final float uiX, final float uiY, final int rows) {

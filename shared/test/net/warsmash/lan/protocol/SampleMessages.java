@@ -165,7 +165,7 @@ public final class SampleMessages {
 		list.add(new LanMessages.HostOptions(options()));
 		list.add(new LanMessages.Ready(true));
 		list.add(new LanMessages.Chat(LanProtocol.CHAT_ALLIES, 2, "gg wp äš"));
-		list.add(new LanMessages.MapRequest(4096));
+		list.add(new LanMessages.MapRequest(4096, -5));
 		list.add(new LanMessages.MapChunk(0, 100000, bytes(1000, 6)));
 		list.add(new LanMessages.MapStatus(LanProtocol.MAP_STATUS_DOWNLOADING, 63));
 		list.add(new LanMessages.StartRequest());

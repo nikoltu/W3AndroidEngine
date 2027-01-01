@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -171,6 +172,17 @@ class HeroPanelModelTest extends HeroSystemsWorld {
 		itemOrder(OrderIds.equipItem(5), second);
 		itemOrder(OrderIds.equipItem(0), helmet);
 		sameAsTheGame();
+	}
+
+	@Test
+	void anItemHasTheNameTheMapGaveIt() {
+		carried("xb01");
+		final CItem ring = carried("xr01");
+		final CItem second = carried("xr01");
+		second.setNameOverride("The last ring");
+		final HeroSystemsModel model = frame(this.hero);
+		assertNotEquals("The last ring", model.itemName[model.placeOf(ring.getHandleId())]);
+		assertEquals("The last ring", model.itemName[model.placeOf(second.getHandleId())]);
 	}
 
 	@Test

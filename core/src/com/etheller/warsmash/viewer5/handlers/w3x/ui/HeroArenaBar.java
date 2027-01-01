@@ -10,6 +10,7 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.Disposable;
 import com.badlogic.gdx.utils.viewport.Viewport;
@@ -40,6 +41,13 @@ final class HeroArenaBar implements Disposable {
 		Texture icon(War3ID type, boolean dead);
 	}
 
+	/** How much room the map's own buttons leave the bar. */
+	enum Room {
+		ALL, USUAL_SIZE, NONE;
+
+		static final Room[] VALUES = values();
+	}
+
 	static final int SIDE_STRIDE = HeroArenaRoster.MAX_SLOTS;
 	private static final float ICON = 0.036f;
 	private static final float MIN_ICON = 0.022f;
@@ -58,6 +66,10 @@ final class HeroArenaBar implements Disposable {
 	private static final float LIFE_HEIGHT = 0.004f;
 	private static final float MIN_ICON_MM = 7f;
 	private static final int TIME_CACHE = 3600;
+	private static final int LAYER_PICTURES = 0;
+	private static final int LAYER_FILLS = 1;
+	/** The pictures of the heroes, the plain areas over them, and the texts over those. */
+	private static final int LAYER_COUNT = 3;
 	private static final Color PANEL = new Color(0.04f, 0.07f, 0.04f, 0.62f);
 	private static final Color GOLD = new Color(1.0f, 0.83f, 0.07f, 1.0f);
 	private static final Color DIM = new Color(0.62f, 0.62f, 0.66f, 1f);
@@ -93,6 +105,8 @@ final class HeroArenaBar implements Disposable {
 	private int enemyCount;
 
 	private final Texture unseen;
+	private boolean usualSize;
+	private boolean away;
 
 	HeroArenaBar(final Viewport uiViewport, final BooleanSupplier packageInterface,
 			final DoubleSupplier topBarBottom, final BitmapFont font, final Texts texts, final ArenaSkin skin) {
@@ -122,6 +136,34 @@ final class HeroArenaBar implements Disposable {
 		return GameUI.convertY(this.uiViewport, design);
 	}
 
+	void fit(final HeroArenaRoster roster, final Room room) {
+		this.usualSize = room != Room.ALL;
+		this.away = room == Room.NONE;
+		measure(roster);
+	}
+
+	/** Whether the map has put something to press where the bar would be. */
+	boolean isAway() {
+		return this.away;
+	}
+
+	/** Whether the heroes or the score would lie over the place, as they were last measured. */
+	boolean covers(final Rectangle place) {
+		final float wingBottom = this.topY - this.wingHeight;
+		return ((this.allyCount > 0) && overlaps(place, this.allyLeft, wingBottom,
+				this.allyLeft + wingWidth(this.allyCount), this.topY))
+				|| ((this.enemyCount > 0) && overlaps(place, this.enemyLeft, wingBottom,
+						this.enemyLeft + wingWidth(this.enemyCount), this.topY))
+				|| overlaps(place, this.centerX - wide(CLOCK_HALF), this.scoreTop - this.scoreHeight,
+						this.centerX + wide(CLOCK_HALF), this.scoreTop);
+	}
+
+	private static boolean overlaps(final Rectangle place, final float left, final float bottom, final float right,
+			final float top) {
+		return (place.x < right) && ((place.x + place.width) > left) && (place.y < top)
+				&& ((place.y + place.height) > bottom);
+	}
+
 	/** Puts the wings where the screen has room for them under the top bar, round the clock. */
 	private void measure(final HeroArenaRoster roster) {
 		HudScreen.bounds(this.uiViewport, this.packageInterface.getAsBoolean(), this.screen);
@@ -139,6 +181,9 @@ final class HeroArenaBar implements Disposable {
 		final float perPixel = this.uiViewport.getWorldHeight() / Math.max(1, this.uiViewport.getScreenHeight());
 		final float minSize = (MIN_ICON_MM / 25.4f) * Gdx.graphics.getPpiY() * perPixel;
 		this.icon = Math.max(size, Math.min(minSize, wide(ICON * 1.25f)));
+		if (this.usualSize && (this.uiViewport instanceof HudViewport)) {
+			this.icon /= Math.max(1, ((HudViewport) this.uiViewport).getScale());
+		}
 		this.wingHeight = this.icon + high(LIFE_HEIGHT) + (2 * high(PAD)) + high(GAP);
 		final float clockHalf = wide(CLOCK_HALF);
 		this.allyLeft = this.centerX - clockHalf - wingWidth(this.allyCount);
@@ -243,8 +288,11 @@ final class HeroArenaBar implements Disposable {
 		final float textScale = this.icon / wide(ICON);
 		this.font.getData().setScale(fontX * textScale, fontY * textScale);
 		try {
-			renderWing(batch, roster, false, icons, nowMs);
-			renderWing(batch, roster, true, icons, nowMs);
+			// The heroes stand side by side: what they share is bound once for all of them.
+			for (int layer = 0; layer < LAYER_COUNT; layer++) {
+				renderWing(batch, roster, false, icons, nowMs, layer);
+				renderWing(batch, roster, true, icons, nowMs, layer);
+			}
 			this.font.getData().setScale(fontX * scoreScale(), fontY * scoreScale());
 			renderScore(batch, roster);
 			this.font.getData().setScale(fontX * textScale, fontY * textScale);
@@ -260,7 +308,7 @@ final class HeroArenaBar implements Disposable {
 	}
 
 	private void renderWing(final SpriteBatch batch, final HeroArenaRoster roster, final boolean enemy,
-			final Icons icons, final long nowMs) {
+			final Icons icons, final long nowMs, final int layer) {
 		final int count = enemy ? this.enemyCount : this.allyCount;
 		if (count == 0) {
 			return;
@@ -269,7 +317,16 @@ final class HeroArenaBar implements Disposable {
 		final float y = slotY();
 		for (int i = 0; i < count; i++) {
 			final HeroArenaRoster.Slot slot = enemy ? roster.enemy(i) : roster.ally(i);
-			renderSlot(batch, slot, icons, slotX(enemy, i), y, nowMs);
+			final float x = slotX(enemy, i);
+			if (layer == LAYER_PICTURES) {
+				renderPicture(batch, slot, icons, x, y);
+			}
+			else if (layer == LAYER_FILLS) {
+				renderFills(batch, slot, icons, x, y);
+			}
+			else {
+				renderTexts(batch, slot, icons, x, y, nowMs);
+			}
 		}
 	}
 
@@ -306,10 +363,14 @@ final class HeroArenaBar implements Disposable {
 				this.color.set(0.95f, 0.2f, 0.15f, 1f));
 	}
 
-	private void renderSlot(final SpriteBatch batch, final HeroArenaRoster.Slot slot,
-			final Icons icons, final float x, final float y, final long nowMs) {
+	private static Texture iconOf(final HeroArenaRoster.Slot slot, final Icons icons) {
+		return slot.known && (slot.type != null) ? icons.icon(slot.type, slot.dead) : null;
+	}
+
+	private void renderPicture(final SpriteBatch batch, final HeroArenaRoster.Slot slot, final Icons icons,
+			final float x, final float y) {
 		final float size = this.icon;
-		final Texture iconTexture = slot.known && (slot.type != null) ? icons.icon(slot.type, slot.dead) : null;
+		final Texture iconTexture = iconOf(slot, icons);
 		if (iconTexture != null) {
 			batch.setColor(slot.enemy && !slot.visibleNow && !slot.dead ? DIM : Color.WHITE);
 			batch.draw(iconTexture, x, y, size, size);
@@ -319,21 +380,44 @@ final class HeroArenaBar implements Disposable {
 			batch.setColor(Color.WHITE);
 			batch.draw(this.unseen, x, y, size, size);
 		}
-		else {
+	}
+
+	private boolean withoutPicture(final HeroArenaRoster.Slot slot, final Icons icons) {
+		return (iconOf(slot, icons) == null) && (slot.known || (this.unseen == null));
+	}
+
+	private void renderFills(final SpriteBatch batch, final HeroArenaRoster.Slot slot, final Icons icons,
+			final float x, final float y) {
+		final float size = this.icon;
+		if (withoutPicture(slot, icons)) {
 			fill(batch, this.color.set(0.12f, 0.12f, 0.14f, 0.9f), x, y, size, size);
-			if (!slot.known) {
+			if (!slot.known && slot.dead) {
+				// The shade of the dead lies over it.
 				drawCentered(batch, "?", Color.LIGHT_GRAY, x, y, size, size);
 			}
 		}
-		if (slot.dead) {
+		if (slot.dead || (slot.known && slot.enemy && !slot.visibleNow)) {
 			fill(batch, this.color.set(0f, 0f, 0f, 0.35f), x, y, size, size);
+		}
+		if (showsLife(slot)) {
+			renderLife(batch, slot, x, y - high(LIFE_HEIGHT) - high(0.001f), size);
+		}
+	}
+
+	private static boolean showsLife(final HeroArenaRoster.Slot slot) {
+		return slot.known && !slot.dead && (!slot.enemy || slot.visibleNow);
+	}
+
+	private void renderTexts(final SpriteBatch batch, final HeroArenaRoster.Slot slot, final Icons icons,
+			final float x, final float y, final long nowMs) {
+		final float size = this.icon;
+		if (slot.dead) {
 			renderRevival(batch, slot, x, y, size, nowMs);
 		}
-		else if (slot.known && slot.enemy && !slot.visibleNow) {
-			fill(batch, this.color.set(0f, 0f, 0f, 0.35f), x, y, size, size);
+		else if (!slot.known && withoutPicture(slot, icons)) {
+			drawCentered(batch, "?", Color.LIGHT_GRAY, x, y, size, size);
 		}
-		if (slot.known && !slot.dead && (!slot.enemy || slot.visibleNow)) {
-			renderLife(batch, slot, x, y - high(LIFE_HEIGHT) - high(0.001f), size);
+		if (showsLife(slot)) {
 			if (slot.level > 0) {
 				drawShadowed(batch, levelText(slot.level), x + (size * 0.08f), y + (size * 0.34f), Color.WHITE);
 			}
@@ -365,6 +449,42 @@ final class HeroArenaBar implements Disposable {
 		fill(batch, this.color, x, y, size * life, height);
 	}
 
+	// The texts of the tip, kept while what they tell stays.
+	private String tipLine;
+	private boolean tipKnown;
+	private String tipHero;
+	private String tipPlayer;
+	private int tipLevel;
+	private String tipFallen;
+	private int tipSeconds;
+	private boolean tipApproximate;
+
+	private String tipLine(final HeroArenaRoster.Slot slot) {
+		if ((this.tipLine == null) || (this.tipKnown != slot.known) || (this.tipHero != slot.heroName)
+				|| (this.tipPlayer != slot.playerName) || (this.tipLevel != slot.level)) {
+			this.tipKnown = slot.known;
+			this.tipHero = slot.heroName;
+			this.tipPlayer = slot.playerName;
+			this.tipLevel = slot.level;
+			final String name = slot.known && (slot.heroName != null) ? slot.heroName : this.texts.unknownHero();
+			this.tipLine = !slot.known || (slot.playerName == null) ? name
+					: name + " - " + slot.playerName + ", " + this.texts.levelOf(slot.level);
+		}
+		return this.tipLine;
+	}
+
+	/** When the dead hero comes back. */
+	private String tipFallen(final HeroArenaRoster.Slot slot) {
+		if ((this.tipFallen == null) || (this.tipSeconds != slot.reviveSeconds)
+				|| (this.tipApproximate != slot.approximate)) {
+			this.tipSeconds = slot.reviveSeconds;
+			this.tipApproximate = slot.approximate;
+			this.tipFallen = slot.reviveSeconds == HeroArenaRoster.NO_TIME ? this.texts.dead()
+					: this.texts.backIn(timeText(slot.reviveSeconds, slot.approximate));
+		}
+		return this.tipFallen;
+	}
+
 	private void renderTip(final SpriteBatch batch, final HeroArenaRoster roster, final int held, final long nowMs) {
 		final boolean enemy = held >= SIDE_STRIDE;
 		final int index = held % SIDE_STRIDE;
@@ -372,12 +492,8 @@ final class HeroArenaBar implements Disposable {
 			return;
 		}
 		final HeroArenaRoster.Slot slot = enemy ? roster.enemy(index) : roster.ally(index);
-		final String name = slot.known && (slot.heroName != null) ? slot.heroName : this.texts.unknownHero();
-		final String line = !slot.known || (slot.playerName == null) ? name
-				: name + " - " + slot.playerName + ", " + this.texts.levelOf(slot.level);
-		final String second = !slot.dead ? null
-				: slot.reviveSeconds == HeroArenaRoster.NO_TIME ? this.texts.dead()
-						: this.texts.backIn(timeText(slot.reviveSeconds, slot.approximate));
+		final String line = tipLine(slot);
+		final String second = !slot.dead ? null : tipFallen(slot);
 		this.glyphLayout.setText(this.font, line == null ? "" : line);
 		float width = this.glyphLayout.width;
 		float height = this.glyphLayout.height;

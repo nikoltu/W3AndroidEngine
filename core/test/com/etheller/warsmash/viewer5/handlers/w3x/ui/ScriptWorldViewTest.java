@@ -78,7 +78,7 @@ class ScriptWorldViewTest {
 		state.setWorldFrame(worldFrame);
 		final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
 		TestObjects.set(viewer, "scriptUiState", state);
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		TestObjects.set(ui, "war3MapViewer", viewer);
 		TestObjects.set(ui, "uiViewport", viewport);
 		TestObjects.set(ui, "worldFrameWidth", width);

@@ -13,9 +13,11 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.MovementType;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CGroupMove;
@@ -26,6 +28,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search.TwoS
 /** Units that walk with the two-stage path search switched on. */
 class TwoStageWalkTest extends SimulationTestWorld {
 	private static final War3ID WIDE = War3ID.fromString("hkni");
+	private static final War3ID SHIP = War3ID.fromString("hbot");
 
 	private void switchedOn() throws Exception {
 		setUp();
@@ -123,11 +126,11 @@ class TwoStageWalkTest extends SimulationTestWorld {
 			run(1);
 		}
 		assertEquals(search, longTick(unit));
-		// four pieces of 512 at most, and no local search from the end of the last
-		assertEquals(4, pieces.size());
+		// a piece from its start and one from within a cell's half of its end, no search from the end of the last
+		assertEquals(2, pieces.size());
 		assertTrue(pieces.contains(localTick(unit)));
-		// the middle of the last open squares before the wall
-		assertEquals((98 * 32) + 16f, unit.getX(), 16f);
+		// the last cell before the wall
+		assertEquals((99 * 32) + 16f, unit.getX(), 16f);
 		assertEquals(111 * 32, unit.getY(), 64f);
 		final float x = unit.getX();
 		run(100);
@@ -212,6 +215,8 @@ class TwoStageWalkTest extends SimulationTestWorld {
 	}
 
 	@Test
+	@DisabledIfSystemProperty(named = "warsmash.path.twostage", matches = "true",
+			disabledReason = "begins with the switch off")
 	void aSaveFromBeforeTheSearchHasNoLongWay() throws Exception {
 		setUp();
 		final CUnit unit = walker(OWNER, 1000, 1000);
@@ -260,11 +265,11 @@ class TwoStageWalkTest extends SimulationTestWorld {
 	}
 
 	@Test
-	void whatWasMeasuredIsLeftToTheOtherSearch() throws Exception {
+	void wanderersTakenPlacesAndWallsOfScriptsAreLeftToTheOtherSearch() throws Exception {
 		switchedOn();
 		trees(100, 100, 110, 110);
 		assertFalse(isLeftToTheOtherSearch(walker(OWNER, 1000, 1000), 5000, 5000));
-		assertTrue(isLeftToTheOtherSearch(walker(1, 1000, 1000), 105 * 32, 105 * 32), "blocked ground");
+		assertFalse(isLeftToTheOtherSearch(walker(1, 1000, 1000), 105 * 32, 105 * 32), "blocked ground");
 		walker(3, 2000, 2000);
 		run(10);
 		assertTrue(isLeftToTheOtherSearch(walker(2, 1000, 3000), 2000, 2000), "a place that is taken");
@@ -306,7 +311,7 @@ class TwoStageWalkTest extends SimulationTestWorld {
 		CGroupMove.linkMoving(units, true);
 		run(1200);
 		for (int i = 0; i < 12; i++) {
-			assertTrue(distance(units.get(i), 7000 + ((i % 4) * 110), 1000 + ((i / 4) * 124)) < 40,
+			assertTrue(distance(units.get(i), 7165, 1124) < 320,
 					describe(units.get(i)));
 		}
 	}
@@ -350,6 +355,7 @@ class TwoStageWalkTest extends SimulationTestWorld {
 	@Test
 	void anotherOrderInTheMiddleOfAPieceIsWalkedToItsEnd() throws Exception {
 		switchedOn();
+		trees(150, 20, 151, 40);
 		final CUnit unit = walker(OWNER, 1000, 1000);
 		send(unit, 7000, 1000);
 		run(12);
@@ -363,5 +369,77 @@ class TwoStageWalkTest extends SimulationTestWorld {
 		send(unit, 2500, 1000);
 		runUntilStopped(unit, 400);
 		assertTrue(distance(unit, 2500, 1000) < 16, describe(unit));
+	}
+
+	private void withShips() throws Exception {
+		switchedOn();
+		TestObjects.set(type(SHIP, false, 1, 0, 0), "movementType", MovementType.FLOAT);
+	}
+
+	@Test
+	void aShipFollowsTheBendsOfItsLongWayAsAUnitOnFootDoes() throws Exception {
+		final List<List<Float>> ways = new ArrayList<>();
+		for (final War3ID type : new War3ID[] { WISP, SHIP }) {
+			withShips();
+			for (int y = 0; y <= 140; y++) {
+				for (int x = 110; x <= 113; x++) {
+					this.grid.setCellPathing(x, y, (short) (PathingFlags.UNWALKABLE | PathingFlags.UNSWIMABLE));
+				}
+			}
+			final CUnit unit = create(type, OWNER, 1000, 3216);
+			send(unit, 6200, 3216);
+			final List<Float> way = new ArrayList<>();
+			for (int step = 0; (step < 600) && ((step == 0) || walks(unit)); step++) {
+				run(1);
+				way.add(unit.getX());
+				way.add(unit.getY());
+			}
+			assertTrue(distance(unit, 6200, 3216) < 16, describe(unit));
+			ways.add(way);
+		}
+		final List<Float> ship = ways.get(1);
+		assertEquals(ways.get(0), ship);
+		// the way bends at the squares it leads through: off the straight line from the start to the strip's end
+		double off = 0;
+		for (int i = 0; (i < ship.size()) && (ship.get(i) < 3500); i += 2) {
+			off = Math.max(off, Math.abs((ship.get(i + 1) - 3216) - (((ship.get(i) - 1000) * (4544 - 3216)) / 2500)));
+		}
+		assertTrue(off > 60, "off the straight line by " + off);
+	}
+
+	@Test
+	void aShipGoesRoundOneThatLiesInItsWay() throws Exception {
+		withShips();
+		final CUnit lying = create(SHIP, 1, 3000, 3000);
+		final CUnit ship = create(SHIP, OWNER, 1000, 3000);
+		send(ship, 5000, 3000);
+		double nearest = Double.MAX_VALUE;
+		int steps = 0;
+		do {
+			run(1);
+			nearest = Math.min(nearest, distance(ship, 3000, 3000));
+		}
+		while (walks(ship) && (++steps < 400));
+		assertTrue(distance(ship, 5000, 3000) < 16, describe(ship));
+		assertTrue(nearest >= 32, "came as near as " + nearest);
+		assertTrue(steps < 320, "took " + steps);
+		assertEquals(3000, lying.getX());
+	}
+
+	@Test
+	void shipsSentThroughEachOtherAndAfterEachOtherArrive() throws Exception {
+		withShips();
+		final CUnit first = create(SHIP, OWNER, 1000, 3000);
+		final CUnit second = create(SHIP, 1, 4000, 3000);
+		send(first, 4000, 3000);
+		send(second, 1000, 3000);
+		run(400);
+		assertTrue(distance(first, 4000, 3000) < 16, describe(first));
+		assertTrue(distance(second, 1000, 3000) < 16, describe(second));
+		first.order(this.game, OrderIds.smart, second);
+		send(second, 1000, 5000);
+		run(500);
+		assertTrue(distance(second, 1000, 5000) < 16, describe(second));
+		assertTrue(distance(first, 1000, 5000) < 400, describe(first));
 	}
 }

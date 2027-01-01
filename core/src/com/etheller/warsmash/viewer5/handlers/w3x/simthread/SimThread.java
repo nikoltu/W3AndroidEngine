@@ -167,6 +167,38 @@ public final class SimThread implements SimThreadRunner {
 		}
 	}
 
+	/** Whether an error ended the thread, half a step done. */
+	public boolean hasFailed() {
+		return this.failure != null;
+	}
+
+	/**
+	 * Render thread: the failure is dealt with, so the calls that end the game do not throw it again. The thread makes no
+	 * more steps; what is left of the simulation is the render thread's.
+	 */
+	public void forgetFailure() {
+		if (this.failure == null) {
+			return;
+		}
+		boolean interrupted = false;
+		while (this.thread.isAlive()) {
+			final Runnable request = this.toRender.poll();
+			if (request instanceof Call) {
+				((Call<?>) request).fail(this.failure);
+			}
+			try {
+				this.thread.join(1);
+			}
+			catch (final InterruptedException e) {
+				interrupted = true;
+			}
+		}
+		if (interrupted) {
+			Thread.currentThread().interrupt();
+		}
+		this.failure = null;
+	}
+
 	private void steps() {
 		long lastIdle = 0;
 		while (!this.stopped) {
@@ -180,6 +212,7 @@ public final class SimThread implements SimThreadRunner {
 				final int result;
 				final long start = System.nanoTime();
 				this.stepping = true;
+				PerfStats.stepBegins();
 				try {
 					runPosted();
 					result = this.stepper.step(pending);
@@ -200,6 +233,7 @@ public final class SimThread implements SimThreadRunner {
 					final long nanos = System.nanoTime() - start;
 					this.credits.decrementAndGet();
 					reportWork(nanos);
+					PerfStats.stepEnded();
 					if (PerfStats.ENABLED) {
 						PerfStats.simThreadStep();
 						PerfStats.simThreadSection(PerfStats.SimSection.STEP, nanos);

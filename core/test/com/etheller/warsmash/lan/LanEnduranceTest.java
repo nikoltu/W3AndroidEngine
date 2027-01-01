@@ -213,7 +213,7 @@ class LanEnduranceTest {
 		}
 
 		private void settle(final String after) throws Exception {
-			final long begun = System.nanoTime();
+			final long begun = this.storm.nanos();
 			this.storm.await("one game after " + after, s(240), () -> {
 				if (this.storm.oneGame()) {
 					return true;
@@ -229,14 +229,14 @@ class LanEnduranceTest {
 				}
 				return false;
 			});
-			this.longest = Math.max(this.longest, (int) ((System.nanoTime() - begun) / 1_000_000L) * LanStorm.SPEED);
+			this.longest = Math.max(this.longest, (int) ((this.storm.nanos() - begun) / 1_000_000L) * LanStorm.SPEED);
 			this.storm.awaitSteps(30, s(90));
 			if (this.storm.oneGame()) {
 				this.storm.checkOneGame();
 			}
-			final long until = System.nanoTime() + (s(60) * 1_000_000L);
+			final long until = this.storm.nanos() + (s(60) * 1_000_000L);
 			for (Map<String, Integer> held = held(); !held.isEmpty(); held = held()) {
-				if (System.nanoTime() > until) {
+				if (this.storm.nanos() > until) {
 					throw new AssertionError("after " + after + " this does not get less: " + held + sums());
 				}
 				this.storm.sleep(5);

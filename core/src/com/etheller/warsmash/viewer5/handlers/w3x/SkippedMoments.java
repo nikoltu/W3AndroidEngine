@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
@@ -26,6 +27,7 @@ public final class SkippedMoments {
 	private final Map<Key, Moment> held = new LinkedHashMap<>();
 	private int pruneAt = FIRST_PRUNE;
 	private final List<IntConsumer> ends = new ArrayList<>();
+	private final List<Consumer<Float>> clocks = new ArrayList<>();
 
 	private static final class Key {
 		private final Object object;
@@ -58,6 +60,17 @@ public final class SkippedMoments {
 	/** To be told the end of every skip, before the moments held are shown. */
 	public void atEnd(final IntConsumer skippedSteps) {
 		this.ends.add(skippedSteps);
+	}
+
+	/** To be told the game seconds a skip has come on, before the events of the step it comes to are played. */
+	public void atStep(final Consumer<Float> passedSeconds) {
+		this.clocks.add(passedSeconds);
+	}
+
+	void pass(final float seconds) {
+		for (final Consumer<Float> clock : this.clocks) {
+			clock.accept(seconds);
+		}
 	}
 
 	void showLasting(final int start, final int tick) {

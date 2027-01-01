@@ -3,11 +3,13 @@ package com.etheller.warsmash.viewer5.handlers.mdx;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -21,6 +23,9 @@ import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Matrix4;
+import com.badlogic.gdx.math.Quaternion;
+import com.badlogic.gdx.math.Vector3;
+import com.badlogic.gdx.math.collision.Ray;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.SkeletalNode;
@@ -43,6 +48,7 @@ import com.hiveworkshop.rms.parsers.mdlx.MdlxParticleEmitter2;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxRibbonEmitter;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxSequence;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxTexture;
+import com.hiveworkshop.rms.parsers.mdlx.MdlxTextureAnimation;
 import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxFloatArrayTimeline;
 import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxFloatTimeline;
 import com.hiveworkshop.rms.parsers.mdlx.timeline.MdlxTimeline;
@@ -447,6 +453,334 @@ class UnusualModelsTest {
 			binary("version " + version, model(version));
 			text("version " + version, model(version));
 		}
+	}
+
+	/** The places of the texture a model is drawn with at the start of its first sequence. */
+	private static void assertPlaces(final MdlxModel model, final float[] move, final float[] turn,
+			final float[] scale) {
+		try (ModelBench bench = new ModelBench()) {
+			final MdxComplexInstance instance = (MdxComplexInstance) bench
+					.load("Unusual.mdx", bytes(model.saveMdx())).addInstance();
+			bench.scene.addInstance(instance);
+			instance.setSequence(0);
+			bench.frame(0);
+			assertArrayEquals(move, bench.uniformValues.get("u_uvTrans"), 1e-6f);
+			assertArrayEquals(turn, bench.uniformValues.get("u_uvRot"), 1e-6f);
+			assertArrayEquals(scale, bench.uniformValues.get("u_uvScale"), 1e-6f);
+		}
+	}
+
+	private static MdlxModel withTextureAnimation(final MdlxModel model) {
+		model.particleEmitters2.clear();
+		model.ribbonEmitters.clear();
+		final MdlxTextureAnimation animation = new MdlxTextureAnimation();
+		animation.timelines.add(vector("KTAT", -1, new long[] { 100, 1100 }, new float[] { 0.25f, 0.5f, 0 }, new float[] { 1, 0, 0 }));
+		animation.timelines.add(vector("KTAR", -1, new long[] { 100, 1100 }, new float[] { 0, 0, 1, 0 }, new float[] { 0, 0, 0, 1 }));
+		animation.timelines.add(vector("KTAS", -1, new long[] { 100, 1100 }, new float[] { 2, 3, 1 }, new float[] { 1, 1, 1 }));
+		model.textureAnimations.clear();
+		model.textureAnimations.add(animation);
+		for (final MdlxLayer layer : model.materials.get(0).layers) {
+			layer.textureAnimationId = 0;
+		}
+		return model;
+	}
+
+	@Test
+	void aTextureIsStretchedEachWayByItsOwnNumber() {
+		assertPlaces(withTextureAnimation(model(800)), new float[] { 0.25f, 0.5f }, new float[] { 1, 0 },
+				new float[] { 2, 3 });
+	}
+
+	@Test
+	void theTextureOfAnHdModelMoves() {
+		final MdlxModel model = model(1000);
+		hd(model, 6, true);
+		assertPlaces(withTextureAnimation(model), new float[] { 0.25f, 0.5f }, new float[] { 1, 0 },
+				new float[] { 2, 3 });
+		final MdlxModel still = model(1000);
+		hd(still, 6, true);
+		still.particleEmitters2.clear();
+		still.ribbonEmitters.clear();
+		assertPlaces(still, new float[] { 0, 0 }, new float[] { 0, 1 }, new float[] { 1, 1 });
+	}
+
+	/** What the GPU is given of a model whose geoset lists less than its vertices, and the next geoset after it. */
+	@Test
+	void whatAGeosetLacksShiftsNothing() {
+		final MdlxModel model = model(800);
+		final MdlxGeoset damaged = model.geosets.get(0);
+		damaged.normals = new float[] { 1, 0, 0 };
+		damaged.uvSets = new float[][] { { 0.5f, 0.5f } };
+		damaged.faces = new short[] { 0, 1, 2, 0, 2, 9, 1, 2, 3, 0 };
+		damaged.matrixGroups = new long[] { 2 };
+		damaged.matrixIndices = new long[] { 0, 77 };
+		model.geosets.add(quad());
+		SetupGeosets.hangOnBones(model);
+		SetupGeosets.mend(model);
+		assertArrayEquals(new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1 }, damaged.normals);
+		assertArrayEquals(new float[] { 0.5f, 0.5f, 0, 0, 0, 0, 0, 0 }, damaged.uvSets[0]);
+		assertArrayEquals(new short[] { 0, 1, 2, 1, 2, 3 }, damaged.faces);
+		assertArrayEquals(new long[] { 0, 0 }, damaged.matrixIndices);
+		damaged.normals = new float[0];
+		damaged.uvSets = new float[0][];
+		damaged.faces = new short[] { 0, 1, 9 };
+		final Shown shown = binary("half a geoset", model);
+		assertEquals(0, shown.model.geosets.get(0).elements);
+		assertEquals(6, shown.model.geosets.get(1).elements);
+		final Geoset second = shown.model.geosets.get(1);
+		// positions, normals and one set of texture coordinates of four vertices each
+		assertEquals(48, second.positionOffset);
+		assertEquals(96 + 48, second.normalOffset);
+		assertEquals(192 + 32, second.uvOffset);
+	}
+
+	@Test
+	void theWeightsOfAnHdVertexAreAWhole() {
+		final MdlxModel model = model(1000);
+		hd(model, 6, true);
+		final MdlxGeoset geoset = model.geosets.get(0);
+		final short[] skin = geoset.skin;
+		skin[4] = 0;
+		skin[8 + 4] = 100;
+		skin[8 + 5] = 100;
+		skin[16] = 50;
+		geoset.skin = Arrays.copyOf(skin, 24);
+		SetupGeosets.mend(model);
+		assertEquals(32, geoset.skin.length);
+		for (int vertex = 0; vertex < 4; vertex++) {
+			int sum = 0;
+			for (int i = 0; i < 4; i++) {
+				assertEquals(0, geoset.skin[(vertex * 8) + i]);
+				sum += geoset.skin[(vertex * 8) + 4 + i];
+			}
+			assertEquals(255, sum, "vertex " + vertex);
+		}
+		assertEquals(127, geoset.skin[8 + 5]);
+	}
+
+	@Test
+	void aLayerThatNamesTextureCoordinatesTheGeosetLacksTakesTheFirst() {
+		final MdlxModel model = model(800);
+		model.materials.get(0).layers.get(0).coordId = 5;
+		model.materials.get(0).layers.get(1).coordId = -1;
+		final Shown shown = binary("no such coordinates", model);
+		final Geoset geoset = shown.model.geosets.get(0);
+		assertEquals(geoset.uvOffset, geoset.uvOffset(shown.model.layers.get(0).coordId));
+		assertEquals(0, shown.model.layers.get(1).coordId);
+	}
+
+	@Test
+	void aModelWithoutTheFinestDetailShowsTheNext() {
+		final MdlxModel model = model(1000);
+		hd(model, 6, true);
+		model.geosets.get(0).lod = 2;
+		for (final int lod : new int[] { 1, 3, -1, 1 }) {
+			model.geosets.add(quad());
+			model.geosets.get(model.geosets.size() - 1).lod = lod;
+		}
+		final List<Integer> kept = new ArrayList<>();
+		for (final Geoset geoset : binary("no finest detail", model).model.geosets) {
+			kept.add(geoset.fileIndex);
+		}
+		assertEquals(Arrays.asList(1, 3, 4), kept);
+	}
+
+	@Test
+	void anHdLayerOfVersion1100IsDrawnWithItsOwnMapsWhereverItStands() {
+		final long classic = 0;
+		final long hd = 1;
+		assertArrayEquals(new int[] { 0 }, SetupGeosets.hdLayers(new long[6]));
+		assertArrayEquals(new int[] { 0 }, SetupGeosets.hdLayers(new long[7]));
+		assertArrayEquals(new int[] { 1, 8 }, SetupGeosets
+				.hdLayers(new long[] { classic, hd, hd, hd, hd, hd, hd, classic, hd, hd, hd, hd, hd, hd, classic }));
+		final MdlxModel model = model(1000);
+		hd(model, 13, true);
+		for (int i = 1; i < 13; i++) {
+			model.materials.get(0).layers.get(i).shaderTypeId = hd;
+		}
+		model.particleEmitters2.clear();
+		model.ribbonEmitters.clear();
+		SetupGeosets.hangOnBones(model);
+		try (ModelBench bench = new ModelBench()) {
+			final MdxModel shown = new MdxModel((MdxHandler) bench.load("Any.mdx", bytes(model(800).saveMdx())).handler,
+					bench.viewer, ".mdx", com.etheller.warsmash.viewer5.PathSolver.DEFAULT, "Layers.mdx");
+			try {
+				shown.load(model);
+			}
+			catch (final java.io.IOException e) {
+				throw new java.io.UncheckedIOException(e);
+			}
+			assertEquals(2, shown.batches.size());
+			assertEquals(shown.layers.subList(1, 7), shown.batches.get(0).material.layers);
+			assertEquals(shown.layers.subList(7, 13), shown.batches.get(1).material.layers);
+		}
+	}
+
+	private static Vector3 click(final MdlxCollisionShape.Type type, final Vector3 from, final Vector3 to) {
+		final MdlxModel model = model(800);
+		final MdlxCollisionShape shape = model.collisionShapes.get(0);
+		shape.type = type;
+		shape.parentId = -1;
+		shape.vertices[0] = new float[] { -30, -10, 10 };
+		shape.vertices[1] = new float[] { 30, -10, 10 };
+		if (type == MdlxCollisionShape.Type.PLANE) {
+			shape.vertices[1][1] = 40;
+		}
+		shape.boundsRadius = 20;
+		try (ModelBench bench = new ModelBench()) {
+			final MdxComplexInstance instance = (MdxComplexInstance) bench
+					.load("Unusual.mdx", bytes(model.saveMdx())).addInstance();
+			instance.setLocation(new float[] { 1000, 0, 0 });
+			instance.uniformScale(2);
+			bench.scene.addInstance(instance);
+			bench.frame(0);
+			final Vector3 hit = new Vector3();
+			return instance.intersectRayWithCollisionSimple(new Ray(from, to.cpy().sub(from).nor()), hit) ? hit : null;
+		}
+	}
+
+	private static void assertHit(final Vector3 expected, final MdlxCollisionShape.Type type, final Vector3 from,
+			final Vector3 to) {
+		final Vector3 hit = click(type, from, to);
+		assertTrue((hit != null) && hit.epsilonEquals(expected, 0.01f), type + " is hit at " + hit);
+	}
+
+	@Test
+	void aUnitIsClickedByAnyShapeOfItsModel() {
+		final MdlxCollisionShape.Type round = MdlxCollisionShape.Type.CYLINDER;
+		final MdlxCollisionShape.Type flat = MdlxCollisionShape.Type.PLANE;
+		// twice as large at 1000: the cylinder lies along x from 940 to 1060 at y -20, z 20 and is 40 thick
+		assertHit(new Vector3(1050, -20, 60), round, new Vector3(1050, -20, 500), new Vector3(1050, -20, 0));
+		assertHit(new Vector3(1060, 0, 20), round, new Vector3(2000, 0, 20), new Vector3(0, 0, 20));
+		assertHit(new Vector3(1000, -60, 20), round, new Vector3(1000, -500, 20), new Vector3(1000, 0, 20));
+		assertNull(click(round, new Vector3(1070, -20, 500), new Vector3(1070, -20, 0)));
+		assertNull(click(round, new Vector3(1000, 30, 500), new Vector3(1000, 30, 0)));
+		assertNull(click(round, new Vector3(1000, -500, 20), new Vector3(1000, -900, 20)));
+		assertHit(new Vector3(1050, 70, 20), flat, new Vector3(1050, 70, 500), new Vector3(1050, 70, 0));
+		assertNull(click(flat, new Vector3(1050, 90, 500), new Vector3(1050, 90, 0)));
+	}
+
+	/** A swing keyed at its two ends, which are the same place: all of it is in the tangents. */
+	@Test
+	void aCurveBetweenKeysOfOneValueSwings() {
+		for (final InterpolationType type : new InterpolationType[] { InterpolationType.HERMITE, InterpolationType.BEZIER }) {
+			for (final boolean swings : new boolean[] { true, false }) {
+				final MdlxModel model = model(800);
+				final float rest = type == InterpolationType.BEZIER ? 5 : 0;
+				final MdlxFloatArrayTimeline move = vector("KGTR", -1, new long[] { 100, 1100 }, new float[] { 5, 5, 5 }, new float[] { 5, 5, 5 });
+				move.interpolationType = type;
+				final float out = swings ? rest + 20 : rest;
+				final float in = swings ? (type == InterpolationType.BEZIER ? rest + 20 : -20) : rest + 0.0001f;
+				move.outTans = new float[][] { { rest, rest, out }, { rest, rest, out } };
+				move.inTans = new float[][] { { rest, rest, in }, { rest, rest, in } };
+				model.bones.get(0).timelines.set(0, move);
+				final MdlxFloatTimeline fade = scalar("KMTA", -1, new long[] { 100, 1100 }, 0, 0);
+				fade.interpolationType = type;
+				fade.outTans = new float[][] { { swings ? 1 : 0 }, { 0 } };
+				fade.inTans = new float[][] { { 0 }, { swings ? (type == InterpolationType.BEZIER ? 1 : -1) : 0 } };
+				model.materials.get(0).layers.get(1).timelines.set(0, fade);
+				final MdxModel shown = binary("a swing", model).model;
+				final float[] place = new float[3];
+				final float[] alpha = new float[1];
+				shown.bones.get(0).getTranslation(place, 0, 600, 0);
+				shown.layers.get(1).getAlpha(alpha, 0, 600, 0);
+				final float share = type == InterpolationType.BEZIER ? 0.75f : 0.25f;
+				assertArrayEquals(new float[] { 5, 5, swings ? 5 + (20 * share) : 5 }, place, 0.001f, type.toString());
+				assertEquals(swings ? share : 0, alpha[0], 0.001f, type.toString());
+				assertEquals(swings, shown.bones.get(0).isTranslationVariant(0));
+			}
+		}
+	}
+
+	/** A lamp on a turned bone of a turned unit shines where both turn it. */
+	@Test
+	void aLightThatShinesOneWayTurnsWithWhatItHangsOn() {
+		final MdlxModel model = model(800);
+		final float half = (float) Math.sqrt(0.5);
+		model.lights.get(0).type = MdlxLight.Type.DIRECTIONAL;
+		model.bones.get(0).timelines.clear();
+		model.bones.get(0).timelines.add(vector("KGRT", -1, new long[] { 100 }, new float[] { 0, half, 0, half }));
+		try (ModelBench bench = new ModelBench()) {
+			final MdxComplexInstance instance = (MdxComplexInstance) bench
+					.load("Unusual.mdx", bytes(model.saveMdx())).addInstance();
+			instance.setLocalRotation(new Quaternion(0, 0, half, half));
+			bench.scene.addInstance(instance);
+			instance.setSequence(0);
+			bench.frame(0);
+			final FloatBuffer light = FloatBuffer.allocate(16);
+			instance.lights.get(0).bind(0, light);
+			// up, tipped over to x by the bone, and round to y with the unit
+			assertEquals(0, light.get(0), 1e-5f);
+			assertEquals(1, light.get(1), 1e-5f);
+			assertEquals(0, light.get(2), 1e-5f);
+		}
+	}
+
+	@Test
+	void aPartIsTintedOnlyWhereTheFileSaysSo() {
+		for (final int flags : new int[] { 0, 1, 2 }) {
+			final MdlxModel model = model(800);
+			model.geosetAnimations.get(0).flags = flags;
+			model.geosetAnimations.get(0).color = new float[] { 0.25f, 0.5f, 0.75f };
+			final float[] color = new float[3];
+			final MdxModel shown = binary("flags " + flags, model).model;
+			shown.geosetAnimations.get(0).getColor(color, 0, 100, 0);
+			assertArrayEquals(flags == 2 ? new float[] { 0.75f, 0.5f, 0.25f } : new float[] { 1, 1, 1 }, color);
+		}
+	}
+
+	/** A backdrop that leaves no depth is drawn before what stands in front of it, wherever the file has it. */
+	@Test
+	void solidPartsAreDrawnByTheirPriorityPlane() {
+		final MdlxModel model = model(800);
+		for (final int plane : new int[] { -1, 0, 3, -1 }) {
+			final MdlxMaterial material = new MdlxMaterial();
+			material.priorityPlane = plane;
+			material.layers.add(layer(0));
+			material.layers.add(layer(0));
+			model.materials.add(material);
+			final MdlxGeoset geoset = quad();
+			geoset.materialId = model.materials.size() - 1;
+			model.geosets.add(geoset);
+		}
+		final List<Integer> drawn = new ArrayList<>();
+		for (final GenericGroup group : binary("planes", model).model.opaqueGroups) {
+			drawn.addAll(group.objects);
+		}
+		// two batches a part; the second one of the first is see-through
+		assertEquals(Arrays.asList(2, 3, 8, 9, 0, 4, 5, 6, 7), drawn);
+	}
+
+	/** Numbers out of their range in the texture, the emitter and the shape: the rest of the model is there. */
+	@Test
+	void numbersNobodyKnowsDoNotCostTheModel() {
+		final MdlxModel model = model(800);
+		model.textures.get(0).wrapMode = MdlxTexture.WrapMode.WRAP_HEIGHT;
+		model.particleEmitters2.get(0).filterMode = MdlxParticleEmitter2.FilterMode.ALPHAKEY;
+		model.particleEmitters2.get(0).headOrTail = MdlxParticleEmitter2.HeadOrTail.BOTH;
+		final byte[] file = bytes(model.saveMdx());
+		final ByteBuffer numbers = ByteBuffer.wrap(file).order(ByteOrder.LITTLE_ENDIAN);
+		numbers.putInt(after(file, "TEXS") + 4 + 264, 0x2C0002);
+		// what an emitter says before its filter mode and, three numbers on, its head and tail
+		final int emitter = after(file, "PRE2") + 4 + 4 + numbers.getInt(after(file, "PRE2") + 8) + (8 * 4);
+		assertEquals(4, numbers.getInt(emitter));
+		assertEquals(2, numbers.getInt(emitter + 12));
+		numbers.putInt(emitter, 77);
+		numbers.putInt(emitter + 12, 3);
+		final int shape = after(file, "CLID") + 4 + numbers.getInt(after(file, "CLID") + 4);
+		assertEquals(2, numbers.getInt(shape));
+		numbers.putInt(shape, 9);
+		final MdlxModel read = new MdlxModel(ByteBuffer.wrap(file));
+		assertEquals(MdlxTexture.WrapMode.WRAP_HEIGHT, read.textures.get(0).wrapMode);
+		assertEquals(MdlxParticleEmitter2.FilterMode.BLEND, read.particleEmitters2.get(0).filterMode);
+		assertEquals(MdlxParticleEmitter2.HeadOrTail.BOTH, read.particleEmitters2.get(0).headOrTail);
+		assertEquals(1, read.collisionShapes.size());
+		assertTrue(show("numbers nobody knows", "Unusual.mdx", file).particles > 0);
+	}
+
+	/** Where the size of the chunk is. */
+	private static int after(final byte[] file, final String tag) {
+		return new String(file, StandardCharsets.ISO_8859_1).indexOf(tag) + 4;
 	}
 
 	private static final String SPLATS;

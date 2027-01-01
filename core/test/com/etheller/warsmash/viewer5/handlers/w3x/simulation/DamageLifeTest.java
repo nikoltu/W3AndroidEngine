@@ -175,6 +175,7 @@ class DamageLifeTest extends BuildingTestWorld {
 		TestObjects.set(flat, "columns", 1);
 		TestObjects.set(flat, "rows", 1);
 		TestObjects.set(flat, "corners", new CTerrainCorner[][] { { TestObjects.allocate(CTerrainCorner.class) } });
+		TestObjects.set(flat, "waterHeights", new float[1]);
 		TestObjects.set(this.game, "terrainData", flat);
 		final CGameplayConstants constants = this.game.getGameplayConstants();
 		TestObjects.set(constants, "grantNormalXp", new int[] { 25 });
@@ -388,6 +389,8 @@ class DamageLifeTest extends BuildingTestWorld {
 	@EnumSource(Weapon.class)
 	void whateverHappensMeanwhile(final Weapon weapon) {
 		final List<Executable> cases = new ArrayList<>();
+		// what the game is without the act, by the life of the target, once its saves have been compared too
+		final Map<Float, String> undisturbed = new TreeMap<>();
 		for (final Act act : Act.values()) {
 			for (final Moment moment : Moment.values()) {
 				for (final boolean onSource : new boolean[] { false, true }) {
@@ -401,8 +404,20 @@ class DamageLifeTest extends BuildingTestWorld {
 							catch (final Throwable e) {
 								throw new AssertionError(when + ": " + e + " " + this.log, e);
 							}
+							if (!this.acted) {
+								// the moment never came, so every such game is the same one
+								final String known = undisturbed.get(life);
+								if (known != null) {
+									assertEquals(known, end, when);
+									return;
+								}
+							}
+							final boolean came = this.acted;
 							for (final int saved : new int[] { 2, 8, 13, 17 }) {
 								assertEquals(end, play(weapon, act, moment, onSource, life, saved), when + " saved at " + saved);
+							}
+							if (!came) {
+								undisturbed.put(life, end);
 							}
 						});
 					}

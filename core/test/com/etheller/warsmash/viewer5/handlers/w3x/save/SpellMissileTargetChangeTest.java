@@ -100,8 +100,9 @@ class SpellMissileTargetChangeTest {
 		BLACK_ARROW("ANba", OrderIds.blackarrow, "DataA1=10\nDataB1=1\nDataC1=20\nDur1=2\nHeroDur1=2\nUnitID1=yliv",
 				Aim.UNIT, SHOOTER),
 		BARRAGE("Aroc", OrderIds.attack, "DataA1=0\nDataB1=100\nDataC1=2\nArea1=900", Aim.SHOT, SHOOTER),
-		POISON_ARROW("AEpa", OrderIds.poisonarrowstarg,
-				"DataA1=10\nDataB1=5\nDataC1=0.2\nDataD1=0.3\nDur1=5\nHeroDur1=5", Aim.UNIT, SHOOTER),
+		// Only one shot by itself poisons.
+		POISON_ARROW("AEpa", OrderIds.attack,
+				"DataA1=10\nDataB1=5\nDataC1=0.2\nDataD1=0.3\nDur1=5\nHeroDur1=5", Aim.SHOT, SHOOTER),
 		COLD_ARROW("AHca", OrderIds.coldarrowstarg, "DataA1=5\nDataB1=0.3\nDataC1=0.2\nDur1=5\nHeroDur1=5", Aim.UNIT,
 				SHOOTER),
 		BASH("AHbh", OrderIds.attack, "DataA1=100\nDataC1=5\nDur1=2\nHeroDur1=1", Aim.SHOT, SHOOTER),
@@ -244,6 +245,9 @@ class SpellMissileTargetChangeTest {
 					new COrderTargetWidget(0, ability, spell.order, this.tree.getHandleId(), false), false);
 			break;
 		case SHOT:
+			if (spell == Spell.POISON_ARROW) {
+				this.caster.order(this.world.game, OrderIds.poisonarrows, null);
+			}
 			this.caster.order(this.world.game,
 					new COrderTargetWidget(0, this.caster.getFirstAbilityOfType(CAbilityAttack.class).getHandleId(),
 							spell.order, this.target.getHandleId(), false),

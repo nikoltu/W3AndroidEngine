@@ -11,4 +11,13 @@ public interface ThreadContinuation {
 	 * @return true if the code is not finished (it waits for the thread to wake)
 	 */
 	boolean resume(JassThread thread);
+
+	/** Where in its script the code waits, or null if it cannot tell. */
+	default String describePlace() {
+		return null;
+	}
+
+	/** The thread is stopped where it waits: nothing resumes the code any more. */
+	default void abandon() {
+	}
 }

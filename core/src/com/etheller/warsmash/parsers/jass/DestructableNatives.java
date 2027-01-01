@@ -14,7 +14,6 @@ import com.etheller.interpreter.ast.value.visitor.ObjectJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.RealJassValueVisitor;
 import com.etheller.interpreter.ast.value.visitor.StringJassValueVisitor;
 import com.etheller.warsmash.parsers.jass.Jass2.CommonEnvironment;
-import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
@@ -48,15 +47,10 @@ final class DestructableNatives extends CommonNatives {
 					final TriggerBooleanExpression filter = nullable(arguments, 1,
 							ObjectJassValueVisitor.<TriggerBooleanExpression>getInstance());
 					final CodeJassValue actionFunc = nullable(arguments, 2, CodeJassValueVisitor.getInstance());
+					final EnumAction action = new EnumAction(filter, actionFunc, globalScope, triggerScope);
 					this.simulation.getWorldCollision().enumDestructablesByCells(rect, (unit) -> {
-						if (rectCellsContain(rect, unit.getX(), unit.getY()) && ((filter == null)
-								|| filter.evaluate(globalScope,
-										CommonTriggerExecutionScope.filterScope(triggerScope, unit)))) {
-							// Without an action only the filter runs, which is what many maps use the call for.
-							if (actionFunc != null) {
-								globalScope.runThreadUntilCompletion(globalScope.createThread(actionFunc,
-										CommonTriggerExecutionScope.enumScope(triggerScope, unit)));
-							}
+						if (rectCellsContain(rect, unit.getX(), unit.getY())) {
+							action.run(unit);
 						}
 						return false;
 					});
@@ -100,7 +94,7 @@ final class DestructableNatives extends CommonNatives {
 							.createDestructableZ(new War3ID(rawcode), x, y, z, facing, scale, variation));
 				});
 		// The 3.0 creation natives for destructables, in the argument order of common.j: object id, x, y, [z], face,
-		// [roll, pitch], scale, variation, [skin id], [color]. Roll and pitch are read but not shown yet.
+		// [roll, pitch], scale, variation, [skin id], [color].
 		for (final String name : new String[] { "BlzCreateDestructablePitchRoll", "BlzCreateDestructableZPitchRoll",
 				"BlzCreateDestructableWithSkinPitchRoll", "BlzCreateDestructableZWithSkinPitchRoll",
 				"BlzCreateDestructableZWithSkin", "BlzCreateDestructableWithColor", "BlzCreateDestructableZWithColor",
@@ -120,9 +114,8 @@ final class DestructableNatives extends CommonNatives {
 						? arguments.get(index++).visit(RealJassValueVisitor.getInstance()).floatValue()
 						: 0f;
 				final float facing = arguments.get(index++).visit(RealJassValueVisitor.getInstance()).floatValue();
-				if (hasPitchRoll) {
-					index += 2;
-				}
+				final float roll = hasPitchRoll ? realArg(arguments, index++) : 0;
+				final float pitch = hasPitchRoll ? realArg(arguments, index++) : 0;
 				final float scale = arguments.get(index++).visit(RealJassValueVisitor.getInstance()).floatValue();
 				final int variation = arguments.get(index++).visit(IntegerJassValueVisitor.getInstance());
 				final int skinId = hasSkin ? arguments.get(index++).visit(IntegerJassValueVisitor.getInstance())
@@ -133,6 +126,7 @@ final class DestructableNatives extends CommonNatives {
 						: this.simulation.createDestructable(new War3ID(rawcode), x, y, facing,
 								scale, variation);
 				applySkin(this.simulation, war3MapViewer, destructable, new War3ID(skinId));
+				applyTilt(war3MapViewer, destructable, roll, pitch);
 				if (hasColor) {
 					final Object color = arguments.get(index++).visit(ObjectJassValueVisitor.getInstance());
 					applyColor(war3MapViewer, destructable, color);
@@ -279,6 +273,21 @@ final class DestructableNatives extends CommonNatives {
 		}
 		destructable.setScriptSkin(skin);
 		RenderSide.of(viewer).post(RenderSide.WORLD, () -> viewer.setDestructableSkin(destructable, skin));
+	}
+
+	/** After the skin, which gives the destructable a new model. */
+	static void applyTilt(final War3MapViewer viewer, final CDestructable destructable, final float roll,
+			final float pitch) {
+		if ((destructable == null) || ((roll == 0) && (pitch == 0))) {
+			return;
+		}
+		destructable.setScriptTilt(roll, pitch);
+		RenderSide.of(viewer).post(RenderSide.WORLD, () -> {
+			final RenderDestructable renderPeer = viewer.getRenderPeer(destructable);
+			if (renderPeer != null) {
+				renderPeer.showScriptTilt();
+			}
+		});
 	}
 
 	static void applyColor(final War3MapViewer viewer, final CDestructable destructable, final Object color) {

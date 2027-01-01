@@ -4,7 +4,6 @@ import static com.etheller.warsmash.launcher.LauncherKeys.PREFERENCES;
 
 import java.io.File;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -34,6 +33,7 @@ final class ExitLogs {
 	private static final String KEY_SUMMARY = "lastExitSummary";
 	private static final int LOOK_BACK = 8;
 	private static final int TRACE_LIMIT = 256 << 10;
+	private static final int SESSION_TAIL = 128 << 10;
 	/** A Java crash writes its own log just before the process ends; an exit this close to a log is that crash. */
 	private static final long OWN_LOG_MILLIS = 60_000;
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss Z", Locale.ROOT);
@@ -197,8 +197,12 @@ final class ExitLogs {
 		details.exit = text.toString().trim();
 		details.exitTrace = trace(exit);
 		final String name = CrashReport.fileName(details.time, ZoneId.systemDefault());
-		CrashLogs.store(context, name,
-				CrashReport.text(details, ZoneId.systemDefault()).getBytes(StandardCharsets.UTF_8));
+		final File session = AndroidSessionLog.previousSession();
+		if ((session != null) && session.isFile()) {
+			details.log = SessionLog.lastLines(session, SESSION_TAIL);
+			details.renderer = CrashReport.rendererFrom(details.log);
+		}
+		CrashLogs.store(context, name, CrashReport.text(details, ZoneId.systemDefault()));
 		Log.i(TAG, "Logged the earlier process exit: " + summary);
 	}
 

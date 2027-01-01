@@ -21,20 +21,18 @@
 			},{
 				"type": "createAttackPreDamageListener",
 				"actions": [{
-						"type": "addNonStackingStatBuff",
-						"targetUnit": {
-							"type": "getAttackingUnit"
+						"type": "storeValueLocally",
+						"instanceValue": {
+							"type": "rawBoolean",
+							"value": "false"
 						},
-						"buff": {
-							"type": "getLastCreatedNonStackingStatBuff"
-						}
-					},{
-						"type": "addAttackPostDamageListener",
-						"unit": {
-							"type": "getAttackingUnit"
+						"key": {
+							"type": "rawString",
+							"value": "steals"
 						},
-						"listener": {
-							"type": "getLastCreatedAttackPostDamageListener"
+						"valueToStore": {
+							"type": "rawBoolean",
+							"value": "true"
 						}
 					},{
 						"type": "setStacking",
@@ -51,33 +49,91 @@
 				"type": "createAttackPostDamageListener",
 				"priority": {
 					"type": "rawInteger",
+					"value": 0
+				},
+				"actions": [{
+						"type": "if",
+						"condition": {
+							"type": "getStoredBooleanByKey",
+							"instanceValue": {
+								"type": "rawBoolean",
+								"value": "false"
+							},
+							"key": {
+								"type": "rawString",
+								"value": "steals"
+							}
+						},
+						"thenActions": [{
+								"type": "addNonStackingStatBuff",
+								"targetUnit": {
+									"type": "getAttackingUnit"
+								},
+								"buff": {
+									"type": "getLastCreatedNonStackingStatBuff"
+								}
+						}]
+				}]
+			},{
+				"type": "storeValueLocally",
+				"key": {
+					"type": "rawString",
+					"value": "stealing"
+				},
+				"valueToStore": {
+					"type": "getLastCreatedAttackPostDamageListener"
+				}
+			},{
+				"type": "createAttackPostDamageListener",
+				"priority": {
+					"type": "rawInteger",
 					"value": 1
 				},
 				"actions": [{
-						"type": "removeNonStackingStatBuff",
-						"targetUnit": {
-							"type": "getAttackingUnit"
+						"type": "if",
+						"condition": {
+							"type": "getStoredBooleanByKey",
+							"instanceValue": {
+								"type": "rawBoolean",
+								"value": "false"
+							},
+							"key": {
+								"type": "rawString",
+								"value": "steals"
+							}
 						},
-						"buff": {
-							"type": "getLastCreatedNonStackingStatBuff"
-						}
+						"thenActions": [{
+								"type": "removeNonStackingStatBuff",
+								"targetUnit": {
+									"type": "getAttackingUnit"
+								},
+								"buff": {
+									"type": "getLastCreatedNonStackingStatBuff"
+								}
+							},{
+								"type": "createTemporarySpellEffectOnUnit",
+								"target": {
+									"type": "getAttackingUnit"
+								},
+								"id": {
+									"type": "getAlias"
+								},
+								"effectType": "SPECIAL"
+						}]
 					},{
-						"type": "removeAttackPostDamageListener",
-						"unit": {
-							"type": "getAttackingUnit"
+						"type": "storeValueLocally",
+						"instanceValue": {
+							"type": "rawBoolean",
+							"value": "false"
 						},
-						"listener": {
-							"type": "getLastCreatedAttackPostDamageListener"
+						"key": {
+							"type": "rawString",
+							"value": "steals"
+						},
+						"valueToStore": {
+							"type": "rawBoolean",
+							"value": "false"
 						}
-					},{
-						"type": "createTemporarySpellEffectOnUnit",
-						"target": {
-							"type": "getAttackingUnit"
-						},
-						"id": {
-							"type": "getAlias"
-						},
-						"effectType": "SPECIAL"
 				}]
 			},{
 				"type": "createAttackModifier",
@@ -97,6 +153,20 @@
 						"type": "attackModifierAddPreDamageListener",
 						"listener": {
 							"type": "getLastCreatedAttackPreDamageListener"
+						}
+					},{
+						"type": "attackModifierAddPostDamageListener",
+						"listener": {
+							"type": "getStoredAttackPostDamageListenerByKey",
+							"key": {
+								"type": "rawString",
+								"value": "stealing"
+							}
+						}
+					},{
+						"type": "attackModifierAddPostDamageListener",
+						"listener": {
+							"type": "getLastCreatedAttackPostDamageListener"
 						}
 					},{
 						"type": "attackModifierPreventOtherModifications"
@@ -590,6 +660,40 @@
 						"target": {
 							"type": "getAttackedUnit"
 						}
+					}
+				}]
+			}]
+		}
+	},{
+		"ids": [{"id":"AIhu"}],
+		"type": "INHERIT",
+		"parentId": "AIDB",
+		"reuseActions": {
+			"onHit": [{
+				"type": "if",
+				"condition": {
+					"type": "isUnitAlive",
+					"unit": {
+						"type": "getAttackedUnit"
+					}
+				},
+				"thenActions": [{
+					"type": "addHealingWoundBuff",
+					"buffId": {
+						"type": "getFirstBuffId"
+					},
+					"unit": {
+						"type": "getAttackedUnit"
+					},
+					"duration": {
+						"type": "getAbilityDuration",
+						"target": {
+							"type": "getAttackedUnit"
+						}
+					},
+					"multiplier": {
+						"type": "getAbilityDataAsFloat",
+						"dataField": "B"
 					}
 				}]
 			}]

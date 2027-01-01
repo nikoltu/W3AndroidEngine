@@ -5,6 +5,7 @@ import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CReleaseCheats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitStats;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.neutral.creeps.CCreepCastAbility;
@@ -12,6 +13,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbilityFields;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityActivationReceiver;
@@ -77,6 +79,7 @@ public class CAbilityDevour extends CAbilityTargetSpellBase implements CCreepCas
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CUnit targetUnit = target.visit(AbilityTargetVisitor.UNIT);
 		if (caster.isDead() || simulation.isRemovalPending(caster)) {
 			// Ended in the event of the effect: nothing would let the devoured unit out again.
@@ -86,8 +89,21 @@ public class CAbilityDevour extends CAbilityTargetSpellBase implements CCreepCas
 		if ((targetUnit != null) && !targetUnit.isDead() && (cargo != null) && cargo.isEmpty()) {
 			simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.SPECIAL);
 			cargo.devour(simulation, caster, targetUnit, this.digestingBuffId);
+			// Measured on 1.29: a devoured unit with Defend gives itself undefend after the stop order, as a paused one does.
+			if (!targetUnit.isDead() && !targetUnit.isRemovedFromGame()) {
+				CUnitStats.orderAbilitiesOff(targetUnit, simulation);
+			}
 		}
 		return false;
+	}
+
+	/** Measured on 1.29: the cast is over within a step of its effect, without the caster's backswing. */
+	@Override
+	public void onTick(final CSimulation game, final CUnit unit) {
+		final CBehavior behavior = unit.getCurrentBehavior();
+		if ((behavior != null) && (behavior.getCastAbility() == this) && behavior.isInBackswing()) {
+			unit.beginBehavior(game, unit.pollNextOrderBehavior(game));
+		}
 	}
 
 	/**

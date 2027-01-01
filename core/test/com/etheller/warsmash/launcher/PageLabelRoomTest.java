@@ -22,6 +22,8 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.input.touch.ArenaSetting;
+import com.etheller.warsmash.input.touch.MouseDirection;
+import com.etheller.warsmash.input.touch.TouchLayout;
 
 /**
  * The labels of the Android launcher's pages fit the places their pages give them, in every language, on the phone and
@@ -478,7 +480,7 @@ class PageLabelRoomTest {
 			final float room) throws IOException {
 		assertTrue((width > 0) && (size > 0) && (room == room), where + " " + width + " " + size + " " + room);
 		final List<String> reasons = new ArrayList<>(Arrays.asList("game_save_damaged", "game_save_other_version",
-				"game_save_other_scripts", "game_save_map_missing"));
+				"game_save_other_scripts", "game_save_map_missing", "game_save_newer_version", "game_save_data_missing"));
 		for (final MapIssue issue : MapIssue.values()) {
 			if (issue.message != null) {
 				reasons.add(issue.message);
@@ -595,6 +597,326 @@ class PageLabelRoomTest {
 						need += width(language.getValue(), end, b.small) + gap;
 					}
 					note(cut, tablet, "slider", room, need, language, slider.getKey());
+				}
+			}
+		}
+		assertNoneCut(cut);
+	}
+
+	private static float roomOfARow(final LauncherBoard b) {
+		return b.contentW - (2 * b.pageFrame) - (b.tablet ? 48 : 32);
+	}
+
+	private static float roomOfAnArenaRow(final LauncherBoard b) {
+		return roomOfARow(b) - (b.tablet ? 52 : 27);
+	}
+
+	private static TreeSet<String> named(final String call) throws IOException {
+		final TreeSet<String> names = new TreeSet<>();
+		final Matcher found = Pattern.compile("\\." + call + "\\(\\s*getString\\(R\\.string\\.(\\w+)")
+				.matcher(code("OptionsPage.java"));
+		while (found.find()) {
+			names.add(found.group(1));
+		}
+		return names;
+	}
+
+	private static List<LauncherOptions.Row> rowsOf(final LauncherOptions.Kind kind) throws IllegalAccessException {
+		final List<LauncherOptions.Row> rows = new ArrayList<>();
+		for (final java.lang.reflect.Field field : LauncherOptions.class.getFields()) {
+			if (field.getType() == LauncherOptions.Row.class) {
+				final LauncherOptions.Row row = (LauncherOptions.Row) field.get(null);
+				if (row.kind == kind) {
+					rows.add(row);
+				}
+			}
+		}
+		assertTrue(rows.size() > 2, kind + " " + rows);
+		return rows;
+	}
+
+	/** The name of a check or of a radio choice goes on as many lines as it needs, which the height of its row holds. */
+	@Test
+	void everyNameBesideAMarkOfTheOptionsHasRoomInItsRow() throws Exception {
+		final TreeSet<String> names = named("check");
+		assertTrue(names.size() > 5, names.toString());
+		for (final LauncherOptions.Row row : rowsOf(LauncherOptions.Kind.CHECK)) {
+			names.add(row.label);
+		}
+		for (final ArenaSetting setting : ArenaSetting.values()) {
+			if (setting.check) {
+				names.add(setting.label());
+			}
+		}
+		names.addAll(LauncherOptions.PERF_INDICATOR.choices);
+		names.addAll(Arrays.asList("launcher_classic", "launcher_reforged", "options_reforged_locked",
+				"launcher_forsaken", "options_scheme_mouse", "options_scheme_touch"));
+		for (final String[] set : LauncherOptions.GRAPHICS_SETS) {
+			names.addAll(Arrays.asList(set));
+		}
+		for (final PerformanceProfile profile : PerformanceProfile.values()) {
+			names.add(profile.label);
+		}
+		for (final TouchLayout layout : TouchLayout.values()) {
+			names.add("options_layout_" + layout.textKey);
+		}
+		final Map<String, String> cut = new TreeMap<>();
+		for (final boolean tablet : new boolean[] { false, true }) {
+			final LauncherBoard b = new LauncherBoard(tablet);
+			final float room = roomOfAnArenaRow(b) - b.control - 18 - 8;
+			for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+				for (final String name : names) {
+					note(cut, tablet, "name beside a mark", tablet ? 110 : 80,
+							QuestionLayoutTest.MEASURE.height(shown(language.getValue(), name), room, b.body), language,
+							name);
+				}
+			}
+		}
+		assertNoneCut(cut);
+	}
+
+	/** The names of a group's drop-down menus stand in one column and the menus, as wide as their widest item, in the other. */
+	@Test
+	void everyDropDownMenuOfTheOptionsHasRoomBesideItsName() throws IOException {
+		final Map<String, List<String>> detail = new LinkedHashMap<>();
+		detail.put("options_cell_textures", Arrays.asList(LauncherOptions.TEXTURE_SIZES));
+		for (final LauncherOptions.Row row : Arrays.asList(LauncherOptions.PARTICLES, LauncherOptions.FIRE_QUALITY,
+				LauncherOptions.SHADOW_QUALITY)) {
+			detail.put(row.label, row.choices);
+		}
+		// These have their title above them, not a name before them.
+		final List<List<String>> untitled = new ArrayList<>(Arrays.asList(LauncherOptions.HEALTH_BAR_COLORS.choices,
+				LauncherOptions.HERO_MINIMAP_COLORS.choices));
+		final List<String> directions = new ArrayList<>();
+		for (final MouseDirection direction : MouseDirection.values()) {
+			directions.add(direction.label);
+		}
+		untitled.add(directions);
+		final Map<String, String> cut = new TreeMap<>();
+		for (final boolean tablet : new boolean[] { false, true }) {
+			final LauncherBoard b = new LauncherBoard(tablet);
+			final float rim = tablet ? 130 : 100;
+			for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+				float names = 0;
+				float menus = tablet ? 220 : 170;
+				for (final Map.Entry<String, List<String>> line : detail.entrySet()) {
+					names = Math.max(names, width(language.getValue(), line.getKey(), b.body) + 4);
+					for (final String item : line.getValue()) {
+						menus = Math.max(menus, width(language.getValue(), item, b.body) + rim);
+					}
+				}
+				note(cut, tablet, "drop-down menus", roomOfARow(b), names + (tablet ? 18 : 12) + menus, language,
+						"options_group_detail");
+				for (final List<String> items : untitled) {
+					for (final String item : items) {
+						note(cut, tablet, "drop-down menu", roomOfARow(b), width(language.getValue(), item, b.body) + rim,
+								language, item);
+					}
+				}
+			}
+		}
+		assertNoneCut(cut);
+	}
+
+	/** The sliders of a group begin after the longest of their names, so that a short name's slider has less room too. */
+	@Test
+	void theSlidersOfEveryGroupOfTheOptionsHaveRoomTogether() throws IOException {
+		final Map<List<String>, List<String>> groups = new LinkedHashMap<>();
+		groups.put(Arrays.asList("options_render_scale", "options_brightness", "options_sharpening", "options_frame_cap"),
+				joined(LauncherOptions.RENDER_SCALES, LauncherOptions.SHARPENING_NAMES, LauncherOptions.FRAME_CAP_NAMES));
+		groups.put(Arrays.asList("options_cell_tolerance", "options_cell_building_reach", "options_cell_magnet"),
+				Arrays.asList("options_dp"));
+		groups.put(Arrays.asList("options_cell_game_hud", "options_cell_group_buttons"), Arrays.asList("options_percent"));
+		groups.put(Arrays.asList("options_cell_long_press", "options_box_hold"), Arrays.asList("options_ms"));
+		groups.put(Arrays.asList("options_cell_palm_size"), Arrays.asList("options_dp"));
+		for (final ArenaOptions options : ArenaOptions.values()) {
+			final List<String> names = new ArrayList<>();
+			for (int i = 0; i < options.size(); i++) {
+				if (!options.cell(i).check) {
+					names.add(options.cell(i).label());
+				}
+			}
+			groups.put(names, Arrays.asList("options_ms", "options_percent"));
+		}
+		final Map<String, String> cut = new TreeMap<>();
+		for (final boolean tablet : new boolean[] { false, true }) {
+			final LauncherBoard b = new LauncherBoard(tablet);
+			final float gap = tablet ? 18 : 12;
+			for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+				for (final Map.Entry<List<String>, List<String>> group : groups.entrySet()) {
+					float names = 0;
+					String longest = null;
+					for (final String name : group.getKey()) {
+						final float wide = width(language.getValue(), name, b.body) + 4;
+						longest = wide > names ? name : longest;
+						names = Math.max(names, wide);
+					}
+					float values = tablet ? 150 : 100;
+					for (final String value : group.getValue()) {
+						// "50 %" is no pattern for a number.
+						final String told = value.matches("options_(dp|ms|percent)") ? shown(language.getValue(), value)
+								: language.getValue().get(value);
+						values = Math.max(values, QuestionLayoutTest.MEASURE.width(told, b.small) + 8);
+					}
+					if (longest != null) {
+						note(cut, tablet, "sliders", roomOfAnArenaRow(b), names + (2 * gap) + (tablet ? 160 : 120) + values,
+								language, longest);
+					}
+				}
+			}
+		}
+		assertNoneCut(cut);
+	}
+
+	private static List<String> joined(final String[]... parts) {
+		final List<String> all = new ArrayList<>();
+		for (final String[] part : parts) {
+			all.addAll(Arrays.asList(part));
+		}
+		return all;
+	}
+
+	/**
+	 * What the options tell in words has the lines its row holds; a fact's value begins after the longest of the names
+	 * and has two lines at most.
+	 */
+	@Test
+	void whatTheOptionsTellIsWhole() throws IOException {
+		// The rows break these texts into lines.
+		final String rows = code("OptionRow.java");
+		final boolean notesWrap = rows.contains("wrapText(shown, text, this.b.body, room() - 8);");
+		final boolean factsWrap = rows.contains("new FactLines(this.measured, texts, this.b.small, valueW, this.b.tablet ? 68 : 56);");
+		final List<String> notes = Arrays.asList("options_report", "options_profiles_noaccess", "options_profiles_unwritable",
+				"options_profiles_failed", "options_profiles_private", "options_unlock_none", "options_custom_none",
+				"options_not_stated");
+		final String[][] data = { { "options_source", "options_folder", "options_version", "options_files", "options_packer",
+			"options_reforged_ui", "options_hd_graphics", "options_de_graphics", "options_backgrounds" },
+			{ "options_source_casc", "options_source_folder", "options_version_unknown", "options_not_stated",
+				"options_found", "options_missing", "options_missing_classic", "options_backgrounds_missing",
+				"options_backgrounds_count" } };
+		final String[][] about = {
+			{ "options_launcher", "options_engine", "options_license", "options_source_code", "options_art" },
+			{ "options_engine_value", "options_license_value", "options_art_value" } };
+		final Map<String, String> cut = new TreeMap<>();
+		for (final boolean tablet : new boolean[] { false, true }) {
+			final LauncherBoard b = new LauncherBoard(tablet);
+			for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+				for (final String told : notes) {
+					lines(cut, tablet, "note", roomOfARow(b) - 8, b.body, notesWrap ? tablet ? 110 : 80 : 0, language, told);
+				}
+				for (final String[][] facts : new String[][][] { data, about }) {
+					float names = 0;
+					for (final String name : facts[0]) {
+						names = Math.max(names, width(language.getValue(), name, b.small));
+					}
+					for (final String value : facts[1]) {
+						lines(cut, tablet, "fact", roomOfARow(b) - names - (tablet ? 40 : 24) - 8, b.small,
+								factsWrap ? (tablet ? 68 : 56) + (b.small * 1.2f) : 0, language, value);
+					}
+				}
+			}
+		}
+		assertNoneCut(cut);
+	}
+
+	/** The count of the game's files is told first, and that some cannot be read once they were walked. */
+	@Test
+	void aFactThatBecomesALongerOneHasTheLinesItNeeds() throws IOException {
+		assertTrue(code("OptionsPage.java").contains("this.readabilityRow.setFact(this.readabilityValue,"));
+		final String[] names = { "options_source", "options_folder", "options_version", "options_files", "options_packer",
+			"options_reforged_ui", "options_hd_graphics", "options_de_graphics", "options_backgrounds" };
+		String longest = null;
+		float most = 0;
+		int wrapped = 0;
+		for (final boolean tablet : new boolean[] { false, true }) {
+			final LauncherBoard b = new LauncherBoard(tablet);
+			for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+				float nameW = 0;
+				for (final String name : names) {
+					nameW = Math.max(nameW, width(language.getValue(), name, b.small));
+				}
+				final float room = roomOfARow(b) - nameW - (tablet ? 40 : 24);
+				final float rowH = tablet ? 68 : 56;
+				final String files = "123,456 / 234,567 (1,234,567 MB)";
+				final FactLines facts = new FactLines(QuestionLayoutTest.MEASURE, new String[] { "-", files, "-" }, b.small,
+						room, rowH);
+				final String told = language.getValue().get("options_files_unreadable", files + " " + files, "123,456");
+				facts.set(1, told);
+				final float wide = QuestionLayoutTest.MEASURE.width(told, b.small);
+				if (wide > most) {
+					most = wide;
+					longest = language.getKey();
+				}
+				final FactLines.Broken broken = facts.broken(1);
+				assertEquals(wide > room, broken != null, language.getKey());
+				if (broken != null) {
+					wrapped++;
+					assertEquals(told, String.join(" ", broken.lines));
+					for (final String line : broken.lines) {
+						assertTrue(QuestionLayoutTest.MEASURE.width(line, broken.size) <= room, language.getKey() + ": " + line);
+					}
+					assertEquals(rowH + ((broken.lines.size() - 1) * b.small * 1.2f), facts.height(1), 0.01f);
+				}
+				// What stands under it moves down, and back up with a shorter text.
+				assertEquals(rowH + facts.height(1), facts.top(2), 0.01f);
+				facts.set(1, files);
+				assertEquals(3 * rowH, facts.top(3), 0.01f);
+			}
+		}
+		assertTrue(wrapped > 0, "the longest is " + longest + ", " + most);
+	}
+
+	/** @param height what the lines have together, 0 for a text that is not broken into lines */
+	private static void lines(final Map<String, String> cut, final boolean tablet, final String where, final float room,
+			final float size, final float height, final Map.Entry<String, LauncherStrings> language, final String text) {
+		if (height == 0) {
+			note(cut, tablet, where, room, width(language.getValue(), text, size), language, text);
+		}
+		else {
+			note(cut, tablet, where, height,
+					QuestionLayoutTest.MEASURE.height(shown(language.getValue(), text), room, size), language, text);
+		}
+	}
+
+	/** A tip is drawn over the board, which has to be as high as the tip's lines. */
+	@Test
+	void everyTipOfTheOptionsIsOnTheScreen() throws IOException {
+		final List<List<String>> tips = new ArrayList<>();
+		final Matcher found = Pattern.compile("R\\.string\\.(options_\\w+_(?:tip|note))").matcher(code("OptionsPage.java"));
+		while (found.find()) {
+			tips.add(Arrays.asList(found.group(1)));
+		}
+		assertTrue(tips.size() > 10, tips.toString());
+		for (final ArenaOptions options : ArenaOptions.values()) {
+			tips.add(Arrays.asList(options.tip()));
+		}
+		for (final TouchLayout layout : TouchLayout.values()) {
+			tips.add(Arrays.asList("options_touch_layout_tip", "options_layout_" + layout.textKey + "_tip"));
+		}
+		// The two groups whose mark tells of each of their options.
+		final String next = LauncherOptions.Applies.NEXT_GAME.tip;
+		tips.add(Arrays.asList("options_render_scale", "options_brightness", "options_frame_cap", "options_perf_indicator",
+				LauncherOptions.Applies.LIVE.tip, "options_hdr", "options_hdr_locked", "options_sharpening_tip",
+				"options_show_clock", "options_show_clock_tip", "options_show_apm", "options_show_apm_tip", "options_heat",
+				"options_heat_tip"));
+		tips.add(Arrays.asList("options_texture_limited", "options_cell_textures", "options_shadow_quality", next,
+				"options_shadow_quality_tip", "options_fire_quality", "options_fire_quality_tip"));
+		final Map<String, String> cut = new TreeMap<>();
+		for (final boolean tablet : new boolean[] { false, true }) {
+			final LauncherBoard b = new LauncherBoard(tablet);
+			final float border = tablet ? 8 : 6;
+			for (final Map.Entry<String, LauncherStrings> language : languages().entrySet()) {
+				for (final List<String> tip : tips) {
+					final StringBuilder told = new StringBuilder();
+					for (final String part : tip) {
+						// A name goes on with its tip, a tip ends its line.
+						told.append(shown(language.getValue(), part))
+								.append(part.endsWith("_tip") || part.endsWith("_locked") ? "\n" : ": ");
+					}
+					told.setLength(told.length() - 1);
+					final float height = QuestionLayoutTest.MEASURE.height(told.toString().trim(),
+							(tablet ? 900 : 700) - (2 * (border + 12)), b.small) + (2 * (border + 8));
+					note(cut, tablet, "tip", b.height, height, language, tip.get(tip.size() - 1));
 				}
 			}
 		}

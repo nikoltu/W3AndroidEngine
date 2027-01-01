@@ -1,5 +1,6 @@
 package com.etheller.warsmash.units.custom;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.etheller.warsmash.util.ParseUtils;
+import com.etheller.warsmash.util.StreamBytes;
 import com.etheller.warsmash.util.War3ID;
 import com.google.common.io.LittleEndianDataOutputStream;
 
@@ -36,6 +38,7 @@ public final class War3ObjectDataChangeset {
 	public static final int VAR_TYPE_STRING = 3;
 	public static final int VAR_TYPE_BOOLEAN = 4;
 	public static final int MAX_STR_LEN = 1024;
+	private static final int NEWEST_VERSION = 3;
 	private static final Set<War3ID> UNIT_ID_SET;
 	private static final Set<War3ID> ABILITY_ID_SET;
 	static {
@@ -471,7 +474,8 @@ public final class War3ObjectDataChangeset {
 	 * Adds the changes of a file to those read before it. A file that is cut or damaged gives what stands before the
 	 * place that does not read; {@link #getProblems()} then names that place and its object.
 	 *
-	 * @return false for a version that is not known, of which nothing is read
+	 * @return false for a version that is not known and whose file does not read whole like that of a known one: nothing
+	 *         of it is taken
 	 */
 	public boolean load(final InputStream stream, final WTS wts, final boolean inlineWTS) throws IOException {
 		this.detected = false;
@@ -483,9 +487,8 @@ public final class War3ObjectDataChangeset {
 		final Map<War3ID, War3ID> ids = new HashMap<>();
 		try {
 			this.version = input.readInt();
-			if ((this.version != 1) && (this.version != 2) && (this.version != 3)) {
-				this.problems.add("unknown version " + this.version);
-				return false;
+			if ((this.version < 1) || (this.version > NEWEST_VERSION)) {
+				return loadUnknownVersion(StreamBytes.readAll(input.rest()), wts, inlineWTS);
 			}
 			loadtable(input, readOriginal, true, wts, inlineWTS, ids);
 			loadtable(input, readCustom, false, wts, inlineWTS, ids);
@@ -497,6 +500,39 @@ public final class War3ObjectDataChangeset {
 		addRead(this.original, readOriginal);
 		addRead(this.custom, readCustom);
 		return true;
+	}
+
+	/** Takes the file like that of the newest version that reads it from its first byte to its last. */
+	private boolean loadUnknownVersion(final byte[] tables, final WTS wts, final boolean inlineWTS)
+			throws IOException {
+		final int unknown = this.version;
+		for (int version = NEWEST_VERSION; version >= 1; version--) {
+			this.version = version;
+			this.detected = false;
+			this.problems.clear();
+			final ObjectDataInput input = new ObjectDataInput(new ByteArrayInputStream(tables));
+			final ObjectMap readOriginal = new ObjectMap();
+			final ObjectMap readCustom = new ObjectMap();
+			final Map<War3ID, War3ID> ids = new HashMap<>();
+			try {
+				loadtable(input, readOriginal, true, wts, inlineWTS, ids);
+				loadtable(input, readCustom, false, wts, inlineWTS, ids);
+			}
+			catch (final ObjectDataInput.DamagedException e) {
+				continue;
+			}
+			if (input.isAtEnd()) {
+				this.problems.add("unknown version " + unknown + ", read like version " + version);
+				addRead(this.original, readOriginal);
+				addRead(this.custom, readCustom);
+				return true;
+			}
+		}
+		this.version = unknown;
+		this.detected = false;
+		this.problems.clear();
+		this.problems.add("unknown version " + unknown);
+		return false;
 	}
 
 	/** Why the file read last does not read to its end; null for one that does. */

@@ -42,6 +42,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitAnimationListe
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.CProjectile;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.command.CommandErrorListener;
 
@@ -471,11 +472,17 @@ final class MapViewerSimThread {
 		}
 		drainOrdersNow();
 		manager.turnCompleted(this.simulation.getGameTurnTick());
-		if (!this.viewer.pendingSaves.isEmpty() || (this.viewer.pendingLoad != null)) {
+		if (!this.viewer.pendingSaves.isEmpty() || (this.viewer.pendingLoad != null)
+				|| (this.viewer.afterPendingSave != null)) {
 			this.writer.writeWhole(this.simulation);
 			callOnRender(this::playFrames);
 			runSaveRequests();
 		}
+	}
+
+	/** See {@link RenderEventPlayer#made}. */
+	Object made(final SimulationRenderComponent held) {
+		return this.player.made(held);
 	}
 
 	void whilePaused(final GameTurnManager manager) {
@@ -644,6 +651,15 @@ final class MapViewerSimThread {
 		final UnitAnimationListenerImpl real = this.madeAhead.remove(unit);
 		if (real != null) {
 			this.listeners.put(handle, real);
+		}
+	}
+
+	/** Render thread, before the first step of a loaded game. */
+	void restoreAnimationTags(final CUnit unit, final UnitAnimationListenerImpl real) {
+		final CUnitAnimationListener listener = unit.getUnitAnimationListener();
+		if (listener instanceof BufferedAnimationListener) {
+			listener.getSecondaryTags().clear();
+			((BufferedAnimationListener) listener).seedSecondaryTags(real.getSecondaryTags());
 		}
 	}
 
@@ -914,6 +930,9 @@ final class MapViewerSimThread {
 			if (extra > 0) {
 				this.free.grant(extra, extra + pendingSteps);
 			}
+			else {
+				MapViewerSaves.prepareFirstSave(viewer);
+			}
 		}
 		return SimThread.STEPPED;
 	}
@@ -957,7 +976,8 @@ final class MapViewerSimThread {
 
 	/** Simulation thread: a save is made, or a load handed on, by the render thread while the simulation waits. */
 	private void runSaveRequests() {
-		if (!this.viewer.pendingSaves.isEmpty() || (this.viewer.pendingLoad != null)) {
+		if (!this.viewer.pendingSaves.isEmpty() || (this.viewer.pendingLoad != null)
+				|| (this.viewer.afterPendingSave != null)) {
 			SimThreadGuard.crossing("internal", "save");
 			callOnRender(() -> MapViewerSaves.runPendingSaveRequests(this.viewer));
 		}
@@ -973,6 +993,16 @@ final class MapViewerSimThread {
 		}
 	}
 
+
+	boolean hasFailed() {
+		return (this.free != null) && this.free.hasFailed();
+	}
+
+	void forgetFailure() {
+		if (this.free != null) {
+			this.free.forgetFailure();
+		}
+	}
 
 	void shutdown() {
 		try {

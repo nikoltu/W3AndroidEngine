@@ -6,11 +6,12 @@ import org.junit.jupiter.api.Test;
 
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
-/** Healing Spray keeps its caster busy until its last wave. */
+/** Healing Spray keeps its caster busy until 1.37 s after its last wave. */
 class HealingSprayChannelTest {
 	@Test
-	void theCasterIsBusyUntilTheLastWave() throws Exception {
+	void theCasterIsBusyForAWhileAfterTheLastWave() throws Exception {
 		final SpellStage stage = new SpellStage()
 				.ability("ANhs", "ANhs", "Rng1=800", "Cool1=1", "Cost1=5", "DataA1=30", "DataB1=1", "DataC1=0",
 						"DataD1=9999", "DataF1=5", "Area1=250", "Missilespeed=1000", "targs1=air,ground,friend,self")
@@ -22,7 +23,7 @@ class HealingSprayChannelTest {
 		int last = 0;
 		float life = hurt.getLife();
 		int waves = 0;
-		for (int i = 0; i < 140; i++) {
+		for (int i = 0; i < 170; i++) {
 			stage.play(1);
 			if (hurt.getLife() > (life + 20)) {
 				last = stage.now() - 1;
@@ -31,8 +32,8 @@ class HealingSprayChannelTest {
 			life = hurt.getLife();
 		}
 		assertEquals(5, waves);
-		assertEquals(last, stage.steps(caster, SpellStage.ENDCAST).get(0), 1);
-		assertEquals(last, stage.steps(caster, SpellStage.FINISH).get(0), 1);
+		assertEquals(last + (1.37 * CTimer.wholeSteps(1)), stage.steps(caster, SpellStage.ENDCAST).get(0), 1);
+		assertEquals(last + (1.37 * CTimer.wholeSteps(1)), stage.steps(caster, SpellStage.FINISH).get(0), 1);
 		stage.game.close();
 	}
 }

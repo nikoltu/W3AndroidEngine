@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 import java.lang.ref.WeakReference;
 
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 
 /**
@@ -13,6 +14,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
  */
 final class GoneUnit {
 	private final int handleId;
+	@SavedDefault("0")
+	private final int scriptHandleId;
 	private final int playerIndex;
 	private final War3ID typeId;
 	private final CUnitType unitType;
@@ -23,6 +26,7 @@ final class GoneUnit {
 
 	GoneUnit(final CUnit unit) {
 		this.handleId = unit.getHandleId();
+		this.scriptHandleId = unit.getScriptHandleId();
 		this.playerIndex = unit.getPlayerIndex();
 		this.typeId = unit.getTypeId();
 		this.unitType = unit.getUnitType();
@@ -42,6 +46,7 @@ final class GoneUnit {
 		CUnit held = this.saved != null ? this.saved : this.unit == null ? null : this.unit.get();
 		if (held == null) {
 			held = CUnit.gone(this.handleId, this.playerIndex, this.typeId, this.unitType);
+			held.setScriptHandleId(this.scriptHandleId);
 			this.unit = new WeakReference<>(held);
 		}
 		return held;

@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation;
 
 import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -9,10 +10,13 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.interpreter.ast.util.JassProgram;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnitClassification;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.CBuildingPathingType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerEvent;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerGameResult;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.PathingFlags;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit.QueueItemType;
@@ -323,6 +327,28 @@ abstract class BuildingTestWorld extends CorpseTestWorld {
 	String money() {
 		return player(OWNER).getGold() + "/" + player(OWNER).getLumber() + " " + player(OWNER + 1).getGold() + "/"
 				+ player(OWNER + 1).getLumber();
+	}
+
+	/** The script of the map takes the owner out of the game (RemovePlayer). */
+	void defeat() {
+		try {
+			final War3MapViewer viewer = TestObjects.allocate(War3MapViewer.class);
+			TestObjects.set(viewer, "localPlayerIndex", OWNER + 1);
+			final JassProgram program = new JassProgram();
+			final Class<?> environmentType = Class.forName("com.etheller.warsmash.parsers.jass.Jass2$CommonEnvironment");
+			final Object environment = TestObjects.allocate(environmentType);
+			TestObjects.set(environment, "jassProgramVisitor", program);
+			TestObjects.set(environment, "simulation", this.game);
+			TestObjects.set(environment, "war3MapViewer", viewer);
+			final Constructor<?> constructor = Class.forName("com.etheller.warsmash.parsers.jass.PlayerNatives")
+					.getDeclaredConstructor(environmentType);
+			constructor.setAccessible(true);
+			script(program, constructor.newInstance(environment), "registerPlayers", "RemovePlayer", handle(player(OWNER)),
+					handle(CPlayerGameResult.DEFEAT));
+		}
+		catch (final ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	/** It is out, can be hurt and obeys. */

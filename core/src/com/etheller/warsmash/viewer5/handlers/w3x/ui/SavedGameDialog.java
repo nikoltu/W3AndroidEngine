@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -71,8 +72,13 @@ public final class SavedGameDialog {
 		}
 	}
 
+	/** How long opening the list may look at the files: enough for a folder of the usual size. */
+	private static final long OPENING_CHECK_NANOS = 50_000_000L;
+	private static final long FRAME_CHECK_NANOS = 5_000_000L;
 	/** What the list keeps with a tall keyboard: a row between its borders. */
 	private static final float LEAST_LIST_HEIGHT = 0.04f;
+	/** A file's name has room for 255 bytes, and a letter of a text in Chinese or Korean takes three. */
+	private static final int MAX_NAME = 80;
 	/** Two lines of the text's own size. */
 	private static final float REASON_HEIGHT = 0.03f;
 
@@ -110,6 +116,10 @@ public final class SavedGameDialog {
 	private StringFrame reasonText;
 	/** Why each save of the list cannot be loaded, in words for the player; not in it is one that can. */
 	private final Map<String, String> loadProblems = new HashMap<>();
+	/** The saves of the list not looked at yet, the topmost first; empty once that is done. */
+	private List<String> unchecked = Collections.emptyList();
+	private int nextUnchecked;
+	private SavedMaps uncheckedMaps;
 	private float keyboardLift;
 	/** How much lower the list is than its file has it, which brings what stands under it up by as much. */
 	private float listCut;
@@ -140,6 +150,7 @@ public final class SavedGameDialog {
 		this.deleteMessage = (StringFrame) rootFrame.getFrameByName("DeleteMessageText", 0);
 		this.nameBox = (EditBoxFrame) rootFrame.getFrameByName("SaveGameFileEditBox", 0);
 		this.nameBox.setFilterAllowAny();
+		this.nameBox.setMaxLength(MAX_NAME);
 		this.nameBox.setOnChange(this::updateButtons);
 		this.nameBox.setOnEnter(this::saveClicked);
 		final StringFrame nameText = (StringFrame) rootFrame.getFrameByName("SaveGameFileEditBoxText", 0);
@@ -161,6 +172,10 @@ public final class SavedGameDialog {
 			}
 			if ((item != null) && this.saveOnly.isVisible()) {
 				this.nameBox.setText(item, rootFrame, uiViewport);
+			}
+			if ((item != null) && this.loadOnly.isVisible() && !this.unchecked.isEmpty()
+					&& check(this.fileList.getSelectedIndex())) {
+				this.fileList.showChangedItems();
 			}
 			final String problem = (item != null) && this.loadOnly.isVisible() ? this.loadProblems.get(item) : null;
 			this.selectionLoadable = (item != null) && this.loadOnly.isVisible() && (problem == null);
@@ -237,6 +252,7 @@ public final class SavedGameDialog {
 
 	/** View Replay: the same list as Load Game, of the replays. */
 	public void showReplays() {
+		stopChecking();
 		this.replayMode = true;
 		this.armedReplay = null;
 		this.replayProblems.clear();
@@ -292,35 +308,74 @@ public final class SavedGameDialog {
 	private void showFiles(final boolean forLoading) {
 		final List<String> names = CSaveStorage.savedGameNames();
 		this.loadProblems.clear();
-		if (forLoading) {
-			findLoadProblems(names);
-		}
+		stopChecking();
 		final List<AbstractListItemProperty> items = new ArrayList<>();
 		for (final String name : names) {
-			items.add(new ListItemStringProperty(name, this.loadProblems.containsKey(name) ? Color.GRAY : null));
+			items.add(new ListItemStringProperty(name, null));
 		}
 		this.fileList.setSelectedIndex(-1);
 		this.fileList.setItems(items, this.rootFrame, this.uiViewport);
+		if (forLoading && !names.isEmpty()) {
+			this.unchecked = names;
+			this.nextUnchecked = 0;
+			this.uncheckedMaps = this.host.savedMaps();
+			checkFor(OPENING_CHECK_NANOS);
+		}
 		this.rootFrame.setText(this.reasonText, "");
 		showContainer(this.saveLoadContainer);
 		this.saveAndLoad.setVisible(true);
 	}
 
-	private void findLoadProblems(final List<String> names) {
-		try (SavedMaps maps = this.host.savedMaps()) {
-			for (final String name : names) {
-				final FileHandle file = CSaveStorage.savedGame(name);
-				final SavedGame.Loadability state = this.host.loadability(file);
-				if (state != SavedGame.Loadability.LOADABLE) {
-					this.loadProblems.put(name, reasonOf(state));
-					continue;
-				}
-				final MapIssue issue = SavedGame.mapIssue(file, maps);
-				if (issue != MapIssue.NONE) {
-					this.loadProblems.put(name, "|CFFFF0000" + LauncherText.inGame(issue.message));
-				}
-			}
+	/** Every frame: the files of a full folder take too long to be read in one. */
+	void update() {
+		if (!this.unchecked.isEmpty()) {
+			checkFor(FRAME_CHECK_NANOS);
 		}
+	}
+
+	private void checkFor(final long nanos) {
+		final long start = System.nanoTime();
+		boolean changed = false;
+		do {
+			changed |= check(this.nextUnchecked++);
+		}
+		while ((this.nextUnchecked < this.unchecked.size()) && ((System.nanoTime() - start) < nanos));
+		if (this.nextUnchecked == this.unchecked.size()) {
+			stopChecking();
+		}
+		if (changed) {
+			this.fileList.showChangedItems();
+		}
+	}
+
+	private void stopChecking() {
+		this.unchecked = Collections.emptyList();
+		if (this.uncheckedMaps != null) {
+			this.uncheckedMaps.close();
+			this.uncheckedMaps = null;
+		}
+	}
+
+	/** @return whether the row became a grey one */
+	private boolean check(final int row) {
+		final String name = this.unchecked.get(row);
+		if (this.loadProblems.containsKey(name)) {
+			return false;
+		}
+		final FileHandle file = CSaveStorage.savedGame(name);
+		final SavedGame.Loadability state = this.host.loadability(file);
+		if (state != SavedGame.Loadability.LOADABLE) {
+			this.loadProblems.put(name, reasonOf(state));
+		}
+		else {
+			final MapIssue issue = SavedGame.mapIssue(file, this.uncheckedMaps);
+			if (issue == MapIssue.NONE) {
+				return false;
+			}
+			this.loadProblems.put(name, "|CFFFF0000" + LauncherText.inGame(issue.message));
+		}
+		this.fileList.setItem(row, new ListItemStringProperty(name, Color.GRAY));
+		return true;
 	}
 
 	private void showContainer(final UIFrame container) {
@@ -351,12 +406,17 @@ public final class SavedGameDialog {
 	}
 
 	private String reasonOf(final SavedGame.Loadability state) {
+		return reason(this.rootFrame, state);
+	}
+
+	/** Why a save cannot be loaded, in the game's language; empty for one that can. */
+	static String reason(final GameUI rootFrame, final SavedGame.Loadability state) {
 		final String key = reasonKey(state);
-		return key == null ? "" : this.rootFrame.smashString(key, key);
+		return key == null ? "" : rootFrame.smashString(key, key);
 	}
 
 	/** The string list key that says why a save cannot be loaded, or null for one that can. */
-	public static String reasonKey(final SavedGame.Loadability state) {
+	static String reasonKey(final SavedGame.Loadability state) {
 		switch (state) {
 		case DAMAGED:
 			return "SAVE_ERROR_BAD_SAVE";
@@ -389,13 +449,15 @@ public final class SavedGameDialog {
 	}
 
 	private String enteredName() {
-		return CSaveStorage.safeName(this.nameBox.getText().trim());
+		final String text = this.nameBox.getText();
+		return text == null ? "" : CSaveStorage.safeName(text);
 	}
 
 	private void updateButtons() {
 		final boolean hasSelection = this.fileList.getSelectedItem() != null;
 		this.loadButton.setEnabled(hasSelection && this.selectionLoadable);
-		final boolean hasName = (this.nameBox.getText() != null) && !this.nameBox.getText().trim().isEmpty();
+		// dots alone would make a hidden file, which the list does not show
+		final boolean hasName = !enteredName().isEmpty();
 		this.saveButton.setEnabled(hasName);
 		this.deleteButton.setEnabled(hasName && CSaveStorage.savedGame(enteredName()).exists());
 	}
@@ -425,10 +487,10 @@ public final class SavedGameDialog {
 	}
 
 	private void saveClicked() {
-		if ((this.nameBox.getText() == null) || this.nameBox.getText().trim().isEmpty()) {
+		final String name = enteredName();
+		if (name.isEmpty()) {
 			return;
 		}
-		final String name = enteredName();
 		if (CSaveStorage.savedGame(name).exists()) {
 			askQuestion(this.overwriteContainer, this.overwriteButtons, this.overwriteMessage, "OVERWRITE_MESSAGE", name);
 		}
@@ -477,6 +539,7 @@ public final class SavedGameDialog {
 	}
 
 	private void hide() {
+		stopChecking();
 		this.showing = false;
 		this.host.focusOn(null);
 		this.panel.setVisible(false);

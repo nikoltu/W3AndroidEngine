@@ -95,6 +95,22 @@ public class RenderItem implements RenderWidget {
 		this.instance = instance;
 	}
 
+	/** In a loaded game: a used power up stays in the game as a dead item, whose end was seen before the save. */
+	public void skipDeathShown() {
+		if (this.simulationItem.isDead()) {
+			this.dead = true;
+			this.deathShown = true;
+		}
+	}
+
+	/** Laid with the item, and like its model not seen before the first state read says that it is on the ground. */
+	public void layShadow(final SplatMover shadow) {
+		this.shadow = shadow;
+		if ((shadow != null) && (!this.stateApplied || this.hidden)) {
+			shadow.hide();
+		}
+	}
+
 	public void onRemove(final War3MapViewer map) {
 		if (this.shadow != null) {
 			this.shadow.destroy(Gdx.gl30, map.terrain.centerOffset);

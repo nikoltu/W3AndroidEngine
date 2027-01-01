@@ -1,6 +1,7 @@
 package com.etheller.interpreter.ast.value;
 
 import com.etheller.interpreter.ast.util.JassNumbers;
+import com.etheller.interpreter.ast.util.RealText;
 
 public class RealJassValue implements JassValue {
 	public static final JassValue ZERO = new RealJassValue(0);
@@ -21,7 +22,7 @@ public class RealJassValue implements JassValue {
 
 	@Override
 	public String toString() {
-		return Double.toString(this.value);
+		return RealText.of(this.value);
 	}
 
 	public static RealJassValue of(final double value) {

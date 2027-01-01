@@ -17,6 +17,7 @@ import com.etheller.warsmash.parsers.w3x.w3i.War3MapW3i;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.units.ObjectData;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.ArgbImage;
 import com.etheller.warsmash.util.DataErrors;
 import com.etheller.warsmash.util.Log;
@@ -28,7 +29,6 @@ import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.CreatedDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.LoadMapTask;
 import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer.MapLoader;
-import com.etheller.warsmash.viewer5.handlers.w3x.environment.BuildingShadow;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.PathingGrid.RemovablePathingMapInstance;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDoodad;
@@ -61,7 +61,14 @@ final class MapViewerDoodads {
 	static void queueDoodadsAndDestructibles(final War3MapViewer viewer,
 			final Warcraft3MapRuntimeObjectData modifications, final War3MapW3i w3iFile, final MapLoader loader)
 			throws IOException {
-		final War3MapDoo doo = viewer.mapMpq.readDoodads(w3iFile);
+		final War3MapDoo[] doo = new War3MapDoo[1];
+		loader.addNextTask(() -> queueDoodadsAndDestructibles(viewer, modifications, doo[0], loader), 50);
+		loader.addAside(() -> doo[0] = viewer.mapMpq.readDoodads(w3iFile));
+	}
+
+	static void queueDoodadsAndDestructibles(final War3MapViewer viewer,
+			final Warcraft3MapRuntimeObjectData modifications, final War3MapDoo doo, final MapLoader loader)
+			throws IOException {
 		readTerrainDoodadPathing(viewer, modifications, doo.getTerrainDoodads());
 
 		final LoadTally tally = new LoadTally("doodads and destructables");
@@ -75,14 +82,7 @@ final class MapViewerDoodads {
 			}
 		}
 		viewer.lazyDoodads = placed.size() >= LAZY_DOODADS_FROM;
-		final LoadMapTask finish = () -> {
-			viewer.simulation.getTerrainData().endCliffLayout();
-			viewer.doodadTable = CDoodadTable.build(doo.getDoodads(), id -> {
-				final GameObject doodadRow = modifications.getDoodads().get(id);
-				return doodadRow == null ? null
-						: new float[] { doodadRow.readSLKTagFloat("maxPitch"), doodadRow.readSLKTagFloat("maxRoll") };
-			}, viewer.simulation.getTerrainData());
-			viewer.terrain.endCliffLayout();
+		final LoadMapTask end = () -> {
 			buildFlyerHeights(viewer, modifications, placed);
 			if (!doo.getTerrainDoodads().isEmpty()) {
 				viewer.terrain.uploadGroundTexture();
@@ -90,6 +90,16 @@ final class MapViewerDoodads {
 
 			viewer.doodadsReady = true;
 			viewer.anyReady = true;
+		};
+		final LoadMapTask finish = () -> {
+			loader.addNextTask(end);
+			loader.addNextTask(viewer.terrain::endCliffLayout);
+			loader.addNextTask(() -> viewer.doodadTable = CDoodadTable.build(doo.getDoodads(), id -> {
+				final GameObject doodadRow = modifications.getDoodads().get(id);
+				return doodadRow == null ? null
+						: new float[] { doodadRow.readSLKTagFloat("maxPitch"), doodadRow.readSLKTagFloat("maxRoll") };
+			}, viewer.simulation.getTerrainData()));
+			loader.addNextTask(viewer.simulation.getTerrainData()::endCliffLayout);
 		};
 		final LoadMapTask terrainDoodads = () -> {
 			tally.log();
@@ -184,10 +194,11 @@ final class MapViewerDoodads {
 			final int textureHeightTerrainCells = textureHeight / 4;
 			final int minCellX = (int) doodad.getLocation()[0];
 			final int minCellY = (int) doodad.getLocation()[1];
-			final int maxCellX = (minCellX + textureWidthTerrainCells) - 1;
-			final int maxCellY = (minCellY + textureHeightTerrainCells) - 1;
-			for (int j = minCellY; j <= maxCellY; j++) {
-				for (int i = minCellX; i <= maxCellX; i++) {
+			// one placed over the edge of the terrain hides the cells there are
+			final int endCellX = Math.min(minCellX + textureWidthTerrainCells, viewer.terrain.columns - 1);
+			final int endCellY = Math.min(minCellY + textureHeightTerrainCells, viewer.terrain.rows - 1);
+			for (int j = Math.max(0, minCellY); j < endCellY; j++) {
+				for (int i = Math.max(0, minCellX); i < endCellX; i++) {
 					viewer.terrain.removeTerrainCellWithoutFlush(i, j);
 					viewer.simulation.getTerrainData().hideCell(i, j);
 				}
@@ -216,6 +227,7 @@ final class MapViewerDoodads {
 			renderDoodad.setOwnType(type.getId());
 		}
 		viewer.doodads.add(renderDoodad);
+		viewer.getWorldSounds().addDoodad(renderDoodad, row.readSLKTag("soundLoop"), location[0], location[1], location[2]);
 		if (!viewer.lazyDoodads) {
 			renderDoodad.getInstance().uniformScale(defScale);
 			renderDoodad.enableLazyClock();
@@ -232,7 +244,7 @@ final class MapViewerDoodads {
 			try {
 				final float degrees = Float.parseFloat(fixedRotation.trim());
 				if (degrees >= 0) {
-					return (float) Math.toRadians(degrees);
+					return (float) Angles.toRadians(degrees);
 				}
 			}
 			catch (final NumberFormatException e) {
@@ -245,7 +257,7 @@ final class MapViewerDoodads {
 	// Measured on 1.29: a destructable's pathing map turns only in quarter turns, to the one nearest its facing
 	// (45 degrees takes 90, 269.0 takes 270).
 	static int getPathingRotation(final float facingRadians) {
-		final int quarterTurns = Math.round((float) Math.toDegrees(facingRadians) / 90f);
+		final int quarterTurns = Math.round((float) Angles.toDegrees(facingRadians) / 90f);
 		return (((quarterTurns * 90) % 360) + 360) % 360;
 	}
 
@@ -266,7 +278,7 @@ final class MapViewerDoodads {
 			return 0;
 		}
 		final boolean turned = (getPathingRotation(
-				getDestructableFacing(row, (float) Math.toRadians(facingDegrees))) % 180) != 0;
+				getDestructableFacing(row, (float) Angles.toRadians(facingDegrees))) % 180) != 0;
 		return xAxis != turned ? pathingPixelMap.getWidth() : pathingPixelMap.getHeight();
 	}
 
@@ -371,7 +383,6 @@ final class MapViewerDoodads {
 			final int doodadVariation, final float[] location, final float requestedFacingRadians,
 			final short lifePercent, final float[] scale, final CDestructable simulationDestructable) {
 		final float facingRadians = getDestructableFacing(row, requestedFacingRadians);
-		BuildingShadow destructableShadow = null;
 		// A walkable one (bridge, ramp, gate) is walked on by its model's bounds as soon as it stands, so its model is
 		// read at once; any other may be read in the background while the game goes on.
 		final boolean walkable = row.readSLKTagBoolean("walkable");
@@ -395,17 +406,11 @@ final class MapViewerDoodads {
 		final float maxPitch = row.readSLKTagFloat("maxPitch");
 		final float maxRoll = row.readSLKTagFloat("maxRoll");
 		final String shadowString = row.readSLKTag("shadow");
-		String lateShadow = null;
+		String shadowFile = null;
 		if ((shadowString != null) && (shadowString.length() > 0) && !"_".equals(shadowString)
 				&& !"none".equalsIgnoreCase(shadowString)) {
-			if (waitForModel) {
-				// whether the model casts a shadow of its own is known once it is built
-				lateShadow = shadowString;
-			}
-			else {
-				destructableShadow = viewer.terrain.addDestructableShadow(shadowString, location[0], location[1],
-						walkable || !viewer.dynamicShadowManager.castsSceneShadow(model, scale[2]));
-			}
+			// whether the model casts a shadow of its own is known once it is built
+			shadowFile = shadowString;
 		}
 
 		final float x = location[0];
@@ -414,7 +419,7 @@ final class MapViewerDoodads {
 		// (scale[2]));
 		final float selectionScale = 1.0f;
 		final RenderDestructable renderDestructable = new RenderDestructable(viewer, model, portraitModel, row, location,
-				scale, facingRadians, selectionScale, maxPitch, maxRoll, lifePercent, destructableShadow, lateShadow,
+				scale, facingRadians, selectionScale, maxPitch, maxRoll, lifePercent, null, shadowFile,
 				waitForModel, true, simulationDestructable, doodadVariation);
 		if (walkable) {
 			final float angle = facingRadians;
@@ -450,9 +455,9 @@ final class MapViewerDoodads {
 		final float x = snapRunTimeDestructableX(viewer, row, requestedX, facing);
 		final float y = snapRunTimeDestructableY(viewer, row, requestedY, facing);
 		final CDestructable simulationDestructable = spawnDestructable(viewer, row, new float[] { x, y, z },
-				(float) Math.toRadians(facing), (short) 100);
+				(float) Angles.toRadians(facing), (short) 100);
 		makeWalkable(viewer, row, simulationDestructable, variation, z,
-				(float) Math.toRadians(facing), (short) 100,
+				(float) Angles.toRadians(facing), (short) 100,
 				new float[] { scale, scale, scale });
 		return new WorldPeerData.Destructable(simulationDestructable, typeId, x, y, z, facing, scale, variation);
 	}
@@ -483,9 +488,9 @@ final class MapViewerDoodads {
 						data.x, data.y)
 				: data.z;
 		final RenderDestructable peer = buildDestructablePeer(viewer, row, data.variation,
-				new float[] { data.x, data.y, z }, (float) Math.toRadians(data.facingDegrees), (short) 100,
+				new float[] { data.x, data.y, z }, (float) Angles.toRadians(data.facingDegrees), (short) 100,
 				new float[] { data.scale, data.scale, data.scale }, data.destructable);
-		viewer.createdDestructables.put(data.destructable, new CreatedDestructable(data.destructable.getHandleId(),
+		viewer.createdDestructables.put(data.destructable, new CreatedDestructable(data.destructable.getScriptHandleId(),
 				data.typeId.getValue(), data.x, data.y, z, data.facingDegrees, data.scale, data.variation));
 		return peer;
 	}
@@ -511,7 +516,7 @@ final class MapViewerDoodads {
 		}
 		removeDestructablePeer(viewer, destructable);
 		buildDestructablePeer(viewer, row, created.variation, new float[] { created.x, created.y, created.z },
-				(float) Math.toRadians(created.facing), (short) 100,
+				(float) Angles.toRadians(created.facing), (short) 100,
 				new float[] { created.scale, created.scale, created.scale }, destructable);
 	}
 

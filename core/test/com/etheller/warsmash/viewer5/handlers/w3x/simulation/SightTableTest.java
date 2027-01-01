@@ -131,6 +131,7 @@ class SightTableTest extends BuildingTestWorld {
 		TestObjects.set(flat, "columns", 1);
 		TestObjects.set(flat, "rows", 1);
 		TestObjects.set(flat, "corners", new CTerrainCorner[][] { { TestObjects.allocate(CTerrainCorner.class) } });
+		TestObjects.set(flat, "waterHeights", new float[1]);
 		TestObjects.set(this.game, "terrainData", flat);
 		TestObjects.set(this.game, "fogEnabled", true);
 		TestObjects.set(this.game, "fogMaskEnabled", true);
@@ -687,8 +688,8 @@ class SightTableTest extends BuildingTestWorld {
 					this.game.updateFogOfWar();
 					all.append(cells(OWNER)).append(", ").append(cells(OTHER)).append("; ");
 					assertEquals(before[2], cells(THIRD));
-					assertEquals(i < 3, isVisible(OWNER, 7000 / 128, 1000 / 128), then + " " + i);
-					assertEquals(i < 3, isVisible(OTHER, 7000 / 128, 1000 / 128), then + " " + i);
+					assertEquals(i < 2, isVisible(OWNER, 7000 / 128, 1000 / 128), then + " " + i);
+					assertEquals(i < 2, isVisible(OTHER, 7000 / 128, 1000 / 128), then + " " + i);
 					if ((i == 0) && (then == Act.REMOVE)) {
 						script("RemoveUnit", handle(at(dying)));
 					}

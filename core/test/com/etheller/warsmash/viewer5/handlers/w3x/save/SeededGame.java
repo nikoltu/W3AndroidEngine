@@ -20,7 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
  * building, training, revival, transports and items all go on at once. The orders of a step follow from the number,
  * the step and the game alone, so a loaded game gets the same ones.
  */
-final class SeededGame extends ContinuedGameTest.Scripted {
+class SeededGame extends ContinuedGameTest.Scripted {
 	private static final int PASSIVE = 15;
 	private static final int HOSTILE = 12;
 	private static final String[] CASTS = { "AHtb", "AHbz", "AOcl", "AHwe", "Arai", "Aslo", "Abrf", "AEme", "AHfs",

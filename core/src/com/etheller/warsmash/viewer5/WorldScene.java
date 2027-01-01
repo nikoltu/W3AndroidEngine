@@ -32,6 +32,8 @@ public class WorldScene extends Scene {
 	public FogFilter fogFilter;
 	private final InstanceProcessor instanceProcessor = new InstanceProcessor();
 	private final List<ModelInstance> cellInstances = new ArrayList<>();
+	/** Instances that reach to another one, and are seen where neither of the two is. */
+	private final List<ModelInstance> spanning = new ArrayList<>();
 	/** Instances whose sequence stops at its end; they keep their clock while out of view. */
 	private final List<ModelInstance> clockInstances = new ArrayList<>();
 	/** So many frames an instance was not in view before it may lose its nodes. */
@@ -187,12 +189,20 @@ public class WorldScene extends Scene {
 		this.visibleCells = 0;
 		this.visibleInstances = 0;
 		this.sceneTime += dt;
+		this.castersBeside.clear();
+		final ShadowsBeside shadows = this.shadowsBeside;
+		if (shadows != null) {
+			shadows.begin(this.camera);
+		}
 
 		// Update and collect all of the visible instances.
 		instanceProcessor.reset(dt, frame);
 		for (final GridCell cell : this.grid.cells) {
-			if (cell.isVisible(this.camera)) {
-				this.visibleCells += 1;
+			final boolean seen = cell.isVisible(this.camera);
+			if (seen || ((shadows != null) && cell.isBeside(this.camera, shadows))) {
+				if (seen) {
+					this.visibleCells += 1;
+				}
 				if (cell.unmade != null) {
 					makeInstances(cell);
 				}
@@ -207,8 +217,33 @@ public class WorldScene extends Scene {
 				}
 			}
 		}
+		showSpanning(frame);
 		advanceClocksOutOfView(dt, frame);
 		letGoOfNodesOutOfView(frame);
+	}
+
+	@Override
+	public boolean addInstance(final ModelInstance instance) {
+		if ((instance instanceof Spanning) && ((Spanning) instance).isFirstEnd() && (instance.scene != this)) {
+			this.spanning.add(instance);
+		}
+		return super.addInstance(instance);
+	}
+
+	private void showSpanning(final int frame) {
+		for (int i = this.spanning.size() - 1; i >= 0; i--) {
+			final ModelInstance one = this.spanning.get(i);
+			if (one.scene != this) {
+				final int last = this.spanning.size() - 1;
+				this.spanning.set(i, this.spanning.get(last));
+				this.spanning.remove(last);
+			}
+			else if (((Spanning) one).crossesView(this.camera)) {
+				// does nothing for an end that was come across already
+				instanceProcessor.call(one);
+				instanceProcessor.call(((Spanning) one).getOtherEnd());
+			}
+		}
 	}
 
 	/** Keeps the clock of an instance running while it is out of view, until its sequence ends. */
@@ -260,7 +295,11 @@ public class WorldScene extends Scene {
 				return false;
 			}
 			final ModelInstance carrier = (ModelInstance) root;
-			return !carrier.rendered || (carrier.updateFrame == 0)
+			if (!carrier.rendered || (instance instanceof Spanning)) {
+				// both ends of that are placed anew when it is drawn
+				return !carrier.rendered;
+			}
+			return (carrier.updateFrame == 0)
 					|| ((carrier.updateFrame < carrier.model.viewer.frame) && ((carrier.worldLocation.x != carrier.localLocation.x)
 							|| (carrier.worldLocation.y != carrier.localLocation.y)));
 		}
@@ -279,6 +318,16 @@ public class WorldScene extends Scene {
 			}
 		}
 		return false;
+	}
+
+	public interface Spanning {
+		/** One of the two stands for both. */
+		boolean isFirstEnd();
+
+		ModelInstance getOtherEnd();
+
+		/** Whether anything between the two ends may be in the picture. */
+		boolean crossesView(Camera camera);
 	}
 
 	public interface FogFilter {
@@ -312,36 +361,17 @@ public class WorldScene extends Scene {
 			}
 			if (instance.isWaiting()) {
 				// a child (an effect on a unit's attachment point) whose model is not built yet, or not loaded for it
-				if (!instance.lazyLoad || !instance.rendered || !instance.isVisible(camera)) {
+				if (!instance.lazyLoad || !instance.rendered
+						|| (!instance.isVisible(camera) && !isBesideWithShadow(instance))) {
 					return;
 				}
 				// made empty to cost nothing while out of view; it is loaded where the camera first sees it
 				instance.loadNow();
 			}
 			if (instance.rendered && (instance.cullFrame < frame) && instance.isVisible(camera)) {
-				instance.cullFrame = frame;
-
-				if (instance.updateFrame < frame) {
-					if (instance.lazyClock) {
-						// This frame's time is added by the update itself.
-						final double gap = (sceneTime - dt) - instance.clockTime;
-						instance.clockTime = sceneTime;
-						if (gap > 0) {
-							instance.catchUpClock((float) gap);
-						}
-					}
-					instance.update(dt, WorldScene.this);
-					if (!instance.rendered) {
-						// it became hidden while it updated
-						return;
-					}
-				}
-				// Still updated, so that an effect hidden in the fog plays out and ends as it would in sight.
-				if (isHiddenFromViewer(instance) || isOnHiddenNode(instance)) {
-					instance.unseen = true;
+				if (!bringUpToDate(instance)) {
 					return;
 				}
-				instance.seen();
 
 				if (instance.isBatched()) {
 					if (currentBatchedInstance < batchedInstances.size()) {
@@ -363,13 +393,58 @@ public class WorldScene extends Scene {
 				}
 
 				visibleInstances += 1;
-				for (int i = 0, l = instance.childrenInstances.size(); i < l; i++) {
-					final ModelInstance child = instance.childrenInstances.get(i);
-					if (!child.isTakenOff()) {
-						call(child);
+				callChildren(instance);
+			}
+			else if (instance.rendered && (instance.cullFrame < frame) && (instance.parent == null)) {
+				final boolean casts = isBesideWithShadow(instance);
+				if ((casts || instance.mayShowChildren(camera)) && bringUpToDate(instance)) {
+					if (casts) {
+						castersBeside.add(instance);
 					}
+					callChildren(instance);
 				}
 			}
+		}
+
+		private void callChildren(final ModelInstance instance) {
+			for (int i = 0, l = instance.childrenInstances.size(); i < l; i++) {
+				final ModelInstance child = instance.childrenInstances.get(i);
+				if (!child.isTakenOff()) {
+					call(child);
+				}
+			}
+		}
+
+		private boolean isBesideWithShadow(final ModelInstance instance) {
+			return (shadowsBeside != null) && (instance.parent == null) && shadowsBeside.reaches(instance);
+		}
+
+		/** @return whether there is something of it to show */
+		private boolean bringUpToDate(final ModelInstance instance) {
+			instance.cullFrame = frame;
+
+			if (instance.updateFrame < frame) {
+				if (instance.lazyClock) {
+					// This frame's time is added by the update itself.
+					final double gap = (sceneTime - dt) - instance.clockTime;
+					instance.clockTime = sceneTime;
+					if (gap > 0) {
+						instance.catchUpClock((float) gap);
+					}
+				}
+				instance.update(dt, WorldScene.this);
+				if (!instance.rendered) {
+					// it became hidden while it updated
+					return false;
+				}
+			}
+			// Still updated, so that an effect hidden in the fog plays out and ends as it would in sight.
+			if (isHiddenFromViewer(instance) || isOnHiddenNode(instance)) {
+				instance.unseen = true;
+				return false;
+			}
+			instance.seen();
+			return true;
 		}
 	}
 }

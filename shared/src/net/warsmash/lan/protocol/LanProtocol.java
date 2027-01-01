@@ -5,7 +5,7 @@ public final class LanProtocol {
 	}
 
 	public static final int MAGIC = 0x5733414C; // ASCII W3AL
-	public static final int PROTOCOL_VERSION = 7;
+	public static final int PROTOCOL_VERSION = 8;
 	public static final int DEFAULT_PORT = 6112;
 	public static final int PORT_TRIES = 8;
 
@@ -119,6 +119,8 @@ public final class LanProtocol {
 	public static final int REJECT_BAD_NAME = 6;
 	public static final int REJECT_NOT_HOST = 7;
 	public static final int REJECT_BAD_HELLO = 8;
+	/** The participant has left the game, or was away for so long that it counts as having left. */
+	public static final int REJECT_LEFT = 9;
 
 	// RESYNC kinds
 	/** The participant's sums are not the majority's at that step. */
@@ -129,6 +131,12 @@ public final class LanProtocol {
 	public static final int RESYNC_GIVE_UP = 2;
 	/** The participant dropped its game and its sums since; sent by it. */
 	public static final int RESYNC_ACK = 3;
+	/** The participant named in place of the step was dropped for {@link #RESYNC_GIVE_UP}; to the others. */
+	public static final int RESYNC_OTHER_GIVEN_UP = 4;
+	/** The last opponents left without knowing of each other: the game has no winner; to those who left. */
+	public static final int RESYNC_NO_RESULT = 5;
+	/** The participant was without a connection for so long that it counts as having left. */
+	public static final int RESYNC_LEFT = 6;
 
 	// game state
 	public static final int STATE_LOBBY = 0;
@@ -157,6 +165,9 @@ public final class LanProtocol {
 	}
 
 	// slot kinds
+	/** The races a player chooses are 1 to this one, and 0 for a random one. */
+	public static final int LAST_RACE = 4;
+
 	public static final int SLOT_OPEN = 0;
 	public static final int SLOT_CLOSED = 1;
 	public static final int SLOT_HUMAN = 2;
@@ -192,10 +203,15 @@ public final class LanProtocol {
 	public static final int PRESENCE_REJOINING = 2;
 	public static final int PRESENCE_LEFT = 3;
 
+	/** Nothing is heard of it. */
 	public static final int LAG_LAGGING = 0;
 	public static final int LAG_BACKGROUND = 1;
 	public static final int LAG_RECONNECTING = 2;
 	public static final int LAG_MIGRATING = 3;
+	/** Its connection is there, its device does not get the turns played. */
+	public static final int LAG_SLOW = 4;
+	/** Nobody stands still: the turns come as slowly as its device plays them. */
+	public static final int LAG_PACE = 5;
 
 	public static final int APP_FOREGROUND = 0;
 	public static final int APP_BACKGROUND = 1;

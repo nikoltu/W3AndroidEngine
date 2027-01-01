@@ -72,7 +72,8 @@ public final class ReachableObjects {
 				reach(entry.getValue(), object, "value");
 			}
 		}
-		if (object.getClass().getName().startsWith("java.") || object.getClass().isArray()) {
+		if (object.getClass().getName().startsWith("java.") || object.getClass().getName().startsWith("sun.")
+				|| object.getClass().isArray()) {
 			return;
 		}
 		for (final Field field : fields(object.getClass())) {

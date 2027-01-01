@@ -251,6 +251,91 @@ class LanPlayTest {
 		assertNull(play.window());
 	}
 
+	private static String rows(final LanPlay.Window window) {
+		if (window == null) {
+			return "-";
+		}
+		final StringBuilder b = new StringBuilder();
+		for (final LanPlay.Row row : window.rows) {
+			b.append(row.name).append(' ').append(row.reason);
+		}
+		return b.toString();
+	}
+
+	/** Its own link is what is wrong then, not the host it cannot hear. */
+	@Test
+	void whoLeftItsNetworkIsTheOneWaitedFor() {
+		final LanPlay play = play(setup(1, false), 2);
+		play.starved();
+		this.now = 2500;
+		assertEquals("Host " + LanProtocol.LAG_LAGGING, rows(play.window()));
+		play.onReconnecting(false);
+		assertEquals("Host " + LanProtocol.LAG_LAGGING, rows(play.window()));
+		play.onLag(lag(1, 2500));
+		play.onReconnecting(true);
+		assertEquals("Guest " + LanProtocol.LAG_RECONNECTING, rows(play.window()));
+		assertEquals(-1, play.window().continueInSeconds, "without a link there is nobody to tell");
+		play.onReconnected();
+		play.onLagEnd();
+		assertNull(play.window());
+		play.onReconnecting(true);
+		this.now += 1000;
+		assertNull(play.window(), "not for a short hitch");
+	}
+
+	@Test
+	void aWaitThatIsOverAtOnceDoesNotFlicker() {
+		final LanPlay play = play(setup(1, false), 1);
+		assertNull(play.shownWindow());
+		play.onLag(lag(2, 2000));
+		assertEquals("Guest " + LanProtocol.LAG_LAGGING, rows(play.shownWindow()));
+		this.now += 100;
+		play.onLagEnd();
+		assertEquals("Guest " + LanProtocol.LAG_LAGGING, rows(play.shownWindow()));
+		this.now += 690;
+		assertNotNull(play.shownWindow());
+		this.now += 10;
+		assertNull(play.shownWindow());
+		play.onLag(lag(2, 2000));
+		assertNotNull(play.shownWindow());
+		this.now += 900;
+		assertNotNull(play.shownWindow());
+		play.onLagEnd();
+		assertNull(play.shownWindow(), "it was there long enough");
+	}
+
+	/** Its first picture after the sleep comes before the turns it missed. */
+	@Test
+	void aDeviceThatSleptDoesNotBlameTheHost() {
+		final LanPlay play = play(setup(1, false), 2);
+		play.starved();
+		assertNull(play.shownWindow());
+		this.now += 16;
+		assertNull(play.shownWindow());
+		this.now += 9000;
+		play.starved();
+		assertNull(play.shownWindow());
+		for (int i = 0; i < 200; i++) {
+			this.now += 16;
+			play.shownWindow();
+		}
+		assertEquals("Host " + LanProtocol.LAG_LAGGING, rows(play.shownWindow()));
+	}
+
+	@Test
+	void whatIsMadeUpForInAMomentHasNoWindow() {
+		final LanPlay play = play(setup(1, false), 2);
+		play.setCatchUp(true, false, 100, 120);
+		assertNull(play.shownWindow());
+		this.now += 1000;
+		play.setCatchUp(true, false, 110, 120);
+		assertNotNull(play.shownWindow());
+		play.setCatchUp(false, 0, 0);
+		assertNull(play.shownWindow());
+		play.setCatchUp(true, true, 1, 1000);
+		assertNotNull(play.shownWindow(), "a game played again from its start is told at once");
+	}
+
 	@Test
 	void aGameThatStandsStillOnPurposeWaitsForNobody() {
 		final LanPlay play = play(setup(1, false), 2);
@@ -331,7 +416,7 @@ class LanPlayTest {
 	@Test
 	void whileAHostIsLookedForTheGameWaitsAndTheLossIsNotActedOn() {
 		final LanPlay play = play(setup(1, false), 1);
-		play.onReconnecting();
+		play.onReconnecting(true);
 		play.onMigrating();
 		final LanPlay.Window w = play.window();
 		assertTrue(w.migrating);

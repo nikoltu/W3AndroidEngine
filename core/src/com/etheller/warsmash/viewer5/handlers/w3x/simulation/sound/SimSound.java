@@ -1,5 +1,9 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.sound;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
@@ -36,6 +40,9 @@ public final class SimSound extends AbstractCSound {
 	private int variant;
 	private final CSoundParameters parameters = new CSoundParameters();
 	private CUnit attachedUnit;
+	/** Where the sound is registered as a stacked one, for a loaded game; null when it never was. */
+	@SavedDefault("null")
+	private List<CStackedArea> stackedAreas;
 	@SavedTransient
 	private CSound voice;
 
@@ -138,28 +145,27 @@ public final class SimSound extends AbstractCSound {
 
 	@Override
 	public void setPitch(final float pitch) {
-		this.parameters.pitch = pitch;
+		this.parameters.givePitch(pitch);
 	}
 
 	@Override
 	public void setPitchVariance(final float variance) {
-		this.parameters.pitchVariance = variance;
+		this.parameters.givePitchVariance(variance);
 	}
 
 	@Override
 	public void setChannel(final int channel) {
-		this.parameters.channel = channel;
+		this.parameters.giveChannel(channel);
 	}
 
 	@Override
 	public void setDistances(final float minDistance, final float maxDistance) {
-		this.parameters.minDistance = minDistance;
-		this.parameters.maxDistance = maxDistance;
+		this.parameters.giveDistances(minDistance, maxDistance);
 	}
 
 	@Override
 	public void setDistanceCutoff(final float cutoff) {
-		this.parameters.distanceCutoff = cutoff;
+		this.parameters.giveDistanceCutoff(cutoff);
 	}
 
 	@Override
@@ -181,6 +187,26 @@ public final class SimSound extends AbstractCSound {
 		this.parameters.velocityX = x;
 		this.parameters.velocityY = y;
 		this.parameters.velocityZ = z;
+	}
+
+	@Override
+	public void setFacialAnimationLabel(final String label) {
+		this.parameters.facialAnimationLabel = label;
+	}
+
+	@Override
+	public String getFacialAnimationLabel() {
+		return this.parameters.facialAnimationLabel;
+	}
+
+	@Override
+	public void setFacialAnimationSetPath(final String path) {
+		this.parameters.facialAnimationSetPath = path;
+	}
+
+	@Override
+	public String getFacialAnimationSetPath() {
+		return this.parameters.facialAnimationSetPath;
 	}
 
 	@Override
@@ -209,6 +235,28 @@ public final class SimSound extends AbstractCSound {
 
 	public CUnit getAttachedUnit() {
 		return this.attachedUnit;
+	}
+
+	public void registerStacked(final boolean byPosition, final float width, final float height) {
+		if (this.stackedAreas == null) {
+			this.stackedAreas = new ArrayList<>();
+		}
+		this.stackedAreas.add(CStackedArea.of(this.parameters, byPosition, width, height));
+	}
+
+	public void unregisterStacked(final boolean byPosition, final float width, final float height) {
+		if (this.stackedAreas != null) {
+			CStackedArea.remove(this.stackedAreas, CStackedArea.of(this.parameters, byPosition, width, height));
+		}
+	}
+
+	/** Render thread: the voice of a loaded game is heard in the areas the sound was registered for. */
+	public void restoreStacked(final CStackedSounds stackedSounds) {
+		if (this.stackedAreas != null) {
+			for (final CStackedArea area : this.stackedAreas) {
+				stackedSounds.register(this.voice, area);
+			}
+		}
 	}
 
 	/**

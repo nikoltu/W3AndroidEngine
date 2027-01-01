@@ -69,7 +69,8 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public void populateData(final GameObject worldEditorAbility, final int level) {
-		this.beastsPerSecond = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0);
+		this.beastsPerSecond = Math.min(AbilityFields.MOST_AT_ONCE,
+				worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_A + level, 0));
 		this.collisionRadius = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_B + level, 0);
 		this.damage = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_C + level, 0);
 		this.damageRadius = worldEditorAbility.getFieldAsFloat(AbilityFields.DATA_D + level, 0);
@@ -92,6 +93,7 @@ public class CAbilityStampede extends CAbilityPointTargetSpellBase {
 
 	@Override
 	public boolean doEffect(final CSimulation simulation, final CUnit caster, final AbilityTarget target) {
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		this.channelEndTick = simulation.getGameTurnTick() + ticks(getDuration());
 		// The first lizard comes with the effect.
 		this.spawnAccumulator = 1;

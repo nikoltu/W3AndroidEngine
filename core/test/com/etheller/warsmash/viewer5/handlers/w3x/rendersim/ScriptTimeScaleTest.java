@@ -1,6 +1,8 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.rendersim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.lang.reflect.Constructor;
 import java.util.ArrayList;
@@ -83,6 +85,37 @@ class ScriptTimeScaleTest {
 		assertShown(1.35f);
 		walk(200, 270, 2);
 		assertShown(0.675f);
+	}
+
+	@Test
+	void theLegsKeepToTheGroundTheUnitWalksOver() {
+		walk(200, 270, 1);
+		this.unit.keepToGround(600);
+		assertShown(3);
+		this.unit.keepToGround(100);
+		assertShown(0.5f);
+		this.unit.keepToGround(0);
+		assertShown(0);
+		this.unit.keepToGround(270);
+		assertShown(1.35f);
+		this.unit.keepToGround(271);
+		assertShown(1.35f);
+		this.unit.keepToGround(-1);
+		assertShown(1.35f);
+		walk(200, 270, 2);
+		this.unit.keepToGround(600);
+		assertShown(1.5f);
+		walk(0, 270, 1);
+		this.unit.keepToGround(600);
+		assertShown(1);
+	}
+
+	@Test
+	void onlyTheWalkOfAMovingUnitKeepsToTheGround() {
+		walk(200, 270, 1);
+		assertTrue(this.unit.isWalking());
+		play(PrimaryTag.STAND, 1);
+		assertFalse(this.unit.isWalking());
 	}
 
 	@Test
@@ -201,24 +234,30 @@ class ScriptTimeScaleTest {
 		assertShown(2);
 	}
 
-	/** The legs of a moving unit keep to the ground it covers. */
+	/** The legs of a moving unit keep to the ground it covers, but what a script says goes on top. */
 	@Test
-	void aScriptsSpeedLeavesTheWalkOfAMovingUnit() {
+	void aScriptsSpeedGoesOnTopOfTheWalkOfAMovingUnit() {
 		walk(200, 270, 1);
 		this.unit.setScriptTimeScale(2);
-		assertShown(1.35f);
+		assertShown(2.7f);
+		this.unit.keepToGround(100);
+		assertShown(1);
 		this.unit.forceResetCurrentAnimation();
-		assertShown(1.35f);
+		assertShown(1);
 		play(PrimaryTag.STAND, 1);
 		assertShown(2);
 		this.unit.playWalkAnimation(false, 270, true);
-		assertShown(1.35f);
+		assertShown(2.7f);
+		this.unit.setScriptTimeScale(0);
+		this.unit.keepToGround(270);
+		assertShown(0);
+		this.unit.setScriptTimeScale(2);
 		// a walk only the script asked for has the script's speed
 		play(PrimaryTag.STAND, 1);
 		play(PrimaryTag.WALK, 1.5f);
 		assertShown(3);
 		this.unit.playWalkAnimation(false, 300, true);
-		assertShown(1.5f);
+		assertShown(3);
 	}
 
 	private void walkOrRun(final float walkSpeed, final float runSpeed, final float speed) {
@@ -239,5 +278,31 @@ class ScriptTimeScaleTest {
 		assertShown(0.9f);
 		walkOrRun(300, 0, 90);
 		assertShown(0.3f);
+	}
+
+	@Test
+	void aModelWithoutTheAskedAnimationStandsAtItsOwnSpeed() {
+		walk(200, 270, 1);
+		((MdxModel) this.instance.model).sequences.remove(2);
+		play(PrimaryTag.ATTACK, 3);
+		assertEquals(0, this.instance.sequence);
+		assertFalse(this.unit.isWalking());
+		assertShown(1);
+		this.instance.sequenceEnded = true;
+		((MdxModel) this.instance.model).sequences.remove(1);
+		this.unit.playWalkAnimation(false, 100, true);
+		assertEquals(0, this.instance.sequence);
+		assertFalse(this.unit.isWalking());
+		assertShown(1);
+	}
+
+	@Test
+	void aNumberTheModelHasNoAnimationForChangesNothing() {
+		walk(200, 300, 1);
+		this.unit.setScriptTimeScale(2);
+		this.unit.playAnimation(true, 99, 1, true);
+		assertEquals(1, this.instance.sequence);
+		assertTrue(this.unit.isWalking());
+		assertShown(3);
 	}
 }

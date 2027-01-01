@@ -251,6 +251,32 @@ class DoubleTapMapperTest {
 	}
 
 	@Test
+	void doubleTapOnAnAttackableDestructableOrders() {
+		this.target.kindAt(300, PointKind.ofDestructable(true));
+		tap(300, 200, 0);
+		tap(300, 200, 150);
+		assertEquals(List.of("order 300,200"), this.recorder.calls);
+		for (final boolean own : new boolean[] { false, true }) {
+			assertEquals(TapOrders.Action.SMART, TapOrders.choose(PointKind.ofDestructable(true), own,
+					TapOrders.MOVABLE | TapOrders.ARMY));
+		}
+		assertEquals(TapOrders.Action.SMART, TapOrders.chooseArena(PointKind.ofDestructable(true), false,
+				TapOrders.MOVABLE | TapOrders.ARMY));
+	}
+
+	@Test
+	void doubleTapOnSceneryOrdersInsteadOfSelectingItFirst() {
+		this.target.kindAt(300, PointKind.ofDestructable(false));
+		tap(300, 200, 0);
+		tap(300, 200, 150);
+		assertEquals(List.of("order 300,200"), this.recorder.calls);
+		assertEquals(TapOrders.Action.SMART,
+				TapOrders.choose(PointKind.ofDestructable(false), false, TapOrders.MOVABLE | TapOrders.ARMY));
+		assertEquals(TapOrders.Action.NONE,
+				TapOrders.chooseArena(PointKind.ofDestructable(false), false, TapOrders.MOVABLE | TapOrders.ARMY));
+	}
+
+	@Test
 	void doubleTapOnGroundMoves() {
 		tap(100, 100, 0);
 		tap(110, 105, 200);

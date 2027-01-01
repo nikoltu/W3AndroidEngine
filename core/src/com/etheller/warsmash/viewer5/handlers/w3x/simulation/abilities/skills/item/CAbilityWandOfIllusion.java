@@ -1,6 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.item;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -45,7 +46,8 @@ public class CAbilityWandOfIllusion extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
-		final double angle = StrictMath.toRadians(targetUnit.getFacing());
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
+		final double angle = Angles.toRadians(targetUnit.getFacing());
 		final float x = cellCentre(targetUnit.getX() + (float) (StrictMath.cos(angle) * RADIUS));
 		final float y = cellCentre(targetUnit.getY() + (float) (StrictMath.sin(angle) * RADIUS));
 		final CUnit image = CIllusions.create(simulation, targetUnit, caster.getPlayerIndex(), x, y,

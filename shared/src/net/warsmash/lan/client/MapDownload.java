@@ -13,13 +13,15 @@ import net.warsmash.lan.maps.MapRules;
 import net.warsmash.lan.protocol.LanData;
 import net.warsmash.lan.protocol.LanMessages;
 import net.warsmash.lan.transport.LanLoop;
+import net.warsmash.lan.transport.LanTime;
 import net.warsmash.util.FileClaim;
 import net.warsmash.util.FileReplace;
 
 /**
  * One map download on the client. The data goes to {@code <name>.<hash>.part} in the download directory; the file is
  * renamed to its real name only after size, SHA-256, CRC-32 and the MPQ header agree with what the host announced.
- * A mismatch deletes the part; an interrupted transfer leaves it for the next attempt to resume. Everything but the
+ * A mismatch deletes the part; an interrupted transfer, also by a disk that is full, leaves it for the next attempt
+ * to resume. Everything but the
  * final hashing (a helper thread) runs on the loop thread.
  */
 public final class MapDownload {
@@ -30,6 +32,8 @@ public final class MapDownload {
 	public static final int FAIL_IO = 5;
 	public static final int FAIL_TIMEOUT = 6;
 	public static final int FAIL_PROTOCOL = 7;
+	/** The map has no room on this device. */
+	public static final int FAIL_STORAGE = 8;
 
 	public interface Callback {
 		void onProgress(long done, int total);
@@ -109,7 +113,8 @@ public final class MapDownload {
 			final long free = this.dir.getUsableSpace();
 			if (free < this.info.size - have) {
 				// It would fill the disk of the whole device and fail in the end. The part stays for the next attempt.
-				throw new IOException("not enough space: " + free + " bytes free of " + (this.info.size - have));
+				fail(FAIL_STORAGE, "not enough space: " + free + " bytes free of " + (this.info.size - have), false);
+				return -1;
 			}
 		}
 		catch (final IOException e) {
@@ -170,7 +175,7 @@ public final class MapDownload {
 			this.out.write(chunk.data);
 		}
 		catch (final IOException e) {
-			fail(FAIL_IO, e.getMessage(), true);
+			fail(this.dir.getUsableSpace() < chunk.data.length ? FAIL_STORAGE : FAIL_IO, e.getMessage(), false);
 			return false;
 		}
 		this.received += chunk.data.length;
@@ -234,7 +239,7 @@ public final class MapDownload {
 			}
 		}, "lan-map-verify");
 		t.setDaemon(true);
-		t.start();
+		LanTime.current().start(t);
 	}
 
 	private void verifyOffLoop() {
@@ -296,7 +301,9 @@ public final class MapDownload {
 			reason = FAIL_IO;
 			detail = e.getMessage();
 		}
-		this.part.delete();
+		if (reason != FAIL_IO) {
+			this.part.delete();
+		}
 		giveBack();
 		final int failReason = reason;
 		final String failDetail = detail;
@@ -326,17 +333,22 @@ public final class MapDownload {
 	}
 
 	private void touch() {
-		this.lastActivity = LanLoop.nowMs();
+		this.lastActivity = this.loop.now();
 	}
 
 	private void scheduleStall() {
+		final long due = this.loop.now() + this.stallMs;
 		this.stallTimer = this.loop.schedule(this.stallMs, new Runnable() {
 			@Override
 			public void run() {
 				if (MapDownload.this.ended) {
 					return;
 				}
-				final long idle = LanLoop.nowMs() - MapDownload.this.lastActivity;
+				// If this machine stood still (its app was frozen), what came meanwhile is still to be read.
+				final long now = MapDownload.this.loop.now();
+				MapDownload.this.lastActivity = Math.min(now,
+						MapDownload.this.lastActivity + Math.max(0, now - due));
+				final long idle = now - MapDownload.this.lastActivity;
 				if (idle >= MapDownload.this.stallMs) {
 					// the part is kept: the next attempt resumes where this one stopped
 					fail(FAIL_TIMEOUT, "no data for " + idle + " ms", false);

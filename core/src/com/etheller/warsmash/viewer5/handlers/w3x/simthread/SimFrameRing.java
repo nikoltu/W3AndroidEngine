@@ -52,6 +52,9 @@ public final class SimFrameRing {
 		if ((sequence - released) >= frames.length) {
 			return null;
 		}
+		if ((sequence % KEPT_STEPS) == 0) {
+			pool.trim();
+		}
 		final SimFrame frame = takeFrame(sequence);
 		frame.written = true;
 		frame.sequence = sequence;

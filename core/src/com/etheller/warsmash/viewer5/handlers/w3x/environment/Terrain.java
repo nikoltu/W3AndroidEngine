@@ -6,11 +6,12 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
-import com.badlogic.gdx.utils.BufferUtils;
 import com.badlogic.gdx.utils.IntIntMap;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -52,6 +53,7 @@ import com.etheller.warsmash.util.WorldEditStrings;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.RawOpenGLTextureResource;
+import com.etheller.warsmash.viewer5.Shaders;
 import com.etheller.warsmash.viewer5.Texture;
 import com.etheller.warsmash.viewer5.gl.DataTexture;
 import com.etheller.warsmash.viewer5.gl.Extensions;
@@ -61,6 +63,7 @@ import com.etheller.warsmash.viewer5.handlers.mdx.GroundFog;
 import com.etheller.warsmash.viewer5.handlers.mdx.GroundShading;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxShadowCaster;
 import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
+import com.etheller.warsmash.viewer5.handlers.w3x.PointShadowManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.TerrainTables;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 import com.etheller.warsmash.viewer5.handlers.w3x.MarkView;
@@ -100,6 +103,12 @@ public class Terrain implements GroundShading, GroundFog {
 	private final GroundBanks groundBanks = new GroundBanks();
 	/** How many banks the samplers of the ground shader were set for. */
 	private int groundShaderBanks;
+	private PointShaders pointShaders;
+	/** Null while the setting is off. */
+	private GrassRenderer grass;
+	private boolean grassRefused;
+	/** The GPU gets water without its detail, whatever the setting. */
+	private boolean waterPlain;
 	private final int[] groundSlots = new int[GroundBanks.MAX_SLOTS];
 	public List<UnloadedTexture> cliffTextures = new ArrayList<>();
 	/** The texture file of each of the map's cliff types, without its extension, by cliff type index. */
@@ -128,6 +137,9 @@ public class Terrain implements GroundShading, GroundFog {
 	private float[] waterBaseColor;
 	/** Null while the water has the colors of the tileset. */
 	private int[] hdWater;
+	/** The same settings whether or not the map turns them on: the waves go by them on the tileset's water too. */
+	private int[] waterSettings = WaterDetail.settingsOfNoMap();
+	private final WaterDetail waterDetail = new WaterDetail();
 	public float[] minDeepColorApplied = new float[4];
 	public float[] maxShallowColorApplied = new float[4];
 	public float[] minShallowColorApplied = new float[4];
@@ -137,6 +149,7 @@ public class Terrain implements GroundShading, GroundFog {
 	private final DataTable waterTable;
 	private final int waterTextureCount;
 	private int cliffTexturesSize;
+	private long waterPictureBytes;
 	private final List<CliffMesh> cliffMeshes = new ArrayList<>();
 	private final Map<String, Integer> pathToCliff = new HashMap<>();
 	/** The mesh of a cliff by its type, variation and the levels of its corners, null for one that needs none. */
@@ -155,36 +168,46 @@ public class Terrain implements GroundShading, GroundFog {
 	/** The tile type of the flat picture under cliffs of a type the data lacks. */
 	private static final Integer NO_TILE = -1;
 	private final List<IVec3> cliffs = new ArrayList<>();
+	/** Whether the meshes were told of the cliffs they are drawn for. */
+	private boolean cliffsQueued;
+	private static final int CLIFF_STRIP = 8;
 	private final DataSource dataSource;
-	private final float[] groundHeights;
-	private final float[] groundCornerHeights;
-	private final short[] groundTextureList;
+	private float[] groundHeights;
+	private float[] groundCornerHeights;
+	private short[] groundTextureList;
 	private boolean groundHasHoles;
 	private int holeImage;
-	private ByteBuffer groundTextureUploadBuffer;
-	private final float[] waterHeights;
-	private final byte[] waterExistsData;
+	private OffHeapBlock groundTextureUploadBuffer;
+	private float[] waterHeights;
+	private byte[] waterExistsData;
 	/** Script terrain deformations per corner, in terrain height units (128 world units). */
 	private float[] deformation;
+	private OffHeapBlock heightUploadBlock;
 	private FloatBuffer heightUploadBuffer;
 	/** Built on a helper thread while the map goes on loading, null for a map that is no larger than a corner. */
 	private FutureTask<FlyerHeightMap> flyerHeights;
+	/** What the surface was built from, null like it. */
+	private FlyerGround flyerGround;
 
+	/** The rows of corners a step of the loading takes. */
+	private static final int STEP_ROWS = 32;
+	private final ArrayDeque<War3MapViewer.LoadMapTask> steps = new ArrayDeque<>();
 	private int groundTextureData = -1;
-	private final int groundHeight;
-	private final int groundCornerHeight;
-	private final int groundCornerHeightLinear;
-	private final int cliffTextureArray;
-	private final int waterHeight;
-	private final int waterExists;
-	private final int waterTextureArray;
+	private int groundHeight;
+	private int groundCornerHeight;
+	private int groundCornerHeightLinear;
+	private int heightsVersion;
+	private int cliffTextureArray;
+	private int waterHeight;
+	private int waterExists;
+	private int waterTextureArray;
 	private final Camera camera;
 	private final War3MapViewer viewer;
 	public float[] centerOffset;
 	private final WebGL webGL;
 	/** The GL of the context the terrain was made in, which leaves deletes alone once that context is lost. */
 	private final GL30 gl;
-	private final ShaderProgram uberSplatShader;
+	private ShaderProgram uberSplatShader;
 	public final DataTable uberSplatTable;
 
 	private final Map<String, SplatModel> uberSplatModels;
@@ -201,23 +224,28 @@ public class Terrain implements GroundShading, GroundFog {
 	private final int[] mapBounds;
 	private final float[] shaderMapBounds;
 	private final int[] mapSize;
-	public final SoftwareGroundMesh softwareGroundMesh;
-	public final SoftwareWaterAndGroundMesh softwareWaterAndGroundMesh;
-	private final int quadVertexBuffer;
-	private final int quadIndexBuffer;
-	private final int testElementBuffer;
+	public SoftwareGroundMesh softwareGroundMesh;
+	public SoftwareWaterAndGroundMesh softwareWaterAndGroundMesh;
+	private int quadVertexBuffer;
+	private int quadIndexBuffer;
+	private int testElementBuffer;
 	private boolean initShadowsFinished = false;
 	// The shadow map is filled again once a frame at most: the shadows of many buildings can go away together, as
 	// when a whole base goes out of sight.
-	private boolean shadowsChanged;
+	private int changedShadowsFrom;
+	/** The shadow images that lay on the ground before they were decoded; null for none. */
+	private List<String> lateShadows;
+	/** The row after the last changed one; no more than the first when nothing changed. */
+	private int changedShadowsTo;
 	/** The shadows baked into the map file, or null when it has none. */
 	private byte[] mapShadowData;
 	private boolean worldFogBoundary = true;
-	private byte[] shadowData;
 	private byte[] shadowUploadRows;
 	private ByteBuffer shadowDataBuffer;
 	private final Map<RawOpenGLTextureResource, boolean[]> shadowMasks = new IdentityHashMap<>();
 	private CPlayerFogOfWar fogOfWarData;
+	/** Held for as long as visualFogData, whose bytes it frees. */
+	private OffHeapBlock visualFogBlock;
 	private ByteBuffer visualFogData;
 	private byte[] visualFogArray;
 	private byte[] fogStateArray;
@@ -230,6 +258,16 @@ public class Terrain implements GroundShading, GroundFog {
 	private byte[] lastReloadMapping;
 	private int legacyFogVersion;
 
+	/** Reads the corners the steps of the loading need, before the first of them; any thread may do it. */
+	public void readCorners(final War3MapW3e w3eFile) {
+		this.corners = new RenderCorners(w3eFile.getCorners());
+		CCliffLayout.markCliffs(this.corners, this.columns, this.rows);
+	}
+
+	/**
+	 * Makes what the steps start from; {@link #loadNext()} runs them after {@link #readCorners(War3MapW3e)}, as reading
+	 * a large map's terrain in one go would hold up the loading screen for a second on a phone.
+	 */
 	public Terrain(final War3MapW3e w3eFile, final TerrainTables tables, final War3MapWpm terrainPathing,
 			final War3MapW3i w3iFile,
 			final WebGL webGL, final DataSource dataSource, final WorldEditStrings worldEditStrings,
@@ -243,12 +281,10 @@ public class Terrain implements GroundShading, GroundFog {
 		final TerrainPictures pictures = pictures(dataSource, w3eFile, tables, worldEditData,
 				viewer.getTextureSizeLimit());
 		pictures.start();
-		this.corners = new RenderCorners(w3eFile.getCorners());
 		final int width = w3eFile.getMapSize()[0];
 		final int height = w3eFile.getMapSize()[1];
 		this.columns = width;
 		this.rows = height;
-		CCliffLayout.markCliffs(this.corners, width, height);
 
 		this.terrainTable = tables.tiles;
 		this.cliffTable = tables.cliffTypes;
@@ -260,7 +296,7 @@ public class Terrain implements GroundShading, GroundFog {
 		final Element waterInfo = this.waterTable.get(tileset + "Sha");
 		if (waterInfo != null) {
 			this.waterHeightOffset = waterInfo.getFieldFloatValue("height");
-			this.waterTextureCount = waterInfo.getFieldValue("numTex");
+			this.waterTextureCount = waterTextureCount(waterInfo);
 			this.waterIncreasePerFrame = waterInfo.getFieldValue("texRate");
 		} else {
 			this.waterHeightOffset = 0;
@@ -280,195 +316,229 @@ public class Terrain implements GroundShading, GroundFog {
 		setWaterBaseColor(1.0f, 1.0f, 1.0f, 1.0f);
 
 		// Cliff Meshes
-
-		Map<String, Integer> cliffVars = Variations.CLIFF_VARS;
-		for (final Map.Entry<String, Integer> cliffVar : cliffVars.entrySet()) {
-			final Integer maxVariations = cliffVar.getValue();
-			for (int variation = 0; variation <= maxVariations; variation++) {
-				final String fileName = "Doodads\\Terrain\\Cliffs\\Cliffs" + cliffVar.getKey() + variation + ".mdx";
-				this.cliffMeshes.add(new CliffMesh(fileName, dataSource, Gdx.gl30));
-				this.pathToCliff.put("Cliffs" + cliffVar.getKey() + variation, this.cliffMeshes.size() - 1);
-			}
-		}
-		cliffVars = Variations.CITY_CLIFF_VARS;
-		for (final Map.Entry<String, Integer> cliffVar : cliffVars.entrySet()) {
-			final Integer maxVariations = cliffVar.getValue();
-			for (int variation = 0; variation <= maxVariations; variation++) {
-				final String fileName = "Doodads\\Terrain\\CityCliffs\\CityCliffs" + cliffVar.getKey() + variation
-						+ ".mdx";
-				this.cliffMeshes.add(new CliffMesh(fileName, dataSource, Gdx.gl30));
-				this.pathToCliff.put("CityCliffs" + cliffVar.getKey() + variation, this.cliffMeshes.size() - 1);
-			}
-		}
-
-		final int textureSizeLimit = viewer.getTextureSizeLimit();
-		// Ground textures
-		for (final War3ID groundTile : w3eFile.getGroundTiles()) {
-			final Element terrainTileInfo = this.terrainTable.get(groundTile.asStringValue());
-			if (terrainTileInfo == null) {
-				throw new RuntimeException("No terrain info for: " + groundTile.asStringValue());
-			}
-			final String dir = terrainTileInfo.getField("dir");
-			final String file = terrainTileInfo.getField("file");
-			this.groundTextures
-					.add(new GroundTexture(dir + "\\" + file + texturesExt, terrainTileInfo, dataSource, Gdx.gl30,
-							textureSizeLimit, this.groundBanks, pictures));
-			this.groundTextureToId.put(groundTile.asStringValue(), this.groundTextures.size() - 1);
-			this.groundTileIds.add(groundTile.getValue());
-		}
-		findHoleImage();
-
-		this.blightTextureIndex = this.groundTextures.size();
-		this.blightTexturePath = blightTexture(worldEditData, tileset);
-		this.groundTextures
-				.add(new GroundTexture(this.blightTexturePath, null, dataSource, Gdx.gl30, textureSizeLimit, this.groundBanks, pictures));
-
-		loadCliffTextures(w3eFile.getCliffTiles(), pictures, textureSizeLimit, Gdx.gl30);
-
-		updateCliffMeshes();
-
-		// prepare GPU data
-		this.groundHeights = new float[width * height];
-		this.groundCornerHeights = new float[width * height];
-		this.groundTextureList = new short[(width - 1) * (height - 1) * 4];
-		this.waterHeights = this.corners.waterHeights();
-		this.waterExistsData = new byte[width * height];
-
-		this.shownBlight = new boolean[width * height];
-		this.blightPending = new boolean[width * height];
-		this.blightGroundPending = new boolean[width * height];
-		this.blightGroundTile = CTerrainData.findBlightGroundTile(this.terrainTable, tileset);
-		for (int i = 0; i < width; i++) {
-			for (int j = 0; j < height; j++) {
-				this.shownBlight[(j * width) + i] = this.corners.isBlighted(i, j);
-			}
-		}
-		updateGroundTextures(new Rectangle(0, 0, width - 1, height - 1));
-		for (int i = 0; i < width; i++) {
-			for (int j = 0; j < height; j++) {
-				this.groundCornerHeights[(j * width) + i] = this.corners.computeFinalGroundHeight(i, j);
-				// The 3.0 terrain format keeps the water flag at bit 8, which a plain byte cast drops.
-				this.waterExistsData[(j * width) + i] = (byte) (this.corners.hasWater(i, j) ? 0xFF : 0);
-				this.groundHeights[(j * width) + i] = this.corners.getGroundHeight(i, j);
-			}
-		}
-
-		final GL30 gl = Gdx.gl30;
-		// Ground
-		this.groundTextureData = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundTextureData);
-		gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_RGBA16UI, width - 1, height - 1, 0, GL30.GL_RGBA_INTEGER,
-				GL30.GL_UNSIGNED_SHORT, RenderMathUtils.wrapShort(this.groundTextureList));
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
-
-		this.groundHeight = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundHeight);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_LINEAR);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_LINEAR);
-
-		gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
-				RenderMathUtils.wrap(this.groundHeights));
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
-
-		this.groundCornerHeight = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundCornerHeight);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
-
-		gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
-				RenderMathUtils.wrap(this.groundCornerHeights));
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
-
-		this.groundCornerHeightLinear = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundCornerHeightLinear);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_LINEAR);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_LINEAR);
-
-		gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
-				RenderMathUtils.wrap(this.groundCornerHeights));
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
-
-		// Cliff
-		this.cliffTextureArray = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, this.cliffTextureArray);
-		gl.glTexImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, GL30.GL_RGBA8, this.cliffTexturesSize, this.cliffTexturesSize,
-				this.cliffTextures.size(), 0, GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE, null);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_LINEAR_MIPMAP_LINEAR);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_BASE_LEVEL, 0);
-
-		int sub = 0;
-		for (final UnloadedTexture i : this.cliffTextures) {
-			gl.glTexSubImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, sub, this.cliffTexturesSize, this.cliffTexturesSize, 1,
-					GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE,
-					CliffPictures.stretched(i.data, i.width, i.height, this.cliffTexturesSize));
-			// the list stays for the model directories; on a phone the pixels are heap, 6 MB of them for HD tiles
-			i.data = null;
-			sub += 1;
-		}
-		gl.glGenerateMipmap(GL30.GL_TEXTURE_2D_ARRAY);
-
-		// Water
-		this.waterHeight = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.waterHeight);
-		gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
-				RenderMathUtils.wrap(this.waterHeights));
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
-
-		this.waterExists = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.waterExists);
-		gl.glPixelStorei(GL30.GL_UNPACK_ALIGNMENT, 1);
-		gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R8, width, height, 0, GL30.GL_RED, GL30.GL_UNSIGNED_BYTE,
-				RenderMathUtils.wrap(this.waterExistsData));
-		gl.glPixelStorei(GL30.GL_UNPACK_ALIGNMENT, 4);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
-		gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
-
-		// Water textures
-		this.waterTextureArray = gl.glGenTexture();
-		gl.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, this.waterTextureArray);
-
-		if (waterInfo != null) {
-			final List<RgbaImage> waterTextures = new ArrayList<>();
-			boolean anyWaterTextureNeedsSRGB = false;
-			int waterImageDimension = 128;
-			for (int i = 0; i < this.waterTextureCount; i++) {
-				final RgbaImage image = pictures.get(waterTexture(waterInfo, i), "water texture", false, 0);
-				if ((image.getWidth() != 128) || (image.getHeight() != 128)) {
-					Log.warn(
-							"Odd water texture size detected of " + image.getWidth() + " x " + image.getHeight());
-					waterImageDimension = image.getWidth();
+		this.steps.add(() -> {
+			Map<String, Integer> cliffVars = Variations.CLIFF_VARS;
+			for (final Map.Entry<String, Integer> cliffVar : cliffVars.entrySet()) {
+				final Integer maxVariations = cliffVar.getValue();
+				for (int variation = 0; variation <= maxVariations; variation++) {
+					final String fileName = "Doodads\\Terrain\\Cliffs\\Cliffs" + cliffVar.getKey() + variation + ".mdx";
+					this.cliffMeshes.add(new CliffMesh(fileName, dataSource, Gdx.gl30));
+					this.pathToCliff.put("Cliffs" + cliffVar.getKey() + variation, this.cliffMeshes.size() - 1);
 				}
-				anyWaterTextureNeedsSRGB |= image.isNeedsSRGBFix();
-				waterTextures.add(image);
 			}
-			gl.glTexImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0,
-					anyWaterTextureNeedsSRGB ? GL30.GL_SRGB8_ALPHA8 : GL30.GL_RGBA8, waterImageDimension,
-					waterImageDimension, this.waterTextureCount, 0, GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE, null);
-			gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
-			gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
+			cliffVars = Variations.CITY_CLIFF_VARS;
+			for (final Map.Entry<String, Integer> cliffVar : cliffVars.entrySet()) {
+				final Integer maxVariations = cliffVar.getValue();
+				for (int variation = 0; variation <= maxVariations; variation++) {
+					final String fileName = "Doodads\\Terrain\\CityCliffs\\CityCliffs" + cliffVar.getKey() + variation
+							+ ".mdx";
+					this.cliffMeshes.add(new CliffMesh(fileName, dataSource, Gdx.gl30));
+					this.pathToCliff.put("CityCliffs" + cliffVar.getKey() + variation, this.cliffMeshes.size() - 1);
+				}
+			}
+		});
+		this.steps.add(() -> {
+			// Ground textures
+			this.groundBanks.expect(w3eFile.getGroundTiles().size() + 1);
+		});
+		final int textureSizeLimit = viewer.getTextureSizeLimit();
+		for (final War3ID groundTile : w3eFile.getGroundTiles()) {
+			this.steps.add(() -> {
+				final Element terrainTileInfo = this.terrainTable.get(groundTile.asStringValue());
+				if (terrainTileInfo == null) {
+					// The corners index the map's list of tiles, so an unknown one keeps its place, as cliff types do.
+					DataErrors.report(DataErrors.UNKNOWN_ID, "terrain tile " + groundTile.asStringValue(),
+							"Missing terrain tile: " + groundTile.asStringValue());
+					this.groundTextures.add(new GroundTexture(TerrainPictures.flat(256), Gdx.gl30, this.groundBanks));
+					this.groundTileIds.add(groundTile.getValue());
+					return;
+				}
+				final String dir = terrainTileInfo.getField("dir");
+				final String file = terrainTileInfo.getField("file");
+				this.groundTextures
+						.add(new GroundTexture(dir + "\\" + file + texturesExt, terrainTileInfo, dataSource, Gdx.gl30,
+								textureSizeLimit, this.groundBanks, pictures));
+				this.groundTextureToId.put(groundTile.asStringValue(), this.groundTextures.size() - 1);
+				this.groundTileIds.add(groundTile.getValue());
+			});
+		}
+		this.steps.add(() -> {
+			findHoleImage();
+
+			this.blightTextureIndex = this.groundTextures.size();
+			this.blightTexturePath = blightTexture(worldEditData, tileset);
+			this.groundTextures
+					.add(new GroundTexture(this.blightTexturePath, null, dataSource, Gdx.gl30, textureSizeLimit, this.groundBanks, pictures));
+		});
+		this.steps.add(() -> {
+			loadCliffTextures(w3eFile.getCliffTiles(), pictures, textureSizeLimit, Gdx.gl30);
+		});
+		this.steps.add(() -> {
+			updateCliffMeshes();
+		});
+		this.steps.add(() -> {
+			// prepare GPU data
+			this.groundHeights = new float[width * height];
+			this.groundCornerHeights = new float[width * height];
+			this.groundTextureList = new short[(width - 1) * (height - 1) * 4];
+			this.waterHeights = this.corners.waterHeights();
+			this.waterExistsData = new byte[width * height];
+
+			this.shownBlight = new boolean[width * height];
+			this.blightPending = new boolean[width * height];
+			this.blightGroundPending = new boolean[width * height];
+			this.blightGroundTile = CTerrainData.findBlightGroundTile(this.terrainTable, tileset);
+			for (int i = 0; i < width; i++) {
+				for (int j = 0; j < height; j++) {
+					this.shownBlight[(j * width) + i] = this.corners.isBlighted(i, j);
+				}
+			}
+		});
+		for (int row = 0; row < (height - 1); row += STEP_ROWS) {
+			final Rectangle band = new Rectangle(0, row, width - 1, Math.min(STEP_ROWS, height - 1 - row));
+			this.steps.add(() -> updateGroundTextures(band));
+		}
+		this.steps.add(() -> {
+			for (int i = 0; i < width; i++) {
+				for (int j = 0; j < height; j++) {
+					this.groundCornerHeights[(j * width) + i] = this.corners.computeFinalGroundHeight(i, j);
+					// The 3.0 terrain format keeps the water flag at bit 8, which a plain byte cast drops.
+					this.waterExistsData[(j * width) + i] = (byte) (this.corners.hasWater(i, j) ? 0xFF : 0);
+					this.groundHeights[(j * width) + i] = this.corners.getGroundHeight(i, j);
+				}
+			}
+		});
+		this.steps.add(() -> {
+			keepWaterUnderDryGround();
+		});
+		this.steps.add(() -> {
+			final GL30 gl = this.gl;
+			// Ground
+			this.groundTextureData = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundTextureData);
+			gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_RGBA16UI, width - 1, height - 1, 0, GL30.GL_RGBA_INTEGER,
+					GL30.GL_UNSIGNED_SHORT, RenderMathUtils.wrapShort(this.groundTextureList));
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
+
+			this.groundHeight = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundHeight);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_LINEAR);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_LINEAR);
+
+			gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
+					RenderMathUtils.wrap(this.groundHeights));
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
+
+			this.groundCornerHeight = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundCornerHeight);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
+
+			gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
+					RenderMathUtils.wrap(this.groundCornerHeights));
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
+
+			this.groundCornerHeightLinear = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundCornerHeightLinear);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_LINEAR);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_LINEAR);
+
+			gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
+					RenderMathUtils.wrap(this.groundCornerHeights));
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
+		});
+		this.steps.add(() -> {
+			final GL30 gl = this.gl;
+			// Cliff
+			this.cliffTextureArray = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, this.cliffTextureArray);
+			gl.glTexImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, GL30.GL_RGBA8, this.cliffTexturesSize, this.cliffTexturesSize,
+					this.cliffTextures.size(), 0, GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE, null);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_LINEAR_MIPMAP_LINEAR);
 			gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_BASE_LEVEL, 0);
 
-			for (int i = 0; i < waterTextures.size(); i++) {
-				final RgbaImage image = waterTextures.get(i);
-				gl.glTexSubImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, i, image.getWidth(), image.getHeight(), 1,
-						GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE, image.getPixels());
+			int sub = 0;
+			for (final UnloadedTexture i : this.cliffTextures) {
+				gl.glTexSubImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, sub, this.cliffTexturesSize, this.cliffTexturesSize, 1,
+						GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE,
+						CliffPictures.stretched(i.data, i.width, i.height, this.cliffTexturesSize));
+				// the list stays for the model directories; on a phone the pixels are heap, 6 MB of them for HD tiles
+				i.data = null;
+				sub += 1;
 			}
+			gl.glGenerateMipmap(GL30.GL_TEXTURE_2D_ARRAY);
+		});
+		this.steps.add(() -> {
+			final GL30 gl = this.gl;
+			// Water
+			this.waterHeight = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.waterHeight);
+			gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R16F, width, height, 0, GL30.GL_RED, GL30.GL_FLOAT,
+					RenderMathUtils.wrap(this.waterHeights));
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
+
+			this.waterExists = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.waterExists);
+			gl.glPixelStorei(GL30.GL_UNPACK_ALIGNMENT, 1);
+			gl.glTexImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_R8, width, height, 0, GL30.GL_RED, GL30.GL_UNSIGNED_BYTE,
+					RenderMathUtils.wrap(this.waterExistsData));
+			gl.glPixelStorei(GL30.GL_UNPACK_ALIGNMENT, 4);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MAG_FILTER, GL30.GL_NEAREST);
+			gl.glTexParameteri(GL30.GL_TEXTURE_2D, GL30.GL_TEXTURE_MIN_FILTER, GL30.GL_NEAREST);
+		});
+		this.steps.add(() -> {
+			final GL30 gl = this.gl;
+			// Water textures
+			this.waterTextureArray = gl.glGenTexture();
+			gl.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, this.waterTextureArray);
+
+			if (waterInfo != null) {
+				final List<RgbaImage> waterTextures = new ArrayList<>();
+				boolean anyWaterTextureNeedsSRGB = false;
+				int waterImageDimension = 1;
+				for (int i = 0; i < this.waterTextureCount; i++) {
+					final RgbaImage image = pictures.getOrFlat(waterTexture(waterInfo, i), "water texture", false, 0);
+					if ((image.getWidth() != 128) || (image.getHeight() != 128)) {
+						Log.warn(
+								"Odd water texture size detected of " + image.getWidth() + " x " + image.getHeight());
+					}
+					waterImageDimension = Math.max(waterImageDimension, Math.max(image.getWidth(), image.getHeight()));
+					anyWaterTextureNeedsSRGB |= image.isNeedsSRGBFix();
+					waterTextures.add(image);
+				}
+				gl.glTexImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0,
+						anyWaterTextureNeedsSRGB ? GL30.GL_SRGB8_ALPHA8 : GL30.GL_RGBA8, waterImageDimension,
+						waterImageDimension, this.waterTextureCount, 0, GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE, null);
+				this.waterPictureBytes = pictureBytes(waterImageDimension, this.waterTextureCount);
+				gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_WRAP_S, GL30.GL_CLAMP_TO_EDGE);
+				gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_WRAP_T, GL30.GL_CLAMP_TO_EDGE);
+				gl.glTexParameteri(GL30.GL_TEXTURE_2D_ARRAY, GL30.GL_TEXTURE_BASE_LEVEL, 0);
+
+				for (int i = 0; i < waterTextures.size(); i++) {
+					final RgbaImage image = waterTextures.get(i);
+					gl.glTexSubImage3D(GL30.GL_TEXTURE_2D_ARRAY, 0, 0, 0, i, waterImageDimension, waterImageDimension, 1,
+							GL30.GL_RGBA, GL30.GL_UNSIGNED_BYTE, CliffPictures.stretched(image.getPixels(),
+									image.getWidth(), image.getHeight(), waterImageDimension));
+				}
+			}
+
+			gl.glGenerateMipmap(GL30.GL_TEXTURE_2D_ARRAY);
+		});
+		for (int row = 0; row < (height - 1); row += STEP_ROWS) {
+			final Rectangle band = new Rectangle(0, row, width - 1, Math.min(STEP_ROWS, height - 1 - row));
+			this.steps.add(() -> updateGroundHeights(band));
 		}
-
-		gl.glGenerateMipmap(GL30.GL_TEXTURE_2D_ARRAY);
-
-		updateGroundHeights(new Rectangle(0, 0, width - 1, height - 1));
-
-		this.groundShader = createGroundShader();
-		this.cliffShader = webGL.createShaderProgram(TerrainShaders.Cliffs.vert(), TerrainShaders.Cliffs.frag);
-		this.waterShader = webGL.createShaderProgram(TerrainShaders.Water.vert(), TerrainShaders.Water.frag);
-
-		this.uberSplatShader = webGL.createShaderProgram(W3xShaders.UberSplat.vert(), W3xShaders.UberSplat.frag);
+		this.steps.add(() -> this.groundShader = createGroundShader());
+		this.steps.add(() -> this.cliffShader = webGL.createShaderProgram(TerrainShaders.Cliffs.vert(),
+				TerrainShaders.Cliffs.frag));
+		this.steps.add(this::createWaterShader);
+		this.steps.add(() -> this.uberSplatShader = webGL.createShaderProgram(W3xShaders.UberSplat.vert(),
+				W3xShaders.UberSplat.frag));
 
 		// TODO collision bodies (?)
 
@@ -486,28 +556,51 @@ public class Terrain implements GroundShading, GroundFog {
 		this.mapSize = w3eFile.getMapSize();
 		this.entireMapRectangle = new Rectangle(this.centerOffset[0], this.centerOffset[1],
 				(this.mapSize[0] * 128f) - 128, (this.mapSize[1] * 128f) - 128);
-		this.softwareGroundMesh = new SoftwareGroundMesh(this.groundCornerHeights, this.centerOffset, width, height);
-		this.softwareWaterAndGroundMesh = new SoftwareWaterAndGroundMesh(this.waterHeightOffset,
+		this.steps.add(() -> this.softwareGroundMesh = new SoftwareGroundMesh(this.groundCornerHeights, this.centerOffset, width, height));
+		this.steps.add(() -> this.softwareWaterAndGroundMesh = new SoftwareWaterAndGroundMesh(this.waterHeightOffset,
 				this.groundCornerHeights, this.waterHeights, this.waterExistsData, width, height,
-				this.softwareGroundMesh);
+				this.softwareGroundMesh));
 
-		this.testElementBuffer = gl.glGenBuffer();
-		this.quadVertexBuffer = Shapes.INSTANCE.createQuadVertexBuffer(gl);
-		this.quadIndexBuffer = Shapes.INSTANCE.createQuadIndexBuffer(gl);
+		this.steps.add(() -> {
+			final GL30 gl = this.gl;
+			this.testElementBuffer = gl.glGenBuffer();
+			this.quadVertexBuffer = Shapes.INSTANCE.createQuadVertexBuffer(gl);
+			this.quadIndexBuffer = Shapes.INSTANCE.createQuadIndexBuffer(gl);
 
-		this.waveBuilder = new WaveBuilder(this.mapSize, this.waterTable, viewer, this.corners, this.centerOffset,
-				this.waterHeightOffset, w3eFile, w3iFile);
-		this.pathingGrid = new PathingGrid(terrainPathing, this.centerOffset);
+			this.waveBuilder = new WaveBuilder(this.mapSize, this.waterTable, viewer, this.corners, this.centerOffset,
+					this.waterHeightOffset, w3eFile, w3iFile);
+			this.pathingGrid = new PathingGrid(terrainPathing, this.centerOffset);
+		});
+	}
+
+	/** Runs the next step of the loading; returns whether it was the last. */
+	public boolean loadNext() throws IOException {
+		this.steps.remove().run();
+		return this.steps.isEmpty();
+	}
+
+	/** The steps {@link #loadNext()} has yet to run. */
+	public int getStepsLeft() {
+		return this.steps.size();
 	}
 
 	// The ground mesh is the one copy of the vertices kept: they go to the GPU through a small buffer, as a whole
 	// buffer of them would be a second copy, which on a phone sits in the Java heap beside the array.
-	public void createWaves() {
-		this.waveBuilder.createWaves(this);
+	/** @return whether all waves are made; otherwise it is to be called again */
+	public boolean createWaves(final long nanos) {
+		return this.waveBuilder.createWaves(nanos);
+	}
+
+	public void updateWavesFog(final byte[] states, final int fogWidth, final PathingGrid pathingGrid,
+			final CFogState[] stateByCell) {
+		this.waveBuilder.updateFog(states, fogWidth, pathingGrid, stateByCell);
 	}
 
 	private void updateGroundHeights(final Rectangle area) {
 		flyerHeights();
+		if (this.flyerGround != null) {
+			this.flyerGround.keepCorners();
+		}
 		for (int j = (int) area.y; j < (area.y + area.height); j++) {
 			for (int i = (int) area.x; i < (area.x + area.width); i++) {
 				final float deformed = this.deformation == null ? 0 : this.deformation[(j * this.columns) + i];
@@ -526,6 +619,7 @@ public class Terrain implements GroundShading, GroundFog {
 		final int lastRow = Math.min(this.rows, (int) (area.y + area.height));
 		uploadHeightRows(this.groundHeight, this.groundHeights, firstRow, lastRow);
 		uploadHeightRows(this.groundCornerHeight, this.groundCornerHeights, firstRow, lastRow);
+		this.heightsVersion++;
 		uploadHeightRows(this.groundCornerHeightLinear, this.groundCornerHeights, firstRow, lastRow);
 		refreshSoftwareMeshes((int) area.x - 1, firstRow - 1, (int) (area.x + area.width), lastRow);
 	}
@@ -536,7 +630,8 @@ public class Terrain implements GroundShading, GroundFog {
 			return;
 		}
 		if (this.heightUploadBuffer == null) {
-			this.heightUploadBuffer = BufferUtils.newFloatBuffer(this.columns * this.rows);
+			this.heightUploadBlock = OffHeapBlock.allocate(this.columns * this.rows * 4);
+			this.heightUploadBuffer = this.heightUploadBlock.buffer().asFloatBuffer();
 		}
 		final FloatBuffer buffer = this.heightUploadBuffer;
 		buffer.clear();
@@ -636,7 +731,7 @@ public class Terrain implements GroundShading, GroundFog {
 		}
 		final Element water = tables.water.get(w3eFile.getTileset() + "Sha");
 		if (water != null) {
-			for (int i = 0; i < water.getFieldValue("numTex"); i++) {
+			for (int i = 0; i < waterTextureCount(water); i++) {
 				pictures.add(waterTexture(water, i), 0, false);
 			}
 		}
@@ -665,7 +760,7 @@ public class Terrain implements GroundShading, GroundFog {
 			}
 			final String texDir = cliffInfo.getField("texDir");
 			final String texFile = cliffInfo.getField("texFile");
-			final RgbaImage image = pictures.get(texDir + "\\" + texFile + ".blp", "cliff texture", true,
+			final RgbaImage image = pictures.getOrFlat(texDir + "\\" + texFile + ".blp", "cliff texture", true,
 					textureSizeLimit);
 			this.cliffTextureFiles.add(texDir + "\\" + texFile);
 			this.cliffTextures.add(new UnloadedTexture(image.getWidth(), image.getHeight(), image.getPixels(),
@@ -682,10 +777,10 @@ public class Terrain implements GroundShading, GroundFog {
 		int ground = this.groundTileIds.indexOf(NO_TILE);
 		if (ground < 0) {
 			ground = this.blightTextureIndex++;
-			this.groundTextures.add(ground, new GroundTexture(flatPicture(256), gl, this.groundBanks));
+			this.groundTextures.add(ground, new GroundTexture(TerrainPictures.flat(256), gl, this.groundBanks));
 			this.groundTileIds.add(NO_TILE);
 		}
-		final RgbaImage image = flatPicture(4);
+		final RgbaImage image = TerrainPictures.flat(4);
 		this.cliffTextureFiles.add(null);
 		this.cliffTextures.add(new UnloadedTexture(image.getWidth(), image.getHeight(), image.getPixels(), null,
 				rampModelDir, false));
@@ -693,17 +788,20 @@ public class Terrain implements GroundShading, GroundFog {
 		this.cliffToGroundTexture.add(ground);
 	}
 
-	private static RgbaImage flatPicture(final int size) {
-		final ByteBuffer pixels = ByteBuffer.allocateDirect(size * size * 4).order(ByteOrder.nativeOrder());
-		while (pixels.hasRemaining()) {
-			pixels.put((byte) 0x80).put((byte) 0x80).put((byte) 0x80).put((byte) 0xFF);
+	private static String blightTexture(final DataTable worldEditData, final char tileset) {
+		final Element tilesets = worldEditData.get("TileSets");
+		String[] nameAndBlight = tilesets.getField(Character.toString(tileset)).split(",");
+		if (nameAndBlight.length < 2) {
+			DataErrors.report(DataErrors.UNKNOWN_ID, "tileset " + (int) tileset,
+					"The terrain has the unknown tileset " + (int) tileset + ", its blight is that of Lordaeron");
+			nameAndBlight = tilesets.getField("L").split(",");
 		}
-		pixels.flip();
-		return new RgbaImage(size, size, pixels, false);
+		return (nameAndBlight.length < 2 ? "" : nameAndBlight[1]) + ".blp";
 	}
 
-	private static String blightTexture(final DataTable worldEditData, final char tileset) {
-		return worldEditData.get("TileSets").getField(Character.toString(tileset)).split(",")[1] + ".blp";
+	/** The names of the pictures have two digits. */
+	private static int waterTextureCount(final Element waterInfo) {
+		return Math.max(0, Math.min(100, waterInfo.getFieldValue("numTex")));
 	}
 
 	private static String waterTexture(final Element waterInfo, final int frame) {
@@ -718,10 +816,12 @@ public class Terrain implements GroundShading, GroundFog {
 		CCliffLayout.updateWaiting(this.corners, this.columns, this.rows, this.cliffLayoutCells, this.cliffTypes,
 				this.cliffMeshPlacer);
 		this.cliffs.clear();
+		this.cliffsQueued = false;
 		for (final IVec3 placed : this.placedCliffs) {
-			if ((placed != null) && !isInvisibleCliff(this.corners.getCliffTexture(placed.x, placed.y))) {
-				this.cliffMeshes.get(placed.z).load();
-				this.cliffs.add(placed);
+			if ((placed != null) && !isInvisibleCliff(drawnCliffType(placed.x, placed.y))) {
+				if (this.cliffMeshes.get(placed.z).loadIfWhole()) {
+					this.cliffs.add(placed);
+				}
 			}
 		}
 		this.placedCliffs = null;
@@ -729,14 +829,26 @@ public class Terrain implements GroundShading, GroundFog {
 		this.cliffOfCell.clear(0);
 	}
 
+	/** A corner without a cliff type is laid out, and has its ground, as the second type of the map. */
+	private int drawnCliffType(final int column, final int row) {
+		final int cliffType = this.corners.getCliffTexture(column, row);
+		return cliffType == 15 ? 1 : cliffType;
+	}
+
 	private boolean isInvisibleCliff(final int cliffType) {
 		return (cliffType < this.cliffTextures.size()) && this.cliffTextures.get(cliffType).invisible;
+	}
+
+	/** Null for a type without models, and for one that is not in the map's list. */
+	private String getCliffModelDir(final int cliffType) {
+		return cliffType < this.cliffTextures.size() ? this.cliffTextures.get(cliffType).cliffModelDir : null;
 	}
 
 	private final CCliffLayout.CliffTypes cliffTypes = new CCliffLayout.CliffTypes() {
 		@Override
 		public String getRampModelDir(final int cliffType) {
-			return Terrain.this.cliffTextures.get(cliffType).rampModelDir;
+			return cliffType < Terrain.this.cliffTextures.size() ? Terrain.this.cliffTextures.get(cliffType).rampModelDir
+					: null;
 		}
 
 		@Override
@@ -760,7 +872,7 @@ public class Terrain implements GroundShading, GroundFog {
 		@Override
 		public void ramp(final int index, final String path, final int column, final int row, final int cliffType)
 				throws IOException {
-			final boolean drawn = Terrain.this.cliffTextures.get(cliffType).cliffModelDir != null;
+			final boolean drawn = getCliffModelDir(cliffType) != null;
 			if (drawn && !Terrain.this.pathToCliff.containsKey(path)) {
 				Terrain.this.cliffMeshes.add(new CliffMesh(path, Terrain.this.dataSource, Gdx.gl30));
 				Terrain.this.pathToCliff.put(path, Terrain.this.cliffMeshes.size() - 1);
@@ -810,16 +922,18 @@ public class Terrain implements GroundShading, GroundFog {
 
 			// Clamp to within max variations
 
-			final String cliffModelDir = Terrain.this.cliffTextures.get(cliffType).cliffModelDir;
+			final String cliffModelDir = getCliffModelDir(cliffType);
 			if (cliffModelDir == null) {
 				return null;
 			}
-			final String fileName = cliffModelDir + levels
-					+ Variations.getCliffVariation(cliffModelDir, levels, variation);
-			if (!Terrain.this.pathToCliff.containsKey(fileName)) {
-				throw new IllegalArgumentException("No such pathToCliff entry: " + fileName);
+			// every cliff has a first model; there is none for levels too far apart, which only other tools can set
+			if (!Terrain.this.pathToCliff.containsKey(cliffModelDir + levels + "0")) {
+				DataErrors.report(DataErrors.BAD_ENTRY, "cliff model " + cliffModelDir + levels,
+						"No model for the cliff " + cliffModelDir + levels + ", it is not drawn");
+				return null;
 			}
-			return Terrain.this.pathToCliff.get(fileName);
+			return Terrain.this.pathToCliff
+					.get(cliffModelDir + levels + Variations.getCliffVariation(cliffModelDir, levels, variation));
 		}
 	}
 
@@ -906,40 +1020,51 @@ public class Terrain implements GroundShading, GroundFog {
 
 		for (int j = (int) updateArea.getY(); j <= (int) ((updateArea.getY() + updateArea.getHeight()) - 1); j++) {
 			for (int i = (int) updateArea.getX(); i <= (int) ((updateArea.getX() + updateArea.getWidth()) - 1); i++) {
-				getTextureVariations(i, j, this.groundTextureList, ((j * (this.columns - 1)) + i) * 4);
+				final int cell = ((j * (this.columns - 1)) + i) * 4;
+				// a cell taken out stays out: a terrain doodad stands in its place
+				final int hole = this.groundTextureList[cell + 3] & 0b1000000000000000;
+				getTextureVariations(i, j, this.groundTextureList, cell);
+				this.groundTextureList[cell + 3] |= hole;
 
 				if (this.corners.isCliff(i, j) || this.corners.isRomp(i, j)) {
 					if (isCornerRampEntrance(i, j) || this.corners.isOpenCliff(i, j)) {
 						continue;
 					}
-					this.groundTextureList[(((j * (this.columns - 1)) + i) * 4) + 3] |= 0b1000000000000000;
+					this.groundTextureList[cell + 3] |= 0b1000000000000000;
 				}
 			}
 		}
 
 		uploadGroundTextureRows((int) updateArea.getY(), (int) updateArea.getHeight());
+		if (this.grass != null) {
+			this.grass.cornersChanged((int) area.x, (int) area.y, (int) (area.x + area.width),
+					(int) (area.y + area.height));
+		}
 	}
 
 	/**
-	 * Uploads only the changed rows from one reused direct buffer: the whole texture with a new direct buffer each
-	 * time stalls phones when blight grows.
+	 * Uploads only the changed rows, a band at a time from one small reused direct buffer: the whole texture with a new
+	 * direct buffer each time stalls phones when blight grows.
 	 */
 	private void uploadGroundTextureRows(final int firstRow, final int rowCount) {
 		if ((this.groundTextureData == -1) || (rowCount <= 0)) {
 			return;
 		}
 		final int rowShorts = (this.columns - 1) * 4;
+		final int bandRows = Math.min(this.rows - 1, Math.max(1, UPLOAD_BYTES / (rowShorts * 2)));
 		if (this.groundTextureUploadBuffer == null) {
-			this.groundTextureUploadBuffer = ByteBuffer.allocateDirect(this.groundTextureList.length * 2)
-					.order(ByteOrder.nativeOrder());
+			this.groundTextureUploadBuffer = OffHeapBlock.allocate(bandRows * rowShorts * 2);
 		}
-		final ByteBuffer buffer = this.groundTextureUploadBuffer;
-		buffer.clear();
-		buffer.asShortBuffer().put(this.groundTextureList, firstRow * rowShorts, rowCount * rowShorts);
-		buffer.limit(rowCount * rowShorts * 2);
+		final ByteBuffer buffer = this.groundTextureUploadBuffer.buffer();
 		Gdx.gl30.glBindTexture(GL30.GL_TEXTURE_2D, this.groundTextureData);
-		Gdx.gl30.glTexSubImage2D(GL30.GL_TEXTURE_2D, 0, 0, firstRow, this.columns - 1, rowCount,
-				GL30.GL_RGBA_INTEGER, GL30.GL_UNSIGNED_SHORT, buffer);
+		for (int row = firstRow, end = firstRow + rowCount; row < end; row += bandRows) {
+			final int count = Math.min(bandRows, end - row);
+			buffer.clear();
+			buffer.asShortBuffer().put(this.groundTextureList, row * rowShorts, count * rowShorts);
+			buffer.limit(count * rowShorts * 2);
+			Gdx.gl30.glTexSubImage2D(GL30.GL_TEXTURE_2D, 0, 0, row, this.columns - 1, count, GL30.GL_RGBA_INTEGER,
+					GL30.GL_UNSIGNED_SHORT, buffer);
+		}
 	}
 
 	/** The blight of the corner at the point changed; it is drawn once the viewer sees it. */
@@ -1000,6 +1125,30 @@ public class Terrain implements GroundShading, GroundFog {
 	/** Whether the corner shows blight, as the viewer last saw it. */
 	public boolean isBlightShown(final int x, final int y) {
 		return (this.shownBlight != null) ? this.shownBlight[(y * this.columns) + x] : this.corners.isBlighted(x, y);
+	}
+
+	/** The map gives every corner a water height; away from the water a shadow must not float on it over low ground. */
+	private void keepWaterUnderDryGround() {
+		for (int y = 0; y < this.rows; y++) {
+			for (int x = 0; x < this.columns; x++) {
+				if (!isWaterNear(x, y)) {
+					final int corner = (y * this.columns) + x;
+					this.waterHeights[corner] = Math.min(this.waterHeights[corner],
+							this.groundCornerHeights[corner] - this.waterHeightOffset);
+				}
+			}
+		}
+	}
+
+	private boolean isWaterNear(final int x, final int y) {
+		for (int row = Math.max(0, y - 1); row <= Math.min(this.rows - 1, y + 1); row++) {
+			for (int column = Math.max(0, x - 1); column <= Math.min(this.columns - 1, x + 1); column++) {
+				if (this.waterExistsData[(row * this.columns) + column] != 0) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** Whether the water drawn at the corner lies over its ground. */
@@ -1190,7 +1339,14 @@ public class Terrain implements GroundShading, GroundFog {
 							texture -= 14;
 						}
 
-						return this.cliffToGroundTexture.get(texture);
+						// none for a type that is not in the map's list, or whose ground is not in its list of tiles
+						final Integer ground = texture < this.cliffToGroundTexture.size()
+								? this.cliffToGroundTexture.get(texture)
+								: null;
+						if (ground != null) {
+							return ground;
+						}
+						break ILoop;
 					}
 				}
 			}
@@ -1200,7 +1356,8 @@ public class Terrain implements GroundShading, GroundFog {
 			return this.blightTextureIndex;
 		}
 
-		return this.corners.getGroundTexture(x, y);
+		final int texture = this.corners.getGroundTexture(x, y);
+		return texture < this.groundTextures.size() ? texture : 0;
 	}
 
 	private boolean isCornerRampEntrance(final int x, final int y) {
@@ -1242,16 +1399,25 @@ public class Terrain implements GroundShading, GroundFog {
 	}
 
 	public void update(final float deltaTime) {
-		if (this.shadowsChanged) {
-			this.shadowsChanged = false;
-			if (this.initShadowsFinished) {
-				reloadShadowDataToGPU();
-			}
-		}
+		updateShadows();
 		this.waterIndex += this.waterIncreasePerFrame * deltaTime;
 
 		if (this.waterIndex >= this.waterTextureCount) {
 			this.waterIndex = 0;
+		}
+		this.waterDetail.update(deltaTime);
+	}
+
+	private void updateShadows() {
+		if (this.lateShadows != null) {
+			layLateShadows();
+		}
+		if (this.initShadowsFinished && (this.changedShadowsTo > this.changedShadowsFrom)) {
+			final int from = this.changedShadowsFrom;
+			final int to = this.changedShadowsTo;
+			this.changedShadowsFrom = 0;
+			this.changedShadowsTo = 0;
+			uploadShadowData((this.columns - 1) * 4, from, to);
 		}
 	}
 
@@ -1262,6 +1428,63 @@ public class Terrain implements GroundShading, GroundFog {
 		if ((this.groundShader != null) && (this.groundHasHoles != hadHoles)) {
 			this.groundShader = createGroundShader();
 			this.groundShaderBanks = 0;
+			this.pointShaders = null;
+		}
+	}
+
+	/** The programs of the frames in which point lights cast shadows. */
+	private static final class PointShaders {
+		private final int lights;
+		private final ShaderProgram ground;
+		private final ShaderProgram cliffs;
+		private final ShaderProgram water;
+		/** As groundShaderBanks for the ground's program. */
+		private int groundBanks;
+
+		private PointShaders(final WebGL webGL, final boolean holes, final boolean waterDetailed, final int lights) {
+			this.lights = lights;
+			this.ground = create(webGL, TerrainShaders.Terrain.vert(),
+					holes ? TerrainShaders.Terrain.fragWithHoles : TerrainShaders.Terrain.frag, lights);
+			this.cliffs = create(webGL, TerrainShaders.Cliffs.vert(), TerrainShaders.Cliffs.frag, lights);
+			this.water = create(webGL, TerrainShaders.Water.vert(waterDetailed),
+					TerrainShaders.Water.frag(waterDetailed), lights);
+		}
+
+		private static ShaderProgram create(final WebGL webGL, final String vertex, final String pixel,
+				final int lights) {
+			return webGL.createShaderProgram(Shaders.pointShadedVertices(vertex, lights),
+					Shaders.pointShadedPixels(pixel, lights));
+		}
+	}
+
+	/** Compiles the programs of the frames in which so many point lights cast shadows. */
+	public void preparePointShadowShaders(final int lights) {
+		pointShaders(lights);
+	}
+
+	private PointShaders pointShaders(final int lights) {
+		if ((this.pointShaders == null) || (this.pointShaders.lights != lights)) {
+			this.pointShaders = new PointShaders(this.webGL, this.groundHasHoles, !this.waterPlain, lights);
+		}
+		return this.pointShaders;
+	}
+
+	/** Water without its detail for a GPU that has no room for it or refuses it. */
+	void createWaterShader() {
+		this.waterPlain = !GameOptions.availableHdWaterDetail();
+		if (!this.waterPlain) {
+			this.waterPlain = !this.webGL.compileOptional("The detail of the water", () -> this.waterShader = this.webGL
+					.createShaderProgram(TerrainShaders.Water.vert(), TerrainShaders.Water.frag));
+			if (this.waterPlain) {
+				GameOptions.get().noteRefused(GameOptions.Feature.WATER_DETAIL);
+			}
+		}
+		else {
+			Log.error("Too few texture units for the detail of the water; drawing without it");
+		}
+		if (this.waterPlain) {
+			this.waterShader = this.webGL.createShaderProgram(TerrainShaders.Water.vert(false),
+					TerrainShaders.Water.frag(false));
 		}
 	}
 
@@ -1272,8 +1495,12 @@ public class Terrain implements GroundShading, GroundFog {
 
 	public void renderGround(final DynamicShadowManager dynamicShadowManager) {
 		// Render tiles
+		final PointShadowManager pointShadows = ((W3xSceneLightManager) this.viewer.worldScene.getLightManager())
+				.getPointShadows();
+		final ShaderProgram groundShader = pointShadows == null ? this.groundShader
+				: pointShaders(pointShadows.getShaderLights()).ground;
 
-		this.webGL.useShaderProgram(this.groundShader);
+		this.webGL.useShaderProgram(groundShader);
 
 		final GL30 gl = Gdx.gl30;
 		gl.glEnable(GL20.GL_CULL_FACE);
@@ -1289,60 +1516,65 @@ public class Terrain implements GroundShading, GroundFog {
 		gl.glDepthMask(true);
 
 		if (this.groundHasHoles) {
-			this.groundShader.setUniformi("u_holeImage", this.holeImage);
+			groundShader.setUniformi("u_holeImage", this.holeImage);
 		}
-		this.groundShader.setUniformMatrix4fv("MVP", this.camera.viewProjectionMatrix.val, 0, 16);
-		this.groundShader.setUniformi("show_pathing_map", this.viewer.renderPathing);
-		this.groundShader.setUniformi("show_lighting", this.viewer.renderLighting);
-		this.groundShader.setUniformf("u_grade", this.viewer.isHdGraphics() ? 1f : 0f);
-		this.groundShader.setUniformi("height_texture", 0);
-		this.groundShader.setUniformi("height_cliff_texture", 1);
-		this.groundShader.setUniformi("terrain_texture_list", 2);
-		this.groundShader.setUniformi("shadowMap", 20);
-		this.groundShader.setUniformf("centerOffsetX", this.centerOffset[0]);
-		this.groundShader.setUniformf("centerOffsetY", this.centerOffset[1]);
+		groundShader.setUniformMatrix4fv("MVP", this.camera.viewProjectionMatrix.val, 0, 16);
+		groundShader.setUniformi("show_pathing_map", this.viewer.renderPathing);
+		groundShader.setUniformi("show_lighting", this.viewer.renderLighting);
+		groundShader.setUniformf("u_grade", this.viewer.isHdGraphics() ? 1f : 0f);
+		groundShader.setUniformi("height_texture", 0);
+		groundShader.setUniformi("height_cliff_texture", 1);
+		groundShader.setUniformi("terrain_texture_list", 2);
+		groundShader.setUniformi("shadowMap", 20);
+		groundShader.setUniformf("centerOffsetX", this.centerOffset[0]);
+		groundShader.setUniformf("centerOffsetY", this.centerOffset[1]);
 
 		final W3xSceneLightManager lightManager = (W3xSceneLightManager) this.viewer.worldScene.getLightManager();
 		final DataTexture unitLightsTexture = lightManager.getTerrainLightsTexture();
 
 		unitLightsTexture.bind(21);
-		this.groundShader.setUniformi("lightTexture", 21);
-		this.groundShader.setUniformf("lightCount", lightManager.getTerrainLightCount());
-		this.groundShader.setUniformf("lightTextureHeight", unitLightsTexture.getHeight());
-		this.viewer.worldScene.fogSettings.uploadUniforms(this.groundShader);
+		groundShader.setUniformi("lightTexture", 21);
+		groundShader.setUniformf("lightCount", lightManager.getTerrainLightCount());
+		groundShader.setUniformf("lightTextureHeight", unitLightsTexture.getHeight());
+		this.viewer.worldScene.fogSettings.uploadUniforms(groundShader);
 
-		this.groundShader.setUniformMatrix4fv("DepthBiasMVP", dynamicShadowManager.getDepthBiasMVP().val, 0, 16);
+		groundShader.setUniformMatrix4fv("DepthBiasMVP", dynamicShadowManager.getDepthBiasMVP().val, 0, 16);
 
-		this.groundShader.setUniformi("cliff_textures", 0);
+		groundShader.setUniformi("cliff_textures", 0);
 		gl.glActiveTexture(GL30.GL_TEXTURE0);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundHeight);
 
 		gl.glActiveTexture(GL30.GL_TEXTURE1);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundCornerHeight);
 
-		this.groundShader.setUniformi("pathing_map_static", 2);
+		groundShader.setUniformi("pathing_map_static", 2);
 		gl.glActiveTexture(GL30.GL_TEXTURE2);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundTextureData);
 
-		this.groundShader.setUniformi("shadowMap", 20);
-		this.groundShader.setUniformi("fogOfWarMap", 22);
-		uploadFogTexel(this.groundShader);
+		groundShader.setUniformi("shadowMap", 20);
+		groundShader.setUniformi("fogOfWarMap", 22);
+		uploadFogTexel(groundShader);
 		// An image id is below the slot count (63 is "no image"); the shader finds its bank and layers from its slot.
 		for (int i = 0; i < this.groundSlots.length; i++) {
 			this.groundSlots[i] = i < this.groundTextures.size() ? Math.max(0, this.groundTextures.get(i).slot) : 0;
 		}
-		gl.glUniform1iv(this.groundShader.fetchUniformLocation("groundSlot", false), this.groundSlots.length,
+		gl.glUniform1iv(groundShader.fetchUniformLocation("groundSlot", false), this.groundSlots.length,
 				this.groundSlots, 0);
 		final int banks = Math.max(1, this.groundBanks.bankCount());
 		for (int bank = 0; bank < banks; bank++) {
 			gl.glActiveTexture(GL30.GL_TEXTURE3 + bank);
 			gl.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, this.groundBanks.bankTexture(gl, bank));
 		}
-		if (this.groundShaderBanks != banks) {
-			this.groundShaderBanks = banks;
+		if ((pointShadows == null ? this.groundShaderBanks : this.pointShaders.groundBanks) != banks) {
+			if (pointShadows == null) {
+				this.groundShaderBanks = banks;
+			}
+			else {
+				this.pointShaders.groundBanks = banks;
+			}
 			// the samplers of banks the map does not fill need an array as well: they read the last one with it
 			for (int bank = 0; bank < GroundBanks.MAX_BANKS; bank++) {
-				this.groundShader.setUniformi("groundBank" + bank, 3 + Math.min(bank, banks - 1));
+				groundShader.setUniformi("groundBank" + bank, 3 + Math.min(bank, banks - 1));
 			}
 		}
 
@@ -1357,13 +1589,16 @@ public class Terrain implements GroundShading, GroundFog {
 
 //		gl.glEnableVertexAttribArray(0);
 		gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, this.quadVertexBuffer);
-		gl.glVertexAttribPointer(this.groundShader.getAttributeLocation("vPosition"), 2, GL30.GL_FLOAT, false, 0, 0);
+		gl.glVertexAttribPointer(groundShader.getAttributeLocation("vPosition"), 2, GL30.GL_FLOAT, false, 0, 0);
 
 		gl.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, this.quadIndexBuffer);
 		if (WIREFRAME_TERRAIN) {
 			Extensions.wireframeExtension.glPolygonMode(GL20.GL_FRONT_AND_BACK, Extensions.GL_LINE);
 		}
-		drawShownTiles(this.groundShader);
+		if (pointShadows != null) {
+			pointShadows.upload(groundShader);
+		}
+		drawShownTiles(groundShader);
 		if (WIREFRAME_TERRAIN) {
 			Extensions.wireframeExtension.glPolygonMode(GL20.GL_FRONT_AND_BACK, Extensions.GL_FILL);
 		}
@@ -1408,6 +1643,72 @@ public class Terrain implements GroundShading, GroundFog {
 				splat.render(gl, this.uberSplatShader);
 			}
 		}
+	}
+
+	/** What the pictures of the ground, the cliffs and the water take of the graphics memory. */
+	public long graphicsBytes() {
+		return this.groundBanks.getBytes() + pictureBytes(this.cliffTexturesSize, this.cliffTextures.size())
+				+ this.waterPictureBytes;
+	}
+
+	/** Square pictures of four bytes a pixel, with their smaller levels. */
+	static long pictureBytes(final int size, final int count) {
+		return ((long) size * size * 4 * count * 4) / 3;
+	}
+
+	/** Makes what the grass and the detail of the water need, if they are on: in a frame of the game it would hold that up. */
+	public void prepareGroundDetail() {
+		if (GameOptions.get().isGroundGrass()) {
+			makeGrass();
+		}
+		if (!this.waterPlain && this.viewer.isPackageInterface() && GameOptions.get().isHdWaterDetail()) {
+			while (!this.waterDetail.goOnPreparing(this.gl)) {
+				// behind the loading screen all at once
+			}
+		}
+	}
+
+	private void makeGrass() {
+		if ((this.grass == null) && !this.grassRefused) {
+			this.grassRefused = !this.webGL.compileOptional("The grass", () -> this.grass = new GrassRenderer(this,
+					this.viewer, this.webGL, this.gl, this.groundBanks, this.groundTileIds));
+			if (this.grassRefused) {
+				GameOptions.get().noteRefused(GameOptions.Feature.GROUND_GRASS);
+			}
+		}
+	}
+
+	/** The tufts on the ground, of which there is nothing at all while the setting is off. */
+	public void renderGrass() {
+		if (!GameOptions.get().isGroundGrass()) {
+			if (this.grass != null) {
+				this.grass.dispose();
+				this.grass = null;
+			}
+			return;
+		}
+		if ((this.grass == null) && !this.grassRefused) {
+			makeGrass();
+			// making it is enough for one frame; the tufts grow from the next on
+			return;
+		}
+		if (this.grass == null) {
+			return;
+		}
+		final MarkView view = markView();
+		this.grass.render(this.camera, view, this.lowest * 128, this.highest * 128, this.groundCornerHeight);
+	}
+
+	/** Whether the fog of war as it is drawn leaves the place clear. */
+	boolean isDrawnInSight(final float x, final float y) {
+		final CPlayerFogOfWar data = this.fogOfWarData;
+		if (data == null) {
+			return true;
+		}
+		final int fogX = (int) (((x - this.centerOffset[0]) * (data.getWidth() - 1)) / ((this.columns - 1) * 128f));
+		final int fogY = (int) (((y - this.centerOffset[1]) * (data.getHeight() - 1)) / ((this.rows - 1) * 128f));
+		return (fogX >= 0) && (fogX < data.getWidth()) && (fogY >= 0) && (fogY < data.getHeight())
+				&& (this.visualFogArray[(fogY * data.getWidth()) + fogX] == 0);
 	}
 
 	private MarkView markView() {
@@ -1474,7 +1775,11 @@ public class Terrain implements GroundShading, GroundFog {
 
 	public void renderWater(final DynamicShadowManager dynamicShadowManager) {
 		// Render water
-		this.webGL.useShaderProgram(this.waterShader);
+		final PointShadowManager pointShadows = ((W3xSceneLightManager) this.viewer.worldScene.getLightManager())
+				.getPointShadows();
+		final ShaderProgram waterShader = pointShadows == null ? this.waterShader
+				: pointShaders(pointShadows.getShaderLights()).water;
+		this.webGL.useShaderProgram(waterShader);
 
 		final GL30 gl = Gdx.gl30;
 		gl.glDepthMask(false);
@@ -1482,21 +1787,21 @@ public class Terrain implements GroundShading, GroundFog {
 		gl.glEnable(GL30.GL_BLEND);
 		gl.glBlendFunc(GL30.GL_SRC_ALPHA, GL30.GL_ONE_MINUS_SRC_ALPHA);
 
-		this.waterShader.setUniformMatrix4fv("MVP", this.camera.viewProjectionMatrix.val, 0, 16);
-		this.waterShader.setUniform4fv("shallow_color_min", this.minShallowColorApplied, 0, 4);
-		this.waterShader.setUniform4fv("shallow_color_max", this.maxShallowColorApplied, 0, 4);
-		this.waterShader.setUniform4fv("deep_color_min", this.minDeepColorApplied, 0, 4);
-		this.waterShader.setUniform4fv("deep_color_max", this.maxDeepColorApplied, 0, 4);
-		this.waterShader.setUniformf("u_hdWater", this.hdWater != null ? 1f : 0f);
-		this.waterShader.setUniformf("u_hdWaterReflection", this.hdWater != null ? HdWater.reflection(this.hdWater) : 0f);
-		this.waterShader.setUniformf("u_hdWaterEmission", this.hdWater != null ? HdWater.emission(this.hdWater) : 0f);
-		this.waterShader.setUniformf("u_hdWaterOpacity", this.minShallowColorApplied[3], this.maxDeepColorApplied[3]);
-		this.waterShader.setUniformf("water_offset", this.waterHeightOffset);
-		this.waterShader.setUniformi("current_texture", (int) this.waterIndex);
-		this.waterShader.setUniformf("centerOffsetX", this.centerOffset[0]);
-		this.waterShader.setUniformf("centerOffsetY", this.centerOffset[1]);
-		this.waterShader.setUniform4fv("mapBounds", this.shaderMapBounds, 0, 4);
-		this.waterShader.setUniformf("u_worldFogBoundary", this.worldFogBoundary ? 1f : 0f);
+		waterShader.setUniformMatrix4fv("MVP", this.camera.viewProjectionMatrix.val, 0, 16);
+		waterShader.setUniform4fv("shallow_color_min", this.minShallowColorApplied, 0, 4);
+		waterShader.setUniform4fv("shallow_color_max", this.maxShallowColorApplied, 0, 4);
+		waterShader.setUniform4fv("deep_color_min", this.minDeepColorApplied, 0, 4);
+		waterShader.setUniform4fv("deep_color_max", this.maxDeepColorApplied, 0, 4);
+		waterShader.setUniformf("u_hdWater", this.hdWater != null ? 1f : 0f);
+		waterShader.setUniformf("u_hdWaterReflection", this.hdWater != null ? HdWater.reflection(this.hdWater) : 0f);
+		waterShader.setUniformf("u_hdWaterEmission", this.hdWater != null ? HdWater.emission(this.hdWater) : 0f);
+		waterShader.setUniformf("u_hdWaterOpacity", this.minShallowColorApplied[3], this.maxDeepColorApplied[3]);
+		waterShader.setUniformf("water_offset", this.waterHeightOffset);
+		waterShader.setUniformi("current_texture", (int) this.waterIndex);
+		waterShader.setUniformf("centerOffsetX", this.centerOffset[0]);
+		waterShader.setUniformf("centerOffsetY", this.centerOffset[1]);
+		waterShader.setUniform4fv("mapBounds", this.shaderMapBounds, 0, 4);
+		waterShader.setUniformf("u_worldFogBoundary", this.worldFogBoundary ? 1f : 0f);
 
 		final W3xSceneLightManager lightManager = (W3xSceneLightManager) this.viewer.worldScene.getLightManager();
 		// The Classic water is lit and fogged like the units, not like the ground under it.
@@ -1505,26 +1810,36 @@ public class Terrain implements GroundShading, GroundFog {
 				: lightManager.getTerrainLightsTexture();
 
 		lightsTexture.bind(3);
-		this.waterShader.setUniformi("lightTexture", 3);
-		this.waterShader.setUniformf("lightCount",
+		waterShader.setUniformi("lightTexture", 3);
+		waterShader.setUniformf("lightCount",
 				litAsObject ? lightManager.getUnitLightCount() : lightManager.getTerrainLightCount());
-		this.waterShader.setUniformf("lightTextureHeight", lightsTexture.getHeight());
-		this.waterShader.setUniformf("u_objectFog", litAsObject ? 1f : 0f);
+		waterShader.setUniformf("lightTextureHeight", lightsTexture.getHeight());
+		waterShader.setUniformf("u_objectFog", litAsObject ? 1f : 0f);
 		if (litAsObject) {
-			uploadObjectFog(this.waterShader);
+			uploadObjectFog(waterShader);
 		}
-		this.viewer.worldScene.fogSettings.uploadUniforms(this.waterShader);
+		this.viewer.worldScene.fogSettings.uploadUniforms(waterShader);
 
-		this.waterShader.setUniformi("water_height_texture", 0);
-		this.waterShader.setUniformi("ground_height_texture", 1);
-		this.waterShader.setUniformi("water_exists_texture", 2);
-		this.waterShader.setUniformi("water_textures", 4);
-		this.waterShader.setUniformi("fogOfWarMap", 5);
-		this.waterShader.setUniformi("u_shadowMask", 6);
+		waterShader.setUniformi("water_height_texture", 0);
+		waterShader.setUniformi("ground_height_texture", 1);
+		waterShader.setUniformi("water_exists_texture", 2);
+		waterShader.setUniformi("water_textures", 4);
+		waterShader.setUniformi("fogOfWarMap", 5);
+		waterShader.setUniformi("u_shadowMask", 6);
 		final int shadowMask = this.viewer.isPackageInterface() ? dynamicShadowManager.groundShadowMask() : 0;
-		this.waterShader.setUniformf("u_shadowMaskStrength",
+		waterShader.setUniformf("u_shadowMaskStrength",
 				shadowMask != 0 ? dynamicShadowManager.groundShadowStrength() : 0f);
-		uploadFogTexel(this.waterShader);
+		uploadFogTexel(waterShader);
+		final boolean detailed = !this.waterPlain && !litAsObject && GameOptions.get().isHdWaterDetail();
+		final boolean detail = detailed && this.waterDetail.goOnPreparing(gl);
+		waterShader.setUniformf("u_waterDetail", detail ? 1f : 0f);
+		if (detail) {
+			this.waterDetail.upload(waterShader, this.waterSettings, this.camera.location,
+					lightManager.getEnvironmentMap(), lightManager.getSky(), dynamicShadowManager.getNight());
+		}
+		else if (!detailed) {
+			this.waterDetail.dispose(gl);
+		}
 		gl.glActiveTexture(GL30.GL_TEXTURE0);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.waterHeight);
 		gl.glActiveTexture(GL30.GL_TEXTURE1);
@@ -1541,10 +1856,13 @@ public class Terrain implements GroundShading, GroundFog {
 		}
 
 		gl.glBindBuffer(GL30.GL_ARRAY_BUFFER, this.quadVertexBuffer);
-		gl.glVertexAttribPointer(this.waterShader.getAttributeLocation("vPosition"), 2, GL30.GL_FLOAT, false, 0, 0);
+		gl.glVertexAttribPointer(waterShader.getAttributeLocation("vPosition"), 2, GL30.GL_FLOAT, false, 0, 0);
 
 		gl.glBindBuffer(GL30.GL_ELEMENT_ARRAY_BUFFER, this.quadIndexBuffer);
-		drawShownTiles(this.waterShader);
+		if (pointShadows != null) {
+			pointShadows.upload(waterShader);
+		}
+		drawShownTiles(waterShader);
 
 		gl.glEnable(GL30.GL_BLEND);
 	}
@@ -1563,9 +1881,19 @@ public class Terrain implements GroundShading, GroundFog {
 				GL30.GL_UNSIGNED_INT, 0, tiles[2] * tiles[3]);
 	}
 
-	public void renderCliffs() {
+	/** From west to east in strips of a few rows, one strip after the other. */
+	private static int cliffOrder(final IVec3 cliff) {
+		return ((cliff.y / CLIFF_STRIP) << 16) + cliff.x;
+	}
 
-		// Render cliffs
+	/** No cliff changes its level or its type while the game goes on, so the meshes are told of them once. */
+	private void queueCliffs() {
+		this.cliffsQueued = true;
+		for (final CliffMesh mesh : this.cliffMeshes) {
+			mesh.clearQueue();
+		}
+		// what lies together is queued together, for each mesh to draw little more than what is in view
+		this.cliffs.sort(Comparator.comparingInt(Terrain::cliffOrder));
 		for (final IVec3 i : this.cliffs) {
 			final float min = Math.min(
 					Math.min(this.corners.getLayerHeight(i.x, i.y) - 2, this.corners.getLayerHeight(i.x + 1, i.y) - 2),
@@ -1575,54 +1903,68 @@ public class Terrain implements GroundShading, GroundFog {
 			fourComponentHeap[0] = i.x;
 			fourComponentHeap[1] = i.y;
 			fourComponentHeap[2] = min;
-			fourComponentHeap[3] = this.corners.getCliffTexture(i.x, i.y);
+			fourComponentHeap[3] = drawnCliffType(i.x, i.y);
 			this.cliffMeshes.get(i.z).renderQueue(fourComponentHeap);
 		}
+	}
 
+	public void renderCliffs() {
 		final GL30 gl = Gdx.gl30;
 		gl.glDisable(GL30.GL_BLEND);
 		if (this.cliffs.isEmpty()) {
 			return;
 		}
+		if (!this.cliffsQueued) {
+			queueCliffs();
+		}
 
-		this.webGL.useProgramWithOwnArrays(this.cliffShader);
+		final PointShadowManager pointShadows = ((W3xSceneLightManager) this.viewer.worldScene.getLightManager())
+				.getPointShadows();
+		final ShaderProgram cliffShader = pointShadows == null ? this.cliffShader
+				: pointShaders(pointShadows.getShaderLights()).cliffs;
+		this.webGL.useProgramWithOwnArrays(cliffShader);
 
 		// WC3 models are 128x too large
 		tempMatrix.set(this.camera.viewProjectionMatrix);
-		this.cliffShader.setUniformMatrix4fv("MVP", tempMatrix.val, 0, 16);
-		this.cliffShader.setUniformi("show_lighting", this.viewer.renderLighting);
-		this.cliffShader.setUniformf("u_tileLips", this.viewer.isPackageInterface() ? 1f : 0f);
+		cliffShader.setUniformMatrix4fv("MVP", tempMatrix.val, 0, 16);
+		cliffShader.setUniformi("show_lighting", this.viewer.renderLighting);
+		cliffShader.setUniformf("u_grade", this.viewer.isHdGraphics() ? 1f : 0f);
+		cliffShader.setUniformf("u_tileLips", this.viewer.isPackageInterface() ? 1f : 0f);
 
 		final W3xSceneLightManager lightManager = (W3xSceneLightManager) this.viewer.worldScene.getLightManager();
 		final DataTexture unitLightsTexture = lightManager.getTerrainLightsTexture();
 
 		unitLightsTexture.bind(21);
-		this.cliffShader.setUniformi("lightTexture", 21);
-		this.cliffShader.setUniformf("lightCount", lightManager.getTerrainLightCount());
-		this.cliffShader.setUniformf("lightTextureHeight", unitLightsTexture.getHeight());
-		this.viewer.worldScene.fogSettings.uploadUniforms(this.cliffShader);
+		cliffShader.setUniformi("lightTexture", 21);
+		cliffShader.setUniformf("lightCount", lightManager.getTerrainLightCount());
+		cliffShader.setUniformf("lightTextureHeight", unitLightsTexture.getHeight());
+		this.viewer.worldScene.fogSettings.uploadUniforms(cliffShader);
 
-		this.cliffShader.setUniformi("shadowMap", 2);
+		cliffShader.setUniformi("shadowMap", 2);
 		gl.glActiveTexture(GL30.GL_TEXTURE2);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.shadowMap);
 
-		this.cliffShader.setUniformi("fogOfWarMap", 3);
-		uploadFogTexel(this.cliffShader);
+		cliffShader.setUniformi("fogOfWarMap", 3);
+		uploadFogTexel(cliffShader);
 		gl.glActiveTexture(GL30.GL_TEXTURE3);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.fogOfWarMap);
 
-		this.cliffShader.setUniformi("cliff_textures", 0);
+		cliffShader.setUniformi("cliff_textures", 0);
 		gl.glActiveTexture(GL30.GL_TEXTURE0);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D_ARRAY, this.cliffTextureArray);
-		this.cliffShader.setUniformi("height_texture", 1);
+		cliffShader.setUniformi("height_texture", 1);
 		gl.glActiveTexture(GL30.GL_TEXTURE1);
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.groundHeight);
 //		gl.glActiveTexture(GL30.GL_TEXTURE2);
-		this.cliffShader.setUniformf("centerOffsetX", this.centerOffset[0]);
-		this.cliffShader.setUniformf("centerOffsetY", this.centerOffset[1]);
+		cliffShader.setUniformf("centerOffsetX", this.centerOffset[0]);
+		cliffShader.setUniformf("centerOffsetY", this.centerOffset[1]);
+		if (pointShadows != null) {
+			pointShadows.upload(cliffShader);
+		}
 		final int screenVertexArray = this.viewer.screenVertexArray();
+		final MarkView view = markView();
 		for (final CliffMesh i : this.cliffMeshes) {
-			i.render(this.cliffShader);
+			i.renderInView(cliffShader, view, this.centerOffset[0], this.centerOffset[1]);
 		}
 		gl.glBindVertexArray(screenVertexArray);
 	}
@@ -1636,6 +1978,11 @@ public class Terrain implements GroundShading, GroundFog {
 		public void move(final float x, final float y) {
 		}
 	};
+
+	/** Another number for each change of the heights of {@link #bindShadowHeights}. */
+	public int getHeightsVersion() {
+		return this.heightsVersion;
+	}
 
 	/** Binds the corner heights, filtered, to a texture unit for the model shadows to land on. */
 	public void bindShadowHeights(final MdxShadowCaster caster, final int unit) {
@@ -1664,63 +2011,104 @@ public class Terrain implements GroundShading, GroundFog {
 		return addShadow(file, shadowX, shadowY, always, !this.viewer.isPackageInterface());
 	}
 
+	/** Has the shadow image of a building that is about to come read, where such images are laid at all. */
+	public void prepareShadow(final String file) {
+		if (!this.viewer.getDynamicShadowManager().isSceneShadows()) {
+			loadShadow(file);
+		}
+	}
+
+	private Texture loadShadow(final String file) {
+		// Some 2.0 and later tables give the shadow with its extension (ShadowCrates.blp).
+		final String lowerFile = file.toLowerCase(Locale.US);
+		final boolean hasExtension = lowerFile.endsWith(".blp") || lowerFile.endsWith(".dds")
+				|| lowerFile.endsWith(".tga");
+		final String path = "ReplaceableTextures\\Shadows\\" + file + (hasExtension ? "" : ".blp");
+		return (Texture) this.viewer.load(path, PathSolver.DEFAULT, null);
+	}
+
+	private void layLateShadows() {
+		for (int i = this.lateShadows.size() - 1; i >= 0; i--) {
+			final String file = this.lateShadows.get(i);
+			if (!this.shadowTextures.get(file).isPending()) {
+				this.lateShadows.remove(i);
+				for (final float[] position : this.shadows.get(file)) {
+					shadowChanged(file, position);
+				}
+			}
+		}
+		if (this.lateShadows.isEmpty()) {
+			this.lateShadows = null;
+		}
+	}
+
 	private BuildingShadow addShadow(final String file, final float shadowX, final float shadowY, final boolean always,
 			final boolean centred) {
 		if (!always && this.viewer.getDynamicShadowManager().isSceneShadows()) {
 			return NO_SHADOW;
 		}
 		if (!this.shadows.containsKey(file)) {
-			// Some 2.0 and later tables give the shadow with its extension (ShadowCrates.blp).
-			final String lowerFile = file.toLowerCase(Locale.US);
-			final boolean hasExtension = lowerFile.endsWith(".blp") || lowerFile.endsWith(".dds")
-					|| lowerFile.endsWith(".tga");
-			final String path = "ReplaceableTextures\\Shadows\\" + file + (hasExtension ? "" : ".blp");
 			this.shadows.put(file, new ArrayList<>());
-			this.shadowTextures.put(file, (Texture) this.viewer.load(path, PathSolver.DEFAULT, null));
+			final Texture texture = loadShadow(file);
+			this.shadowTextures.put(file, texture);
+			if (texture.isPending()) {
+				if (this.lateShadows == null) {
+					this.lateShadows = new ArrayList<>();
+				}
+				this.lateShadows.add(file);
+			}
 		}
 		final List<float[]> shadowList = this.shadows.get(file);
 		final float[] shadowPositionArray = new float[] { shadowX, shadowY, centred ? 1 : 0 };
 		shadowList.add(shadowPositionArray);
 		if (this.initShadowsFinished) {
-			final Texture texture = this.shadowTextures.get(file);
-
-			final int columns = (this.columns - 1) * 4;
-			final int rows = (this.rows - 1) * 4;
-			blitShadowData(columns, rows, shadowX, shadowY, texture, centred);
-			final int height = texture.getHeight();
-			final int topRow = (int) Math.floor((shadowY - this.centerOffset[1]) / 32.0)
-					+ shadowAnchorY(height, centred);
-			uploadShadowData(columns, Math.max(0, (topRow - height) + 1), Math.min(rows, topRow + 1));
+			final int height = this.shadowTextures.get(file).getHeight();
+			uploadShadowData((this.columns - 1) * 4, firstShadowRow(height, shadowY, centred),
+					endShadowRow(height, shadowY, centred));
 		}
 		return new BuildingShadow() {
 			@Override
 			public void remove() {
 				shadowList.remove(shadowPositionArray);
-				Terrain.this.shadowsChanged = true;
+				shadowChanged(file, shadowPositionArray);
 			}
 
 			@Override
 			public void move(final float x, final float y) {
+				shadowChanged(file, shadowPositionArray);
 				shadowPositionArray[0] = x;
 				shadowPositionArray[1] = y;
-				Terrain.this.shadowsChanged = true;
+				shadowChanged(file, shadowPositionArray);
 			}
 		};
 	}
 
-	public void blitShadowData(final int columns, final int rows, final float shadowX, final float shadowY,
-			final Texture texture) {
-		blitShadowData(columns, rows, shadowX, shadowY, texture, false);
+	private int firstShadowRow(final int height, final float y, final boolean centred) {
+		return Math.max(0, (topShadowRow(height, y, centred) - height) + 1);
 	}
 
-	private void blitShadowData(final int columns, final int rows, final float shadowX, final float shadowY,
-			final Texture texture, final boolean centred) {
-		final int width = texture.getWidth();
-		final int height = texture.getHeight();
-		final int ox = shadowAnchorX(width, centred);
-		final int oy = shadowAnchorY(height, centred);
-		blitShadowDataLocation(columns, rows, (RawOpenGLTextureResource) texture, width, height, ox, oy,
-				this.centerOffset, shadowX, shadowY, this.shadowData);
+	private int endShadowRow(final int height, final float y, final boolean centred) {
+		return Math.min((this.rows - 1) * 4, topShadowRow(height, y, centred) + 1);
+	}
+
+	private int topShadowRow(final int height, final float y, final boolean centred) {
+		return (int) Math.floor((y - this.centerOffset[1]) / 32.0) + shadowAnchorY(height, centred);
+	}
+
+	/** The rows the shadow lies on are filled again at the next update. */
+	private void shadowChanged(final String file, final float[] position) {
+		final int height = this.shadowTextures.get(file).getHeight();
+		final boolean centred = position[2] != 0;
+		shadowRowsChanged(firstShadowRow(height, position[1], centred), endShadowRow(height, position[1], centred));
+	}
+
+	private void shadowRowsChanged(final int from, final int to) {
+		if (to <= from) {
+			return;
+		}
+		final boolean first = this.changedShadowsTo <= this.changedShadowsFrom;
+		this.changedShadowsFrom = first ? from : Math.min(this.changedShadowsFrom, from);
+		this.changedShadowsTo = first ? to : Math.max(this.changedShadowsTo, to);
 	}
 
 	/** The image column that lies on the object. */
@@ -1735,12 +2123,10 @@ public class Terrain implements GroundShading, GroundFog {
 
 	public void initShadows() throws IOException {
 		final GL30 gl = Gdx.gl30;
-		final float[] centerOffset = this.centerOffset;
 		final int columns = (this.columns - 1) * 4;
 		final int rows = (this.rows - 1) * 4;
 
 		final int shadowSize = columns * rows;
-		this.shadowData = new byte[columns * rows];
 		// The map's baked shadows are those of its doodads, which cast shadows of their own shape when scene shadows
 		// are on: both together drew every shadow twice, the baked one in coarse blocks.
 		if (this.viewer.mapMpq.has("war3map.shd") && !this.viewer.getDynamicShadowManager().isSceneShadows()) {
@@ -1749,8 +2135,6 @@ public class Terrain implements GroundShading, GroundFog {
 				softenShadowEdges(this.mapShadowData, columns, rows);
 			}
 		}
-
-		reloadShadowData(centerOffset, columns, rows);
 
 		this.shadowMap = gl.glGenTexture();
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.shadowMap);
@@ -1866,53 +2250,50 @@ public class Terrain implements GroundShading, GroundFog {
 		if (this.worldFogBoundary != enabled) {
 			this.worldFogBoundary = enabled;
 			if (this.initShadowsFinished) {
-				this.shadowsChanged = true;
+				shadowRowsChanged(0, (this.rows - 1) * 4);
 			}
 		}
 	}
 
-	private void reloadShadowData(final float[] centerOffset, final int columns, final int rows) {
-		if (this.mapShadowData != null) {
-			System.arraycopy(this.mapShadowData, 0, this.shadowData, 0, this.mapShadowData.length);
-		}
-		else {
-			Arrays.fill(this.shadowData, (byte) 0);
+	/**
+	 * The shadows of a band of rows, the map's own with those of the objects over them, in every second byte. They are
+	 * put together for each upload and not kept for the whole map, which is several megabytes on a large one.
+	 */
+	private void drawShadows(final int columns, final int firstRow, final int rowCount, final byte[] band) {
+		final byte[] shadows = this.mapShadowData;
+		final int first = firstRow * columns;
+		for (int i = 0, n = rowCount * columns; i < n; i++) {
+			band[i * 2] = shadows == null ? 0 : shadows[first + i];
+			band[(i * 2) + 1] = 0;
 		}
 		for (final Map.Entry<String, Texture> fileAndTexture : this.shadowTextures.entrySet()) {
-			final String file = fileAndTexture.getKey();
-			final Texture texture = fileAndTexture.getValue();
-
+			final RawOpenGLTextureResource texture = (RawOpenGLTextureResource) fileAndTexture.getValue();
 			final int width = texture.getWidth();
 			final int height = texture.getHeight();
-			for (final float[] location : this.shadows.get(file)) {
-				final boolean centred = location[2] != 0;
-				final int ox = shadowAnchorX(width, centred);
-				final int oy = shadowAnchorY(height, centred);
-				blitShadowDataLocation(columns, rows, (RawOpenGLTextureResource) texture, width, height, ox, oy,
-						centerOffset, location[0], location[1], this.shadowData);
-			}
-		}
-	}
-
-	public void blitShadowDataLocation(final int columns, final int rows, final RawOpenGLTextureResource texture,
-			final int width, final int height, final int x01, final int y01, final float[] centerOffset, final float v,
-			final float v2, final byte[] shadowData) {
-		final int x0 = (int) Math.floor((v - centerOffset[0]) / 32.0) - x01;
-		final int y0 = (int) Math.floor((v2 - centerOffset[1]) / 32.0) + y01;
-		final boolean[] mask = getShadowMask(texture, width, height);
-		if (mask == null) {
-			return;
-		}
-		for (int y = 0; y < height; ++y) {
-			if (((y0 - y) < 0) || ((y0 - y) >= rows)) {
+			final boolean[] mask = getShadowMask(texture, width, height);
+			if (mask == null) {
 				continue;
 			}
-			for (int x = 0; x < width; ++x) {
-				if (((x0 + x) < 0) || ((x0 + x) >= columns)) {
+			for (final float[] location : this.shadows.get(fileAndTexture.getKey())) {
+				final boolean centred = location[2] != 0;
+				final int top = (int) Math.floor((location[1] - this.centerOffset[1]) / 32.0)
+						+ shadowAnchorY(height, centred);
+				final int fromY = Math.max(0, (top - (firstRow + rowCount)) + 1);
+				final int toY = Math.min(height, (top - firstRow) + 1);
+				if (fromY >= toY) {
 					continue;
 				}
-				if (mask[(y * width) + x]) {
-					shadowData[((y0 - y) * columns) + x0 + x] = (byte) 128;
+				final int left = (int) Math.floor((location[0] - this.centerOffset[0]) / 32.0)
+						- shadowAnchorX(width, centred);
+				final int fromX = Math.max(0, -left);
+				final int toX = Math.min(width, columns - left);
+				for (int y = fromY; y < toY; y++) {
+					final int row = ((top - y - firstRow) * columns) + left;
+					for (int x = fromX; x < toX; x++) {
+						if (mask[(y * width) + x]) {
+							band[(row + x) * 2] = (byte) 128;
+						}
+					}
 				}
 			}
 		}
@@ -1937,7 +2318,7 @@ public class Terrain implements GroundShading, GroundFog {
 		return mask;
 	}
 
-	private final WaveBuilder waveBuilder;
+	private WaveBuilder waveBuilder;
 	public PathingGrid pathingGrid;
 	private final Rectangle shaderMapBoundsRectangle;
 	private final Rectangle entireMapRectangle;
@@ -1991,16 +2372,20 @@ public class Terrain implements GroundShading, GroundFog {
 	}
 
 	public float getGroundHeight(final float x, final float y) {
+		return getGroundHeight(this.groundCornerHeights, x, y);
+	}
+
+	private float getGroundHeight(final float[] cornerHeights, final float x, final float y) {
 		final float userCellSpaceX = (x - this.centerOffset[0]) / 128.0f;
 		final float userCellSpaceY = (y - this.centerOffset[1]) / 128.0f;
 		final int cellX = (int) userCellSpaceX;
 		final int cellY = (int) userCellSpaceY;
 
 		if ((cellX >= 0) && (cellX < (this.mapSize[0] - 1)) && (cellY >= 0) && (cellY < (this.mapSize[1] - 1))) {
-			final float bottomLeft = this.groundCornerHeights[(cellY * this.columns) + cellX];
-			final float bottomRight = this.groundCornerHeights[(cellY * this.columns) + cellX + 1];
-			final float topLeft = this.groundCornerHeights[((cellY + 1) * this.columns) + cellX];
-			final float topRight = this.groundCornerHeights[((cellY + 1) * this.columns) + cellX + 1];
+			final float bottomLeft = cornerHeights[(cellY * this.columns) + cellX];
+			final float bottomRight = cornerHeights[(cellY * this.columns) + cellX + 1];
+			final float topLeft = cornerHeights[((cellY + 1) * this.columns) + cellX];
+			final float topRight = cornerHeights[((cellY + 1) * this.columns) + cellX + 1];
 			final float sqX = userCellSpaceX - cellX;
 			final float sqY = userCellSpaceY - cellY;
 			return meshHeight(bottomLeft, bottomRight, topLeft, topRight, sqX, sqY);
@@ -2021,31 +2406,16 @@ public class Terrain implements GroundShading, GroundFog {
 		return height * 128.0f;
 	}
 
-	/**
-	 * The height scripts read: the original game interpolates a tile bilinearly from its four corners (the rendered
-	 * mesh splits it into two triangles), and over water it reads the water surface.
-	 */
-	public float getLocationZ(final float x, final float y) {
-		final float userCellSpaceX = (x - this.centerOffset[0]) / 128.0f;
-		final float userCellSpaceY = (y - this.centerOffset[1]) / 128.0f;
-		final int cellX = (int) userCellSpaceX;
-		final int cellY = (int) userCellSpaceY;
-		if ((cellX < 0) || (cellX >= (this.mapSize[0] - 1)) || (cellY < 0) || (cellY >= (this.mapSize[1] - 1))) {
-			return 0;
+	/** The height of the water at a place, or negative infinity where no corner of the tile has any. */
+	public float getWaterSurface(final float x, final float y) {
+		final int cellX = (int) ((x - this.centerOffset[0]) / 128.0f);
+		final int cellY = (int) ((y - this.centerOffset[1]) / 128.0f);
+		if ((cellX < 0) || (cellX >= (this.columns - 1)) || (cellY < 0) || (cellY >= (this.rows - 1))) {
+			return Float.NEGATIVE_INFINITY;
 		}
-		final float bottomLeft = this.groundCornerHeights[(cellY * this.columns) + cellX];
-		final float bottomRight = this.groundCornerHeights[(cellY * this.columns) + cellX + 1];
-		final float topLeft = this.groundCornerHeights[((cellY + 1) * this.columns) + cellX];
-		final float topRight = this.groundCornerHeights[((cellY + 1) * this.columns) + cellX + 1];
-		final float sqX = userCellSpaceX - cellX;
-		final float sqY = userCellSpaceY - cellY;
-		final float bottom = bottomLeft + ((bottomRight - bottomLeft) * sqX);
-		final float top = topLeft + ((topRight - topLeft) * sqX);
-		final float ground = (bottom + ((top - bottom) * sqY)) * 128.0f;
-		if (this.corners.hasWater(cellX, cellY)) {
-			return Math.max(ground, getWaterHeight(x, y));
-		}
-		return ground;
+		final int corner = (cellY * this.columns) + cellX;
+		return (this.waterExistsData[corner] | this.waterExistsData[corner + 1] | this.waterExistsData[corner + this.columns]
+				| this.waterExistsData[corner + this.columns + 1]) != 0 ? getWaterHeight(x, y) : Float.NEGATIVE_INFINITY;
 	}
 
 	/**
@@ -2055,9 +2425,16 @@ public class Terrain implements GroundShading, GroundFog {
 	public void buildFlyerHeights(final int maximizeRadius, final int smoothLevels, final List<float[]> flyOverAreas) {
 		if ((this.columns <= 1) || (this.rows <= 1)) {
 			this.flyerHeights = null;
+			this.flyerGround = null;
 			return;
 		}
-		this.flyerHeights = new FutureTask<>(() -> makeFlyerHeights(maximizeRadius, smoothLevels, flyOverAreas));
+		final FlyerGround ground = new FlyerGround();
+		this.flyerGround = ground;
+		this.flyerHeights = new FutureTask<>(() -> {
+			ground.setAreas(flyOverAreas);
+			return FlyerHeightMap.build(ground, (this.columns - 1) * 4, (this.rows - 1) * 4, FlyerGround.CELL_SIZE,
+					this.centerOffset[0], this.centerOffset[1], maximizeRadius, smoothLevels);
+		});
 		final Thread thread = new Thread(this.flyerHeights, "flyer-heights");
 		thread.setDaemon(true);
 		thread.setPriority(Thread.NORM_PRIORITY - 1);
@@ -2090,64 +2467,96 @@ public class Terrain implements GroundShading, GroundFog {
 		}
 	}
 
-	private FlyerHeightMap makeFlyerHeights(final int maximizeRadius, final int smoothLevels,
-			final List<float[]> flyOverAreas) {
-		final float cellSize = 32f;
-		final int width = (this.columns - 1) * 4;
-		final int height = (this.rows - 1) * 4;
-		final float originX = this.centerOffset[0];
-		final float originY = this.centerOffset[1];
-		final float[] cells = new float[width * height];
-		// the steps of getGroundHeight, those along a row made once
-		final int[] cellXs = new int[width];
-		final float[] sqXs = new float[width];
-		for (int i = 0; i < width; i++) {
-			final float userCellSpaceX = ((originX + ((i + 0.5f) * cellSize)) - originX) / 128.0f;
-			cellXs[i] = (int) userCellSpaceX;
-			sqXs[i] = userCellSpaceX - cellXs[i];
-		}
-		for (int j = 0; j < height; j++) {
-			final float y = originY + ((j + 0.5f) * cellSize);
-			final int tileY = j / 4;
-			final float userCellSpaceY = (y - originY) / 128.0f;
-			final int cellY = (int) userCellSpaceY;
-			final float sqY = userCellSpaceY - cellY;
-			for (int i = 0; i < width; i++) {
-				final int tileX = i / 4;
-				final int corner = (tileY * this.columns) + tileX;
-				final int cellX = cellXs[i];
-				float surface = 0;
-				if ((cellX < (this.columns - 1)) && (cellY < (this.rows - 1))) {
-					final int bottom = (cellY * this.columns) + cellX;
-					surface = meshHeight(this.groundCornerHeights[bottom], this.groundCornerHeights[bottom + 1],
-							this.groundCornerHeights[bottom + this.columns],
-							this.groundCornerHeights[bottom + this.columns + 1], sqXs[i], sqY);
-				}
-				if ((this.waterExistsData[corner] != 0) || (this.waterExistsData[corner + 1] != 0)
-						|| (this.waterExistsData[corner + this.columns] != 0)
-						|| (this.waterExistsData[corner + this.columns + 1] != 0)) {
-					surface = Math.max(surface, getWaterHeight(originX + ((i + 0.5f) * cellSize), y));
-				}
-				cells[(j * width) + i] = surface;
+	/** The surface under fliers before it is smoothed, of the map as it started. */
+	private final class FlyerGround implements FlyerHeightMap.Cells {
+		private static final float CELL_SIZE = 32f;
+
+		private float[] cornerHeights = Terrain.this.groundCornerHeights;
+		/** The minX, minY, maxX, maxY and fly-over height of each area, one after the other. */
+		private float[] areas;
+
+		private void setAreas(final List<float[]> flyOverAreas) {
+			this.areas = new float[flyOverAreas.size() * 5];
+			int at = 0;
+			for (final float[] area : flyOverAreas) {
+				System.arraycopy(area, 0, this.areas, at, 5);
+				at += 5;
 			}
 		}
-		for (final float[] area : flyOverAreas) {
-			final int fromI = Math.max(0, (int) Math.ceil(((area[0] - originX) / cellSize) - 0.5f));
-			final int toI = Math.min(width - 1, (int) Math.floor(((area[2] - originX) / cellSize) - 0.5f));
-			final int fromJ = Math.max(0, (int) Math.ceil(((area[1] - originY) / cellSize) - 0.5f));
-			final int toJ = Math.min(height - 1, (int) Math.floor(((area[3] - originY) / cellSize) - 0.5f));
-			for (int j = fromJ; j <= toJ; j++) {
-				final float y = originY + ((j + 0.5f) * cellSize);
-				for (int i = fromI; i <= toI; i++) {
-					final float top = getGroundHeight(originX + ((i + 0.5f) * cellSize), y) + area[4];
-					if (top > cells[(j * width) + i]) {
-						cells[(j * width) + i] = top;
+
+		/** The ground is about to change. */
+		private void keepCorners() {
+			if (this.cornerHeights == Terrain.this.groundCornerHeights) {
+				this.cornerHeights = this.cornerHeights.clone();
+			}
+		}
+
+		@Override
+		public void read(final int column, final int row, final int width, final int height, final float[] cells) {
+			final int columns = Terrain.this.columns;
+			final int rows = Terrain.this.rows;
+			final byte[] waterExists = Terrain.this.waterExistsData;
+			final float originX = Terrain.this.centerOffset[0];
+			final float originY = Terrain.this.centerOffset[1];
+			// the steps of getGroundHeight, those along a row made once
+			final int[] cellXs = new int[width];
+			final float[] sqXs = new float[width];
+			for (int i = 0; i < width; i++) {
+				final float userCellSpaceX = ((originX + ((column + i + 0.5f) * CELL_SIZE)) - originX) / 128.0f;
+				cellXs[i] = (int) userCellSpaceX;
+				sqXs[i] = userCellSpaceX - cellXs[i];
+			}
+			for (int j = 0; j < height; j++) {
+				final float y = originY + ((row + j + 0.5f) * CELL_SIZE);
+				final int tileY = (row + j) / 4;
+				final float userCellSpaceY = (y - originY) / 128.0f;
+				final int cellY = (int) userCellSpaceY;
+				final float sqY = userCellSpaceY - cellY;
+				for (int i = 0; i < width; i++) {
+					final int tileX = (column + i) / 4;
+					final int corner = (tileY * columns) + tileX;
+					final int cellX = cellXs[i];
+					float surface = 0;
+					if ((cellX < (columns - 1)) && (cellY < (rows - 1))) {
+						final int bottom = (cellY * columns) + cellX;
+						surface = meshHeight(this.cornerHeights[bottom], this.cornerHeights[bottom + 1],
+								this.cornerHeights[bottom + columns], this.cornerHeights[bottom + columns + 1], sqXs[i],
+								sqY);
+					}
+					if ((waterExists[corner] != 0) || (waterExists[corner + 1] != 0)
+							|| (waterExists[corner + columns] != 0) || (waterExists[corner + columns + 1] != 0)) {
+						surface = Math.max(surface,
+								getWaterHeight(originX + ((column + i + 0.5f) * CELL_SIZE), y));
+					}
+					cells[(j * width) + i] = surface;
+				}
+			}
+			for (int area = 0; area < this.areas.length; area += 5) {
+				final int fromI = Math.max(column, firstCell(this.areas[area], originX));
+				final int toI = Math.min((column + width) - 1, lastCell(this.areas[area + 2], originX));
+				final int fromJ = Math.max(row, firstCell(this.areas[area + 1], originY));
+				final int toJ = Math.min((row + height) - 1, lastCell(this.areas[area + 3], originY));
+				for (int j = fromJ; j <= toJ; j++) {
+					final float y = originY + ((j + 0.5f) * CELL_SIZE);
+					for (int i = fromI; i <= toI; i++) {
+						final float top = getGroundHeight(this.cornerHeights, originX + ((i + 0.5f) * CELL_SIZE), y)
+								+ this.areas[area + 4];
+						final int cell = ((j - row) * width) + (i - column);
+						if (top > cells[cell]) {
+							cells[cell] = top;
+						}
 					}
 				}
 			}
 		}
-		return FlyerHeightMap.build(cells, width, height, cellSize, originX, originY, maximizeRadius,
-				smoothLevels);
+
+		private int firstCell(final float from, final float origin) {
+			return (int) Math.ceil(((from - origin) / CELL_SIZE) - 0.5f);
+		}
+
+		private int lastCell(final float to, final float origin) {
+			return (int) Math.floor(((to - origin) / CELL_SIZE) - 0.5f);
+		}
 	}
 
 	/** The height a flying unit's flying height is measured from. */
@@ -2165,7 +2574,7 @@ public class Terrain implements GroundShading, GroundFog {
 		if (surface == null) {
 			return getFlyerHeight(x, y);
 		}
-		return surface.getLevel(smoothings).getHeight(x, y);
+		return surface.getHeight(x, y, smoothings);
 	}
 
 	public float getTerrainSpaceX(float x) {
@@ -2281,10 +2690,14 @@ public class Terrain implements GroundShading, GroundFog {
 			final boolean unshaded, final boolean noDepthTest, final boolean highPriority, final boolean aboveWater) {
 		SplatModel splatModel = this.uberSplatModels.get(path);
 		if (splatModel == null) {
-			splatModel = new SplatModel(Gdx.gl30, (Texture) this.viewer.load(path, PathSolver.DEFAULT, null),
+			splatModel = new SplatModel(Gdx.gl30,
+					(Texture) this.viewer.loadInstanceTexture(path, PathSolver.DEFAULT, null),
 					new ArrayList<>(), this.centerOffset, new ArrayList<>(), unshaded, noDepthTest, highPriority,
 					aboveWater);
+			final SplatMover first = splatModel.add(x - scale, y - scale, x + scale, y + scale, z, this.centerOffset);
+			// its place among the others is that of its mark
 			addSplatBatchModel(path, splatModel);
+			return first;
 		}
 		return splatModel.add(x - scale, y - scale, x + scale, y + scale, z, this.centerOffset);
 	}
@@ -2293,7 +2706,7 @@ public class Terrain implements GroundShading, GroundFog {
 	public SplatModel addSingleUberSplat(final String key, final String texturePath, final float x, final float y,
 			final float scale) {
 		final SplatModel splatModel = new SplatModel(Gdx.gl30,
-				(Texture) this.viewer.load(texturePath, PathSolver.DEFAULT, null), new ArrayList<>(),
+				(Texture) this.viewer.loadInstanceTexture(texturePath, PathSolver.DEFAULT, null), new ArrayList<>(),
 				this.centerOffset, null, false, false, false, false);
 		splatModel.add(x - scale, y - scale, x + scale, y + scale, 1, this.centerOffset);
 		addSplatBatchModel(key, splatModel);
@@ -2311,7 +2724,7 @@ public class Terrain implements GroundShading, GroundFog {
 	public SplatMover addImageSplat(final String key, final String texturePath, final float x, final float y,
 			final float x2, final float y2, final boolean aboveWater, final float zDepthUpward) {
 		final SplatModel splatModel = new SplatModel(Gdx.gl30,
-				(Texture) this.viewer.load(texturePath, PathSolver.DEFAULT, null), new ArrayList<>(),
+				(Texture) this.viewer.loadInstanceTexture(texturePath, PathSolver.DEFAULT, null), new ArrayList<>(),
 				this.centerOffset, new ArrayList<>(), false, false, false, aboveWater);
 		final SplatMover mover = splatModel.add(x, y, x2, y2, zDepthUpward, this.centerOffset);
 		final SplatModel before = this.uberSplatModels.get(key);
@@ -2336,14 +2749,17 @@ public class Terrain implements GroundShading, GroundFog {
 		final String key = aboveWater ? texture + ":water" : texture;
 		SplatModel splatModel = this.uberSplatModels.get(key);
 		if (splatModel == null) {
-			splatModel = new SplatModel(Gdx.gl30, (Texture) this.viewer.load(texture, PathSolver.DEFAULT, null),
+			splatModel = new SplatModel(Gdx.gl30,
+					(Texture) this.viewer.loadInstanceTexture(texture, PathSolver.DEFAULT, null),
 					new ArrayList<>(), this.centerOffset, new ArrayList<>(), false, false, false, aboveWater);
 			System.arraycopy(color, 0, splatModel.color, 0, color.length);
+			final SplatMover first = splatModel.add(x, y, x2, y2, zDepthUpward, this.centerOffset);
 			addSplatBatchModel(key, splatModel);
 			this.unitShadowSplatModels.add(splatModel);
 			if (aboveWater) {
 				this.waterShadowSplatModels.add(splatModel);
 			}
+			return first;
 		}
 		return splatModel.add(x, y, x2, y2, zDepthUpward, this.centerOffset);
 	}
@@ -2584,34 +3000,22 @@ public class Terrain implements GroundShading, GroundFog {
 		return this.entireMapRectangle;
 	}
 
-	private void reloadShadowDataToGPU() {
-		final int columns = (Terrain.this.columns - 1) * 4;
-		final int rows = (Terrain.this.rows - 1) * 4;
-		reloadShadowData(Terrain.this.centerOffset, columns, rows);
-		uploadShadowData(columns, 0, rows);
-	}
-
 	// Building shadows change whenever a building appears, moves or goes away; the map stays allocated and is
 	// refilled through one small buffer, a band of rows at a time: a buffer of the whole map is several megabytes of
 	// the Java heap on Android, where direct buffers live in it.
 	private void uploadShadowData(final int columns, final int fromRow, final int toRow) {
-		final int bandRows = Math.max(1, SHADOW_UPLOAD_BYTES / (columns * 2));
+		final int bandRows = Math.max(1, UPLOAD_BYTES / (columns * 2));
 		final int bandBytes = bandRows * columns * 2;
 		if ((this.shadowDataBuffer == null) || (this.shadowDataBuffer.capacity() < bandBytes)) {
 			this.shadowDataBuffer = ByteBuffer.allocateDirect(bandBytes).order(ByteOrder.nativeOrder());
 			this.shadowUploadRows = new byte[bandBytes];
 		}
-		final byte[] shadows = this.shadowData;
 		final byte[] band = this.shadowUploadRows;
 		final GL30 gl = Gdx.gl30;
 		gl.glBindTexture(GL30.GL_TEXTURE_2D, this.shadowMap);
 		for (int row = fromRow; row < toRow; row += bandRows) {
 			final int count = Math.min(bandRows, toRow - row);
-			final int first = row * columns;
-			for (int i = 0, n = count * columns; i < n; i++) {
-				band[i * 2] = shadows[first + i];
-				band[(i * 2) + 1] = 0;
-			}
+			drawShadows(columns, row, count, band);
 			if (this.worldFogBoundary) {
 				markBoundaryTiles(this.corners, columns, (this.rows - 1) * 4, row, count, band);
 			}
@@ -2623,7 +3027,7 @@ public class Terrain implements GroundShading, GroundFog {
 		}
 	}
 
-	private static final int SHADOW_UPLOAD_BYTES = 1 << 16;
+	private static final int UPLOAD_BYTES = 1 << 16;
 
 	public float[] getDefaultCameraBounds() {
 		return this.defaultCameraBounds;
@@ -2632,7 +3036,8 @@ public class Terrain implements GroundShading, GroundFog {
 	public void setFogOfWarData(CFogMaskSettings fogMaskSettings, final CPlayerFogOfWar fogOfWarData) {
 		this.fogOfWarData = fogOfWarData;
 		this.groundFogPlacement = null;
-		this.visualFogData = ByteBuffer.allocateDirect(fogOfWarData.getFogOfWarBuffer().capacity());
+		this.visualFogBlock = OffHeapBlock.allocate(fogOfWarData.getFogOfWarBuffer().capacity());
+		this.visualFogData = this.visualFogBlock.buffer();
 		this.visualFogArray = new byte[this.visualFogData.capacity()];
 		this.fogStateArray = new byte[this.visualFogData.capacity()];
 		this.fogOfWarMapAllocated = false;
@@ -2768,9 +3173,6 @@ public class Terrain implements GroundShading, GroundFog {
 		return true;
 	}
 
-	/** The fog is drawn with a soft edge: the distance, in cells of the fog texture, its blur reaches. */
-	private static final float FOG_EDGE_SOFTNESS = 1.5f;
-
 	/** The [FogOfWar] colours of objects in fog and under the mask, each with its fog map value as the fourth number. */
 	private float[] objectFogColors;
 	private float[] boundaryObjectColors;
@@ -2812,9 +3214,9 @@ public class Terrain implements GroundShading, GroundFog {
 	@Override
 	public int groundFogMode(final float x, final float y) {
 		if (this.worldFogBoundary && isOnBoundaryTile(x, y)) {
-			return this.groundFogColoured ? COLOURED_ON_BOUNDARY : DARKENED_ON_BOUNDARY;
+			return COLOURED_ON_BOUNDARY;
 		}
-		return this.groundFogColoured ? COLOURED : DARKENED;
+		return COLOURED;
 	}
 
 	/** Past the end of the ground it is the last tile that counts, as its cell of the fog map does. */
@@ -2827,21 +3229,12 @@ public class Terrain implements GroundShading, GroundFog {
 
 	/** The {@link #groundFogMode} at a world position, for what takes its colour itself instead of in the shaders. */
 	public int objectFogMode(final float x, final float y) {
-		this.groundFogColoured = this.viewer.isHdGraphics();
 		return groundFogMode(x, y);
 	}
 
 	/** What a model at a world position is multiplied with (r, g, b) under a shade of the fog map, as in the shaders. */
 	public void readObjectFogColor(final int fogShade, final float x, final float y, final float[] out) {
 		final int mode = objectFogMode(x, y);
-		if (mode == DARKENED) {
-			Arrays.fill(out, 0, 3, (255 - fogShade) / 255f);
-			return;
-		}
-		if (mode == DARKENED_ON_BOUNDARY) {
-			Arrays.fill(out, 0, 3, (255 - Math.max(230 - (fogShade * (60 / 170f)), fogShade)) / 255f);
-			return;
-		}
 		final float[] colors = getObjectFogColors();
 		final float[] boundary = mode == COLOURED_ON_BOUNDARY ? getBoundaryObjectColors() : null;
 		final float shade = fogShade / 255f;
@@ -2869,7 +3262,7 @@ public class Terrain implements GroundShading, GroundFog {
 
 	private void uploadFogTexel(final com.badlogic.gdx.graphics.glutils.ShaderProgram shader) {
 		final CPlayerFogOfWar data = this.fogOfWarData;
-		final float soft = FOG_EDGE_SOFTNESS;
+		final float soft = Shaders.FOG_EDGE_SOFTNESS;
 		if (data != null) {
 			shader.setUniformf("u_fogTexel", soft / data.getWidth(), soft / data.getHeight());
 		}
@@ -2889,8 +3282,6 @@ public class Terrain implements GroundShading, GroundFog {
 	/** The ground fog placement uniforms (see {@link GroundFog#bindGroundFog(int)}) of the fog of war data now. */
 	private float[] groundFogPlacement;
 	private int groundFogBoundFrame = -1;
-	/** Whether the graphics of this frame give models in the fog the colours of objects. */
-	private boolean groundFogColoured;
 
 	@Override
 	public float[] bindGroundFog(final int fogOfWarMapUnit) {
@@ -2905,8 +3296,8 @@ public class Terrain implements GroundShading, GroundFog {
 			placement[1] = this.centerOffset[1];
 			placement[2] = 1f / ((this.columns - 1) * 128f);
 			placement[3] = 1f / ((this.rows - 1) * 128f);
-			placement[4] = FOG_EDGE_SOFTNESS / data.getWidth();
-			placement[5] = FOG_EDGE_SOFTNESS / data.getHeight();
+			placement[4] = Shaders.FOG_EDGE_SOFTNESS / data.getWidth();
+			placement[5] = Shaders.FOG_EDGE_SOFTNESS / data.getHeight();
 			System.arraycopy(getObjectFogColors(), 0, placement, 6, 8);
 			System.arraycopy(getBoundaryObjectColors(), 0, placement, 14, 6);
 			this.groundFogPlacement = placement;
@@ -2920,7 +3311,6 @@ public class Terrain implements GroundShading, GroundFog {
 			gl.glBindTexture(GL30.GL_TEXTURE_2D, this.fogOfWarMap);
 			gl.glActiveTexture(GL30.GL_TEXTURE0);
 			this.groundFogBoundFrame = frame;
-			this.groundFogColoured = this.viewer.isHdGraphics();
 		}
 		return placement;
 	}
@@ -2942,6 +3332,7 @@ public class Terrain implements GroundShading, GroundFog {
 
 	/** The water settings of a Reforged map, which only the water of a graphics package follows. */
 	public void setHdWater(final int[] water) {
+		this.waterSettings = water.clone();
 		this.hdWater = this.viewer.isPackageInterface() && HdWater.overrides(water) ? water.clone() : null;
 		applyWaterColor();
 	}
@@ -2973,8 +3364,6 @@ public class Terrain implements GroundShading, GroundFog {
 	public void updateGroundBuffer(float x, float y, float i) {
 		int nodeX = get128CellX(x);
 		int nodeY = get128CellY(y);
-		final int instanceId = (nodeY * (columns - 1)) + nodeX;
-		softwareGroundMesh.setHeight(instanceId * 4, softwareGroundMesh.height(instanceId * 4) + i);
 		this.corners.setGroundHeight(nodeX, nodeY, this.corners.getGroundHeight(nodeX, nodeY) + i / 512);
 		this.updateGroundHeights(tempRect.set(nodeX, nodeY, 1, 1));
 	}
@@ -2992,6 +3381,10 @@ public class Terrain implements GroundShading, GroundFog {
 
 	public void dispose() {
 		final GL30 gl = this.gl;
+		if (this.grass != null) {
+			this.grass.dispose();
+			this.grass = null;
+		}
 		this.groundBanks.dispose(gl);
 		for (final CliffMesh mesh : this.cliffMeshes) {
 			mesh.dispose();
@@ -3002,7 +3395,9 @@ public class Terrain implements GroundShading, GroundFog {
 		for (final SplatModel model : this.unitShadowSplatModels) {
 			model.dispose(gl);
 		}
-		gl.glDeleteTexture(this.groundTextureData);
+		if (this.groundTextureData != -1) {
+			gl.glDeleteTexture(this.groundTextureData);
+		}
 		gl.glDeleteTexture(this.groundHeight);
 		gl.glDeleteTexture(this.groundCornerHeight);
 		gl.glDeleteTexture(this.groundCornerHeightLinear);
@@ -3010,6 +3405,7 @@ public class Terrain implements GroundShading, GroundFog {
 		gl.glDeleteTexture(this.waterHeight);
 		gl.glDeleteTexture(this.waterExists);
 		gl.glDeleteTexture(this.waterTextureArray);
+		this.waterDetail.dispose(gl);
 		gl.glDeleteTexture(this.shadowMap);
 		gl.glDeleteTexture(this.fogOfWarMap);
 		gl.glDeleteBuffer(this.testElementBuffer);

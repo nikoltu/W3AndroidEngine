@@ -24,6 +24,7 @@ import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.viewer5.ModelInstance;
 import com.etheller.warsmash.viewer5.RenderScaler;
 import com.etheller.warsmash.viewer5.Scene;
+import com.etheller.warsmash.viewer5.ShadowsBeside;
 import com.etheller.warsmash.viewer5.ShadowReceiver;
 import com.etheller.warsmash.viewer5.gl.DrawState;
 import com.etheller.warsmash.viewer5.gl.Extensions;
@@ -32,6 +33,7 @@ import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxShadowCaster;
+import com.etheller.warsmash.viewer5.handlers.mdx.ShadowPicture;
 import com.etheller.warsmash.viewer5.handlers.w3x.environment.Terrain;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
@@ -67,15 +69,14 @@ public class DynamicShadowManager {
 	private static final int MAX_SCENERY = 96;
 	/** Scenery lower than this is too small to throw a shadow that is seen. */
 	private static final float SCENERY_MIN_HEIGHT = 96f;
-	/** How high a shadow caster is taken to be when seeing whether its shadow is in view. */
-	private static final float CULL_HEIGHT = 192f;
-	private static final float CULL_EDGE = 1.15f;
+	/** How high a shadow caster is taken to be whose model does not say how large it is. */
+	private static final float UNKNOWN_HEIGHT = 192f;
 	/** The mask is drawn at the size of the view, so that the edges of a shadow stay sharp. */
 	private static final float MASK_SCALE = 1f;
 	/** How far, in mask pixels, the four taps of the composite lie from a pixel's centre: each is a bilinear mix of four. */
 	private static final float EDGE_SOFTNESS = 0.5f;
 	/** A unit this far above the ground is in the air: its shadow lies straight below it. */
-	private static final float AIRBORNE_HEIGHT = 48f;
+	static final float AIRBORNE_HEIGHT = 48f;
 	/** How far along the light, as the height of a tall shadow caster, and how far to the sides the ground is tried. */
 	private static final float FLAT_REACH = 160f;
 	private static final float FLAT_SIDE = 48f;
@@ -127,7 +128,7 @@ public class DynamicShadowManager {
 	private final Vector3 shadowLight = new Vector3();
 	private final Vector3 straightDown = new Vector3(0f, 0f, 1f);
 	private final Vector3 viewHeap = new Vector3();
-	private final Vector3 viewHeap2 = new Vector3();
+	private final ShadowsInView inPicture = new ShadowsInView(this.shadowLight);
 	private float night;
 	private float strength = DAY_STRENGTH;
 	/** The intensities of the Reforged day and night light, the direct one below 0 for the other graphics. */
@@ -139,12 +140,9 @@ public class DynamicShadowManager {
 	/** The places in the list of casters of those whose shadows are in view. */
 	private int[] inView = new int[256];
 	private final IndexSorter nearest = new IndexSorter();
-	private final IndexSorter byModel = new IndexSorter();
 	private final ShadowCasterChoice choice = new ShadowCasterChoice();
 	private final int[] taken = new int[MAX_SCENERY];
 	private final int[] covered = new int[MAX_SCENERY];
-	/** How far the foot of the caster last passed to shadowInView is from the middle of the view, squared. */
-	private float viewDistance;
 	private boolean modelShadows;
 	private boolean sceneShadows;
 	private boolean receiveShadows;
@@ -168,9 +166,12 @@ public class DynamicShadowManager {
 	private int maskPart = 1;
 	private boolean receiveUnsupported;
 	private boolean maskOutOfMemory;
+	private final ShadowPicture maskPicture = new ShadowPicture();
+	private final ShadowPicture receivePicture = new ShadowPicture();
 	private boolean receiveOutOfMemory;
 
 	private void disposeMask() {
+		this.maskPicture.forget();
 		final GL30 gl = this.gl;
 		if (this.maskFramebuffer == 0) {
 			return;
@@ -208,8 +209,13 @@ public class DynamicShadowManager {
 		this.strength = ShadowStrength.of(direct, ambient, this.sunDirection.z);
 	}
 
+	/** Towards the main light of the day and night cycle. */
+	Vector3 getSunDirection() {
+		return this.sunDirection;
+	}
+
 	/** 1 at night, 0 by day, following the time of day last passed to setSunLight. */
-	float getNight() {
+	public float getNight() {
 		return this.night;
 	}
 
@@ -226,22 +232,28 @@ public class DynamicShadowManager {
 		this.shadowLight.set(x, y, Math.max(Math.max(this.sunDirection.z, 0.01f), horizontal / MAX_SHADOW_LENGTH));
 	}
 
-	/** Whether the shadow of something at this place, from its foot to the end of its length, could reach the view. */
-	private boolean shadowInView(final Matrix4 viewProjection, final float x, final float y, final float z) {
-		final float tipX = x - ((this.shadowLight.x / this.shadowLight.z) * CULL_HEIGHT);
-		final float tipY = y - ((this.shadowLight.y / this.shadowLight.z) * CULL_HEIGHT);
+	/**
+	 * What tells the world's scene which models beside the picture lay shadows into it, or null while there are no such
+	 * shadows. To be asked for before each update of the scene.
+	 */
+	ShadowsBeside shadowsBeside(final Terrain terrain) {
+		if (!isDrawingUnitShadows()) {
+			return null;
+		}
+		prepareShadowLight();
+		this.inPicture.setTerrain(terrain);
+		return this.inPicture;
+	}
+
+	/** How far something at this place is from the middle of the picture, squared; the farthest when it is behind it. */
+	private float viewDistance(final Matrix4 viewProjection, final float x, final float y, final float z) {
 		final float[] m = viewProjection.val;
-		final float footW = (m[Matrix4.M30] * x) + (m[Matrix4.M31] * y) + (m[Matrix4.M32] * z) + m[Matrix4.M33];
-		final float tipW = (m[Matrix4.M30] * tipX) + (m[Matrix4.M31] * tipY) + (m[Matrix4.M32] * z) + m[Matrix4.M33];
-		if ((footW <= 0f) || (tipW <= 0f)) {
-			this.viewDistance = Float.MAX_VALUE;
-			return true;
+		final float w = (m[Matrix4.M30] * x) + (m[Matrix4.M31] * y) + (m[Matrix4.M32] * z) + m[Matrix4.M33];
+		if (w <= 0f) {
+			return Float.MAX_VALUE;
 		}
 		final Vector3 foot = this.viewHeap.set(x, y, z).prj(viewProjection);
-		this.viewDistance = (foot.x * foot.x) + (foot.y * foot.y);
-		final Vector3 tip = this.viewHeap2.set(tipX, tipY, z).prj(viewProjection);
-		return !(((foot.x < -CULL_EDGE) && (tip.x < -CULL_EDGE)) || ((foot.x > CULL_EDGE) && (tip.x > CULL_EDGE))
-				|| ((foot.y < -CULL_EDGE) && (tip.y < -CULL_EDGE)) || ((foot.y > CULL_EDGE) && (tip.y > CULL_EDGE)));
+		return (foot.x * foot.x) + (foot.y * foot.y);
 	}
 
 	/** Whether units cast shadows in the shape of their models onto the ground instead of round blobs. */
@@ -301,9 +313,14 @@ public class DynamicShadowManager {
 	public boolean renderUnitShadowMask(final WebGL webGL, final Scene scene, final Terrain terrain) {
 		this.casters.clear();
 		this.sceneryCasters.clear();
-		if (!this.modelShadows || !GameOptions.get().isUnitShadows()) {
+		this.drawnCasters.clear();
+		this.drawnScenery.clear();
+		if (!isDrawingUnitShadows()) {
 			disposeMask();
 			disposeReceiveMap();
+			return false;
+		}
+		if (!readyToShade(webGL)) {
 			return false;
 		}
 		if (!scene.show) {
@@ -311,16 +328,11 @@ public class DynamicShadowManager {
 		}
 		final List<ModelInstance> instances = scene.instances;
 		for (int i = 0, n = instances.size(); i < n; i++) {
-			final ModelInstance instance = instances.get(i);
-			if (instance.rendered && (instance instanceof MdxComplexInstance)) {
-				final MdxComplexInstance mdx = (MdxComplexInstance) instance;
-				if (mdx.groundShadow) {
-					this.casters.add(mdx);
-				}
-				else if (mdx.sceneryShadow) {
-					this.sceneryCasters.add(mdx);
-				}
-			}
+			addCaster(instances.get(i));
+		}
+		final List<ModelInstance> beside = scene.castersBeside;
+		for (int i = 0, n = beside.size(); i < n; i++) {
+			addCaster(beside.get(i));
 		}
 		if (this.casters.isEmpty() && this.sceneryCasters.isEmpty()) {
 			return false;
@@ -333,7 +345,7 @@ public class DynamicShadowManager {
 			while (!createMask(gl, width, height)) {
 				if (!this.maskOutOfMemory || (this.maskPart >= MASK_PART_LEAST)) {
 					Log.error("The mask of the unit shadows cannot be made; drawing without them");
-					this.modelShadows = false;
+					switchOff();
 					return false;
 				}
 				this.maskPart *= 2;
@@ -342,26 +354,16 @@ public class DynamicShadowManager {
 				height = maskSide(rect.height);
 			}
 		}
-		// the mask may be on this unit since the last frame, from which the casters' programs can read
-		gl.glActiveTexture(GL20.GL_TEXTURE0);
-		gl.glBindTexture(GL20.GL_TEXTURE_2D, 0);
-		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.maskFramebuffer);
-		gl.glViewport(0, 0, width, height);
-		gl.glDisable(GL20.GL_SCISSOR_TEST);
-		gl.glClearColor(0f, 0f, 0f, 0f);
-		gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
-		MdxShadowCaster.prepareState(gl);
 		final Matrix4 viewProjection = scene.camera.viewProjectionMatrix;
 		prepareShadowLight();
-		terrain.bindShadowHeights(this.caster, MdxShadowCaster.heightUnit());
-		this.caster.beginFrame();
-		DrawState.begin();
-		try {
-			drawCasters(webGL, this.casters, MAX_CASTERS, viewProjection, terrain, false, this.drawnCasters);
-			drawCasters(webGL, this.sceneryCasters, MAX_SCENERY, viewProjection, terrain, true, this.drawnScenery);
-		}
-		finally {
-			DrawState.end();
+		this.caster.beginFrame(this.maskPicture, viewProjection, this.shadowLight, terrain.getHeightsVersion());
+		this.caster.setFog(scene.fogSettings);
+		this.inPicture.setTerrain(terrain);
+		this.inPicture.begin(scene.camera);
+		addCasters(this.casters, MAX_CASTERS, viewProjection, terrain, false, this.drawnCasters);
+		addCasters(this.sceneryCasters, MAX_SCENERY, viewProjection, terrain, true, this.drawnScenery);
+		if (!this.caster.isAsDrawn()) {
+			drawMask(webGL, gl, viewProjection, terrain);
 		}
 		renderReceiveMap(webGL, gl, scene, terrain);
 		gl.glActiveTexture(GL20.GL_TEXTURE0);
@@ -370,11 +372,64 @@ public class DynamicShadowManager {
 		return true;
 	}
 
+	private void addCaster(final ModelInstance instance) {
+		if (instance.rendered && (instance instanceof MdxComplexInstance)) {
+			final MdxComplexInstance mdx = (MdxComplexInstance) instance;
+			if (mdx.groundShadow) {
+				this.casters.add(mdx);
+			}
+			else if (mdx.sceneryShadow) {
+				this.sceneryCasters.add(mdx);
+			}
+		}
+	}
+
+	private void drawMask(final WebGL webGL, final GL30 gl, final Matrix4 viewProjection, final Terrain terrain) {
+		// the mask may be on this unit since the last frame, from which the casters' programs can read
+		gl.glActiveTexture(GL20.GL_TEXTURE0);
+		gl.glBindTexture(GL20.GL_TEXTURE_2D, 0);
+		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.maskFramebuffer);
+		gl.glViewport(0, 0, this.maskWidth, this.maskHeight);
+		gl.glDisable(GL20.GL_SCISSOR_TEST);
+		gl.glClearColor(0f, 0f, 0f, 0f);
+		gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+		MdxShadowCaster.prepareState(gl);
+		terrain.bindShadowHeights(this.caster, MdxShadowCaster.heightUnit());
+		DrawState.begin();
+		try {
+			this.caster.drawAdded(webGL, viewProjection, this.shadowLight);
+		}
+		finally {
+			DrawState.end();
+		}
+		this.maskPicture.drawn();
+	}
+
+	/** Whether the units cast shadows in the shape of their models and the player wants them. */
+	boolean isDrawingUnitShadows() {
+		return this.modelShadows && GameOptions.get().isUnitShadows();
+	}
+
+	/** Whether anything casts a shadow in the frame whose mask was drawn last. */
+	boolean hasDrawnCasters() {
+		return !this.drawnCasters.isEmpty() || !this.drawnScenery.isEmpty();
+	}
+
+	/** The units and buildings whose shadows are in the mask. */
+	List<MdxComplexInstance> getDrawnCasters() {
+		return this.drawnCasters;
+	}
+
+	/** The trees and other scenery whose shadows are in the mask. */
+	List<MdxComplexInstance> getDrawnScenery() {
+		return this.drawnScenery;
+	}
+
 	private int maskSide(final float side) {
 		return Math.max(1, (int) Math.ceil((side * MASK_SCALE) / this.maskPart));
 	}
 
-	private void drawCasters(final WebGL webGL, final List<MdxComplexInstance> list, final int limit,
+	private void addCasters(final List<MdxComplexInstance> list, final int limit,
 			final Matrix4 viewProjection, final Terrain terrain, final boolean scenery,
 			final List<MdxComplexInstance> drawn) {
 		this.nearest.clear();
@@ -383,13 +438,14 @@ public class DynamicShadowManager {
 			final MdxComplexInstance instance = list.get(i);
 			final float x = instance.worldLocation.x;
 			final float y = instance.worldLocation.y;
-			if (shadowInView(viewProjection, x, y, terrain.getGroundHeight(x, y))) {
+			final float groundZ = terrain.getGroundHeight(x, y);
+			if (this.inPicture.isInView(instance, groundZ)) {
 				if (count == this.inView.length) {
 					this.inView = Arrays.copyOf(this.inView, count * 2);
 				}
 				this.inView[count++] = i;
 				// A positive float's bits order like the float, so the sort puts the nearest first.
-				this.nearest.add(Float.floatToIntBits(this.viewDistance));
+				this.nearest.add(Float.floatToIntBits(viewDistance(viewProjection, x, y, groundZ)));
 			}
 		}
 		if (count > limit) {
@@ -399,23 +455,15 @@ public class DynamicShadowManager {
 			}
 			count = limit;
 		}
-		// The mask is a union, so the order does not matter: casters of one model are drawn together, which keeps
-		// its geometry bound.
-		this.byModel.clear();
-		for (int i = 0; i < count; i++) {
-			this.byModel.add(System.identityHashCode(list.get(this.inView[this.nearest.get(i)]).model));
-		}
-		this.byModel.sort();
 		drawn.clear();
 		for (int i = 0; i < count; i++) {
-			final MdxComplexInstance instance = list.get(this.inView[this.nearest.get(this.byModel.get(i))]);
+			final MdxComplexInstance instance = list.get(this.inView[this.nearest.get(i)]);
 			drawn.add(instance);
 			final float groundZ = terrain.getGroundHeight(instance.worldLocation.x, instance.worldLocation.y);
 			// What is in the air has its shadow straight below it, wherever the light is.
-			final Vector3 light = (instance.worldLocation.z - groundZ) > AIRBORNE_HEIGHT ? this.straightDown
-					: this.shadowLight;
-			this.caster.draw(webGL, instance, viewProjection, light, groundZ,
-					levelUnder(terrain, instance.worldLocation.x, instance.worldLocation.y, groundZ, light), scenery);
+			final boolean inTheAir = (instance.worldLocation.z - groundZ) > AIRBORNE_HEIGHT;
+			this.caster.add(instance, inTheAir, groundZ, levelUnder(terrain, instance.worldLocation.x,
+					instance.worldLocation.y, groundZ, inTheAir ? this.straightDown : this.shadowLight), scenery);
 		}
 	}
 
@@ -431,7 +479,7 @@ public class DynamicShadowManager {
 			final BoundingBox box = instance.model.bounds.getBoundingBox();
 			final float scale = instance.worldScale.z;
 			if (box == null) {
-				choice.add(instance.worldLocation.x, instance.worldLocation.y, CULL_HEIGHT, 0f);
+				choice.add(instance.worldLocation.x, instance.worldLocation.y, UNKNOWN_HEIGHT, 0f);
 			}
 			else {
 				choice.add(instance.worldLocation.x, instance.worldLocation.y, box.max.z * scale,
@@ -466,13 +514,33 @@ public class DynamicShadowManager {
 	 * darkened where another model is between them and the light.
 	 */
 	private void renderReceiveMap(final WebGL webGL, final GL30 gl, final Scene scene, final Terrain terrain) {
-		if (!isReceiving() || (this.drawnCasters.isEmpty() && this.drawnScenery.isEmpty())
-				|| !ensureReceiveMap(gl)) {
+		if (!isReceiving() || !readyToReceive(webGL)) {
+			disposeReceiveMap();
+			return;
+		}
+		if ((this.drawnCasters.isEmpty() && this.drawnScenery.isEmpty()) || !ensureReceiveMap(gl)) {
 			return;
 		}
 		if (!fitReceiveMap(scene.camera.viewProjectionMatrix, terrain)) {
 			return;
 		}
+		this.caster.beginFrame(this.receivePicture, this.receiveClip, this.shadowLight, 0);
+		for (int i = 0, n = this.drawnCasters.size(); i < n; i++) {
+			this.caster.addDepth(this.drawnCasters.get(i), false);
+		}
+		for (int i = 0, n = this.drawnScenery.size(); i < n; i++) {
+			this.caster.addDepth(this.drawnScenery.get(i), true);
+		}
+		if (!this.caster.isAsDrawn()) {
+			drawReceiveMap(webGL, gl);
+		}
+		this.receiver.texture = this.receiveTexture;
+		this.receiver.strength = this.strength;
+		this.receiver.stamp++;
+		scene.shadowReceiver = this.receiver;
+	}
+
+	private void drawReceiveMap(final WebGL webGL, final GL30 gl) {
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.receiveFramebuffer);
 		gl.glViewport(0, 0, this.receiveSize, this.receiveSize);
 		gl.glDisable(GL20.GL_SCISSOR_TEST);
@@ -481,15 +549,9 @@ public class DynamicShadowManager {
 		// A slope facing away from the light holds its depth a little behind what the receivers read, and stays lit.
 		gl.glEnable(GL20.GL_POLYGON_OFFSET_FILL);
 		gl.glPolygonOffset(1.5f, 4f);
-		this.caster.beginFrame();
 		DrawState.begin();
 		try {
-			for (int i = 0, n = this.drawnCasters.size(); i < n; i++) {
-				this.caster.drawDepth(webGL, this.drawnCasters.get(i), this.receiveClip, false);
-			}
-			for (int i = 0, n = this.drawnScenery.size(); i < n; i++) {
-				this.caster.drawDepth(webGL, this.drawnScenery.get(i), this.receiveClip, true);
-			}
+			this.caster.drawAdded(webGL, this.receiveClip, this.shadowLight);
 		}
 		finally {
 			DrawState.end();
@@ -498,11 +560,7 @@ public class DynamicShadowManager {
 		gl.glColorMask(true, true, true, true);
 		gl.glDepthFunc(GL20.GL_LEQUAL);
 		MdxShadowCaster.prepareState(gl);
-		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.maskFramebuffer);
-		this.receiver.texture = this.receiveTexture;
-		this.receiver.strength = this.strength;
-		this.receiver.stamp++;
-		scene.shadowReceiver = this.receiver;
+		this.receivePicture.drawn();
 	}
 
 	/**
@@ -659,6 +717,8 @@ public class DynamicShadowManager {
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_MAG_FILTER, GL20.GL_NEAREST);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_WRAP_S, GL20.GL_CLAMP_TO_EDGE);
 		gl.glTexParameteri(GL20.GL_TEXTURE_2D, GL20.GL_TEXTURE_WRAP_T, GL20.GL_CLAMP_TO_EDGE);
+		// the casters' programs can read from this unit
+		gl.glBindTexture(GL20.GL_TEXTURE_2D, 0);
 		this.receiveFramebuffer = gl.glGenFramebuffer();
 		gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, this.receiveFramebuffer);
 		gl.glFramebufferTexture2D(GL20.GL_FRAMEBUFFER, GL20.GL_DEPTH_ATTACHMENT, GL20.GL_TEXTURE_2D,
@@ -678,6 +738,7 @@ public class DynamicShadowManager {
 	}
 
 	private void disposeReceiveMap() {
+		this.receivePicture.forget();
 		final GL30 gl = this.gl;
 		if (this.receiveFramebuffer == 0) {
 			return;
@@ -764,12 +825,37 @@ public class DynamicShadowManager {
 	 */
 	public void prepare(final WebGL webGL) {
 		if (this.modelShadows && GameOptions.get().isUnitShadows()) {
-			this.caster.prepare(webGL);
-			prepareComposite(webGL);
-			if (isReceiving()) {
+			if (readyToShade(webGL) && isReceiving() && readyToReceive(webGL)) {
 				ensureReceiveMap(Gdx.gl30);
 			}
 		}
+	}
+
+	/** Also in the game, where the player can switch the shadows on; without them the units have round blobs. */
+	private boolean readyToShade(final WebGL webGL) {
+		if ((this.compositeShader != null) || webGL.compileOptional("The shadows of the units", () -> {
+			this.caster.prepare(webGL);
+			prepareComposite(webGL);
+		})) {
+			return true;
+		}
+		switchOff();
+		return false;
+	}
+
+	/** The device cannot draw the shadows of the units, nor those of the point lights, which the same units cast. */
+	private void switchOff() {
+		this.modelShadows = false;
+		GameOptions.get().noteRefused(GameOptions.Feature.POINT_SHADOWS);
+	}
+
+	private boolean readyToReceive(final WebGL webGL) {
+		if (this.caster.isDepthPrepared() || webGL.compileOptional("The map of the shadows on the models",
+				() -> this.caster.prepareDepth(webGL))) {
+			return true;
+		}
+		this.receiveUnsupported = true;
+		return false;
 	}
 
 	/**
@@ -825,6 +911,7 @@ public class DynamicShadowManager {
 			this.gl.glDeleteBuffer(this.quadBuffer);
 			this.quadBuffer = 0;
 		}
+		this.caster.dispose();
 		disposeMask();
 		disposeReceiveMap();
 	}

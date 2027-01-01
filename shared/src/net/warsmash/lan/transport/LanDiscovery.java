@@ -77,11 +77,20 @@ public final class LanDiscovery implements LanLoop.Handler {
 	private final LanNetwork network;
 	private final int bindPort;
 	private final int targetPort;
+	/**
+	 * The last byte of the magic over IPv6. Versions up to 0.7.405 ignore it: they would take a game's IPv6 address in
+	 * place of the one they found it at, and could not come back to it.
+	 */
+	private static final byte IPV6_MAGIC = '6';
 	/** Games kept from announcements; a network flooded with made-up games cannot grow the list without end. */
 	private static final int MAX_GAMES = 64;
 
 	/** Of these from one address: a machine hosts one game, or a few when it is shared or behind a router. */
 	private static final int MAX_GAMES_OF_ONE = 8;
+
+	/** So many addresses {@link #searchEach} asks at a time, and the pause after them. */
+	private static final int EACH_AT_ONCE = 32;
+	private static final int EACH_PAUSE_MS = 50;
 
 	private final Map<Long, Found> games = new HashMap<Long, Found>();
 	/** Games whose host said lately that they are gone, with that time: an announcement may arrive after it. */
@@ -93,13 +102,16 @@ public final class LanDiscovery implements LanLoop.Handler {
 	/** Pictures asked for; those that were given up stay, so that a host that does not know the question is left alone. */
 	private final Map<Long, Fetch> fetches = new HashMap<Long, Fetch>();
 	private volatile Picture picture;
-	/** The last address {@link #isThisMachine} was asked about, and what it said. */
+	/** The last address {@link #isThisMachine} was asked about on this network, and what it said. */
 	private InetAddress lastAsked;
 	private boolean lastIsHere;
 	private DatagramChannel channel;
-	private SelectionKey key;
+	/** One for each network {@link #channel} does not reach. */
+	private final List<DatagramChannel> beside = new ArrayList<DatagramChannel>();
 	private Listener listener;
 	private volatile OtherHostListener otherHostListener;
+	/** When another host of the game announced here was last heard over IPv4. */
+	private long otherHostHeardAt = -1;
 	private GameInfo announced;
 	private LanLoop.Timer announceTimer;
 	private LanLoop.Timer expiryTimer;
@@ -196,37 +208,60 @@ public final class LanDiscovery implements LanLoop.Handler {
 	private void bindChannel() throws IOException {
 		// read first: a change during the bind is then seen as a change at the next check
 		final int revision = this.network.networkRevision();
-		final DatagramChannel ch = DatagramChannel.open();
+		this.channel = open(-1);
+		try {
+			for (DatagramChannel ch; (ch = open(this.beside.size())) != null;) {
+				this.beside.add(ch);
+			}
+		}
+		catch (final IOException e) {
+			// a VPN may forbid it, or the network has just gone
+			LanLog.warn("cannot search beside the system's own way", e);
+		}
+		this.lastAsked = null;
+		this.boundRevision = revision;
+		this.binds++;
+	}
+
+	/** The socket for the next network beside the system's way, null when there is none, or with -1 that for its way. */
+	private DatagramChannel open(final int next) throws IOException {
+		final DatagramChannel ch = this.loop.selectors().openDatagramChannel();
 		try {
 			ch.setOption(StandardSocketOptions.SO_REUSEADDR, Boolean.TRUE);
 			ch.setOption(StandardSocketOptions.SO_BROADCAST, Boolean.TRUE);
-			ch.bind(new InetSocketAddress(this.bindPort));
+			if (next < 0) {
+				this.network.bind(ch, null);
+			}
+			else if (!this.network.bindAlso(ch, next)) {
+				ch.close();
+				return null;
+			}
+			ch.bind(new InetSocketAddress(
+					next < 0 ? this.bindPort : ((InetSocketAddress) this.channel.getLocalAddress()).getPort()));
 			ch.configureBlocking(false);
-			this.key = ch.register(this.loop.selector(), SelectionKey.OP_READ, this);
+			ch.register(this.loop.selector(), SelectionKey.OP_READ, this);
 		}
 		catch (final IOException e) {
 			ch.close();
 			throw e;
 		}
-		this.channel = ch;
-		this.boundRevision = revision;
-		this.binds++;
+		return ch;
 	}
 
 	private void closeChannel() {
-		if (this.key != null) {
-			this.key.cancel();
-			this.key = null;
-		}
 		if (this.channel != null) {
+			this.beside.add(this.channel);
+			this.channel = null;
+		}
+		for (final DatagramChannel ch : this.beside) {
 			try {
-				this.channel.close();
+				ch.close();
 			}
 			catch (final IOException e) {
 				LanLog.warn("closing discovery socket", e);
 			}
-			this.channel = null;
 		}
+		this.beside.clear();
 	}
 
 	/**
@@ -270,6 +305,48 @@ public final class LanDiscovery implements LanLoop.Handler {
 				broadcast(new LanCodec.Search(LanProtocol.PROTOCOL_VERSION));
 			}
 		});
+	}
+
+	/**
+	 * Sends a SEARCH to every address beside this machine's own, a few at a time: many access points and hotspots keep
+	 * broadcasts from their guests and still let them reach each other.
+	 */
+	public void searchEach() {
+		this.loop.run(new Runnable() {
+			@Override
+			public void run() {
+				for (final InetAddress own : LanDiscovery.this.network.localAddresses()) {
+					if (own instanceof java.net.Inet4Address) {
+						searchBeside(own.getAddress(), 1);
+					}
+				}
+			}
+		});
+	}
+
+	private void searchBeside(final byte[] own, final int first) {
+		if (this.channel == null) {
+			return;
+		}
+		final int end = Math.min(first + EACH_AT_ONCE, 255);
+		for (int i = first; i < end; i++) {
+			if (i != (own[3] & 0xFF)) {
+				try {
+					searchAt(InetAddress.getByAddress(new byte[] { own[0], own[1], own[2], (byte) i }));
+				}
+				catch (final java.net.UnknownHostException e) {
+					throw new IllegalStateException(e);
+				}
+			}
+		}
+		if (end < 255) {
+			this.loop.schedule(EACH_PAUSE_MS, new Runnable() {
+				@Override
+				public void run() {
+					searchBeside(own, end);
+				}
+			});
+		}
 	}
 
 	/** Sends a SEARCH to one address: a host there answers if it has a game, whatever the broadcasts do. */
@@ -376,12 +453,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 	private boolean isThisMachine(final InetAddress address) {
 		if (!address.equals(this.lastAsked)) {
 			this.lastAsked = address;
-			try {
-				this.lastIsHere = java.net.NetworkInterface.getByInetAddress(address) != null;
-			}
-			catch (final java.net.SocketException e) {
-				this.lastIsHere = false;
-			}
+			this.lastIsHere = this.network.isThisMachine(address);
 		}
 		return this.lastIsHere;
 	}
@@ -393,7 +465,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 			return;
 		}
 		final int parts = (p.bytes.length + LanProtocol.PICTURE_PART_BYTES - 1) / LanProtocol.PICTURE_PART_BYTES;
-		if (request.part >= Math.max(1, parts) || !this.pictureAnswers.take()) {
+		if (request.part >= Math.max(1, parts) || !this.pictureAnswers.take(this.loop.now())) {
 			return;
 		}
 		final int start = request.part * LanProtocol.PICTURE_PART_BYTES;
@@ -546,20 +618,47 @@ public final class LanDiscovery implements LanLoop.Handler {
 	}
 
 	private void sendTo(final byte[] data, final SocketAddress to) {
+		final byte[] sent = inItsMagic(data, ((InetSocketAddress) to).getAddress());
+		sendOver(this.channel, sent, to);
+		for (final DatagramChannel ch : this.beside) {
+			sendOver(ch, sent, to);
+		}
+	}
+
+	private static void sendOver(final DatagramChannel over, final byte[] data, final SocketAddress to) {
 		try {
-			this.channel.send(ByteBuffer.wrap(data), to);
+			over.send(ByteBuffer.wrap(data), to);
 		}
 		catch (final IOException e) {
 			// no route on this interface; other targets may still work
 		}
 	}
 
+	private static byte[] inItsMagic(final byte[] data, final InetAddress to) {
+		if (!LanAddress.isIPv6(to)) {
+			return data;
+		}
+		final byte[] changed = data.clone();
+		changed[3] = IPV6_MAGIC;
+		return changed;
+	}
+
+	/**
+	 * Whether the game is known at an IPv4 address and announced there still: a host with both is heard twice, and a
+	 * game handed over can then be found by those that have IPv4 only.
+	 */
+	private boolean alsoOverIPv4(final Found known, final GameInfo info, final InetAddress from) {
+		return known != null && LanAddress.isIPv6(from) && !LanAddress.isIPv6(known.address)
+				&& known.info.hostId == info.hostId && known.info.tcpPort == info.tcpPort;
+	}
+
 	@Override
 	public void onKey(final SelectionKey k) throws IOException {
 		final byte[] buf = new byte[2048];
-		for (int i = 0; i < 32 && this.channel != null; i++) {
+		final DatagramChannel heard = (DatagramChannel) k.channel();
+		for (int i = 0; i < 32 && heard.isOpen(); i++) {
 			final ByteBuffer bb = ByteBuffer.wrap(buf);
-			final SocketAddress from = this.channel.receive(bb);
+			final SocketAddress from = heard.receive(bb);
 			if (from == null) {
 				return;
 			}
@@ -568,6 +667,12 @@ public final class LanDiscovery implements LanLoop.Handler {
 	}
 
 	private void handle(final byte[] buf, final int len, final InetSocketAddress from) {
+		if (len > 3 && LanAddress.isIPv6(from.getAddress())) {
+			if (buf[3] != IPV6_MAGIC) {
+				return;
+			}
+			buf[3] = (byte) LanProtocol.MAGIC;
+		}
 		final LanCodec.Datagram d;
 		try {
 			d = LanCodec.decodeDatagram(buf, 0, len);
@@ -579,7 +684,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 			return;
 		}
 		if (d instanceof LanCodec.Search) {
-			if (this.announced != null && this.answers.take()) {
+			if (this.announced != null && this.answers.take(this.loop.now())) {
 				try {
 					sendTo(LanCodec.encodeDatagram(new LanCodec.GameAnnounce(this.announced)), from);
 					sendTo(LanCodec.encodeDatagram(
@@ -595,17 +700,29 @@ public final class LanDiscovery implements LanLoop.Handler {
 			if (this.announced != null && info.gameId == this.announced.gameId) {
 				// its own broadcast comes back too
 				final OtherHostListener l = this.otherHostListener;
-				if (l != null && (info.hostId != this.announced.hostId || info.tcpPort != this.announced.tcpPort)) {
+				if (l != null && (info.hostId != this.announced.hostId || info.tcpPort != this.announced.tcpPort
+						|| !isThisMachine(from.getAddress()))) {
+					final long now = this.loop.now();
+					if (!LanAddress.isIPv6(from.getAddress())) {
+						this.otherHostHeardAt = now;
+					}
+					else if (this.otherHostHeardAt != -1
+							&& now - this.otherHostHeardAt < this.loop.timings().gameExpiryMs) {
+						return;
+					}
 					l.onSameGame(info, from.getAddress());
 				}
 				return;
 			}
 			final Found left = this.gone.get(info.gameId);
 			if (left != null && left.address.equals(from.getAddress()) && left.info.tcpPort == info.tcpPort
-					&& LanLoop.nowMs() - left.lastSeen < this.loop.timings().announceMs / 2) {
+					&& this.loop.now() - left.lastSeen < this.loop.timings().announceMs / 2) {
 				return;
 			}
 			final Found known = this.games.get(info.gameId);
+			if (alsoOverIPv4(known, info, from.getAddress())) {
+				return;
+			}
 			if (known == null && (this.games.size() >= MAX_GAMES || gamesFrom(from.getAddress()) >= MAX_GAMES_OF_ONE)) {
 				return;
 			}
@@ -614,7 +731,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 				info.portrait = known.info.portrait;
 			}
 			final byte[] shown = known != null && known.info.mapCrc32 == info.mapCrc32 ? known.picture : null;
-			final Found f = new Found(info, from.getAddress(), shown, LanLoop.nowMs());
+			final Found f = new Found(info, from.getAddress(), shown, this.loop.now());
 			this.games.put(info.gameId, f);
 			if (this.listener != null) {
 				this.listener.onGameFound(f);
@@ -650,7 +767,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 			this.games.remove(id);
 			this.fetches.remove(id);
 			this.gone.remove(id);
-			this.gone.put(id, new Found(f.info, f.address, null, LanLoop.nowMs()));
+			this.gone.put(id, new Found(f.info, f.address, null, this.loop.now()));
 			if (this.gone.size() > MAX_GAMES) {
 				this.gone.remove(this.gone.keySet().iterator().next());
 			}
@@ -679,7 +796,7 @@ public final class LanDiscovery implements LanLoop.Handler {
 
 	private void expire() {
 		rebindIfNetworkChanged();
-		final long limit = LanLoop.nowMs() - this.loop.timings().gameExpiryMs;
+		final long limit = this.loop.now() - this.loop.timings().gameExpiryMs;
 		this.gone.values().removeIf(f -> f.lastSeen < limit);
 		final Iterator<Map.Entry<Long, Found>> it = this.games.entrySet().iterator();
 		while (it.hasNext()) {

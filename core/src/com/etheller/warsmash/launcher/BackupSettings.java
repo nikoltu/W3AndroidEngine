@@ -13,7 +13,7 @@ import java.util.Properties;
  */
 final class BackupSettings {
 	private static final String[] CHOICES = { LauncherLanguage.KEY, LauncherKeys.KEY_EDITION, LauncherKeys.KEY_SKIN,
-			LauncherKeys.KEY_MUSIC, LauncherKeys.KEY_ANIMATED, LauncherKeys.KEY_UPDATE_CHECK,
+			LauncherKeys.KEY_MUSIC, LauncherKeys.KEY_ANIMATED, LauncherKeys.KEY_INTROS, LauncherKeys.KEY_UPDATE_CHECK,
 			LauncherKeys.KEY_DIFFICULTY, LauncherKeys.KEY_OPTIONS };
 	private static final String[] DEVICE_CHOICES = { LauncherKeys.KEY_GRAPHICS, LauncherKeys.KEY_TEXTURE_SIZE,
 			LauncherKeys.KEY_RENDER_SCALE };

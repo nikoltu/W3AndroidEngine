@@ -1,5 +1,7 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities;
 
+import java.util.EnumSet;
+
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -14,6 +16,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehavior
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.behaviors.CBehaviorAttackMove;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CAttackType;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.CUnitAttack;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
@@ -118,7 +121,8 @@ public class CAbilityAttack extends AbstractCAbility {
 					receiver.targetOk(target);
 				}
 				else if ((orderId == OrderIds.attack) && game.isScriptOrder() && (unit.getMoveBehavior() != null)
-						&& isUnseenOnly(game, unit, target)) {
+						&& (isUnseenOnly(game, unit, target)
+								|| ((lastUnavailableAttack != null) && isMechanicalOnly(target)))) {
 					receiver.targetOk(target);
 				}
 				else if (lastUnavailableAttack != null) {
@@ -173,19 +177,35 @@ public class CAbilityAttack extends AbstractCAbility {
 	}
 
 	/**
+	 * Measured on 1.29: a script attack order on a living unit that is targeted as "mechanical" and nothing else, which no
+	 * weapon can hit, is accepted; the unit walks to where the target stood at the order and then drops the order.
+	 */
+	private static boolean isMechanicalOnly(final CWidget target) {
+		if (!(target instanceof CUnit) || target.isDead()) {
+			return false;
+		}
+		final EnumSet<CTargetType> targetedAs = ((CUnit) target).getTargetedAs();
+		return (targetedAs.size() == 1) && targetedAs.contains(CTargetType.MECHANICAL);
+	}
+
+	/**
 	 * True when a script attack order on this unit or destructable is followed as an attack-move to where the target
 	 * stands: no weapon of the unit can hit it (air, ground, building, tree, invulnerable). Measured on 1.29: the order
 	 * is accepted, raises a point order (not a target order) and the unit walks there, acquiring enemies on the way;
-	 * it does not close in on the target to attack it.
+	 * it does not close in on the target to attack it. So does a unit without any weapon with a unit it is sent against.
 	 */
 	public static boolean isFollowedAsPoint(final CSimulation game, final CUnit unit, final CWidget target) {
+		if (unit.getCurrentAttacks().isEmpty()) {
+			return (target != unit) && (target instanceof CUnit) && !target.isDead()
+					&& (unit.getMoveBehavior() != null);
+		}
 		if ((target == unit) || !((target instanceof CUnit) || (target instanceof CDestructable))
 				|| (unit.getAttackMoveBehavior() == null)) {
 			return false;
 		}
 		if ((target instanceof CDestructable) && ((CDestructable) target).isInvulnerable()
 				&& !((CDestructable) target).isDead()) {
-			return !unit.getCurrentAttacks().isEmpty();
+			return true;
 		}
 		CUnitAttack lastAttack = null;
 		for (final CUnitAttack attack : unit.getCurrentAttacks()) {
@@ -195,6 +215,12 @@ public class CAbilityAttack extends AbstractCAbility {
 			lastAttack = attack;
 		}
 		return (lastAttack != null) && scriptFollowableMismatch(game, unit, target, lastAttack);
+	}
+
+	/** Whether the target is nearer than the unit can shoot, so that the unit backs off when it is ordered to attack it. */
+	public static boolean isTooNear(final CUnit unit, final CWidget target) {
+		return (unit.getMinimumAttackRange() > 0) && !unit.isMovementDisabled()
+				&& (unit.distance(target) < unit.getMinimumAttackRange());
 	}
 
 	private static boolean scriptFollowableMismatch(final CSimulation game, final CUnit unit, final CWidget target,
@@ -221,6 +247,7 @@ public class CAbilityAttack extends AbstractCAbility {
 			final AbilityTargetCheckReceiver<AbilityPointTarget> receiver) {
 		switch (orderId) {
 		case OrderIds.attack:
+		case OrderIds.attackonce:
 			receiver.targetOk(target);
 			break;
 		case OrderIds.attackground:
@@ -264,6 +291,7 @@ public class CAbilityAttack extends AbstractCAbility {
 	}
 
 	@Override
+	@NothingEachStep
 	public void onTick(final CSimulation game, final CUnit unit) {
 	}
 
@@ -296,7 +324,7 @@ public class CAbilityAttack extends AbstractCAbility {
 				// a building cannot walk to what it cannot attack
 				return caster.pollNextOrderBehavior(game);
 			}
-			if (isUnseenOnly(game, caster, target)) {
+			if (isUnseenOnly(game, caster, target) || isMechanicalOnly(target)) {
 				behavior = caster.getMoveBehavior().reset(OrderIds.attack,
 						new AbilityPointTarget(target.getX(), target.getY()));
 			}
@@ -312,6 +340,7 @@ public class CAbilityAttack extends AbstractCAbility {
 			final boolean autoOrder, final AbilityPointTarget point) {
 		switch (orderId) {
 		case OrderIds.attack:
+		case OrderIds.attackonce:
 			if (caster.getAttackMoveBehavior() == null) {
 				return caster.pollNextOrderBehavior(game);
 			}

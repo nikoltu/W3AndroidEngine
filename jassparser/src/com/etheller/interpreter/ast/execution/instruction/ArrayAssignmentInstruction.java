@@ -20,7 +20,10 @@ public class ArrayAssignmentInstruction implements JassInstruction {
 		final JassValue value = thread.stackFrame.pop();
 		final JassValue index = thread.stackFrame.pop();
 		final JassValue array = thread.stackFrame.pop();
+		run(thread, array, index, value);
+	}
 
+	void run(final JassThread thread, final JassValue array, final JassValue index, final JassValue value) {
 		if ((array instanceof ArrayJassValue) && (index instanceof IntegerJassValue)) {
 			((ArrayJassValue) array).set(thread.globalScope, ((IntegerJassValue) index).getValue(), value);
 			return;

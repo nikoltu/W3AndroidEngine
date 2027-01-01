@@ -9,12 +9,15 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -28,8 +31,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.etheller.warsmash.BuildInfo;
 import com.etheller.warsmash.datasources.FolderDataSource;
+import com.etheller.warsmash.testing.TestArchive;
 import com.etheller.warsmash.testing.Waiting;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.util.ManyFiles;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedGame;
@@ -101,8 +106,13 @@ class LargeFoldersTest {
 
 	private byte[] replay(final int seconds, final int mapChecksum, final long mapSize, final int dataChecksum)
 			throws IOException {
+		return replay(seconds, mapChecksum, mapSize, dataChecksum, 5L);
+	}
+
+	private byte[] replay(final int seconds, final int mapChecksum, final long mapSize, final int dataChecksum,
+			final long recorded) throws IOException {
 		final CReplayHeader header = new CReplayHeader(GameReplays.engineVersion(), BuildInfo.UNKNOWN_COMMIT, false, MAP,
-				mapChecksum, mapSize, dataChecksum, 5L, 7, 0, 1.0f, CMapDifficulty.NORMAL,
+				mapChecksum, mapSize, dataChecksum, recorded, 7, 0, 1.0f, CMapDifficulty.NORMAL,
 				GameReplays.CHECKSUM_INTERVAL, Collections.emptyList(), new byte[] { 1, 2, 3 }, 0, false,
 				CReplay.SIMULATION_VERSION);
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -181,6 +191,59 @@ class LargeFoldersTest {
 		}
 	}
 
+	/** The maps of the replays are megabytes each: one that was there before the game, as large as its map, is it. */
+	@Test
+	void aMapThatIsOlderThanTheGameIsNotReadForTheListOfReplays() throws Exception {
+		final File map = new File(this.data, "Maps/Here.w3x");
+		Files.write(map.toPath(), map());
+		stop();
+		start();
+		final CRC32 crc = new CRC32();
+		crc.update(map());
+		final int data = GameReplays.dataChecksum(new FolderDataSource(this.data.toPath()));
+		final long played = System.currentTimeMillis() - 100_000;
+		assertTrue(replayFile(0).getParentFile().mkdirs());
+		Files.write(replayFile(0).toPath(), replay(60, (int) crc.getValue(), map().length, data, played));
+		Files.write(replayFile(1).toPath(), replay(60, 1, 10, data, played));
+		// Other bytes tell whether it was read.
+		Files.write(map.toPath(), new byte[map().length]);
+		assertTrue(map.setLastModified(played - 50_000));
+		assertEquals("[r0]", playable());
+		// Replaced after the game, whatever its size is.
+		assertTrue(map.setLastModified(played + 50_000));
+		assertEquals("[]", playable());
+	}
+
+	/** The rows show when a game was played: copied from another device, the files are all of one time. */
+	@Test
+	void theLatestGameIsFirstWhateverTheTimesOfTheFilesAre() throws Exception {
+		assertTrue(replayFile(0).getParentFile().mkdirs());
+		final long now = System.currentTimeMillis();
+		final int[] daysAgo = { 5, 1, 9, 3, 3 };
+		for (int i = 0; i < daysAgo.length; i++) {
+			Files.write(replayFile(i).toPath(), replay(60, 1, 1, 1, now - (daysAgo[i] * 86_400_000L)));
+			assertTrue(replayFile(i).setLastModified(now - (i * 60_000L)));
+		}
+		// Played with the clock set ahead: older than all that were made since.
+		Files.write(replayFile(5).toPath(), replay(60, 1, 1, 1, now + 86_400_000L));
+		Files.write(new File(replayFile(0).getParentFile(), "LastReplay.wsr").toPath(), replay(60, 1, 1, 1, 5));
+		final StringBuilder names = new StringBuilder();
+		for (final GameCatalog.ReplayEntry entry : replays()) {
+			names.append(entry.name).append(' ');
+		}
+		assertEquals("LastReplay r1 r3 r4 r0 r2 r5 ", names.toString());
+	}
+
+	private String playable() throws Exception {
+		final TreeSet<String> names = new TreeSet<>();
+		for (final GameCatalog.ReplayEntry entry : replays()) {
+			if (entry.unplayable == null) {
+				names.add(entry.name);
+			}
+		}
+		return names.toString();
+	}
+
 	/** What was kept is no more than a help: damaged anywhere, the replays are read again. */
 	@Test
 	void aDamagedMemoryOfTheReplaysIsMadeAgain() throws Exception {
@@ -222,6 +285,46 @@ class LargeFoldersTest {
 			maps.add(entry.mapFile + " " + entry.gameTime);
 		}
 		assertEquals("[Maps/Other.w3x 99.0, Maps/Test.w3x 12.0]", maps.toString());
+	}
+
+	/** A name typed on another device can have its accents as letters of their own. */
+	@Test
+	void savedGamesAreFoundWithoutCapitalsAndAccents() {
+		final List<GameCatalog.SaveEntry> saves = new ArrayList<>();
+		for (final String name : new String[] { "\u00c9t\u00e9 1", "E\u0301te\u0301 2", "\u0411\u043e\u0439", "Winter" }) {
+			saves.add(new GameCatalog.SaveEntry(ManyFiles.Facts.of(new File(name + ".w3z"))));
+		}
+		assertEquals(2, GameCatalog.savesWith(saves, " ete").size());
+		assertEquals(2, GameCatalog.savesWith(saves, "\u00e9T\u00c9").size());
+		assertEquals(1, GameCatalog.savesWith(saves, "\u0431\u043e\u0438\u0306").size());
+		assertEquals(0, GameCatalog.savesWith(saves, "summer").size());
+		assertEquals(4, GameCatalog.savesWith(saves, " ").size());
+	}
+
+	/** A tap on a map of many megabytes shows what a few of its files say; the rest of them stays on the card. */
+	@Test
+	void aMapsPreviewDoesNotReadTheWholeMap() throws Exception {
+		final Map<String, byte[]> files = new LinkedHashMap<>();
+		files.put("war3map.w3i", MapDownloadsTest.information("Large", ""));
+		files.put("war3map.j", "function main takes nothing returns nothing\nendfunction\n".getBytes(StandardCharsets.UTF_8));
+		files.put("war3mapImported\\music.mp3", new byte[1 << 20]);
+		Files.write(new File(this.data, "Maps/large.w3x").toPath(), TestArchive.archive(files));
+		this.catalog.close();
+		final DataTable ini = new DataTable(StringBundle.EMPTY);
+		this.catalog = new GameCatalog(ini, "", new File(this.temp, "Save"), () -> "Player", null, Runnable::run,
+				new FolderDataSource(this.data.toPath()) {
+					@Override
+					public ByteBuffer read(final String path) throws IOException {
+						if (path.endsWith(".w3x")) {
+							throw new IOException("all of " + path + " is read");
+						}
+						return super.read(path);
+					}
+				});
+		final GameCatalog.MapDetails details = ask(done -> this.catalog.mapDetails("Maps\\large.w3x", done));
+		assertEquals("Large", details.name);
+		assertEquals(MapIssue.NO_TERRAIN, details.issue);
+		assertEquals(MapIssue.NO_TERRAIN, LargeFoldersTest.<MapIssue>ask(done -> this.catalog.mapIssue("Maps\\large.w3x", done)));
 	}
 
 	private static void assertSaves(final List<GameCatalog.SaveEntry> saves) {
@@ -321,5 +424,67 @@ class LargeFoldersTest {
 		stop();
 		start();
 		assertEquals(MAPS + 1, ask(this.catalog::maps).size());
+	}
+
+	private File mapIn(final int folder, final String name, final String title, final boolean melee) throws IOException {
+		final File map = new File(this.data, "Maps/Custom/f" + folder + "/" + name + ".w3x/war3map.w3i");
+		assertTrue(map.getParentFile().mkdirs());
+		final byte[] information = MapDownloadsTest.information(title, "");
+		if (melee) {
+			// behind the version, two numbers, four texts and the camera's and the size's fourteen numbers
+			information[12 + title.getBytes(StandardCharsets.UTF_8).length + 4 + 56] = 4;
+		}
+		Files.write(map.toPath(), information);
+		return map;
+	}
+
+	private static void delete(final File map) {
+		assertTrue(map.delete());
+		assertTrue(map.getParentFile().delete());
+	}
+
+	/** Maps in thirty folders, one of them under two names and in another folder too, as the map page goes through them. */
+	@Test
+	void thousandsOfMapsAreSearchedSortedIntoFoldersAndFollowTheirFiles() throws Exception {
+		final List<File> files = new ArrayList<>();
+		for (int i = 3; i < MAPS; i++) {
+			files.add(mapIn(i % 30, "m" + i, "Долина " + i, (i % 2) == 0));
+		}
+		mapIn(1, "same", "Twin", true);
+		mapIn(1, "other", "Twin", true);
+		mapIn(2, "same", "Twin", true);
+		final List<GameCatalog.MapEntry> maps = ask(this.catalog::maps);
+		assertEquals(MAPS, maps.size());
+		final TreeSet<String> labels = new TreeSet<>();
+		for (final GameCatalog.MapEntry map : maps) {
+			assertTrue(labels.add(map.label), map.label);
+		}
+		final MapFolders.Folder top = this.catalog.mapFolders();
+		final MapFolders.Folder open = MapFolders.open(top, "o/custom/f7", null);
+		assertEquals("o/custom/f7", open.id);
+		final MapFilter filter = new MapFilter();
+		assertEquals(100, filter.rows(top, open).stream().filter(row -> row.kind == MapFolders.Kind.MAP).count());
+		filter.setText("TWIN");
+		assertEquals(3, filter.rows(top, open).size());
+		filter.setText("долина 2999");
+		final List<MapFolders.Row> found = filter.rows(top, open);
+		assertEquals(1, found.size());
+		assertFalse(ask((final Consumer<GameCatalog.MapDetails> done) -> this.catalog.mapDetails(found.get(0).map.path, done)).melee);
+		filter.setText("долина 2998");
+		final String melee = filter.rows(top, open).get(0).map.path;
+		final GameCatalog.MapDetails details = ask(done -> this.catalog.mapDetails(melee, done));
+		assertTrue(details.melee);
+
+		// Ten go, the shown one among them, and one comes while the page is open.
+		for (int i = 0; i < 10; i++) {
+			delete(files.remove(files.size() - 1));
+		}
+		mapIn(7, "new", "New", false);
+		final List<GameCatalog.MapEntry> after = ask(this.catalog::maps);
+		assertEquals((MAPS - 10) + 1, after.size());
+		assertTrue(filter.rows(this.catalog.mapFolders(), open).isEmpty());
+		filter.setText("new");
+		assertEquals(1, filter.rows(this.catalog.mapFolders(), open).size());
+		assertFalse(melee.equals(CampaignChoice.chosenMap(melee, after)));
 	}
 }

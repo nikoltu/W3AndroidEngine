@@ -15,6 +15,7 @@ public final class UploadStaging {
 
 	private static OffHeapBlock kept;
 	private static OffHeapBlock oversized;
+	private static boolean used;
 
 	private UploadStaging() {
 	}
@@ -40,12 +41,25 @@ public final class UploadStaging {
 				kept = OffHeapBlock.allocate(KEPT_BYTES);
 			}
 			block = kept;
+			used = true;
 		}
 		final ByteBuffer buffer = block.buffer();
 		buffer.clear();
 		buffer.put(data, offset, length);
 		buffer.flip();
 		return buffer.order(ByteOrder.nativeOrder());
+	}
+
+	/**
+	 * To be called every few seconds between two frames: gives the kept buffer back once nothing was uploaded through
+	 * it since the last call. A game uploads most of its textures while it loads and hardly any for long times after.
+	 */
+	public static void releaseIdle() {
+		if (!used && (kept != null)) {
+			kept.free();
+			kept = null;
+		}
+		used = false;
 	}
 
 	/** Lets an upload bigger than the kept buffer give its memory back. */

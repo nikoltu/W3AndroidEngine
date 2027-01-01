@@ -213,6 +213,22 @@ class HeroArenaRouterTest {
 	}
 
 	@Test
+	void aTapCountsBesideTheStickAndAFingerThatRestsOnTheField() {
+		start(TouchLayout.HERO_ARENA);
+		send(0, PointerEvent.Action.DOWN, 230, 500, 1000);
+		send(1, PointerEvent.Action.DOWN, 900, 300, 1010);
+		send(1, PointerEvent.Action.MOVE, 902, 301, 1500);
+		this.calls.clear();
+		send(2, PointerEvent.Action.DOWN, 700, 300, 1600);
+		send(2, PointerEvent.Action.UP, 700, 300, 1650);
+		assertEquals(1, this.calls.stream().filter("touchDown"::equals).count(), this.calls.toString());
+		this.calls.clear();
+		send(1, PointerEvent.Action.UP, 902, 301, 1700);
+		assertFalse(this.calls.contains("touchDown"), this.calls.toString());
+		send(0, PointerEvent.Action.UP, 230, 500, 1800);
+	}
+
+	@Test
 	void aFingerThatRestsOnAHeroOfTheBarOnlyHoldsItsTip() {
 		start(TouchLayout.HERO_ARENA);
 		this.barSlot = 3;

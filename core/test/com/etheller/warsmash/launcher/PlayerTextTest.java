@@ -11,11 +11,13 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -42,6 +44,9 @@ class PlayerTextTest {
 	private static final Set<String> SHOWN = names("setText text fittedText label fitLabel drawText drawCentered "
 			+ "textColored setTitle setHint setContentTitle setContentText showMessage showQuestion makeText showLine "
 			+ "displayTimedText showGameMessage setTooltipText setContentDescription notice lines hint");
+	/** Such a call with a string of its own, not one handed to another call inside it. */
+	private static final Pattern SHOWING = Pattern.compile("\\b(" + String.join("|", SHOWN)
+			+ ")\\([^();\"]*\"((?:[^\"\\\\\\n]|\\\\.)*)\"");
 	/** Calls whose strings nobody reads on the screen: logs, errors of the program, names and searches. */
 	private static final Set<String> SILENT = names("d i w e wtf v warn info error debug log trace println printf note "
 			+ "smashString decoratedString relabel super getDecoratedString getFrameByName createFrame createFrameByType compile equals equalsIgnoreCase "
@@ -51,11 +56,13 @@ class PlayerTextTest {
 
 	/** What a developer reads: reports, logs, counters, a tool without a screen; and what only the graphics driver does. */
 	private static final Set<String> ENGLISH_FILES = names("ProblemReport CrashReport SessionLog AndroidSessionLog ExitLogs "
-			+ "MemoryState ReportNotes MapIssue DataManifest NameListing LanHeadless LanDesyncReport PerfIndicator "
+			+ "MemoryState ReportNotes MapIssue DataManifest NameListing LanHeadless LanDesyncReport LanStateDumps StateDumpDiff PerfIndicator MapFileException CampaignAnswers "
 			+ "BackdropTransition");
 
 	/** Texts that stay as they are. */
 	private static final Set<String> ALLOWED = new HashSet<>(Arrays.asList(
+			// the reason of a failed game, as the game itself writes it: the launcher reads it and says it in the player's language
+			"LauncherScreen:  (not in the game data)",
 			// Names: a key, products, the languages in their own words, sites.
 			"ControlGroupBar: Shift", "HudLayoutEditor: Shift", "TouchLayoutView: Shift", "LanPage: LAN", "LobbyPage: LAN",
 			"LauncherLanguage: Español (España)", "LauncherLanguage: Español (Latinoamérica)",
@@ -169,6 +176,53 @@ class PlayerTextTest {
 		}
 		final String plain = text.replaceAll("\\\\[ntr\"\\\\]", " ").replaceAll("\\|[cC]\\p{XDigit}{8}|\\|[rRnN]", "");
 		return PROSE.matcher(plain).find() || (SHOWN.contains(nearest) && WORD.matcher(plain).find());
+	}
+
+	/** The words of the strings in the calls that put them on the screen, in a source that is mostly not interface. */
+	private static List<String> shownIn(final String source) {
+		final List<String> texts = new ArrayList<>();
+		final Matcher call = SHOWING.matcher(source);
+		while (call.find()) {
+			if (WORD.matcher(call.group(2)).find() && !call.group(2).contains("\\\\")) {
+				texts.add(call.group(2));
+			}
+		}
+		return texts;
+	}
+
+	@Test
+	void aLiteralInACallThatShowsItIsFound() {
+		assertEquals(Arrays.asList("Hello", " gold"), shownIn("log(\"no\"); ui.setText(label, \"Hello\");"
+				+ "frame.setText(label, count + \" gold\"); setText(name(\"KEY\")); drawText(\"1 / 2\");"));
+	}
+
+	/** The simulation, the readers and the renderer have no words of their own for a label either. */
+	@Test
+	void noOtherPackageShowsAStringOfTheCode() throws IOException {
+		final List<String> wrong = new ArrayList<>();
+		int read = 0;
+		for (final String root : new String[] { "src", "../shared/src", "../desktop/src", "../lua/src" }) {
+			if (!new File(root).isDirectory()) {
+				continue;
+			}
+			try (Stream<Path> files = Files.walk(new File(root).toPath())) {
+				for (final Path file : files.filter(path -> path.toString().endsWith(".java"))
+						.collect(Collectors.toList())) {
+					final String path = file.toString().replace('\\', '/');
+					// The model viewer of the developers has no translation; the reader of particles names its fields.
+					if (path.contains("/desktop/editor/") || path.endsWith("/EventObjectEmitterObject.java")
+							|| Arrays.stream(SOURCES).anyMatch(path::startsWith)) {
+						continue;
+					}
+					read++;
+					for (final String text : shownIn(new String(Files.readAllBytes(file), StandardCharsets.UTF_8))) {
+						wrong.add(file.getFileName() + ": " + text);
+					}
+				}
+			}
+		}
+		assertTrue(read > 1000, "read only " + read + " files");
+		assertEquals(Collections.emptyList(), wrong);
 	}
 
 	@Test

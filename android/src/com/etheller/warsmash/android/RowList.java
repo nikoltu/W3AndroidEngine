@@ -1,7 +1,9 @@
 package com.etheller.warsmash.android;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 import android.content.Context;
@@ -10,6 +12,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.ScrollView;
 
+import com.etheller.warsmash.launcher.MapFolders;
 import com.etheller.warsmash.launcher.RowWindow;
 
 /**
@@ -25,6 +28,7 @@ final class RowList extends ViewGroup implements ViewTreeObserver.OnScrollChange
 	private final Marker marker;
 	private final List<Supplier<View>> makers = new ArrayList<>();
 	private final List<Integer> heights = new ArrayList<>();
+	private final Map<Integer, MapFolders.Row> folders = new LinkedHashMap<>();
 	private RowWindow window = new RowWindow(new int[0]);
 	/** The views of the rows that have one, by row. */
 	private View[] views = new View[0];
@@ -41,8 +45,15 @@ final class RowList extends ViewGroup implements ViewTreeObserver.OnScrollChange
 		removeAllViews();
 		this.makers.clear();
 		this.heights.clear();
+		this.folders.clear();
 		this.chosen = -1;
 		rowsAdded();
+	}
+
+	/** Adds a folder's row, which {@link #revealWayBack} finds again. */
+	void addFolder(final int height, final MapFolders.Row folder, final Supplier<View> maker) {
+		this.folders.put(count(), folder);
+		add(height, maker);
 	}
 
 	/** Adds a row of this height in screen pixels; the list shows it after {@link #rowsAdded}. */
@@ -83,6 +94,16 @@ final class RowList extends ViewGroup implements ViewTreeObserver.OnScrollChange
 				LauncherViews.reveal(this, this.window.top(row), this.heights.get(row));
 			}
 		});
+	}
+
+	/** Brings the row into view that leads to the folder one came from; nothing when none does. */
+	void revealWayBack(final String from) {
+		for (final Map.Entry<Integer, MapFolders.Row> row : this.folders.entrySet()) {
+			if (row.getValue().leadsTo(from)) {
+				reveal(row.getKey());
+				return;
+			}
+		}
 	}
 
 	@Override

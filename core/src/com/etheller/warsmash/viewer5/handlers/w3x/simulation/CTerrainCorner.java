@@ -19,4 +19,10 @@ public class CTerrainCorner extends Corner {
 	public CTerrainCorner(final Corner corner) {
 		super(corner);
 	}
+
+	public CTerrainCorner(final float groundHeight, final float waterHeight, final int flags, final int groundTexture,
+			final int groundVariation, final int cliffTexture, final int cliffVariation, final int layerHeight) {
+		super(groundHeight, waterHeight, flags, groundTexture, groundVariation, cliffTexture, cliffVariation,
+				layerHeight);
+	}
 }

@@ -87,6 +87,9 @@ public class CBehaviorRoot extends CAbstractRangedBehavior {
 
 	@Override
 	protected CBehavior update(final CSimulation simulation, final boolean withinFacingWindow) {
+		if ((this.rootFinishTick == -1) && this.abilityRoot.isLost(this.unit)) {
+			return this.unit.pollNextOrderBehavior(simulation);
+		}
 		final float duration = this.abilityRoot.getDuration();
 		if (this.rootStartTick == -1) {
 			// The point of a game saved earlier may not be on the grid.

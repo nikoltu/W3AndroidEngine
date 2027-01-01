@@ -114,7 +114,12 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
 	void setMusicVolume(int volume);
 
+	/** The loudness of the thematic music alone, 0 to 127. */
+	void setThematicMusicVolume(int volume);
+
 	void setMusicPlayPosition(int millisecs);
+
+	void setThematicMusicPlayPosition(int millisecs);
 
 	Scene getUiScene();
 
@@ -198,6 +203,10 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 	default void touchScroll(final float right, final float up) {
 	}
 
+	/** One of two fingers that zoomed has lifted. */
+	default void touchZoomEnd() {
+	}
+
 	default void touchStick(final float right, final float up, final boolean held) {
 	}
 
@@ -268,15 +277,24 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 
 	void showInterface(boolean show, float fadeDuration);
 
+	/** BlzHideOriginFrames is about to take the game's own frames away. */
+	default void originFramesHidden() {
+	}
+
 	/** A script shows the game's own frames again after BlzHideOriginFrames. */
 	default void originFramesShown() {
+	}
+
+	/** The script showed one of the frames that BlzHideOriginFrames had hidden. */
+	default void originFrameShownAgain() {
 	}
 
 	void setCinematicScene(int portraitUnitId, CPlayerColor color, String speakerTitle, String text,
 			float sceneDuration, float voiceoverDuration);
 
 	/** A script started the sound file of a dialogue line, which the portrait of a scene may lip sync to. */
-	default void dialogueSoundStarted(final String soundPath) {
+	default void dialogueSoundStarted(final String soundPath, final String facialLabel,
+			final String facialSetPath) {
 	}
 
 	void enableUserControl(boolean value);

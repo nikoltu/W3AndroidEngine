@@ -67,6 +67,7 @@ public class CAbilityOverlayedMinableMine extends CAbilityOverlayedMine implemen
 				if (getGold() > 0) {
 					goldMined = Math.min(getGold(), activeMiner.getGoldCapacity());
 					setGold(getGold() - goldMined);
+					game.goldMined(activeMiner.getMiner(), getGold() + goldMined, getGold());
 				}
 				else {
 					goldMined = 0;

@@ -132,6 +132,7 @@ final class LauncherDialogs extends LauncherViews {
 		else {
 			this.dialog = scrim;
 		}
+		speakTop();
 		if (selected > 0) {
 			scroll.post(() -> scroll.scrollTo(0, px(selected * itemH) - ((scroll.getHeight() - px(itemH)) / 2)));
 		}
@@ -169,6 +170,7 @@ final class LauncherDialogs extends LauncherViews {
 			final CharSequence name = LauncherKit.glueText(names[i]);
 			swatch.setContentDescription(name);
 			swatch.setTooltipText(name);
+			Spoken.radio(swatch, () -> choice == selected, (taken == null) || !taken[i] || (i == selected));
 			if ((taken != null) && taken[i] && (i != selected)) {
 				swatch.setAlpha(TAKEN_ALPHA);
 				swatch.setLongClickable(true);
@@ -234,6 +236,7 @@ final class LauncherDialogs extends LauncherViews {
 		}
 		this.dialog = scrim;
 		this.openBox = box;
+		speakTop();
 		return box;
 	}
 
@@ -325,6 +328,23 @@ final class LauncherDialogs extends LauncherViews {
 				new Runnable[] { null, this.activity::leaveLauncher }, this.activity.art.bitmap(SkinArt.QUESTION));
 	}
 
+	/**
+	 * A screen reader goes through the open menu or dialog alone, not on into the page it covers. The scrim and the box
+	 * take taps without being controls: only what stands in them is read.
+	 */
+	void speakTop() {
+		final View top = this.menu != null ? this.menu : this.dialog;
+		for (int i = 0; i < this.activity.root.getChildCount(); i++) {
+			final View child = this.activity.root.getChildAt(i);
+			child.setImportantForAccessibility(child == top ? View.IMPORTANT_FOR_ACCESSIBILITY_NO
+					: top != null ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+							: View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+		}
+		if (this.openBox != null) {
+			this.openBox.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		}
+	}
+
 	/** Closes the menu that is open, over a dialog or by itself. */
 	private void closeMenu() {
 		if (this.menu == null) {
@@ -333,6 +353,7 @@ final class LauncherDialogs extends LauncherViews {
 		}
 		this.activity.root.removeView(this.menu);
 		this.menu = null;
+		speakTop();
 	}
 
 	/** What the back button does to an open dialog: its menu closes first, and one that has to be answered stays. */
@@ -355,6 +376,7 @@ final class LauncherDialogs extends LauncherViews {
 			this.activity.root.removeView(this.dialog);
 			this.dialog = null;
 		}
+		speakTop();
 		if (this.dialogField != null) {
 			this.activity.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN);
 		}

@@ -14,22 +14,28 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.unit.StateModBuffTy
  * Stops the attack kinds named by the ability's "Attacks Prevented" bits (1 melee, 2 ranged, 4 special, 8 spells).
  */
 public class CBuffCloud extends CBuffTimed {
-	private final List<StateModBuff> disables = new ArrayList<>();
+	private final List<StateModBuff> disables;
 
 	public CBuffCloud(final int handleId, final War3ID alias, final float duration, final int attacksPrevented) {
 		super(handleId, alias, alias, duration);
+		this.disables = disables(attacksPrevented);
+	}
+
+	public static List<StateModBuff> disables(final int attacksPrevented) {
+		final List<StateModBuff> disables = new ArrayList<>();
 		if ((attacksPrevented & 1) != 0) {
-			this.disables.add(new StateModBuff(StateModBuffType.DISABLE_MELEE_ATTACK, 1));
+			disables.add(new StateModBuff(StateModBuffType.DISABLE_MELEE_ATTACK, 1));
 		}
 		if ((attacksPrevented & 2) != 0) {
-			this.disables.add(new StateModBuff(StateModBuffType.DISABLE_RANGED_ATTACK, 1));
+			disables.add(new StateModBuff(StateModBuffType.DISABLE_RANGED_ATTACK, 1));
 		}
 		if ((attacksPrevented & 4) != 0) {
-			this.disables.add(new StateModBuff(StateModBuffType.DISABLE_SPECIAL_ATTACK, 1));
+			disables.add(new StateModBuff(StateModBuffType.DISABLE_SPECIAL_ATTACK, 1));
 		}
 		if ((attacksPrevented & 8) != 0) {
-			this.disables.add(new StateModBuff(StateModBuffType.DISABLE_SPELLS, 1));
+			disables.add(new StateModBuff(StateModBuffType.DISABLE_SPELLS, 1));
 		}
+		return disables;
 	}
 
 	@Override

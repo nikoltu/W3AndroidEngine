@@ -38,6 +38,83 @@ class LanRejoinTest {
 	@TempDir
 	File tmp;
 
+	/** The host has the line, but the link breaks before it can say so; no turn of the game has been played yet. */
+	@Test
+	void aLineTheHostHadBeforeTheLinkBrokeIsHeardOnce() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		this.env.startGame(a, b);
+		waitFor("the start", () -> a.rec.go && b.rec.go);
+		final List<String> said = new java.util.ArrayList<>();
+		for (int round = 0; round < 3; round++) {
+			final int before = a.rec.rejoins;
+			final int heard = said.size();
+			final int cuts = a.rec.disconnects.size();
+			final LanFaultInjector f = new LanFaultInjector(round);
+			a.loop.setFaultInjector(f);
+			f.setDelay(400, 0);
+			said.add("line " + round);
+			a.client.chat(LanProtocol.CHAT_ALL, "line " + round);
+			waitFor("the line", () -> b.rec.chats.size() > heard);
+			f.cut();
+			waitFor("cut seen", () -> a.rec.disconnects.size() > cuts);
+			f.setDelay(0, 0);
+			a.client.reconnect();
+			waitFor("back", () -> a.rec.rejoins > before);
+		}
+		LanTestSupport.sleep(300);
+		assertEquals(said, b.rec.chats.stream().map(c -> c.text).collect(java.util.stream.Collectors.toList()));
+	}
+
+	/** What a watcher says while its link is gone or just before that is heard once by everybody, and in its order. */
+	@Test
+	void whatAWatcherSaysWhileItsLinkBreaksIsHeardOnceAndInOrder() throws Exception {
+		this.env.startHost();
+		final Node a = this.env.joinAndWait("A");
+		final Node b = this.env.joinAndWait("B");
+		final LanClient.Config config = LanTestSupport.clientConfig("Watcher");
+		config.wantedRole = LanProtocol.ROLE_REFEREE;
+		final Node watcher = this.env.join(config);
+		waitFor("the watcher", () -> watcher.rec.welcome != null);
+		this.env.startGame(a, b);
+		waitFor("the watcher's start", () -> watcher.rec.go);
+		final List<String> said = new java.util.ArrayList<>();
+		for (int round = 0; round < 3; round++) {
+			for (int i = 0; i < 2; i++) {
+				said.add("line " + said.size());
+				watcher.client.chat(LanProtocol.CHAT_ALL, said.get(said.size() - 1));
+			}
+			if (round < 2) {
+				final int before = watcher.rec.rejoins;
+				final int cuts = watcher.rec.disconnects.size();
+				final LanFaultInjector f = new LanFaultInjector(round);
+				watcher.loop.setFaultInjector(f);
+				f.cut();
+				waitFor("cut seen", () -> watcher.rec.disconnects.size() > cuts);
+				said.add("line " + said.size());
+				watcher.client.chat(LanProtocol.CHAT_ALL, said.get(said.size() - 1));
+				watcher.client.reconnect();
+				waitFor("the watcher again", () -> watcher.rec.rejoins > before);
+			}
+		}
+		// a program started again says its first line under the number that had the other's
+		waitFor("the last lines", () -> b.rec.chats.size() >= said.size());
+		final RejoinKey key = watcher.client.rejoinKey();
+		watcher.client.close();
+		final LanClient.Config again = LanTestSupport.clientConfig("Watcher");
+		again.rejoinKey = key;
+		final Node second = this.env.join(again);
+		waitFor("the watcher's new program", () -> second.rec.rejoins > 0);
+		said.add("back");
+		second.client.chat(LanProtocol.CHAT_ALL, "back");
+		for (final Node n : new Node[] { a, b }) {
+			waitFor("every line", () -> n.rec.chats.size() >= said.size());
+			LanTestSupport.sleep(100);
+			assertEquals(said, n.rec.chats.stream().map(c -> c.text).collect(java.util.stream.Collectors.toList()));
+		}
+	}
+
 	@AfterEach
 	void tearDown() throws Exception {
 		this.env.close();
@@ -125,7 +202,7 @@ class LanRejoinTest {
 		// the host lets the others go when the load time is over, B still loading
 		waitFor("go for B", 30000, () -> rec.go);
 		final Thread sender = sender(a, 0, 40, 3);
-		sender.join();
+		LanTestSupport.join(sender);
 		waitFor("turns held by B", () -> b.client.lastTurn() > 20);
 		final int held = rec.turns.size();
 		b.client.loaded();
@@ -150,8 +227,8 @@ class LanRejoinTest {
 		this.env.startGame(a, b);
 		final Thread sa = sender(a, 0, 60, 1);
 		final Thread sb = sender(b, 1, 60, 2);
-		sa.join();
-		sb.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
 		settle(60, a, b);
 		final RejoinKey key = b.client.rejoinKey();
 		assertNotNull(key);
@@ -266,8 +343,8 @@ class LanRejoinTest {
 			f.cut();
 			waitFor("mended " + expected, () -> rec.reconnected >= expected);
 		}
-		sa.join();
-		sb.join();
+		LanTestSupport.join(sa);
+		LanTestSupport.join(sb);
 		settle(100, a, b);
 		assertConsistent(100, a, b);
 		assertTrue(rec.disconnects.isEmpty(), "the loss was reported: " + rec.disconnects);
@@ -397,7 +474,7 @@ class LanRejoinTest {
 				b[0].client.sendCommand(command(1, 3));
 				b[0].client.sendCommand(command(1, 4));
 				try {
-					Thread.sleep(300);
+					LanTestSupport.sleep(300);
 				}
 				catch (final InterruptedException e) {
 					throw new IllegalStateException(e);
@@ -437,6 +514,7 @@ class LanRejoinTest {
 
 	@Test
 	void aCommandGivenWhileTheNumbersMoveUpIsNotLost() throws Exception {
+		this.env.onTheMachinesTime();
 		this.env.startHost();
 		final Node a = this.env.joinAndWait("A");
 		final Node b = this.env.joinAndWait("B");
@@ -451,6 +529,8 @@ class LanRejoinTest {
 			faults.thaw();
 			final int caughtUp = b.rec.caughtUp;
 			b.client.rejoinFromStart();
+			// one given before the network thread has dropped the old game goes with that
+			b.client.pendingCommands();
 			// at some moment or other of the coming back
 			final long until = System.nanoTime() + round * 200000L;
 			while (System.nanoTime() < until) {

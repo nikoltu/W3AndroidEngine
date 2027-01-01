@@ -59,14 +59,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 			this.statBuffDataFields.add(new StatBuffFromDataField(statBuff));
 		}
 
-		if (!this.levelData.get(getLevel() - 1).getBuffs().isEmpty()) {
-			buffId = this.levelData.get(getLevel() - 1).getBuffs().get(0);
-			this.auraStackingKey = buffId.asStringValue();
-		}
-		else if (MANA_REGEN_AURA.equals(getCode())) {
-			buffId = MANA_REGEN_BUFF;
-			this.auraStackingKey = buffId.asStringValue();
-		}
+		readBuffId();
 
 		for (StatBuffFromDataField statBuff : this.statBuffDataFields) {
 			createNewBuffs(statBuff);
@@ -78,6 +71,48 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 		}
 
 		this.leveled = levelData.size() > 1;
+	}
+
+	private void readBuffId() {
+		if (!this.levelData.get(getLevel() - 1).getBuffs().isEmpty()) {
+			buffId = this.levelData.get(getLevel() - 1).getBuffs().get(0);
+			this.auraStackingKey = buffId.asStringValue();
+		}
+		else if (MANA_REGEN_AURA.equals(getCode())) {
+			buffId = MANA_REGEN_BUFF;
+			this.auraStackingKey = buffId.asStringValue();
+		}
+	}
+
+	/** Gives the units of the aura another buff in place of the one they have, when a script names one. */
+	private void changeBuffId(final CSimulation game, final CUnit unit) {
+		final War3ID before = this.buffId;
+		final List<CUnit> members = this.auraGroup == null ? Collections.<CUnit>emptyList()
+				: new ArrayList<>(this.auraGroup);
+		if (getScriptFields().isEmpty() || (this.levelData.get(getLevel() - 1).getBuffs().isEmpty())
+				|| this.levelData.get(getLevel() - 1).getBuffs().get(0).equals(before)) {
+			return;
+		}
+		for (final CUnit member : members) {
+			takeOut(game, member);
+		}
+		readBuffId();
+		for (final StatBuffFromDataField statBuff : this.statBuffDataFields) {
+			createNewBuffs(statBuff);
+		}
+		if (this.auraGroup != null) {
+			this.buff = createDisplayBuff(game, unit);
+		}
+		for (final CUnit member : members) {
+			addUnitToAura(game, member);
+		}
+	}
+
+	private CBuff createDisplayBuff(final CSimulation game, final CUnit unit) {
+		final CBuff created = new ABGenericAuraBuff(game.getHandleIdAllocator().createId(), this.buffId, localStore, this,
+				unit, this.leveled, true);
+		created.setLevel(game, unit, getLevel());
+		return created;
 	}
 
 	private float getDataValue(final StatBuffFromDataField statBuff) {
@@ -229,8 +264,14 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 	@Override
 	public void setLevel(CSimulation game, CUnit unit, int level) {
 		super.setLevel(game, unit, level);
+		changeBuffId(game, unit);
 		if (this.buff != null) {
 			this.buff.setLevel(game, unit, level);
+			if (this.auraGroup != null) {
+				for (final CUnit member : this.auraGroup) {
+					member.showHighestDisplayBuff(game, this.auraStackingKey, this.buff);
+				}
+			}
 		}
 		targetsAllowed = levelData.get(getLevel() - 1).getTargetsAllowed();
 		range = levelData.get(getLevel() - 1).getArea();
@@ -313,6 +354,14 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 			this.targetMelee = this.rangeOverride.isTargetMelee();
 			this.targetRange = this.rangeOverride.isTargetRange();
 		}
+		if (!getScriptFields().isEmpty() && (this.auraGroup != null)) {
+			// A script may have taken the bonus from melee or from ranged attackers.
+			for (final CUnit member : new ArrayList<>(this.auraGroup)) {
+				if (!isForAttackOf(member)) {
+					takeOut(game, member);
+				}
+			}
+		}
 	}
 
 	@Override
@@ -323,9 +372,7 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 	@Override
 	protected void beforeAuraStarts(CSimulation game, CUnit unit) {
 		if (this.buffId != null) {
-			this.buff = new ABGenericAuraBuff(game.getHandleIdAllocator().createId(), this.buffId,
-					localStore, this, unit,
-					this.leveled, true);
+			this.buff = createDisplayBuff(game, unit);
 		}
 		game.getAbilityData().createAbility(getAlias(), game.getHandleIdAllocator().createId());
 	}
@@ -382,6 +429,10 @@ public class CAbilityAbilityBuilderStatAuraTemplate extends AbstractCAbilityAbil
 		if ((enumUnit.getMaximumMana() <= 0) && restoresOnlyMana()) {
 			return false;
 		}
+		return isForAttackOf(enumUnit);
+	}
+
+	private boolean isForAttackOf(final CUnit enumUnit) {
 		// Measured: an aura for melee and ranged alike also reaches units without an attack (Shade, Devotion Aura).
 		if (targetMelee && targetRange) {
 			return true;

@@ -213,6 +213,32 @@ class AncientLifeTest extends SimulationTestWorld {
 		assertTrue(this.tree.isUprooted());
 	}
 
+	/** A script that makes something else of it takes the ability to root from it, and with it the rest of the change. */
+	@Test
+	void whatItIsMadeInTheMiddleOfAChangeHasOnlyItsOwn() {
+		assertTrue(this.tree.order(this.game, OrderIds.unroot, null));
+		run(CHANGE / 2);
+		this.tree.setTypeId(this.game, WISP, true);
+		assertNull(this.tree.getFirstAbilityOfType(CAbilityRoot.class));
+		final int abilities = this.tree.getAbilities().size();
+		run(CHANGE);
+		assertEquals(abilities, this.tree.getAbilities().size(), this.tree.getAbilities().toString());
+		assertFalse(this.tree.isUprooted());
+
+		this.tree = create(TREE, OWNER, X + 640, Y);
+		uproot();
+		final float x = X + 1152;
+		root(x);
+		for (int i = 0; (i < 400) && !closed(x); i++) {
+			run(1);
+		}
+		this.tree.setTypeId(this.game, WISP, true);
+		final int others = this.tree.getAbilities().size();
+		run(2 * CHANGE);
+		assertEquals(others, this.tree.getAbilities().size(), this.tree.getAbilities().toString());
+		assertFalse(this.tree.isBuilding());
+	}
+
 	@Test
 	void walksAfterAnUpgradeThatWasCancelled() {
 		assertTrue(this.tree.order(this.game, AGES.getValue(), null));

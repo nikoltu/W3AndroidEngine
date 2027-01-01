@@ -34,13 +34,18 @@ public final class TouchHudGeometry {
 	public static final float ABILITIES_BOTTOM = 0.02f;
 	public static final float SHIFT_HEIGHT = HERO_BUTTON_SIZE;
 	/** How many numbers {@link #visible} gives. */
-	public static final int VISIBLE_SIZE = 9;
+	public static final int VISIBLE_SIZE = 10;
 	/** What hangs from the sides of the screen comes no nearer to its top and bottom than this share of its height. */
 	public static final float SIDE_CLEAR = ABILITIES_BOTTOM / DESIGN_HEIGHT;
 	/** The share of the height that the frame along the top of the interface takes before anything to read or press. */
 	private static final float RIM = 0.02f;
 
 	private TouchHudGeometry() {
+	}
+
+	/** The left of a button of the screen's edge that keeps to the console's area on a wide screen. */
+	public static float besideConsole(final float left) {
+		return Math.max(left, HERO_BAR_LEFT);
 	}
 
 	/**
@@ -51,7 +56,7 @@ public final class TouchHudGeometry {
 	 * @param out left and right edge of the visible screen and the top the interface hangs from, then the bottom and the
 	 *            top of the free band, then the bottom and the top edge of the visible screen: one narrower than 4:3
 	 *            shows some more under and over the design; then the left and right between which the buttons stand,
-	 *            clear of the cut-outs and the corners
+	 *            clear of the cut-outs and the corners, and the highest that a button the player moved may reach
 	 */
 	public static void visible(final float aspect, final float requestedScale, final boolean packageInterface,
 			final float[] out) {
@@ -71,6 +76,7 @@ public final class TouchHudGeometry {
 		final float side = ScreenEdges.current().side(aspect, SIDE_CLEAR) * height;
 		out[7] = out[0] + side;
 		out[8] = out[1] - side;
+		out[9] = ScreenEdges.current().movedTop(out[4], out[6], height);
 	}
 
 	/** The interface size a screen of this shape shows when this one is chosen: never wider than the screen. */
@@ -84,9 +90,9 @@ public final class TouchHudGeometry {
 	 * the frame along the top of the interface hides nothing and costs no size.
 	 */
 	public static float fittingScale(final float aspect) {
-		final float wideness = Math.max(1, aspect / (DESIGN_WIDTH / DESIGN_HEIGHT));
-		return wideness * ScreenEdges.current().clearSize(aspect, aspect, aspect * (DESIGN_HEIGHT / DESIGN_WIDTH),
-				RIM);
+		final float shape = aspect / (DESIGN_WIDTH / DESIGN_HEIGHT);
+		// A narrower screen shows all of the interface smaller, the frame along its top and bottom too.
+		return Math.max(1, shape) * ScreenEdges.current().clearSize(aspect, aspect, shape, RIM * Math.min(1, shape));
 	}
 
 	/**

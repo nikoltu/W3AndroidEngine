@@ -11,7 +11,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UnitDetailsModel;
 /** The "Status:" label of the info panel: 1.29 draws it for a unit without buffs too. */
 class BuffStatusLabelTest {
 	private static boolean shown(final boolean allowed, final boolean building) {
-		final MeleeUI ui = TestObjects.allocate(MeleeUI.class);
+		final MeleeUI ui = MadeInterface.ui();
 		final MeleeUIInfoPanel panel = new MeleeUIInfoPanel(ui);
 		TestObjects.set(ui, "infoPanel", panel);
 		final StringFrame label = TestObjects.allocate(StringFrame.class);

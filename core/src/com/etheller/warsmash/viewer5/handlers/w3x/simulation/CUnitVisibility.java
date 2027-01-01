@@ -23,6 +23,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
  * Who can see and target a unit, and what a unit sees.
  */
 final class CUnitVisibility {
+	/** What a thing can be targeted as, the most frequent first. */
+	private static final CTargetType[] KINDS = { CTargetType.GROUND, CTargetType.AIR, CTargetType.STRUCTURE,
+			CTargetType.WARD, CTargetType.DEBRIS, CTargetType.TREE, CTargetType.WALL, CTargetType.BRIDGE, CTargetType.ITEM,
+			CTargetType.DECORATION, CTargetType.TERRAIN };
+
 	private CUnitVisibility() {
 	}
 
@@ -102,7 +107,7 @@ final class CUnitVisibility {
 			}
 			return false;
 		}
-		if (targetsAllowed.containsAll(self.targetedAs) || (!targetsAllowed.contains(CTargetType.GROUND)
+		if (isTargetedAs(self.targetedAs, targetsAllowed) || (!targetsAllowed.contains(CTargetType.GROUND)
 				&& !targetsAllowed.contains(CTargetType.STRUCTURE) && !targetsAllowed.contains(CTargetType.AIR))) {
 			final int sourcePlayerIndex = source.getPlayerIndex();
 			final CPlayer sourcePlayer = simulation.getPlayer(sourcePlayerIndex);
@@ -341,9 +346,9 @@ final class CUnitVisibility {
 	/** The radius the unit is to have, which it has once its changes have run. */
 	static float getSightTarget(final CUnit self, final CSimulation game) {
 		if (game.isDay() || (self.visibility.ultravisionSources > 0)) {
-			return self.unitType.getSightRadiusDay() + self.visibility.sightBonus;
+			return self.unitType.getSightRadiusDay() + self.visibility.sightBonus + self.getScriptSightChange();
 		}
-		return self.unitType.getSightRadiusNight() + self.visibility.sightBonus;
+		return self.unitType.getSightRadiusNight() + self.visibility.sightBonus + self.getScriptSightChange();
 	}
 
 	/**
@@ -418,14 +423,18 @@ final class CUnitVisibility {
 		}
 	}
 
-	/** @param visionOfOwner a bit for every player who sees the units of the unit's owner without asking the fog of war */
-	static void updateSeenBy(final CUnit self, final CSimulation simulation, final int playerCount,
-			final long visionOfOwner) {
+	/**
+	 * @param fogs          the fog of war of every player
+	 * @param fogAlone      whether a player to whom the fog hides the place does not see the unit in any other way
+	 * @param visionOfOwner a bit for every player who sees the units of the unit's owner without asking the fog of war
+	 */
+	static void updateSeenBy(final CUnit self, final CSimulation simulation, final CPlayerFogOfWar[] fogs,
+			final boolean fogAlone, final long visionOfOwner) {
 		// A dead unit counts as visible everywhere; dying unseen under the black mask does not make it seen (1.29).
 		if (self.isDead()) {
 			return;
 		}
-		long unseen = ~self.visibility.seenByPlayers & (-1L >>> (64 - playerCount));
+		long unseen = ~self.visibility.seenByPlayers & (-1L >>> (64 - fogs.length));
 		if (unseen == 0) {
 			return;
 		}
@@ -433,6 +442,9 @@ final class CUnitVisibility {
 		final int indexY = simulation.getPathingGrid().getFogOfWarIndexY(self.getY());
 		for (; unseen != 0; unseen &= unseen - 1) {
 			final int i = Long.numberOfTrailingZeros(unseen);
+			if (fogAlone && (((visionOfOwner >>> i) & 1) == 0) && !fogs[i].isClear(indexX, indexY)) {
+				continue;
+			}
 			// The usual case first: nothing but the fog of war could show the unit, and it does not.
 			if ((((visionOfOwner >>> i) & 1) == 0)
 					&& !simulation.getPlayer(i).getFogOfWar().isVisible(simulation, indexX, indexY)
@@ -443,6 +455,22 @@ final class CUnitVisibility {
 				self.visibility.seenByPlayers |= 1L << i;
 			}
 		}
+	}
+
+	/**
+	 * Measured on 1.29: one kind of thing in common is enough (a unit targeted as "ground,structure" or "ground,hero,
+	 * mechanical,ancient" is a target of what names only "ground"), and "hero" and the like are no kinds.
+	 */
+	private static boolean isTargetedAs(final Set<CTargetType> targetedAs, final Set<CTargetType> targetsAllowed) {
+		if (targetedAs.isEmpty()) {
+			return true;
+		}
+		for (int i = 0; i < KINDS.length; i++) {
+			if (targetedAs.contains(KINDS[i]) && targetsAllowed.contains(KINDS[i])) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	static boolean isVisible(final CUnit self, final CSimulation simulation, final int toPlayerIndex) {

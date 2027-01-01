@@ -21,10 +21,18 @@ public class ArithmeticInstruction implements JassInstruction {
 		this.opCost = (arithmeticSign.getShortCircuitValue() != null) ? 1 : 3;
 	}
 
+	ArithmeticSign getSign() {
+		return this.arithmeticSign;
+	}
+
 	@Override
 	public void run(final JassThread thread) {
+		run(thread, thread.stackFrame.pop());
+	}
+
+	/** With the left value on top of the stack and the right one taken from it, or never put there. */
+	void run(final JassThread thread, final JassValue rightValue) {
 		final JassStackFrame frame = thread.stackFrame;
-		final JassValue rightValue = frame.pop();
 		final JassValue leftValue = frame.peek();
 		JassValue result;
 		try {

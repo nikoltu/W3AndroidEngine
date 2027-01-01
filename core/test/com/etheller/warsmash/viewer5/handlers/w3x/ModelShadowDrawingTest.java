@@ -8,9 +8,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
@@ -19,11 +17,13 @@ import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.GL20;
+import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.testing.AllocatedBytes;
 import com.etheller.warsmash.testing.NoDrawing;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.Bounds;
 import com.etheller.warsmash.viewer5.Camera;
 import com.etheller.warsmash.viewer5.ModelInstance;
@@ -80,12 +80,14 @@ class ModelShadowDrawingTest {
 			}
 		}.install();
 		this.scene = TestObjects.allocate(WorldScene.class);
+		this.scene.fogSettings = new FogSettings();
 		final Camera camera = new Camera();
 		camera.viewport(new Rectangle(0, 0, 800, 600));
 		camera.ortho(-3000, 3000, -3000, 3000, -3000, 3000);
 		camera.update();
 		TestObjects.set(this.scene, "camera", camera);
 		TestObjects.set(this.scene, "instances", new ArrayList<ModelInstance>());
+		TestObjects.set(this.scene, "castersBeside", new ArrayList<ModelInstance>());
 		this.scene.show = true;
 		final List<MdxModel> models = new ArrayList<>();
 		for (int i = 0; i < 12; i++) {
@@ -112,6 +114,11 @@ class ModelShadowDrawingTest {
 		this.webGL = TestObjects.allocate(WebGL.class);
 		this.webGL.gl = Gdx.gl;
 		TestObjects.set(this.webGL, "shaderPrograms", new java.util.HashMap<>());
+		for (final ModelInstance instance : this.scene.instances) {
+			TestObjects.set(instance, "worldScale", new Vector3(1, 1, 1));
+			TestObjects.set(instance, "worldRotation", new Quaternion());
+		}
+		size(0, 0);
 		this.shadows = new DynamicShadowManager();
 		this.shadows.setModelShadows(true);
 		this.shadows.setSceneShadows(true);
@@ -144,13 +151,16 @@ class ModelShadowDrawingTest {
 
 	/** Gives the casters a size, and the light the shadows are as long as their casters are high and lie along x. */
 	private void sizes() {
+		size(60, 200);
+		this.shadows.setSunLight(new Vector3(-1, 0, 1).nor(), 0.5f);
+	}
+
+	private void size(final float half, final float high) {
 		for (final ModelInstance instance : this.scene.instances) {
-			TestObjects.set(instance, "worldScale", new Vector3(1, 1, 1));
 			final Bounds bounds = new Bounds();
-			bounds.fromExtents(new float[] { -60, -60, 0 }, new float[] { 60, 60, 200 }, 0);
+			bounds.fromExtents(new float[] { -half, -half, 0 }, new float[] { half, half, high }, 0);
 			TestObjects.set(((MdxComplexInstance) instance).model, "bounds", bounds);
 		}
-		this.shadows.setSunLight(new Vector3(-1, 0, 1).nor(), 0.5f);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -209,20 +219,12 @@ class ModelShadowDrawingTest {
 
 	@Test
 	@SuppressWarnings("unchecked")
-	void theCastersOfOneModelAreDrawnTogether() {
+	void everyCasterIsDrawnOnce() {
 		draw();
 		for (final String field : new String[] { "drawnCasters", "drawnScenery" }) {
 			final List<MdxComplexInstance> drawn = (List<MdxComplexInstance>) TestObjects.get(this.shadows, field);
 			assertTrue(drawn.size() > 90);
-			final Map<Object, Boolean> before = new IdentityHashMap<>();
-			Object last = null;
-			for (final MdxComplexInstance instance : drawn) {
-				if (instance.model != last) {
-					last = instance.model;
-					assertTrue(before.put(last, true) == null, "a model's casters are drawn in two parts");
-				}
-			}
-			assertEquals(drawn.size(), new java.util.HashSet<>(drawn).size());
+			assertEquals(drawn.size(), new HashSet<>(drawn).size());
 		}
 	}
 }

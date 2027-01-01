@@ -69,8 +69,6 @@ public final class BlizzardSupplement {
 				+ "return bj_lastCreatedCommandButtonEffect\n",
 	};
 
-	private static final Pattern DECLARED = Pattern.compile("(?m)^[ \\t]*(?:constant[ \\t]+)?(\\w+)[ \\t]+(\\w+)");
-
 	/** The natives a function calls and the events it names. */
 	private static final Pattern NEEDED = Pattern.compile("\\b(?:([A-Z]\\w*)\\(|(EVENT_\\w+))");
 
@@ -92,11 +90,11 @@ public final class BlizzardSupplement {
 	 * @return JASS source that declares the listed functions the file does not and their variables, or an empty string
 	 */
 	public static String missingFrom(final String commonJ, final String blizzardJ) {
-		final Set<String> declared = declaredIn(CommonSupplement.withoutComments(blizzardJ));
+		final Set<String> declared = declaredIn(blizzardJ);
 		if (declared.containsAll(names())) {
 			return "";
 		}
-		final Set<String> common = declaredIn(CommonSupplement.withoutComments(commonJ));
+		final Set<String> common = declaredIn(commonJ);
 		common.addAll(declaredIn(CommonSupplement.missingFrom(commonJ)));
 		final StringBuilder variables = new StringBuilder();
 		for (final String variable : GLOBALS) {
@@ -119,9 +117,9 @@ public final class BlizzardSupplement {
 	/** The names a script declares; that of a constant or a variable stands after its type. */
 	private static Set<String> declaredIn(final String script) {
 		final Set<String> declared = new HashSet<>();
-		final Matcher matcher = DECLARED.matcher(script);
-		while (matcher.find()) {
-			declared.add(matcher.group(2));
+		final ScriptLines lines = new ScriptLines(script);
+		while (lines.next()) {
+			declared.add(nameIn(lines));
 		}
 		return declared;
 	}
@@ -136,8 +134,12 @@ public final class BlizzardSupplement {
 	}
 
 	private static String nameIn(final String declaration) {
-		final Matcher matcher = DECLARED.matcher(declaration);
-		matcher.find();
-		return matcher.group(2);
+		final ScriptLines lines = new ScriptLines(declaration);
+		lines.next();
+		return nameIn(lines);
+	}
+
+	private static String nameIn(final ScriptLines lines) {
+		return lines.word((lines.count() > 2) && lines.is(0, "constant") ? 2 : 1);
 	}
 }

@@ -52,6 +52,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfi
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CPathingTextures;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CAllianceType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CPlayerSlotState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponent;
@@ -151,7 +152,7 @@ final class AIPlayersWorld {
 			"[Awha]", "code=Awha", "levels=1", "DataA1=5", "DataC1=130", "Rng1=800", "Dur1=8", "targs1=tree", //
 			"[xArg]", "code=Artn", "levels=1", "DataA1=1", "DataB1=1", //
 			"[xArl]", "code=Artn", "levels=1", "DataA1=0", "DataB1=1", //
-			"[Abgm]", "code=Abgm", "levels=1", "DataA1=10", "DataB1=5", "DataC1=5", "DataD1=250", //
+			"[Abgm]", "code=Abgm", "levels=1", "DataA1=10", "DataB1=1", "DataC1=5", "DataD1=250", //
 			"[Aegm]", "code=Aegm", "levels=1", "DataA1=10", "DataB1=1", //
 			"[Aenc]", "code=Aenc", "levels=1", "DataA1=5", "Rng1=250", "targs1=ground,player", //
 			"[Aent]", "code=Aent", "levels=1", "Rng1=1200", "UnitID1=dMin", "targs1=ground,structure,neutral", //
@@ -276,7 +277,7 @@ final class AIPlayersWorld {
 			"set foe = GetExpansionFoe()", "if foe == null then",
 			"call SetExpansion(GetExpansionPeon(), @exp)", "endif", "endfunction", //
 			"function builder takes nothing returns nothing", "loop", "set rounds = rounds + 1", "call work()",
-			"call want(1, @hal, 0)", "@extra", "call want(@start, @wor, 0)", "call farms()", "call want(1, @bar, 0)",
+			"if GetUnitCount(@ha2) == 0 then", "call want(1, @hal, 0)", "endif", "@extra", "call want(@start, @wor, 0)", "call farms()", "call want(1, @bar, 0)",
 			"call want(1, @alt, 0)", "call want(3, @foo, -1)", "call want(1, @her, -1)", "call want(1, @mil, 0)",
 			"call want(3, @sho, -1)", "if rounds > 100 then", "call expand()", "call want(2, @bar, 0)",
 			"call want(@crew, @wor, -1)", "call want(grade, @tow, 0)", "call want(1, @ha2, 0)",
@@ -358,7 +359,15 @@ final class AIPlayersWorld {
 		/** Gold right beside the hall, for the first and the second town. */
 		NEAR_MINES,
 		/** A long way from the hall to the gold. */
-		FAR_MINES
+		FAR_MINES,
+		/** Woods right beside the hall, on both sides. */
+		NEAR_TREES,
+		/** A cliff along one side of the town, with a wood on the other side of it. */
+		CLIFF,
+		/** A lake along one side of the town. */
+		LAKE,
+		/** The start places between those of the other grounds, due east, north, west and south for four. */
+		TURNED
 	}
 
 	static final class PlayerEnvironment extends JassAIEnvironment {
@@ -371,15 +380,104 @@ final class AIPlayersWorld {
 		}
 	}
 
+	/** What is different from the ordinary map and start, player by player; places are of the map's own coordinates. */
+	static class Plan {
+		final int players;
+
+		Plan(final int players) {
+			this.players = players;
+		}
+
+		/** How many times as wide as the ordinary map. */
+		int scale() {
+			return 1;
+		}
+
+		int team(final int player) {
+			return player;
+		}
+
+		AIDifficulty difficulty(final int player) {
+			return AIDifficulty.NORMAL;
+		}
+
+		boolean randomRaces() {
+			return false;
+		}
+
+		float[] start(final int player, final float[] usual) {
+			return usual;
+		}
+
+		/** Null for none. */
+		float[] mine(final int player, final float[] usual) {
+			return usual;
+		}
+
+		/** Null for none; where the second hall goes there are creeps if {@link #creepsOnSecondPlaces}. */
+		float[] secondMine(final int player, final float[] usual) {
+			return usual;
+		}
+
+		boolean creepsOnSecondPlaces() {
+			return false;
+		}
+
+		int gold() {
+			return 12500;
+		}
+
+		boolean trees(final int player, final boolean left) {
+			return true;
+		}
+
+		boolean hall() {
+			return true;
+		}
+
+		int workers() {
+			return 5;
+		}
+
+		float island() {
+			return 1450;
+		}
+
+		boolean unbuildable(final float x, final float y) {
+			return false;
+		}
+
+		float height(final float x, final float y) {
+			return 0;
+		}
+
+		/** Before anything stands on the map. */
+		void prepare(final CPlayer player) {
+		}
+	}
+
+	interface Asked {
+		void produce(int player, int typeId, boolean answer);
+	}
+
 	private static final CUnitAnimationListener ANIMATIONS = proxy(CUnitAnimationListener.class);
 
 	final CSimulation game;
 	final List<PlayerEnvironment> ai = new ArrayList<>();
 	/** What the scripts said, in the order they said it. */
 	final List<Integer> said = new ArrayList<>();
+	/** Told of each SetProduce with its player, type and answer; null for nobody. */
+	Asked asked;
 	private final int players;
 	private final boolean peaceful;
 	private final Ground ground;
+	private final Plan plan;
+	private final boolean planned;
+	private final int slots;
+	private final int cells;
+	private final float center;
+	/** The difficulty of all players, null for those of the seed. */
+	private final AIDifficulty even;
 	private final Random layout;
 
 	/**
@@ -407,6 +505,20 @@ final class AIPlayersWorld {
 		return new AIPlayersWorld(0, false, Arrays.asList(scripts));
 	}
 
+	/** One player with a hall and five workers of the race, that runs nothing but the script given, on the ground given. */
+	static AIPlayersWorld withScript(final Ground ground, final char race, final String script) throws Exception {
+		return new AIPlayersWorld(RACES.indexOf(race), false, Arrays.asList(script), null, "", "", ground);
+	}
+
+	/** Four players, one of each race, that play the whole game and fight only creeps. */
+	static AIPlayersWorld inPeace(final int seed) throws Exception {
+		return inPeace(seed, Ground.OPEN);
+	}
+
+	static AIPlayersWorld inPeace(final int seed, final Ground ground) throws Exception {
+		return new AIPlayersWorld(seed, true, Collections.nCopies(4, SCRIPT), null, "", "", ground);
+	}
+
 	/** The whole game with the units, trees, abilities and upgrades of the data, made of {@link #objectTexts}. */
 	static AIPlayersWorld withData(final int seed, final Warcraft3MapRuntimeObjectData data) throws Exception {
 		return new AIPlayersWorld(seed, false, Collections.nCopies(PLAYERS, SCRIPT), data);
@@ -432,6 +544,23 @@ final class AIPlayersWorld {
 		return new AIPlayersWorld(seed, false, Collections.nCopies(players, SCRIPT), null, units, abilities, ground);
 	}
 
+	/** Four players of the same difficulty, one of each race, in places turned by the seed. */
+	static AIPlayersWorld even(final Ground ground, final int seed, final AIDifficulty difficulty) throws Exception {
+		return new AIPlayersWorld(seed, false, Collections.nCopies(4, SCRIPT), null, "", "", ground, difficulty);
+	}
+
+	/** The whole game on a map made by the plan. */
+	static AIPlayersWorld planned(final Ground ground, final int seed, final Plan plan) throws Exception {
+		return new AIPlayersWorld(seed, false, Collections.nCopies(plan.players, SCRIPT), null, "", "", ground, null, plan);
+	}
+
+	/** The same with the last players run by no script, as people who do nothing. */
+	static AIPlayersWorld planned(final Ground ground, final int seed, final Plan plan, final int people) throws Exception {
+		final List<String> scripts = new ArrayList<>(Collections.nCopies(plan.players - people, SCRIPT));
+		scripts.addAll(Collections.nCopies(people, null));
+		return new AIPlayersWorld(seed, false, scripts, null, "", "", ground, null, plan);
+	}
+
 	private AIPlayersWorld(final int seed, final boolean peaceful, final List<String> scripts) throws Exception {
 		this(seed, peaceful, scripts, null);
 	}
@@ -449,7 +578,25 @@ final class AIPlayersWorld {
 	private AIPlayersWorld(final int seed, final boolean peaceful, final List<String> scripts,
 			final Warcraft3MapRuntimeObjectData data, final String moreUnits, final String moreAbilities, final Ground ground)
 			throws Exception {
+		this(seed, peaceful, scripts, data, moreUnits, moreAbilities, ground, null);
+	}
+
+	private AIPlayersWorld(final int seed, final boolean peaceful, final List<String> scripts,
+			final Warcraft3MapRuntimeObjectData data, final String moreUnits, final String moreAbilities, final Ground ground,
+			final AIDifficulty even) throws Exception {
+		this(seed, peaceful, scripts, data, moreUnits, moreAbilities, ground, even, null);
+	}
+
+	private AIPlayersWorld(final int seed, final boolean peaceful, final List<String> scripts,
+			final Warcraft3MapRuntimeObjectData data, final String moreUnits, final String moreAbilities, final Ground ground,
+			final AIDifficulty even, final Plan plan) throws Exception {
+		this.plan = plan != null ? plan : new Plan(scripts.size());
+		this.slots = plan != null ? Math.max(SLOTS, plan.players + 4) : SLOTS;
+		this.cells = CELLS * this.plan.scale();
+		this.center = this.cells * 16;
+		this.planned = plan != null;
 		this.ground = ground;
+		this.even = even;
 		this.players = scripts.size();
 		this.peaceful = peaceful;
 		this.layout = new Random(seed);
@@ -472,13 +619,19 @@ final class AIPlayersWorld {
 		place(seed);
 		for (int i = 0; i < this.players; i++) {
 			if (scripts.get(i) != null) {
-				startComputerPlayer(program, viewer, i, race(seed, i), scripts.get(i));
+				startComputerPlayer(program, viewer, i, raceOf(seed, i), scripts.get(i));
 			}
 		}
 	}
 
 	static char race(final int seed, final int player) {
 		return RACES.charAt((player + seed) % RACES.length());
+	}
+
+	/** Of the race the game gave the player, if it was the game's to choose. */
+	char raceOf(final int seed, final int player) {
+		return this.plan.randomRaces() ? RACES.charAt(this.game.getPlayer(player).getRace().getId() - 1)
+				: race(seed, player);
 	}
 
 	static AIDifficulty difficulty(final int seed, final int player) {
@@ -557,10 +710,12 @@ final class AIPlayersWorld {
 		return data;
 	}
 
-	private static float[] around(final int index, final int count, final float radius) {
-		final double angle = (2 * Math.PI * (index + 0.5)) / count;
-		return new float[] { CENTER + (float) (StrictMath.cos(angle) * radius),
-				CENTER + (float) (StrictMath.sin(angle) * radius) };
+	private float[] around(final int index, final int count, final float radius) {
+		final double angle = ((2 * Math.PI * (index + 0.5)) / count)
+				+ (this.ground == Ground.TURNED ? Math.PI / this.players : 0);
+		final float away = radius * this.plan.scale();
+		return new float[] { this.center + (float) (StrictMath.cos(angle) * away),
+				this.center + (float) (StrictMath.sin(angle) * away) };
 	}
 
 	private CSimulation createSimulation(final int seed, final Warcraft3MapRuntimeObjectData data, final String moreUnits,
@@ -571,22 +726,25 @@ final class AIPlayersWorld {
 		races.addRace("Undead", 3, 3);
 		races.addRace("NightElf", 4, 4);
 		races.build();
-		final War3MapConfig config = new War3MapConfig(SLOTS);
+		final War3MapConfig config = new War3MapConfig(this.slots);
 		for (int i = 0; i < this.players; i++) {
 			final CBasePlayer player = config.getPlayer(i);
 			player.setController(CMapControl.COMPUTER);
 			player.setSlotState(CPlayerSlotState.PLAYING);
-			player.setTeam(i);
-			player.setAIDifficulty(difficulty(seed, i));
-			player.setRacePref(races.getRacePreferenceById(1 + ((i + seed) % RACES.length())));
+			player.setTeam(this.plan.team(i));
+			player.setAIDifficulty(
+					this.planned ? this.plan.difficulty(i) : this.even != null ? this.even : difficulty(seed, i));
+			player.setRacePref(this.plan.randomRaces() ? races.getRandomRacePreference()
+					: races.getRacePreferenceById(1 + ((i + seed) % RACES.length())));
 			player.forceStartLocation(i);
-			final float[] start = around(i, this.players, 4400);
+			player.setStartLocationIndex(i);
+			final float[] start = this.plan.start(i, around(i, this.players, 4400));
 			config.getStartLoc(i).setX(start[0]);
 			config.getStartLoc(i).setY(start[1]);
 		}
 		final War3MapWpm wpm = new War3MapWpm(null);
-		wpm.getSize()[0] = CELLS;
-		wpm.getSize()[1] = CELLS;
+		wpm.getSize()[0] = this.cells;
+		wpm.getSize()[1] = this.cells;
 		wpm.setPathing(pathing());
 		final CPathingTextures textures = new CPathingTextures(null);
 		@SuppressWarnings("unchecked")
@@ -597,16 +755,21 @@ final class AIPlayersWorld {
 			known.put("own" + size, new ArgbImage(size, size, footprint));
 		}
 		final String[] texts = objectTexts();
-		BehaviorsAhead.handToNextWorld();
+		BehaviorsAhead.handToNextWorld(data == null ? texts[2] + '\n' + moreAbilities : null);
 		return new CSimulation(config, 25, 1,
-				new GameDataConstants(1, races, SLOTS, null, false, false, false, 0, false, false), table(MISC),
+				new GameDataConstants(1, races, this.slots, null, false, false, false, 0, false, false), table(MISC),
 				data == null ? objects(texts[0] + moreUnits) : data.getUnits(), objects(""),
 				data == null ? objects(texts[1]) : data.getDestructibles(),
 				data == null ? objects(texts[2] + '\n' + moreAbilities) : data.getAbilities(),
 				data == null ? objects(texts[3]) : data.getUpgrades(),
 				new DataTable(StringBundle.EMPTY), renderer(), textures, new PathingGrid(wpm, new float[] { 0, 0 }),
-				terrain(), new Rectangle(0, 0, CELLS * 32, CELLS * 32), new Random(seed),
+				terrain(), new Rectangle(0, 0, this.cells * 32, this.cells * 32), new Random(seed),
 				proxy(CommandErrorListener.class));
+	}
+
+	/** Where the hall of the player stands at the start. */
+	float[] start(final int player) {
+		return around(player, this.players, 4400);
 	}
 
 	/** Where a ship lies between the island of the player and the land in the middle. */
@@ -620,28 +783,47 @@ final class AIPlayersWorld {
 	}
 
 	private short[] pathing() {
-		final short[] cells = new short[CELLS * CELLS];
+		final short[] cells = new short[this.cells * this.cells];
 		for (int i = 0; i < cells.length; i++) {
-			final float x = ((i % CELLS) * 32) + 16;
-			final float y = ((i / CELLS) * 32) + 16;
+			final float x = ((i % this.cells) * 32) + 16;
+			final float y = ((i / this.cells) * 32) + 16;
+			if (this.plan.unbuildable(x, y)) {
+				cells[i] = PathingGrid.PathingFlags.UNBUILDABLE;
+			}
 			if (this.ground == Ground.ISLANDS) {
-				boolean land = distance(x, y, CENTER, CENTER) < 2500;
+				boolean land = distance(x, y, this.center, this.center) < 2500;
 				for (int player = 0; player < this.players; player++) {
 					final float[] start = around(player, this.players, 4400);
-					land |= distance(x, y, start[0], start[1]) < 1450;
+					land |= distance(x, y, start[0], start[1]) < this.plan.island();
 				}
 				cells[i] = land ? PathingGrid.PathingFlags.UNSWIMABLE
 						: (short) (PathingGrid.PathingFlags.UNWALKABLE | PathingGrid.PathingFlags.UNBUILDABLE);
 			}
+			else if ((this.ground == Ground.CLIFF) || (this.ground == Ground.LAKE)) {
+				for (int player = 0; player < this.players; player++) {
+					final float[] start = around(player, this.players, 4400);
+					final float outX = (start[0] - this.center) / 4400;
+					final float outY = (start[1] - this.center) / 4400;
+					final float out = ((x - start[0]) * outX) + ((y - start[1]) * outY);
+					final float aside = ((y - start[1]) * outX) - ((x - start[0]) * outY);
+					if ((this.ground == Ground.CLIFF) && (Math.abs(out) < 1000) && (aside > 480) && (aside < 600)) {
+						cells[i] = PathingGrid.PathingFlags.UNWALKABLE | PathingGrid.PathingFlags.UNBUILDABLE
+								| PathingGrid.PathingFlags.UNSWIMABLE;
+					}
+					if ((this.ground == Ground.LAKE) && (Math.abs(out) < 1100) && (aside > 480) && (aside < 1500)) {
+						cells[i] = PathingGrid.PathingFlags.UNWALKABLE | PathingGrid.PathingFlags.UNBUILDABLE;
+					}
+				}
+			}
 			else if (this.ground == Ground.GAPS) {
-				final double away = distance(x, y, CENTER, CENTER);
+				final double away = distance(x, y, this.center, this.center);
 				if ((away < 1200) || (Math.abs(away - 2900) < 64) || (Math.abs(away - 5000) < 64)) {
 					continue;
 				}
 				for (int player = 0; player < this.players; player++) {
 					final double angle = (2 * Math.PI * (player + 1)) / this.players;
-					final double along = ((x - CENTER) * StrictMath.cos(angle)) + ((y - CENTER) * StrictMath.sin(angle));
-					final double across = ((y - CENTER) * StrictMath.cos(angle)) - ((x - CENTER) * StrictMath.sin(angle));
+					final double along = ((x - this.center) * StrictMath.cos(angle)) + ((y - this.center) * StrictMath.sin(angle));
+					final double across = ((y - this.center) * StrictMath.cos(angle)) - ((x - this.center) * StrictMath.sin(angle));
 					if ((along > 0) && (Math.abs(across) < 56)) {
 						cells[i] = PathingGrid.PathingFlags.UNWALKABLE | PathingGrid.PathingFlags.UNBUILDABLE;
 					}
@@ -655,8 +837,8 @@ final class AIPlayersWorld {
 		return Math.sqrt(((x - toX) * (x - toX)) + ((y - toY) * (y - toY)));
 	}
 
-	private static CTerrainData terrain() throws IOException {
-		final int corners = (CELLS / 4) + 1;
+	private CTerrainData terrain() throws IOException {
+		final int corners = (this.cells / 4) + 1;
 		final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (LittleEndianDataOutputStream out = new LittleEndianDataOutputStream(bytes)) {
 			ParseUtils.writeWar3ID(out, War3ID.fromString("W3E!"));
@@ -671,7 +853,7 @@ final class AIPlayersWorld {
 			out.writeFloat(0);
 			out.writeFloat(0);
 			for (int i = 0; i < (corners * corners); i++) {
-				out.writeShort(8192);
+				out.writeShort(8192 + (int) (this.plan.height((i % corners) * 128, (i / corners) * 128) * 4));
 				out.writeShort(8192);
 				out.write(0);
 				out.write(0);
@@ -683,41 +865,63 @@ final class AIPlayersWorld {
 	}
 
 	private void place(final int seed) {
-		final int passive = SLOTS - 1;
-		final int hostile = SLOTS - 4;
+		final int passive = this.slots - 1;
+		final int hostile = this.slots - 4;
 		for (int i = 0; i < this.players; i++) {
-			final float[] start = around(i, this.players, 4400);
-			final char race = race(seed, i);
-			final float outX = (start[0] - CENTER) / 4400;
-			final float outY = (start[1] - CENTER) / 4400;
+			this.plan.prepare(this.game.getPlayer(i));
+			final float[] usual = around(i, this.players, 4400);
+			final float[] start = this.plan.start(i, usual);
+			final char race = raceOf(seed, i);
+			final float outX = (usual[0] - this.center) / (4400 * this.plan.scale());
+			final float outY = (usual[1] - this.center) / (4400 * this.plan.scale());
 			final int mineAway = this.ground == Ground.NEAR_MINES ? 550 : this.ground == Ground.FAR_MINES ? 1400 : 800;
-			final float mineX = snap(start[0] + (outX * mineAway));
-			final float mineY = snap(start[1] + (outY * mineAway));
-			final CUnit mine = this.game.createUnit(War3ID.fromString("xMin"), passive, mineX, mineY, 270);
-			mine.setGold(12500);
-			final CUnit hall = this.game.createUnit(id(race, "Hal"), i, snap(start[0]), snap(start[1]), 270);
-			this.game.getPlayer(i).setUnitFoodMade(hall, 11);
-			for (int w = 0; w < 5; w++) {
+			mine(this.plan.mine(i, new float[] { start[0] + (outX * mineAway), start[1] + (outY * mineAway) }), passive);
+			if (this.plan.hall()) {
+				final CUnit hall = this.game.createUnit(id(race, "Hal"), i, snap(start[0]), snap(start[1]), 270);
+				this.game.getPlayer(i).setUnitFoodMade(hall, 11);
+			}
+			for (int w = 0; w < this.plan.workers(); w++) {
 				this.game.createUnit(id(race, "Wor"), i, start[0] + ((w - 2) * 60) - (outX * 350),
 						start[1] - (outY * 350), 0);
 			}
 			this.game.getPlayer(i).setGold(500);
 			this.game.getPlayer(i).setLumber(300);
-			trees(start[0] - (outY * 900), start[1] + (outX * 900), 24);
-			trees(start[0] + (outY * 900), start[1] - (outX * 900), 24);
+			final int treesAway = this.ground == Ground.NEAR_TREES ? 640 : 900;
+			if (this.plan.trees(i, true)) {
+				trees(start[0] - (outY * treesAway), start[1] + (outX * treesAway), 24);
+			}
+			if (this.plan.trees(i, false)) {
+				trees(start[0] + (outY * treesAway), start[1] - (outX * treesAway), 24);
+			}
 
-			final float[] second = around((2 * i) + 1, this.players * 2, secondMineAway(i));
-			final CUnit other = this.game.createUnit(War3ID.fromString("xMin"), passive, snap(second[0]),
-					snap(second[1]), 270);
-			other.setGold(12500);
-			trees(second[0] + 700, second[1], 12);
-			if ((i % 2) == 0) {
-				creeps(second[0] - 300, second[1] - 350, hostile);
+			final float[] second = this.plan.secondMine(i, around((2 * i) + 1, this.players * 2, secondMineAway(i)));
+			if (second != null) {
+				mine(second, passive);
+				if (this.plan.trees(i, true) || this.plan.trees(i, false)) {
+					trees(second[0] + 700, second[1], 12);
+				}
+				if (this.plan.creepsOnSecondPlaces()) {
+					for (int side = 0; side < 4; side++) {
+						creeps(second[0] + (side < 2 ? (side * 1200) - 600 : 0),
+								second[1] + (side < 2 ? 0 : (side * 1200) - 3000), hostile);
+					}
+				}
+				else if ((i % 2) == 0) {
+					creeps(second[0] - 300, second[1] - 350, hostile);
+				}
 			}
 			final float[] camp = around(i, this.players, 1500 + this.layout.nextInt(500));
 			creeps(camp[0], camp[1], hostile);
 		}
-		this.game.createUnit(War3ID.fromString("ngad"), passive, snap(CENTER), snap(CENTER), 270);
+		this.game.createUnit(War3ID.fromString("ngad"), passive, snap(this.center), snap(this.center), 270);
+		for (int i = 0; i < this.players; i++) {
+			for (int j = 0; j < this.players; j++) {
+				if ((i != j) && (this.plan.team(i) == this.plan.team(j))) {
+					this.game.getPlayer(i).setAlliance(this.game.getPlayer(j), CAllianceType.PASSIVE, true);
+					this.game.getPlayer(i).setAlliance(this.game.getPlayer(j), CAllianceType.SHARED_VISION, true);
+				}
+			}
+		}
 		if (this.peaceful) {
 			for (int i = 0; i < this.players; i++) {
 				for (int j = 0; j < this.players; j++) {
@@ -726,6 +930,12 @@ final class AIPlayersWorld {
 					}
 				}
 			}
+		}
+	}
+
+	private void mine(final float[] at, final int owner) {
+		if (at != null) {
+			this.game.createUnit(War3ID.fromString("xMin"), owner, snap(at[0]), snap(at[1]), 270).setGold(this.plan.gold());
 		}
 	}
 
@@ -758,12 +968,12 @@ final class AIPlayersWorld {
 
 	/** Trees from one side of the map to the other that nobody on foot gets past. */
 	void hedge(final float y) {
-		for (int x = 64; x < (CELLS * 32); x += 128) {
+		for (int x = 64; x < (this.cells * 32); x += 128) {
 			tree(x, y);
 		}
 	}
 
-	private void tree(final float x, final float y) {
+	void tree(final float x, final float y) {
 		final War3ID tree = War3ID.fromString("xTre");
 		this.game.internalCreateDestructable(tree, x, y,
 				this.game.getPathingGrid().blitRemovablePathingOverlayTexture(x, y, 0,
@@ -777,7 +987,7 @@ final class AIPlayersWorld {
 			final float treeX = snap(x + (((i % columns) - 1.5f) * 128));
 			final float treeY = snap(y + (((i / columns) - 2) * 128));
 			// No worker gets to a tree in the sea.
-			if ((this.ground != Ground.ISLANDS)
+			if (((this.ground != Ground.ISLANDS) && (this.ground != Ground.LAKE))
 					|| this.game.getPathingGrid().isPathable(treeX, treeY, PathingGrid.MovementType.FOOT, 0)) {
 				tree(treeX, treeY);
 			}
@@ -856,6 +1066,16 @@ final class AIPlayersWorld {
 						WarsmashUI.class, CSimulation.class);
 		shared.setAccessible(true);
 		shared.invoke(null, program, viewer, null, this.game);
+		program.getJassNativeManager().createNative("SetProduce", (arguments, scope, trigger) -> {
+			final IntegerJassValueVisitor number = IntegerJassValueVisitor.getInstance();
+			final int type = arguments.get(1).visit(number);
+			final boolean answer = environment.getController().setProduce(arguments.get(0).visit(number), type,
+					arguments.get(2).visit(number));
+			if (this.asked != null) {
+				this.asked.produce(player, type, answer);
+			}
+			return com.etheller.interpreter.ast.value.BooleanJassValue.of(answer);
+		});
 		program.getJassNativeManager().createNative("OwnGold",
 				(arguments, scope, trigger) -> IntegerJassValue.of(this.game.getPlayer(player).getGold()));
 		program.getJassNativeManager().createNative("OwnWood",

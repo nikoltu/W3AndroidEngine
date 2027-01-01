@@ -194,4 +194,16 @@ class BlightAreaTest {
 		this.game.setBlightPoint(0, 0, false);
 		assertFalse(tree.isBlighted());
 	}
+
+	@Test
+	void aTreeThatReachesIntoTheBlightFromTheNextTileTurnsToo() {
+		final CDestructableType type = TestObjects.allocate(CDestructableType.class);
+		TestObjects.set(type, "pathingPixelMap", new ArgbImage(4, 4, new int[16]));
+		final CDestructable tree = new CDestructable(1, 160f, 64f, 50f, type, null, null);
+		this.game.getWorldCollision().addDestructable(tree);
+		this.game.setBlightPoint(0, 0, true);
+		assertTrue(tree.isBlighted());
+		this.game.setBlightPoint(0, 0, false);
+		assertFalse(tree.isBlighted());
+	}
 }

@@ -72,12 +72,13 @@ public class SellStockState {
 	}
 
 	/**
-	 * Stock set by a script (AddItemToStock, AddUnitToStock) is available at once.
+	 * Stock set by a script (AddItemToStock, AddUnitToStock) is available at once. Measured on 1.29: it is cut to the
+	 * maximum, but with a maximum of 0 one is sold.
 	 */
 	public void setStock(final int stock, final int maxStock) {
 		this.started = true;
 		this.maxStock = maxStock;
-		this.stock = Math.min(stock, maxStock);
+		this.stock = Math.min(stock, Math.max(1, maxStock));
 		this.nextStockReplenishGameTurnTick = -1;
 		this.version++;
 	}
@@ -115,7 +116,7 @@ public class SellStockState {
 
 	/** Gives back stock reserved with chargeStock when the sale did not go through. */
 	public void restoreStock(final int count) {
-		this.stock = Math.min(this.stock + count, this.maxStock);
+		this.stock = Math.min(this.stock + count, Math.max(1, this.maxStock));
 		this.version++;
 	}
 

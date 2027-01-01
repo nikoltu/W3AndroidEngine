@@ -1110,7 +1110,11 @@ public final class JassToLuaTranspiler {
 					.append(" end\n");
 			return;
 		}
-		this.out.append(name).append(" = ").append(value).append('\n');
+		this.out.append(name).append(" = ").append(value);
+		if (!this.writesBlizzard && !"nil".equals(value) && isHandleType(global.type)) {
+			this.out.append(" __href(nil, ").append(name).append(')');
+		}
+		this.out.append('\n');
 	}
 
 	private static boolean isHandleType(final String type) {

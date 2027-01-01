@@ -6,6 +6,7 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.ImageUtils;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.War3ID;
@@ -45,6 +46,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRend
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderComponentModel;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.SimulationRenderController;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.TextTagConfigType;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -55,6 +57,7 @@ import java.util.Map;
  * changes the game.
  */
 public class War3MapRenderController implements SimulationRenderController, RenderEventPlayer.ValueTarget {
+	private static final String SOUL_PRESERVATION_BUFF = "BNsl";
 	/** The game draws the text it makes for a unit this far below a script tag put at the same point. */
 	private static final float UNIT_TEXT_TAG_DROP = 19f;
 	private final War3MapViewer viewer;
@@ -168,12 +171,10 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	@Override
 	public void createInstantAttackEffect(final CSimulation cSimulation, final CUnit source,
 			final CUnitAttackInstant unitAttack, final CWidget target) {
-		final War3ID typeId = source.getTypeId();
-
 		final float projectileLaunchX = this.viewer.simulation.getUnitData()
-				.getProjectileLaunchX(typeId);
+				.getProjectileLaunchX(source);
 		final float projectileLaunchY = this.viewer.simulation.getUnitData()
-				.getProjectileLaunchY(typeId);
+				.getProjectileLaunchY(source);
 		final float facing = (float) Math.toRadians(source.getFacing());
 		final float sinFacing = (float) Math.sin(facing);
 		final float cosFacing = (float) Math.cos(facing);
@@ -448,7 +449,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	public CUnit createUnit(final CSimulation simulation, final War3ID typeId,
 			final int playerIndex, final float x, final float y, final float facing) {
 		final WorldPeerData.Unit data = (WorldPeerData.Unit) MapViewerUnits.spawn(this.viewer, this.viewer.allObjectData,
-				typeId, x, y, playerIndex, playerIndex, (float) Math.toRadians(facing), -1, -1, true);
+				typeId, x, y, playerIndex, playerIndex, (float) Angles.toRadians(facing), -1, -1, true);
 		if (data == null) {
 			return null;
 		}
@@ -483,7 +484,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	public CItem createItem(final CSimulation simulation, final War3ID typeId, final float x,
 			final float y) {
 		return (CItem) this.viewer.createNewUnit(this.viewer.allObjectData, typeId, x, y, -1, -1,
-				(float) Math.toRadians(this.viewer.simulation.getGameplayConstants()
+				(float) Angles.toRadians(this.viewer.simulation.getGameplayConstants()
 						.getBuildingAngle()));
 	}
 
@@ -594,7 +595,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			renderUnit.shadow.destroy(Gdx.gl30, this.viewer.terrain.centerOffset);
 		}
 		// It lies where the unit is drawn, which may still be where it died: it goes along when the unit is put here.
-		renderUnit.assignShadow(this.viewer.createUnitShadow(renderUnit.getTypeData().getRenderShadowType(),
+		renderUnit.assignShadow(this.viewer.createUnitShadow(renderUnit.getRenderShadowType(),
 				renderUnit.location[0], renderUnit.location[1]));
 		if ((renderUnit.shadow != null) && renderUnit.instance.hidden()) {
 			renderUnit.shadow.hide();
@@ -622,6 +623,33 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	}
 
 	@Override
+	public void unitHurt(final CUnit target, final int hurtPlayer, final int strikingPlayer, final float damage,
+			final boolean critical) {
+		final boolean taken = hurtPlayer == this.viewer.localPlayerIndex;
+		if (taken || (strikingPlayer == this.viewer.localPlayerIndex)) {
+			addNumber(target, damage, taken ? DamageNumbers.Kind.TAKEN : DamageNumbers.Kind.DEALT, critical);
+		}
+	}
+
+	@Override
+	public void unitHealed(final CUnit unit, final int playerIndex, final float life) {
+		if (playerIndex == this.viewer.localPlayerIndex) {
+			addNumber(unit, life, DamageNumbers.Kind.HEALED, false);
+		}
+	}
+
+	private void addNumber(final CUnit unit, final float amount, final DamageNumbers.Kind kind,
+			final boolean critical) {
+		if (!GameOptions.get().isDamageNumbers()) {
+			return;
+		}
+		final RenderUnit renderPeer = this.viewer.unitToRenderPeer.get(unit);
+		if ((renderPeer != null) && renderPeer.isShownToLocalPlayer()) {
+			this.viewer.damageNumbers.add(amount, kind, critical, renderPeer);
+		}
+	}
+
+	@Override
 	public void spawnEffectOnUnit(final CUnit unit, final String effectPath) {
 		final RenderSpellEffect spellEffect = this.viewer.addSpecialEffectTarget(effectPath, unit, "");
 		if (spellEffect != null) {
@@ -632,10 +660,13 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	@Override
 	public void spawnTemporarySpellEffectOnUnit(final CUnit unit, final War3ID alias,
 			final CEffectType effectType) {
-		final RenderSpellEffect spellEffect = this.viewer.spawnSpellEffectOnUnitEx(unit, alias, effectType,
-				0);
-		if (spellEffect != null) {
-			spellEffect.setKillWhenDone(true);
+		final int count = MapViewerEffects.pointsOfArt(this.viewer.getEffectAttachmentUIList(alias, effectType),
+				effectType);
+		for (int i = 0; i < count; i++) {
+			final RenderSpellEffect spellEffect = this.viewer.spawnSpellEffectOnUnitEx(unit, alias, effectType, i);
+			if (spellEffect != null) {
+				spellEffect.setKillWhenDone(true);
+			}
 		}
 	}
 
@@ -759,27 +790,28 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 	@Override
 	public void unitUpdatedType(final CUnit simulationUnit, final War3ID typeId,
 			final boolean updatePortrait) {
-		updateUnitType(simulationUnit, typeId, updatePortrait,
-				simulationUnit.getTeamColorOverride() != -1 ? simulationUnit.getTeamColorOverride()
-						: this.viewer.simulation.getPlayer(simulationUnit.getPlayerIndex()).getColor(),
-				simulationUnit.getX(), simulationUnit.getY(), simulationUnit.getFlyHeight(), simulationUnit.getFacing(),
+		updateUnitType(simulationUnit, simulationUnit.getTypeId(), typeId, updatePortrait,
+				this.viewer.simulation.getPlayer(simulationUnit.getPlayerIndex()).getColor(),
+				simulationUnit.getTeamColorOverride(), simulationUnit.getX(), simulationUnit.getY(), simulationUnit.getFlyHeight(), simulationUnit.getFacing(),
 				simulationUnit.isBuilding(), simulationUnit.getScalingOverride(),
 				simulationUnit.getAnimationWalkSpeedOverride(),
-				simulationUnit.getAnimationRunSpeedOverride());
+				simulationUnit.getAnimationRunSpeedOverride(), simulationUnit.getScriptFields(),
+				simulationUnit.getScriptAnimationProperties(), simulationUnit.getScriptBlendTime());
 	}
 
 	@Override
 	public void unitUpdatedType(final CUnit simulationUnit, final War3ID typeId, final boolean updatePortrait,
 			final WorldPeerData.TypeChange change) {
-		updateUnitType(simulationUnit, typeId, updatePortrait, change.playerColor, change.x, change.y,
+		updateUnitType(simulationUnit, change.unitType, typeId, updatePortrait, change.playerColor, change.teamColorOverride, change.x, change.y,
 				change.flyHeight, change.facing, change.building, change.scalingOverride, change.walkSpeedOverride,
-				change.runSpeedOverride);
+				change.runSpeedOverride, change.scriptFields, change.animationProperties, change.blendTime);
 	}
 
-	private void updateUnitType(final CUnit simulationUnit, final War3ID typeId, final boolean updatePortrait,
-			final int customTeamColor, final float unitX, final float unitY, final float flyHeight,
+	private void updateUnitType(final CUnit simulationUnit, final War3ID unitType, final War3ID typeId, final boolean updatePortrait,
+			final int playerColor, final int teamColorOverride, final float unitX, final float unitY, final float flyHeight,
 			final float facing, final boolean building, final Float scalingOverride, final Float walkSpeedOverride,
-			final Float runSpeedOverride) {
+			final Float runSpeedOverride, final Map<Integer, Object> scriptFields,
+			final Map<String, Boolean> animationProperties, final Float blendTime) {
 		final RenderUnit renderPeer = this.viewer.unitToRenderPeer.get(simulationUnit);
 		if (renderPeer == null) {
 			return;
@@ -806,15 +838,24 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			renderPeer.shadow.hide();
 		}
 
+		renderPeer.beforeNewLook(unitType);
 		renderPeer.resetRenderUnit(this.viewer, unitX, unitY, unitZ, facing, flyHeight, building,
-				customTeamColor /* renderPeer.playerIndex */, simulationUnit, typeData,
+				teamColor(typeData, teamColorOverride, playerColor), simulationUnit, typeData,
 				updatePortrait, buildingShadowInstance,
 				this.viewer.selectionCircleScaleFactor,
 				animationSpeed(walkSpeedOverride, typeData.getAnimationWalkSpeed()),
 				animationSpeed(runSpeedOverride, typeData.getAnimationRunSpeed()),
 				(scalingOverride != null) ? scalingOverride : typeData.getScalingValue());
+		MapViewerUnits.applyScriptAnimation(animationProperties, blendTime, renderPeer::addAnimationProperties,
+				renderPeer::setScriptBlendTime);
+		renderPeer.showScriptFields(this.viewer, scriptFields);
 		typeData.prioritizeModels();
 		this.viewer.widgets.touch(renderPeer);
+	}
+
+	/** The colour the game gave the unit itself, else that of its type, else that of its owner. */
+	static int teamColor(final RenderUnitType type, final int override, final int playerColor) {
+		return override != -1 ? override : type.getTeamColor() != -1 ? type.getTeamColor() : playerColor;
 	}
 
 	/** Walk and run speeds a script gave the unit stay with it when the unit changes its type. */
@@ -829,10 +870,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			return;
 		}
 		if (multiplier) {
-			renderPeer.selectionScale *= scale;
-			Vector3 newScale = new Vector3(renderPeer.instance.localScale);
-			newScale.scl(scale);
-			renderPeer.instance.setScale(new float[] { newScale.x, newScale.y, newScale.z });
+			renderPeer.multiplySpellScale(scale);
 		} else {
 			renderPeer.selectionScale = scale;
 			renderPeer.instance.setScale(new float[] { scale, scale, scale });
@@ -955,6 +993,9 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 				textTagConfig.getFadeStart(), textTagConfig.getHeight(),
 				War3MapViewer.BUILTIN_TEXT_TAG_REPORTED_HANDLE_ID);
 		textTag.setCenteredOnPoint(true);
+		// As the sounds and numbers of a fight: nothing tells of one out of sight. The tag still runs its time.
+		textTag.setVisible(configType.isShownToReceiverOnly() || (renderPeer == null ? this.viewer.isPointShownToViewer(x, y)
+				: renderPeer.isShownToLocalPlayer()));
 		this.viewer.textTags.add(textTag);
 		return textTag;
 	}
@@ -1004,12 +1045,17 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			final War3ID alias) {
 		final RenderUnit renderPeer = this.viewer.unitToRenderPeer.get(caster);
 		final AbilityUI abilityUi = this.viewer.abilityDataUI.getUI(alias);
-		if ((renderPeer == null) || (abilityUi == null)
-				|| (abilityUi.getEffectSound() == null) || (!isLoopingSound(abilityUi.getEffectSound())
-						&& !this.viewer.isSoundHeardAt(renderPeer.getX(), renderPeer.getY()))) {
+		String soundName = abilityUi == null ? null : abilityUi.getEffectSound();
+		// Soul Preservation has its sound on the buff only.
+		if ((abilityUi == null) && SOUL_PRESERVATION_BUFF.equals(alias.asStringValue())) {
+			final BuffUI buffUi = this.viewer.abilityDataUI.getBuffUI(alias);
+			soundName = buffUi == null ? null : buffUi.getEffectSound();
+		}
+		if ((renderPeer == null) || (soundName == null) || (!isLoopingSound(soundName)
+				&& !this.viewer.isSoundHeardAt(renderPeer.getX(), renderPeer.getY()))) {
 			return SimulationRenderComponent.DO_NOTHING;
 		}
-		final UnitSound effectSound = this.viewer.uiSounds.getSound(abilityUi.getEffectSound());
+		final UnitSound effectSound = this.viewer.uiSounds.getSound(soundName);
 		if (effectSound == null) {
 			return SimulationRenderComponent.DO_NOTHING;
 		}
@@ -1027,7 +1073,7 @@ public class War3MapRenderController implements SimulationRenderController, Rend
 			};
 		}
 		// Stopping the ability's sound must find this loop too.
-		final String effectName = abilityUi.getEffectSound();
+		final String effectName = soundName;
 		addCasterLoop(caster, alias, effectName, soundId);
 		return new SimulationRenderComponent() {
 			@Override

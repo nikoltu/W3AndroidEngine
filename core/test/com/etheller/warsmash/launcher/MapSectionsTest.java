@@ -41,6 +41,22 @@ class MapSectionsTest {
 	}
 
 	@Test
+	void mapsOfOneNameAreAlwaysToldApart() {
+		final List<GameCatalog.MapEntry> maps = new ArrayList<>();
+		for (final String path : new String[] { "Maps/Custom/a/x.w3x", "Maps/Custom/a/y.w3x", "Maps/Custom/b/x.w3x",
+			"Maps/x.w3x" }) {
+			maps.add(new GameCatalog.MapEntry(path, 4, "Same", false));
+		}
+		GameCatalog.labelNamesakes(maps);
+		final List<String> labels = new ArrayList<>();
+		for (final GameCatalog.MapEntry map : maps) {
+			labels.add(map.label);
+		}
+		assertEquals(Arrays.asList("Same (Custom/a/x.w3x)", "Same (Custom/a/y.w3x)", "Same (Custom/b/x.w3x)", "Same (x.w3x)"),
+				labels);
+	}
+
+	@Test
 	void anEmptyListHasNoSections() {
 		assertTrue(MapSections.group(new ArrayList<String>(), path -> path).isEmpty());
 	}

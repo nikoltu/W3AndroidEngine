@@ -4,6 +4,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
@@ -186,7 +187,7 @@ public class CAbilityConeStrike extends CAbilityPointTargetSpellBase implements 
 			return true;
 		}
 		final double off = StrictMath.IEEEremainder(caster.angleTo(enemy) - direction, 2 * StrictMath.PI);
-		return Math.abs(off) <= (StrictMath.toRadians(this.angle) / 2);
+		return Math.abs(off) <= (Angles.toRadians(this.angle) / 2);
 	}
 
 	private void cleave(final CSimulation simulation, final CUnit caster, final CUnit enemy, final float amount) {

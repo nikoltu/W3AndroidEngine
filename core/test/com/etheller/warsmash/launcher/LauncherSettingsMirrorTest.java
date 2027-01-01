@@ -9,13 +9,16 @@ import java.io.File;
 import java.nio.file.Files;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class LauncherSettingsMirrorTest {
+	@TempDir
+	File storage;
+
 	@Test
 	public void dataFolderSurvivesWriteAndRead() throws Exception {
-		final File storage = Files.createTempDirectory("storage").toFile();
-		final File file = LauncherSettingsMirror.file(storage);
-		assertEquals(new File(new File(storage, "WC3-Android"), LauncherSettingsMirror.FILE), file);
+		final File file = LauncherSettingsMirror.file(this.storage);
+		assertEquals(new File(new File(this.storage, "WC3-Android"), LauncherSettingsMirror.FILE), file);
 		assertNull(LauncherSettingsMirror.readDataFolder(file));
 		final String folder = "/storage/emulated/0/Download/Game installai GOG/Warcraft III";
 		assertTrue(LauncherSettingsMirror.writeDataFolder(file, folder));
@@ -27,8 +30,7 @@ class LauncherSettingsMirrorTest {
 
 	@Test
 	public void unknownVersionAndEmptyValuesAreIgnored() throws Exception {
-		final File storage = Files.createTempDirectory("storage").toFile();
-		final File file = LauncherSettingsMirror.file(storage);
+		final File file = LauncherSettingsMirror.file(this.storage);
 		assertFalse(LauncherSettingsMirror.writeDataFolder(file, ""));
 		assertFalse(LauncherSettingsMirror.writeDataFolder(file, null));
 		file.getParentFile().mkdirs();
@@ -40,7 +42,7 @@ class LauncherSettingsMirrorTest {
 
 	@Test
 	public void theCopyOfALaterVersionStaysAsItIs() throws Exception {
-		final File file = LauncherSettingsMirror.file(Files.createTempDirectory("storage").toFile());
+		final File file = LauncherSettingsMirror.file(this.storage);
 		file.getParentFile().mkdirs();
 		final byte[] later = "version=2\ndataFolder=/x\nother=1\n".getBytes("UTF-8");
 		Files.write(file.toPath(), later);

@@ -236,7 +236,10 @@ class EffectPlaceQueuedTest implements RenderEventSink {
 								|| Boolean.TRUE.equals(dropped.invoke(null, arguments[0].getClass()));
 					case "mayReplace":
 					case "mayDrop":
+					case "mayName":
 						return Boolean.TRUE;
+					case "nameChanges":
+						return 0;
 					default:
 						return method.getReturnType() == boolean.class ? Boolean.FALSE : null;
 					}

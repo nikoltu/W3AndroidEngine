@@ -10,6 +10,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.units.GameObject;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedDefault;
+import com.etheller.warsmash.viewer5.handlers.w3x.save.SavedTransient;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.AbstractCAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.ScriptFieldOverlay;
@@ -182,6 +183,9 @@ final class CComputerCasting {
 		private int enemiesWithMana;
 	}
 
+	/** The list of who is near, between two looks. */
+	@SavedTransient
+	private List<CUnit> spareComers;
 	private final List<Hit> hits = new ArrayList<>();
 	private final List<Cast> waiting = new ArrayList<>();
 	// Autocast answers that wait for their cooldown only, and those ordered and under way.
@@ -1461,6 +1465,9 @@ final class CComputerCasting {
 		if (aggro.spellRangeUnits == null) {
 			return;
 		}
+		// Taken while it is used: an answer runs triggers.
+		final List<CUnit> now = this.spareComers == null ? new ArrayList<>() : this.spareComers;
+		this.spareComers = null;
 		for (final Map.Entry<CAbility, List<CUnit>> entry : aggro.spellRangeUnits.entrySet()) {
 			final CAbility ability = entry.getKey();
 			final int orderId = spellOrder(ability);
@@ -1468,7 +1475,7 @@ final class CComputerCasting {
 				continue;
 			}
 			final List<CUnit> before = entry.getValue();
-			final List<CUnit> now = new ArrayList<>();
+			now.clear();
 			final float x = unit.getX();
 			final float y = unit.getY();
 			final float range = range(ability) + comerSlack(orderId);
@@ -1500,6 +1507,8 @@ final class CComputerCasting {
 			before.clear();
 			before.addAll(now);
 		}
+		now.clear();
+		this.spareComers = now;
 	}
 
 	private static void findComerSpells(final CUnit unit) {

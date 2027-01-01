@@ -968,6 +968,174 @@ class SavedObjectGraphTest {
 		assertArrayEquals(plain.toByteArray(), bytes.toByteArray());
 	}
 
+	private enum Colour {
+		RED, GREEN, BLUE, WHITE, BLACK, GOLD, PINK, GREY
+	}
+
+	@Test
+	void enumsInAHashTableAreSavedInTheirOwnOrder() throws IOException {
+		// Their hashes are other ones whenever the program runs, and one map in a thousand would be in order by chance.
+		final Map<Colour, Integer> map = new HashMap<>();
+		final Set<Colour> set = new HashSet<>();
+		final Map<Colour, Integer> given = new LinkedHashMap<>();
+		for (int i = Colour.values().length - 1; i >= 0; i--) {
+			map.put(Colour.values()[i], i);
+			set.add(Colour.values()[i]);
+			given.put(Colour.values()[i], i);
+		}
+		for (final Object table : new Object[] { map, set }) {
+			assertArrayEquals(Colour.values(), enumsInOrder(table));
+		}
+		assertEquals(Colour.GREY, enumsInOrder(given)[0]);
+		final byte[] bytes = bytesThrough(map, new Rules(), false);
+		assertArrayEquals(bytes, bytesThrough(map, new Rules(), true));
+	}
+
+	/** The names in the table stand in the order in which the constants are met. */
+	private static Colour[] enumsInOrder(final Object root) throws IOException {
+		final SavedObjectGraph.Writer writer = new SavedObjectGraph.Writer(new Rules(),
+				new DataOutputStream(new ByteArrayOutputStream()));
+		writer.writeRoot(root);
+		final String table = new String(writer.finishTable(), StandardCharsets.ISO_8859_1);
+		final Colour[] found = Colour.values();
+		Arrays.sort(found, java.util.Comparator.comparingInt(colour -> table.indexOf("\0" + (char) colour.name().length() + colour.name())));
+		return found;
+	}
+
+	private static final class NamedList extends ArrayList<Object> {
+		private String name;
+		private int[] numbers;
+	}
+
+	private static final class NamedMap extends LinkedHashMap<Object, Object> {
+		private int number;
+		private String name;
+	}
+
+	@Test
+	void fieldsOfAListAndAMapOfTheGamesOwnComeBackWithTheirElements() throws IOException {
+		final NamedList list = new NamedList();
+		list.name = "list";
+		list.numbers = new int[] { 4, 5 };
+		list.addAll(List.of("a", "b", 3));
+		final NamedMap map = new NamedMap();
+		map.number = 7;
+		map.name = "map";
+		map.put("key", "value");
+		map.put("other", list);
+		final ByteArrayOutputStream bodies = new ByteArrayOutputStream();
+		final SavedObjectGraph.Writer writer = new SavedObjectGraph.Writer(new Rules(), new DataOutputStream(bodies));
+		writer.writeRoot(map);
+		final NamedMap loaded = (NamedMap) new SavedObjectGraph.Reader(new Rules(), writer.finishTable(),
+				new DataInputStream(new ByteArrayInputStream(bodies.toByteArray()))).readRoot();
+		assertEquals(7, loaded.number);
+		assertEquals("map", loaded.name);
+		assertEquals("value", loaded.get("key"));
+		final NamedList loadedList = (NamedList) loaded.get("other");
+		assertEquals("list", loadedList.name);
+		assertArrayEquals(new int[] { 4, 5 }, loadedList.numbers);
+		assertEquals(List.of("a", "b", 3), new ArrayList<>(loadedList));
+	}
+
+	private static final class Counted implements SavedPending {
+		private final int number;
+		private final int[] others;
+		private int told;
+
+		private Counted(final int number, final int[] others) {
+			this.number = number;
+			this.others = others;
+		}
+
+		@Override
+		public void beforeSave() {
+			this.told = ++this.others[0];
+		}
+	}
+
+	private static final class ManyKinds {
+		private final int number;
+		private final long large;
+		private final boolean odd;
+		private final char letter;
+		private final short small;
+		private final double exact;
+		private final float value;
+		private final byte tiny;
+		private Object next;
+		private final List<Object> parts = new ArrayList<>();
+		private final Map<Object, Object> named = new LinkedHashMap<>();
+
+		private ManyKinds(final int number) {
+			this.number = number;
+			this.large = number * 0x123456789L;
+			this.odd = (number & 1) != 0;
+			this.letter = (char) (number * 7);
+			this.small = (short) (number * 11);
+			this.exact = number / 3.0;
+			this.value = number / 7f;
+			this.tiny = (byte) number;
+		}
+	}
+
+	@Test
+	void aLargeGameIsReadByMoreThreadsIntoTheSameBytes() throws IOException {
+		final int[] told = new int[1];
+		final Object[] parts = new Object[12000];
+		for (int i = 0; i < parts.length; i++) {
+			if ((i % 1000) == 7) {
+				parts[i] = new Counted(i, told);
+				continue;
+			}
+			final ManyKinds part = new ManyKinds(i);
+			part.next = i == 0 ? null : parts[(i * 31) % i];
+			part.parts.add(new int[i % 50]);
+			part.parts.add(parts[i / 2]);
+			// a lambda is dropped, from a list and from a map
+			part.parts.add((i % 10) == 0 ? (Runnable) () -> { } : "text " + i);
+			part.named.put("name " + (i % 100), (i % 9) == 0 ? (Runnable) () -> { } : (Object) i);
+			part.named.put(new float[] { i }, new java.util.ArrayDeque<>(Arrays.asList(i, "a")));
+			parts[i] = part;
+		}
+		parts[5000] = new float[40000];
+		((float[]) parts[5000])[39999] = 3;
+		// a small one before it, after which no threads are started; then one that knows how large it was
+		bytesThrough(new int[1], new Rules(), false);
+		final byte[] alone = bytesThrough(parts, new Rules(), false);
+		assertEquals(12, told[0]);
+		told[0] = 0;
+		final byte[] together = bytesThrough(parts, new Rules(), true);
+		assertEquals(12, told[0]);
+		assertArrayEquals(alone, together);
+	}
+
+	@Test
+	void aSaveOfALargeGameThatFailsLeavesNoThreads() throws Exception {
+		final Object[] parts = new Object[20000];
+		for (int i = 0; i < parts.length; i++) {
+			parts[i] = new ManyKinds(i);
+		}
+		bytesThrough(parts, new Rules(), true);
+		parts[15000] = new java.util.AbstractList<Object>() {
+			@Override
+			public Object get(final int index) {
+				throw new IllegalStateException("of the test");
+			}
+
+			@Override
+			public int size() {
+				return 1;
+			}
+		};
+		assertThrows(IOException.class, () -> bytesThrough(parts, new Rules(), true));
+		for (final Thread thread : Thread.getAllStackTraces().keySet()) {
+			if (thread.getName().equals("Save reader")) {
+				thread.join(5000);
+				assertTrue(!thread.isAlive());
+			}
+		}
+	}
+
 	@Test
 	void tableInChunksIsTheTableInOneArray() throws IOException {
 		final External external = new External("player0");

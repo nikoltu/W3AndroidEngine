@@ -14,6 +14,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.def
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.types.definitions.impl.AbstractCAbilityTypeDefinition;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.CTargetType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
@@ -59,6 +60,9 @@ public class CAbilityMindRot extends CAbilityTargetSpellBase {
 		else if (targetUnit.getMaximumMana() <= 0) {
 			receiver.targetCheckFailed(CommandStringErrorKeys.MUST_TARGET_A_UNIT_WITH_MANA);
 		}
+		else if (!target.canBeTargetedBy(game, unit, getTargetsAllowed(), receiver)) {
+			return;
+		}
 		else if (!unit.isMovementDisabled() || unit.canReach(target, getCastRange())) {
 			receiver.targetOk(target);
 		}
@@ -79,6 +83,8 @@ public class CAbilityMindRot extends CAbilityTargetSpellBase {
 		if (targetUnit == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
+		simulation.createTemporarySpellEffectOnUnit(targetUnit, getAlias(), CEffectType.TARGET);
 		final CBuffMindRot old = CBuffMindRot.of(targetUnit);
 		if (old != null) {
 			targetUnit.remove(simulation, old);

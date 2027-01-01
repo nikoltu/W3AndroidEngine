@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.etheller.warsmash.units.GameObject;
+import com.etheller.warsmash.util.Angles;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -19,6 +20,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.projectile.C
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.vision.CProjectileVisionFogModifier;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.trigger.enumtypes.CEffectType;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.AbilityTargetCheckReceiver;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CommandStringErrorKeys;
 
@@ -79,6 +81,7 @@ public class CAbilitySentinel extends CAbilityTargetSpellBase {
 		if (tree == null) {
 			return false;
 		}
+		simulation.createTemporarySpellEffectOnUnit(caster, getAlias(), CEffectType.CASTER);
 		final CPlayer player = simulation.getPlayer(caster.getPlayerIndex());
 		final CProjectileVisionFogModifier[] flightVision = new CProjectileVisionFogModifier[1];
 		final CProjectile projectile = simulation.createProjectile(caster, getAlias(), caster.getX(), caster.getY(),
@@ -111,7 +114,7 @@ public class CAbilitySentinel extends CAbilityTargetSpellBase {
 		}
 		final CSentinelOwl owl = new CSentinelOwl(game.getHandleIdAllocator().createId(), getAlias(), tree, player,
 				this.hoveringSightRadius, this.owlDuration);
-		owl.perch(game, this.effectId, (float) StrictMath.toDegrees(caster.angleTo(tree)), this.hoveringHeight);
+		owl.perch(game, this.effectId, (float) Angles.toDegrees(caster.angleTo(tree)), this.hoveringHeight);
 		this.owls.add(owl);
 	}
 }

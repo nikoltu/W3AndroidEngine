@@ -17,15 +17,21 @@ import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
 import org.antlr.v4.runtime.RecognitionException;
 import org.antlr.v4.runtime.Recognizer;
+import org.antlr.v4.runtime.Token;
+import org.antlr.v4.runtime.TokenStream;
 
 import com.etheller.warsmash.datasources.AssetPathFallback;
 import com.etheller.warsmash.datasources.DataSource;
+import com.etheller.warsmash.fdfparser.FDFErrorStrategy;
 import com.etheller.warsmash.fdfparser.FDFLexer;
 import com.etheller.warsmash.fdfparser.FDFParser;
 import com.etheller.warsmash.fdfparser.FDFParserBuilder;
 import com.etheller.warsmash.util.Log;
 
 public class DataSourceFDFParserBuilder implements FDFParserBuilder {
+	/** Many times what any interface has; the parser and the frames made from a file go one call deeper per level. */
+	private static final int MAX_NESTED_FRAMES = 100;
+
 	/**
 	 * Parse trees by path. The menu and the game read the same interface files, and the visitors only read a tree.
 	 * A tree stands for the bytes it was parsed from, so a file another source replaced is parsed again.
@@ -78,9 +84,74 @@ public class DataSourceFDFParserBuilder implements FDFParserBuilder {
 		if ((known != null) && Arrays.equals(known.content, content)) {
 			return known.program;
 		}
-		final FDFParser.ProgramContext program = build(path, new ByteArrayInputStream(content)).program();
+		final FDFParser.ProgramContext program = wholeProgram(path, build(path, new ByteArrayInputStream(content)));
 		PARSED.put(path, new SoftReference<>(new ParsedFile(content, program)));
 		return program;
+	}
+
+	/**
+	 * What cannot begin a definition (a brace too many, a word in the wrong case) ends the grammar's program. It is
+	 * passed over, with the braces it opens, and the definitions after it are read too.
+	 */
+	private static FDFParser.ProgramContext wholeProgram(final String path, final FDFParser parser) {
+		final CommonTokenStream tokens = (CommonTokenStream) parser.getTokenStream();
+		checkNesting(tokens);
+		final FDFParser.ProgramContext program = parser.program();
+		while (tokens.LA(1) != Token.EOF) {
+			final Token stray = tokens.LT(1);
+			Log.warn(path + ":" + stray.getLine() + ": \"" + stray.getText() + "\" begins no definition; passed over");
+			passOver(tokens);
+			for (final FDFParser.StatementContext statement : parser.program().statement()) {
+				program.addAnyChild(statement);
+			}
+		}
+		return program;
+	}
+
+	private static void checkNesting(final CommonTokenStream tokens) {
+		tokens.fill();
+		int open = 0;
+		for (final Token token : tokens.getTokens()) {
+			if (token.getType() == FDFParser.OPEN_CURLY) {
+				open++;
+				if (open > MAX_NESTED_FRAMES) {
+					throw new IllegalArgumentException("line " + token.getLine() + ": nested too deeply");
+				}
+			}
+			else if ((token.getType() == FDFParser.CLOSE_CURLY) && (open > 0)) {
+				open--;
+			}
+		}
+	}
+
+	/** Up to the next word that can begin a definition outside the braces opened on the way. */
+	private static void passOver(final TokenStream tokens) {
+		int open = 0;
+		do {
+			final int type = tokens.LA(1);
+			if (type == FDFParser.OPEN_CURLY) {
+				open++;
+			}
+			else if ((type == FDFParser.CLOSE_CURLY) && (open > 0)) {
+				open--;
+			}
+			tokens.consume();
+		}
+		while ((tokens.LA(1) != Token.EOF) && ((open > 0) || !beginsDefinition(tokens.LA(1))));
+	}
+
+	private static boolean beginsDefinition(final int type) {
+		switch (type) {
+		case FDFParser.STRING_LIST:
+		case FDFParser.INCLUDE_FILE:
+		case FDFParser.FRAME:
+		case FDFParser.STRING:
+		case FDFParser.TEXTURE:
+		case FDFParser.LAYER:
+			return true;
+		default:
+			return false;
+		}
 	}
 
 	@Override
@@ -158,6 +229,7 @@ public class DataSourceFDFParserBuilder implements FDFParserBuilder {
 				Log.warn(sourceName + "line " + line + ":" + charPositionInLine + " " + msg);
 			}
 		};
+		fdfParser.setErrorHandler(new FDFErrorStrategy());
 		fdfParser.addErrorListener(errorListener);
 		return fdfParser;
 	}

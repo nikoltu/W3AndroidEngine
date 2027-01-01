@@ -27,8 +27,9 @@ public class TerrainDoodad {
 			final com.etheller.warsmash.parsers.w3x.doo.TerrainDoodad doodad, final ArgbImage pathingTextureImage) {
 		final float[] centerOffset = map.terrain.centerOffset;
 
-		final int textureWidth = pathingTextureImage.getWidth();
-		final int textureHeight = pathingTextureImage.getHeight();
+		// a map's doodad type may name no path texture, or one that is not there
+		final int textureWidth = pathingTextureImage == null ? 0 : pathingTextureImage.getWidth();
+		final int textureHeight = pathingTextureImage == null ? 0 : pathingTextureImage.getHeight();
 		final int textureWidthTerrainCells = textureWidth / 4;
 		final int textureHeightTerrainCells = textureHeight / 4;
 		final int minCellX = ((int) doodad.getLocation()[0]);
@@ -61,6 +62,7 @@ public class TerrainDoodad {
 		}
 		RenderDoodad.applyTeamColor(row, instance);
 		instance.groundShading = map.terrain;
+		instance.waterSurface = Float.POSITIVE_INFINITY;
 		instance.move(locationHeap);
 		instance.rotate(new Quaternion().setFromAxisRad(RenderMathUtils.VEC3_UNIT_Z, fixedRotation));
 		instance.setScene(map.worldScene);

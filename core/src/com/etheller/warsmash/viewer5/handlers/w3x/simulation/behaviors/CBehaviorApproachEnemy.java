@@ -6,14 +6,12 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityTargetStillAliveVisitor;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.orders.OrderIds;
-import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 
-/** An idle ghost without a weapon (a Shade) walks up to the enemy it found by itself and looks again now and then. */
+/**
+ * An idle ghost without a weapon (a Shade) on its way to an enemy, in a game saved before 0.7.406: it stops, as nothing
+ * makes one go by itself.
+ */
 public class CBehaviorApproachEnemy extends CAbstractRangedBehavior {
-	private static final int LOOK_TICKS = CTimer.wholeSteps(1.0f);
-
-	private int nextLookTick;
-	/** The look found another enemy, or none. */
 	private boolean turnedAway;
 
 	public CBehaviorApproachEnemy(final CUnit unit) {
@@ -21,25 +19,14 @@ public class CBehaviorApproachEnemy extends CAbstractRangedBehavior {
 	}
 
 	public CBehavior reset(final CSimulation game, final CUnit enemy) {
-		this.nextLookTick = game.getGameTurnTick() + LOOK_TICKS;
 		return innerReset(game, enemy);
 	}
 
 	@Override
 	public boolean isWithinRange(final CSimulation simulation) {
-		final boolean valid = checkTargetStillValid(simulation);
-		if (!valid || (simulation.getGameTurnTick() >= this.nextLookTick)) {
-			this.nextLookTick = simulation.getGameTurnTick() + LOOK_TICKS;
-			final CUnit found = valid ? this.unit.findEnemyToApproach(simulation) : null;
-			this.turnedAway = found != this.target;
-			if (found == null) {
-				this.unit.beginBehavior(simulation, this.unit.pollNextOrderBehavior(simulation), true);
-			}
-			else if (this.turnedAway) {
-				this.unit.beginBehavior(simulation, reset(simulation, found), true);
-			}
-		}
-		return this.turnedAway || this.unit.canReach(this.target, 0f);
+		this.turnedAway = true;
+		this.unit.beginBehavior(simulation, this.unit.pollNextOrderBehavior(simulation), true);
+		return true;
 	}
 
 	@Override

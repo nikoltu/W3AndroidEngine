@@ -21,6 +21,7 @@ import com.etheller.warsmash.desktop.FfmpegMovieDecoders;
 import com.etheller.warsmash.movie.MovieDecoders;
 import com.etheller.warsmash.movie.MoviePicture;
 import com.etheller.warsmash.util.ArgbImage;
+import com.etheller.warsmash.util.TemporaryCopy;
 
 /** The first picture of a scene recording as plain pixels, for the windows that show it as a backdrop. */
 final class ScenePoster {
@@ -36,7 +37,7 @@ final class ScenePoster {
 		if ((file != null) && file.isFile()) {
 			return decode(file);
 		}
-		final File copy = File.createTempFile("poster", ".webm");
+		final File copy = TemporaryCopy.make(null, "warsmash-poster", ".webm");
 		try {
 			try (InputStream in = data.getResourceAsStream(path)) {
 				if (in == null) {

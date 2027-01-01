@@ -19,6 +19,8 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.ai.AIDifficulty;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.CBasePlayer;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.config.War3MapConfig;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapControl;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapFlag;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CMapPlacement;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRace;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CRaceManager;
@@ -232,11 +234,24 @@ public final class LanGameStart {
 	}
 
 	/**
-	 * Puts the lobby's slots over the setup the map's script made: who plays each player, their race, team, color and
-	 * handicap. A slot is the player of the same number. Names come from the lobby, so every machine has the same.
+	 * Puts the lobby's slots and its Advanced Options over the setup the map's script made: who plays each player, their
+	 * race, team, color and handicap. A slot is the player of the same number. Names come from the lobby, so every machine has the same.
 	 */
 	public void applyTo(final War3MapConfig config, final CRaceManager raceManager) {
 		applySlots(this.setup.slots, config, raceManager);
+		applyOptions(this.setup.options, config);
+	}
+
+	static void applyOptions(final LanData.Options options, final War3MapConfig config) {
+		if (options.lockTeams) {
+			// Without it a lock the map itself forces stays.
+			config.setMapFlag(CMapFlag.MAP_LOCK_ALLIANCE_CHANGES, true);
+		}
+		config.setMapFlag(CMapFlag.MAP_SHARED_ADVANCED_CONTROL, options.fullSharedControl);
+		config.setMapFlag(CMapFlag.MAP_RANDOM_RACES, options.randomRaces);
+		if (config.isLobbyTeams() && (config.getPlacement() != CMapPlacement.FIXED)) {
+			config.setPlacement(options.teamsTogether ? CMapPlacement.TEAMS_TOGETHER : CMapPlacement.RANDOM);
+		}
 	}
 
 	static void applySlots(final java.util.List<SlotInfo> slots, final War3MapConfig config,
@@ -339,7 +354,7 @@ public final class LanGameStart {
 
 		@Override
 		public void onDisconnected(final String reason) {
-			play().onDisconnected(reason);
+			play().onDisconnected(reason, LanGameStart.this.client.hasLostItsLink());
 			if (!LanClient.LEFT_REASON.equals(reason)) {
 				// no word of the host's comes any more: the game starts and does what a game without its host does
 				LanGameStart.this.go = true;
@@ -358,7 +373,7 @@ public final class LanGameStart {
 
 		@Override
 		public void onReconnecting() {
-			play().onReconnecting();
+			play().onReconnecting(LanGameStart.this.client.hasLeftItsNetwork());
 		}
 
 		@Override
@@ -367,6 +382,16 @@ public final class LanGameStart {
 			if (kind == LanProtocol.RESYNC_GIVE_UP) {
 				LanGameStart.this.go = true;
 			}
+		}
+
+		@Override
+		public void onOtherGivenUp(final int participant) {
+			play().onOtherGivenUp(participant);
+		}
+
+		@Override
+		public void onNoResult() {
+			play().onNoResult();
 		}
 
 		@Override
@@ -396,6 +421,7 @@ public final class LanGameStart {
 		prepare(new LockstepTurnManager(viewer, this.client, this));
 		if (session != null) {
 			session.setCatchUp(this.turns::catchUp);
+			this.turns.setStateDumps(session.stateDumps());
 		}
 		return this.turns;
 	}
@@ -456,7 +482,7 @@ public final class LanGameStart {
 
 	/** The checksum of the game data the rules come from, as an unsigned number. */
 	public static long dataChecksum(final DataSource dataSource) throws IOException {
-		return GameReplays.dataChecksum(dataSource) & 0xFFFFFFFFL;
+		return GameReplays.sharedDataChecksum(dataSource) & 0xFFFFFFFFL;
 	}
 
 	/** What a host tells the others about the map, and how many players it has. */

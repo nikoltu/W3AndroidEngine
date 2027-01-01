@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.save;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
 import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.hero.CAbilityHero;
@@ -206,14 +208,43 @@ class EventsOfAbilitiesTest {
 		this.game.playTo(6);
 		this.scene.heard.clear();
 		this.game.call("PauseUnit", unit, true);
-		final List<String> pause = List.of("ISSUED_ORDER " + OrderIds.stunned, "ISSUED_ORDER " + OrderIds.undefend);
+		final List<String> pause = List.of("ISSUED_POINT_ORDER " + OrderIds.stunned, "ISSUED_ORDER " + OrderIds.undefend);
 		assertEquals(pause, this.scene.heard);
 		this.game.call("PauseUnit", unit, true);
-		this.game.call("PauseUnit", unit, false);
 		assertEquals(pause, this.scene.heard);
+		this.scene.heard.clear();
+		this.game.call("PauseUnit", unit, false);
+		this.game.call("PauseUnit", unit, false);
+		assertEquals(pause.subList(1, 2), this.scene.heard);
 		this.scene.heard.clear();
 		this.game.call("PauseUnit", other, true);
 		assertEquals(pause.subList(0, 1), this.scene.heard);
+	}
+
+	/** A tome taken while the hero gains no experience, and then one taken after that. */
+	private void takeWhileSuspended(final String tome, final int level, final int xp) {
+		this.game.call("SuspendHeroXP", this.hero, true);
+		final CItem item = this.game.game.createItem(War3ID.fromString(tome), 1000, 1000);
+		this.game.call("UnitAddItem", this.hero, item);
+		assertTrue(item.isDead(), "the tome is spent");
+		assertEquals(1, this.hero.getHeroData().getHeroLevel());
+		assertEquals(0, this.hero.getHeroData().getXp());
+		assertFalse(this.scene.heard.contains("HERO_LEVEL"));
+		this.game.call("SuspendHeroXP", this.hero, false);
+		take(tome);
+		assertEquals(level, this.hero.getHeroData().getHeroLevel());
+		assertEquals(xp, this.hero.getHeroData().getXp());
+		assertTrue(this.scene.heard.contains("HERO_LEVEL"));
+	}
+
+	@Test
+	void aTomeOfExperienceGivesNothingToAHeroWhoseExperienceIsSuspended() {
+		takeWhileSuspended("xp04", 3, 500);
+	}
+
+	@Test
+	void aTomeOfKnowledgeGivesNothingToAHeroWhoseExperienceIsSuspended() {
+		takeWhileSuspended("xp06", 4, this.game.game.getGameplayConstants().getNeedHeroXPSum(3));
 	}
 
 	@Test

@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
 
@@ -35,6 +36,12 @@ public class Profiles {
 	private static final String STATS_FILE = "stats";
 	/** What the launcher keeps of a profile in its own preferences, by field. */
 	static final String[] FIELDS = { "id", "portrait", "created", "used", "campaignmaps", "icon", "unseen", "icontier" };
+
+	/** The rename under way: the old name and the new one, with a character between that neither can have. */
+	private static final String KEY_RENAMING = "profileRenaming";
+
+	/** With a name after it: what the profile was renamed to, for a game of it that still waits to be logged. */
+	private static final String KEY_RENAMED = "profileRenamed.";
 
 	/** Why a typed name cannot be used. */
 	public enum NameProblem {
@@ -77,6 +84,8 @@ public class Profiles {
 	public static final String RETIRED_PREFIX = ".deleted-";
 	/** What an earlier profile of a name deleted again is kept as; no name after the mark's prefix reads as this. */
 	private static final String EARLIER_PREFIX = ".deleted.";
+	/** The folders whose files are being deleted; one that is still there was left by a program that ended meanwhile. */
+	private static final String GOING_PREFIX = ".deleting.";
 
 	/**
 	 * Marks a profile as deleted where it cannot come back by itself: its folder of saves, if any, is renamed to a hidden
@@ -195,6 +204,10 @@ public class Profiles {
 		if ((name.length() > MAX_NAME) || !CSaveStorage.safeName(name).equals(name)) {
 			return NameProblem.CHARACTERS;
 		}
+		// Windows has no folder of such a name, or has that of another one: "Anna." is "Anna" there.
+		if (!name.equals(renaming) && (name.endsWith(".") || CustomContent.DEVICE.matcher(name).matches())) {
+			return NameProblem.CHARACTERS;
+		}
 		for (final String next : this.renaming.values()) {
 			if (name.equalsIgnoreCase(next)) {
 				return NameProblem.TAKEN;
@@ -233,7 +246,7 @@ public class Profiles {
 		final long now = System.currentTimeMillis();
 		clearFields(name);
 		unretire(name);
-		this.launcher.edit().putString(key(name, "id"), hex.toString()).putInt(key(name, "portrait"), portrait)
+		this.launcher.edit().remove(KEY_RENAMED + name).putString(key(name, "id"), hex.toString()).putInt(key(name, "portrait"), portrait)
 				.putLong(key(name, "created"), now).apply();
 		if (select) {
 			select(name);
@@ -246,7 +259,9 @@ public class Profiles {
 		if (typed.trim().equals(old)) {
 			return true;
 		}
+		noteRename(old, typed);
 		if (!renameFolder(old, typed)) {
+			forgetRename();
 			return false;
 		}
 		renamed(old, typed);
@@ -265,14 +280,49 @@ public class Profiles {
 			return;
 		}
 		this.renaming.put(old, typed.trim());
+		noteRename(old, typed);
 		disk.run(() -> renameFolder(old, typed), moved -> {
 			this.renaming.remove(old);
 			final boolean made = Boolean.TRUE.equals(moved);
 			if (made) {
 				renamed(old, typed);
 			}
+			else {
+				forgetRename();
+			}
 			done.accept(made);
 		});
+	}
+
+	private void noteRename(final String old, final String typed) {
+		this.launcher.edit().putString(KEY_RENAMING, old + "/" + typed.trim()).commit();
+	}
+
+	private void forgetRename() {
+		this.launcher.edit().remove(KEY_RENAMING).commit();
+	}
+
+	/**
+	 * For the start, before the list is read: a program that ended while a profile was renamed can have left its files
+	 * under the new name and the list with the old one, or its portrait and choices with the old one.
+	 */
+	public void finishRename() {
+		final String note = this.launcher.getString(KEY_RENAMING, "");
+		final int at = note.indexOf('/');
+		if (at <= 0) {
+			return;
+		}
+		final String old = note.substring(0, at);
+		final String name = note.substring(at + 1);
+		final List<String> names = names();
+		if (names.contains(old) ? !names.contains(name) && !folder(old).exists() && folder(name).exists()
+				: names.contains(name)) {
+			LauncherLog.w("The rename of a profile is finished now", null);
+			renamed(old, name);
+		}
+		else {
+			forgetRename();
+		}
 	}
 
 	private boolean renameFolder(final String old, final String typed) {
@@ -294,8 +344,13 @@ public class Profiles {
 	private void renamed(final String old, final String typed) {
 		final String name = typed.trim();
 		final List<String> names = names();
-		names.set(names.indexOf(old), name);
-		writeNames(names);
+		if (names.contains(old)) {
+			names.set(names.indexOf(old), name);
+			writeNames(names);
+		}
+		if (old.equals(this.engine.getString(CURRENT_PROFILE, null))) {
+			this.engine.edit().putString(CURRENT_PROFILE, name).commit();
+		}
 		this.moved.remove(old);
 		clearFields(name);
 		final LauncherStore.Edit editor = this.launcher.edit();
@@ -316,10 +371,8 @@ public class Profiles {
 			}
 			editor.remove(oldKey);
 		}
-		editor.apply();
-		if (old.equals(this.engine.getString(CURRENT_PROFILE, null))) {
-			this.engine.edit().putString(CURRENT_PROFILE, name).commit();
-		}
+		editor.putString(KEY_RENAMED + old, name).remove(KEY_RENAMED + name);
+		editor.remove(KEY_RENAMING).commit();
 		changed();
 	}
 
@@ -406,11 +459,33 @@ public class Profiles {
 			if (sharesFolder(name)) {
 				return;
 			}
-			deleteTree(folder(name));
-			retire(this.saves, name);
+			final File folder = folder(name);
+			// All of it at once out of the profiles' sight: what a program that ends now leaves of it is no profile.
+			final File hidden = new File(this.saves, GOING_PREFIX + System.nanoTime());
+			final File gone = folder.renameTo(hidden) ? hidden : folder;
+			if (gone == hidden) {
+				retire(this.saves, name);
+			}
+			deleteTree(gone);
+			if (gone == folder) {
+				retire(this.saves, name);
+			}
+			finishDeleting();
 			if (names().contains(name)) {
 				// Made anew before the files of the earlier one were gone.
 				unretire(name);
+			}
+		}
+	}
+
+	/** The files a program that ended while it deleted a profile did not come to. */
+	public void finishDeleting() {
+		synchronized (FOLDERS) {
+			final File[] left = this.saves.listFiles((folder, name) -> name.startsWith(GOING_PREFIX));
+			if (left != null) {
+				for (final File folder : left) {
+					deleteTree(folder);
+				}
 			}
 		}
 	}
@@ -559,7 +634,8 @@ public class Profiles {
 		int count = 0;
 		if (files != null) {
 			for (final File file : files) {
-				if (file.getName().toLowerCase(Locale.ROOT).endsWith(CSaveStorage.SAVE_EXTENSION)) {
+				if (file.getName().toLowerCase(Locale.ROOT).endsWith(CSaveStorage.SAVE_EXTENSION)
+						&& !CSaveStorage.isLeftGame(file.getName())) {
 					count++;
 				}
 			}
@@ -619,11 +695,45 @@ public class Profiles {
 		}
 		// The match log first: its first game takes over the older statistics, which must not hold this game yet.
 		final boolean logged = recordMatch(result, played, campaigns);
-		if (logged && !result.cheat) {
-			// The older statistics, which an older launcher reads, count no game after a cheat.
+		if (logged && !result.cheat && !result.observer && !GameResult.BROKEN_OFF.equals(result.result)) {
+			// The older statistics, which an older launcher reads, count no game after a cheat and none watched, and every
+			// game not won as lost.
 			record(result.profile, result.result, played);
 		}
 		return logged;
+	}
+
+	/**
+	 * {@link #recordGame} for a launcher the game tells its result directly: the game is put aside until it is logged, and
+	 * the games an earlier run could not log go with it.
+	 *
+	 * @param result the game just over, or null for the earlier ones alone
+	 */
+	public void recordGames(final GameResult result, final int lobbyRace, final CampaignCatalog campaigns,
+			final UnloggedGames unlogged) {
+		final boolean aside = (result != null) && logs(result) && unlogged.add(result);
+		for (final GameResult game : unlogged.games()) {
+			if (this.moved.contains(game.profile)) {
+				continue;
+			}
+			follow(game);
+			// The log of a deleted profile would make its folder again, and with it the profile.
+			final boolean deleted = !names().contains(game.profile) && retired(this.saves, game.profile);
+			if (deleted || recordGame(game, lobbyRace, campaigns)) {
+				unlogged.logged(game);
+			}
+		}
+		if ((result != null) && !aside) {
+			recordGame(result, lobbyRace, campaigns);
+		}
+	}
+
+	/** A game that waited while its profile was renamed is the renamed profile's. */
+	private void follow(final GameResult game) {
+		for (String next = game.profile; !next.isEmpty() && !names().contains(game.profile); next = this.launcher
+				.getString(KEY_RENAMED + next, "")) {
+			game.profile = next;
+		}
 	}
 
 	/** {@link #recordMatch(GameResult, int, CampaignCatalog)} with the mission's key as the engine told it. */
@@ -672,6 +782,19 @@ public class Profiles {
 			match.mapKey = CampaignKeys.canonical(campaigns, match.mapKey, result.campaign);
 		}
 		return match;
+	}
+
+	/**
+	 * What the player is told of a profile's files that this version cannot read, or null while it reads them all. Not for
+	 * the interface thread.
+	 */
+	public String unreadableText(final String name) {
+		final File folder = folder(name);
+		final List<String> files = CCampaignProgress.unreadableFiles(folder);
+		if (new MatchLog(folder).isUnreadable()) {
+			files.add(MatchLog.FILE);
+		}
+		return files.isEmpty() ? null : LauncherText.get("profile_unreadable_line", name, String.join(", ", files));
 	}
 
 	/** The profile's games, oldest first. */

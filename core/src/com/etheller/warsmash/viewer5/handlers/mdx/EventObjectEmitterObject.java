@@ -114,7 +114,7 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 	public final String type;
 	private final String id;
 	public final long[] keyFrames;
-	private long globalSequence = -1;
+	long globalSequence = -1;
 	private final long[] defval = { 1 };
 	public MdxModel internalModel;
 	public Texture internalTexture;
@@ -610,6 +610,21 @@ public class EventObjectEmitterObject extends GenericObject implements EmitterOb
 		out[0] = 0;
 
 		return -1;
+	}
+
+	/** How many of its events on a global sequence are after the one time and up to the other, each at most once. */
+	int passedInRounds(final int from, final int to) {
+		final long length = this.globalSequence;
+		if ((to <= from) || (length <= 0)) {
+			return 0;
+		}
+		int passed = 0;
+		for (final long key : this.keyFrames) {
+			if ((key < length) && (Math.floorDiv(to - key, length) > Math.floorDiv(from - key, length))) {
+				passed++;
+			}
+		}
+		return passed;
 	}
 
 	@Override

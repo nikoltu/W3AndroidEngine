@@ -63,7 +63,15 @@ public class Info {
 			}
 
 			while (lineScanner.hasNextLine()) {
-				records.add(new ArrayList<>(Arrays.asList(separateFields(lineScanner.nextLine()))));
+				final String line = lineScanner.nextLine();
+				if (!line.trim().isEmpty()) {
+					final ArrayList<String> record = new ArrayList<>(Arrays.asList(separateFields(line)));
+					// the split leaves out empty fields at the end
+					while (record.size() < fieldDescriptors.size()) {
+						record.add("");
+					}
+					records.add(record);
+				}
 			}
 		} catch (final NoSuchElementException e) {
 			throw new MalformedCASCStructureException("missing headers");

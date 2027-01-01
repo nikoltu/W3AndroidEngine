@@ -117,6 +117,17 @@ public final class ScreenEdges {
 		return true;
 	}
 
+	/**
+	 * The highest that may stand which the player moved to a side: clear of a rounded corner, of which {@link #side}
+	 * leaves room for the part under this height only.
+	 *
+	 * @param freeTop the highest without corners
+	 * @param screenTop the top edge of the screen, with {@code height} the whole of it in the same units
+	 */
+	public float movedTop(final float freeTop, final float screenTop, final float height) {
+		return this.corner > 0 ? Math.min(freeTop, screenTop - (TouchHudGeometry.SIDE_CLEAR * height)) : freeTop;
+	}
+
 	/** How far a corner reaches in from the side at this distance from the top or the bottom. */
 	private float cornerReach(final float over) {
 		if (over >= this.corner) {

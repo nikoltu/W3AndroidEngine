@@ -10,11 +10,13 @@ import com.etheller.warsmash.datasources.DataSource;
 import com.etheller.warsmash.datasources.GraphicsSet;
 import com.etheller.warsmash.datasources.LayeredDataSource;
 import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.util.RenderMathUtils;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.Camera;
+import com.etheller.warsmash.viewer5.FogSettings;
 import com.etheller.warsmash.viewer5.ModelViewer;
 import com.etheller.warsmash.viewer5.PathSolver;
 import com.etheller.warsmash.viewer5.Scene;
@@ -106,7 +108,9 @@ public final class ModelCinematic {
 	private final Vector3 origin = new Vector3();
 	private final Quaternion facing = new Quaternion();
 	private ModelCinematicSounds sounds;
+	private static final int FRAMES_BEFORE_START = 2;
 	private int shot;
+	private int framesHeld;
 	private boolean started;
 	private boolean finished;
 	private boolean skipped;
@@ -235,7 +239,7 @@ public final class ModelCinematic {
 		return new ModelCinematic(scene, model, 0, false, 0, 0, 0, 0);
 	}
 
-	/** @return as {@link #playOnScene(Scene, MdxModel)}, with the sound track the game data give the model */
+	/** @return as {@link #playOnScene(Scene, MdxModel)}, with the sound track and the fog the game data give the model */
 	public static ModelCinematic playOnScene(final Scene scene, final MdxModel model, final DataSource data,
 			final String path) {
 		final ModelCinematic cinematic = playOnScene(scene, model);
@@ -244,10 +248,14 @@ public final class ModelCinematic {
 			try (InputStream stream = data.getResourceAsStream("UI\\MiscData.txt")) {
 				miscData.readTXT(stream, true);
 			}
+			final boolean reforged = LayeredDataSource.graphicsOf(data) == GraphicsSet.REFORGED;
+			final Element fog = FogSettings.modelSceneFogOf(miscData, path);
+			if (fog != null) {
+				scene.fogSettings.takeSceneFog(FogSettings.parseScene(fog, 0), reforged);
+			}
 			final DataTable animSounds = new DataTable(StringBundle.EMPTY);
 			animSounds.readSLK(data, "UI\\SoundInfo\\AnimSounds.slk");
-			new DialogueLabels(data).resolve(animSounds,
-					LayeredDataSource.graphicsOf(data) == GraphicsSet.REFORGED);
+			new DialogueLabels(data).resolve(animSounds, reforged);
 			cinematic.sounds = new ModelCinematicSounds(data, miscData, animSounds, scene.audioContext, path);
 		}
 		catch (final IOException | RuntimeException e) {
@@ -278,13 +286,17 @@ public final class ModelCinematic {
 	}
 
 	/**
-	 * Moves on to the next shot when one has ended. The model plays by the time of the picture; the first frame after
-	 * loading would otherwise start the first shot a few seconds in, so the picture begins again at the very start.
+	 * Moves on to the next shot when one has ended. The model plays by the time of the picture, and the first frames
+	 * after loading are long ones (loading, then the first drawing): picture and sound begin together once they are
+	 * over. The sound runs on over the shots, so a shot begins as far in as the last one was overrun.
 	 */
 	private void advance() {
 		if (!this.started) {
-			this.started = true;
 			this.instance.setSequence(0);
+			if (this.framesHeld++ < FRAMES_BEFORE_START) {
+				return;
+			}
+			this.started = true;
 			startShotSound();
 			return;
 		}
@@ -293,7 +305,7 @@ public final class ModelCinematic {
 		}
 		if ((this.shot + 1) < this.model.getSequences().size()) {
 			this.shot++;
-			this.instance.setSequence(this.shot);
+			this.instance.continueWithSequence(this.shot);
 			startShotSound();
 		}
 		else {

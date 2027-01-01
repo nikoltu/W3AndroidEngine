@@ -13,11 +13,15 @@ import com.etheller.warsmash.launcher.LauncherLanguage;
 final class LanguageResources {
 	private Resources resources;
 	private String language = "";
+	/** The configuration the resources were made from: the display and its density can change while a window stays. */
+	private Configuration madeFrom;
 
 	/** @param plain the resources of the context, whose configuration the language's ones copy */
 	synchronized Resources get(final Context context, final Resources plain) {
 		final String chosen = LauncherLanguage.current();
-		if ((this.resources == null) || !chosen.equals(this.language)) {
+		if ((this.resources == null) || !chosen.equals(this.language)
+				|| !plain.getConfiguration().equals(this.madeFrom)) {
+			this.madeFrom = new Configuration(plain.getConfiguration());
 			final Configuration configuration = new Configuration(plain.getConfiguration());
 			configuration.setLocale(LauncherLanguage.locale(chosen));
 			this.resources = context.createConfigurationContext(configuration).getResources();

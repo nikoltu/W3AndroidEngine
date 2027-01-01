@@ -9,11 +9,15 @@ import java.io.IOException;
 import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.graphics.Color;
+import com.etheller.warsmash.datasources.GameLanguage;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.datamodel.TextJustify;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleStatusBarFrame;
 import com.etheller.warsmash.parsers.fdf.frames.StringFrame;
+import com.etheller.warsmash.testing.OwnWords;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.units.DataTable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UiFrameState;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.ui.UiFrameSource;
@@ -93,10 +97,21 @@ class BuildingActionTimeTest {
 			d.queueSecondsLeft = 119.5f;
 			say(ui, label, "CONSTRUCTING", d);
 			assertEquals("Wird gerade ausgebaut (120s)", label.getText());
+			LauncherText.useLanguages(OwnWords::of);
+			final DataTable ini = new DataTable(null);
+			GameLanguage.apply(ini, "koKR");
+			GameLanguage.useInGame(ini);
+			d.queueSecondsLeft = 118.5f;
+			say(ui, label, "CONSTRUCTING", d);
+			assertEquals("Wird gerade ausgebaut (119초)", label.getText());
 			assertTrue(label.getPredictedViewportWidth() <= ui.simpleBuildTimeIndicator.getAssignedWidth());
 			d.queueSecondsLeft = 0;
 			say(ui, label, "CONSTRUCTING", d);
 			assertSame(label.getOwnFont(), label.getFrameFont());
+		}
+		finally {
+			LauncherText.useLanguages(null);
+			GameLanguage.useInGame(new DataTable(null));
 		}
 	}
 }

@@ -21,6 +21,8 @@ import com.badlogic.gdx.math.Rectangle;
 import com.etheller.warsmash.viewer5.gl.Extensions;
 import com.etheller.warsmash.viewer5.gl.WebGL;
 import com.etheller.warsmash.viewer5.handlers.mdx.EmitterStaging;
+import com.etheller.warsmash.viewer5.handlers.mdx.OpaqueRuns;
+import com.etheller.warsmash.viewer5.handlers.mdx.SeeThroughRuns;
 import com.etheller.warsmash.viewer5.handlers.w3x.DynamicShadowManager;
 
 /**
@@ -62,6 +64,8 @@ public abstract class Scene {
 	private final IndexSorter depthOrder = new IndexSorter();
 	private ModelInstance[] sorted = new ModelInstance[64];
 	private final EmitterStaging emitterStaging = new EmitterStaging();
+	private final OpaqueRuns opaqueRuns = new OpaqueRuns();
+	private final SeeThroughRuns seeThroughRuns = new SeeThroughRuns();
 	/**
 	 * Similar to WebGL's own `alpha` parameter.
 	 *
@@ -75,6 +79,12 @@ public abstract class Scene {
 	public boolean unlit = false;
 	/** The shadows the models of this scene take from each other, or null when they take none. */
 	public ShadowReceiver shadowReceiver;
+	/** Which models beside the picture lay shadows into it, or null when none do. */
+	public ShadowsBeside shadowsBeside;
+	/** Those of this update: as up to date as the ones in the picture, but not drawn. */
+	public final List<ModelInstance> castersBeside = new ArrayList<>();
+	/** The depth that soft particles of this scene fade by, or null in a frame that does not have it. */
+	public SceneDepth sceneDepth;
 	public Color backgroundColor = Color.BLACK;
 	private final SceneLightManager lightManager;
 	public FogSettings fogSettings = new FogSettings();
@@ -366,6 +376,9 @@ public abstract class Scene {
 		for (int i = 0, n = this.instances.size(); i < n; i++) {
 			this.instances.get(i).packBones(this.boneAtlas);
 		}
+		for (int i = 0, n = this.castersBeside.size(); i < n; i++) {
+			this.castersBeside.get(i).packBones(this.boneAtlas);
+		}
 		this.boneAtlas.upload();
 		PerfStats.micro(PerfStats.Micro.BONE_PACK, packStart);
 
@@ -437,6 +450,10 @@ public abstract class Scene {
 		}
 	}
 
+	public final float getRenderScale() {
+		return this.renderScale;
+	}
+
 	public void setRenderScale(final float renderScale) {
 		this.renderScale = renderScale;
 	}
@@ -482,6 +499,19 @@ public abstract class Scene {
 		else {
 			Gdx.gl30.glClear(GL30.GL_DEPTH_BUFFER_BIT);
 		}
+		cover(gl, drawn);
+		this.lightManager.update();
+	}
+
+	/** Clears the depth of what was drawn in the view behind this scene. */
+	public void clearDepth() {
+		final GL20 gl = this.viewer.gl;
+		gl.glDepthMask(true);
+		gl.glClear(GL20.GL_DEPTH_BUFFER_BIT);
+		cover(gl, this.clip != null ? this.clip : this.camera.rect);
+	}
+
+	private void cover(final GL20 gl, final Rectangle drawn) {
 		if (this.covered.width > 0) {
 			// The nearest depth there makes every fragment fail the test before it is shaded.
 			gl.glScissor(scaled(this.covered.x, this.renderScale), scaled(this.covered.y, this.renderScale),
@@ -493,7 +523,11 @@ public abstract class Scene {
 			gl.glScissor(scaled(drawn.x, this.renderScale), scaled(drawn.y, this.renderScale),
 					scaled(drawn.width, this.renderScale), scaled(drawn.height, this.renderScale));
 		}
-		this.lightManager.update();
+	}
+
+	/** Compiles what the ribbons of Reforged effects are drawn with, before the first of them. */
+	public void prepareRibbons() {
+		this.seeThroughRuns.prepareBands(this.viewer.webGL);
 	}
 
 	public void renderOpaque() {
@@ -522,9 +556,13 @@ public abstract class Scene {
 
 			// Render all of the opaque things of non-batched instances.
 			final long opaqueStart = PerfStats.microStart();
-			for (int i = 0, n = this.instances.size(); i < n; i++) {
-				final ModelInstance instance = this.instances.get(i);
-				instance.renderOpaque(this.camera.viewProjectionMatrix);
+			if (DrawState.isTracking() && !DynamicShadowManager.IS_SHADOW_MAPPING) {
+				this.opaqueRuns.render(this.viewer, this.instances, this.camera.viewProjectionMatrix);
+			}
+			else {
+				for (int i = 0, n = this.instances.size(); i < n; i++) {
+					this.instances.get(i).renderOpaque(this.camera.viewProjectionMatrix);
+				}
 			}
 			PerfStats.micro(PerfStats.Micro.OPAQUE_MODELS, opaqueStart);
 			PerfStats.count(PerfStats.Count.VISIBLE_INSTANCES, this.instances.size());
@@ -551,6 +589,38 @@ public abstract class Scene {
 	}
 
 	/**
+	 * Completes the surfaces of what stands in the water before the water is drawn over them: a layer drawn after it
+	 * would show through untinted.
+	 *
+	 * @param waterShown false when no water is drawn in this frame, so that nothing is taken for drawn already
+	 */
+	public void renderUnderWater(final boolean waterShown) {
+		if (!this.show) {
+			return;
+		}
+		boolean begun = false;
+		try {
+			for (int i = 0, n = this.instances.size(); i < n; i++) {
+				final ModelInstance instance = this.instances.get(i);
+				instance.coatsDrawn = false;
+				if (waterShown && (instance.waterSurface > instance.worldLocation.z)) {
+					if (!begun) {
+						begun = true;
+						applyViewport(this.viewer.gl);
+						beginModelState();
+					}
+					instance.coatsDrawn = instance.renderCoats();
+				}
+			}
+		}
+		finally {
+			if (begun) {
+				DrawState.end();
+			}
+		}
+	}
+
+	/**
 	 * Renders all translucent things in this scene. Automatically applies the
 	 * camera's viewport.
 	 */
@@ -560,10 +630,14 @@ public abstract class Scene {
 		}
 		applyViewport(this.viewer.gl);
 
-		for (int i = 0, n = this.instances.size(); i < n; i++) {
-			this.instances.get(i).stageEmitters(this.emitterStaging);
+		// the models of the world are planned as a whole, with their particles
+		final boolean planned = (this instanceof WorldScene) && !DynamicShadowManager.IS_SHADOW_MAPPING;
+		if (!planned) {
+			for (int i = 0, n = this.instances.size(); i < n; i++) {
+				this.instances.get(i).stageEmitters(this.emitterStaging);
+			}
+			this.emitterStaging.upload(this.viewer);
 		}
-		this.emitterStaging.upload(this.viewer);
 
 		beginModelState();
 		try {
@@ -573,9 +647,14 @@ public abstract class Scene {
 			}
 
 			final long translucentStart = PerfStats.microStart();
-			for (int i = 0, n = this.instances.size(); i < n; i++) {
-				final ModelInstance instance = this.instances.get(i);
-				instance.renderTranslucent();
+			if (planned) {
+				this.seeThroughRuns.render(this.viewer, this.instances, this.camera.viewProjectionMatrix, this.sceneDepth);
+			}
+			else {
+				for (int i = 0, n = this.instances.size(); i < n; i++) {
+					final ModelInstance instance = this.instances.get(i);
+					instance.renderTranslucent();
+				}
 			}
 			PerfStats.micro(PerfStats.Micro.TRANSLUCENT_MODELS, translucentStart);
 		}
@@ -599,6 +678,8 @@ public abstract class Scene {
 		if (this.boneAtlas != null) {
 			this.boneAtlas.dispose();
 		}
+		this.opaqueRuns.dispose();
+		this.seeThroughRuns.dispose();
 		this.lightManager.dispose();
 	}
 

@@ -11,6 +11,10 @@ import java.util.List;
 
 /** Plain-Java implementation (desktop and tests); the locks are no-ops. */
 public class DefaultLanNetwork implements LanNetwork {
+	/** The interfaces are about to be listed; what {@link #acceptInterface} goes by can be read once here. */
+	protected void beforeListing() {
+	}
+
 	/** Whether the interface may carry LAN play; platforms leave out the ones that cannot (mobile data, virtual adapters). */
 	protected boolean acceptInterface(final NetworkInterface ni) {
 		return true;
@@ -117,11 +121,12 @@ public class DefaultLanNetwork implements LanNetwork {
 			}
 		}, "lan-interfaces");
 		t.setDaemon(true);
-		t.start();
+		LanTime.current().start(t);
 	}
 
 	private Snapshot take() {
 		final Snapshot result = new Snapshot();
+		beforeListing();
 		try {
 			result.broadcast.add(InetAddress.getByAddress(new byte[] { -1, -1, -1, -1 }));
 			final Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
@@ -134,6 +139,11 @@ public class DefaultLanNetwork implements LanNetwork {
 						if (a instanceof Inet4Address && acceptAddress(ni, a)) {
 							result.local.add(a);
 						}
+					}
+					final InetAddress link = LanAddress.linkOf(Collections.list(ni.getInetAddresses()));
+					if (link != null) {
+						result.local.add(link);
+						result.broadcast.add(LanAddress.everybodyAt(link));
 					}
 					for (final InterfaceAddress ia : ni.getInterfaceAddresses()) {
 						if (!acceptBroadcast(ni, ia.getAddress())) {

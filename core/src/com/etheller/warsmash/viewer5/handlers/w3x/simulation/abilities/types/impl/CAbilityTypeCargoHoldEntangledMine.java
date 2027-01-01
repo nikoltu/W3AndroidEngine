@@ -31,6 +31,7 @@ public class CAbilityTypeCargoHoldEntangledMine extends CAbilityType<CAbilityTyp
 
 		heroAbility.setDuration(levelData.getDuration());
 		heroAbility.setCargoCapacity(levelData.getCargoCapcity());
+		heroAbility.setCastRange(levelData.getCastRange());
 		heroAbility.setTargetsAllowed(levelData.getTargetsAllowed());
 
 		heroAbility.setLevel(game, unit, level);

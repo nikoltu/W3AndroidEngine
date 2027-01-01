@@ -43,6 +43,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 
 /** The bars over the units in view: where they are, and that a frame of them makes nothing new. */
@@ -132,7 +133,7 @@ class StatusBarFrameCostTest {
 		TestObjects.set(root, "pathToTexture", textures);
 		TestObjects.set(root, "fileToTexture", new HashMap<>());
 
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", viewer);
 		TestObjects.set(this.ui, "rootFrame", root);
 		final HudViewport viewport = new HudViewport(600, 600, new OrthographicCamera());
@@ -143,7 +144,6 @@ class StatusBarFrameCostTest {
 		viewport.getCamera().invProjectionView.set(viewport.getCamera().combined).inv();
 		TestObjects.set(this.ui, "uiViewport", viewport);
 		TestObjects.set(this.ui, "unitView", new UnitFrameView(viewer));
-		TestObjects.set(this.ui, "hpBarFrames", new ArrayList<>());
 		TestObjects.set(this.ui, "dragSelectPreviewUnits", new HashSet<>());
 		TestObjects.set(this.ui, "topHudTemp", new Rectangle());
 		TestObjects.set(this.ui, "consoleUI", new SimpleFrame("ConsoleUI", root));
@@ -362,5 +362,150 @@ class StatusBarFrameCostTest {
 		final Taken batch = TestObjects.allocate(Taken.class);
 		assertEquals(0, AllocatedBytes.perRun(() -> all.render(batch, null, null)));
 		assertTrue(batch.drawn > 0);
+	}
+
+	/** Notes the place of each picture, in the part of the screen it is drawn in. */
+	private static final class Places extends SpriteBatch {
+		private List<List<Rectangle>> ofParts;
+		private com.badlogic.gdx.math.Matrix4 still;
+
+		@Override
+		public com.badlogic.gdx.math.Matrix4 getTransformMatrix() {
+			return this.still;
+		}
+
+		@Override
+		public void draw(final TextureRegion region, final float x, final float y, final float width,
+				final float height) {
+			this.ofParts.get(this.ofParts.size() - 1).add(new Rectangle(x, y, width, height));
+		}
+
+		@Override
+		public void setColor(final Color tint) {
+		}
+
+		@Override
+		public void setColor(final float r, final float g, final float b, final float a) {
+		}
+
+		@Override
+		public void flush() {
+			this.ofParts.add(new ArrayList<>());
+		}
+	}
+
+	/** A dialog in the middle leaves four parts of the screen, and the bars are drawn in each of them. */
+	@Test
+	void aBarIsDrawnOnlyInThePartsOfTheScreenItReaches() {
+		for (int i = 0; i < UNITS; i++) {
+			this.units.flags[i] &= ~UnitFrameState.HERO_BAR;
+		}
+		TestObjects.set(this.ui, "worldFrameFullScreen", true);
+		final SimpleFrame dialog = new SimpleFrame("Dialog", null);
+		final Rectangle window = new Rectangle(200, 250, 150, 100);
+		TestObjects.set(dialog, "renderBounds", window);
+		TestObjects.set(this.ui, "modalFrames", new com.etheller.warsmash.parsers.fdf.frames.UIFrame[] { dialog });
+		TestObjects.set(this.ui, "modalFramesShown", new boolean[] { true });
+		TestObjects.set(this.ui.rootFrame, "visible", true);
+		this.ui.uiViewport.getCamera().position.set(300, 300, 0);
+		frame();
+
+		final Places batch = TestObjects.allocate(Places.class);
+		batch.ofParts = new ArrayList<>(List.of(new ArrayList<>()));
+		batch.still = new com.badlogic.gdx.math.Matrix4();
+		((SimpleFrame) TestObjects.get(this.tooltips, "worldBarLayer")).render(batch, null, null);
+
+		final List<Rectangle> parts = MeleeUITooltips.outside(new Rectangle(0, 0, 600, 600), List.of(window));
+		assertEquals(4, parts.size());
+		// the first and the last hold what comes before and after
+		assertEquals(parts.size() + 2, batch.ofParts.size());
+		int drawn = 0;
+		for (int i = 0; i < parts.size(); i++) {
+			final List<Rectangle> inPart = batch.ofParts.get(i + 1);
+			drawn += inPart.size();
+			for (final SimpleStatusBarFrame bar : this.ui.hpBarFrames) {
+				final Rectangle place = bar.getRenderBounds();
+				if (bar.isVisible() && place.overlaps(parts.get(i))) {
+					assertTrue(inPart.contains(place), place + " in " + parts.get(i));
+				}
+			}
+		}
+		final int pictures = this.ui.hpBarFrameIndex * 2;
+		assertTrue((drawn > pictures) && (drawn < (pictures * 1.6f)), drawn + " pictures for " + pictures);
+	}
+
+	/** Whether the unit of the row has a bar, in a frame of that mode with or without Alt. */
+	private boolean barOf(final int row, final int mode, final boolean alt) {
+		GameOptions.get().setHealthBarMode(mode);
+		final RenderUnit unit = this.ui.war3MapViewer.units.get(row);
+		final List<RenderUnit> every = this.ui.war3MapViewer.units;
+		this.ui.war3MapViewer.units = new ArrayList<>(List.of(unit));
+		this.ui.hpBarFrameIndex = 0;
+		this.ui.heroBarIndex = 0;
+		this.tooltips.showStatusBars(GameOptions.get().isAlwaysShowStatusBars() != alt);
+		this.ui.war3MapViewer.units = every;
+		return (this.ui.hpBarFrameIndex + this.ui.heroBarIndex) > 0;
+	}
+
+	@Test
+	void theDamagedUnitsAloneHaveBarsWhereTheOptionAsksForThem() {
+		final int footman = 1;
+		final int hero = 5;
+		this.units.hpFraction[footman] = 1;
+		this.units.hpFraction[hero] = 1;
+		assertFalse(barOf(footman, GameOptions.HEALTH_BARS_DAMAGED, false));
+		assertTrue(barOf(footman, GameOptions.HEALTH_BARS_DAMAGED, true));
+		assertTrue(barOf(hero, GameOptions.HEALTH_BARS_DAMAGED, false));
+		assertFalse(barOf(footman, GameOptions.HEALTH_BARS_ALWAYS, true));
+		assertTrue(barOf(footman, GameOptions.HEALTH_BARS_ALWAYS, false));
+		this.units.hpFraction[footman] = 419 / 420f;
+		assertTrue(barOf(footman, GameOptions.HEALTH_BARS_DAMAGED, false));
+		assertFalse(barOf(footman, GameOptions.HEALTH_BARS_ON_KEY, false));
+		assertTrue(barOf(footman, GameOptions.HEALTH_BARS_ON_KEY, true));
+		assertTrue(barOf(hero, GameOptions.HEALTH_BARS_ON_KEY, false));
+		this.units.targetClass[footman] = UnitFrameState.TARGET_INVULNERABLE;
+		assertFalse(barOf(footman, GameOptions.HEALTH_BARS_DAMAGED, false));
+	}
+
+	@Test
+	void theBarsOfEachSideCanBeLeftOut() {
+		final CSimulation game = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(game, "players", new ArrayList<>(java.util.Collections.nCopies(16, null)));
+		TestObjects.set(this.ui.war3MapViewer, "simulation", game);
+		final int own = 1;
+		final int enemy = 2;
+		final int neutral = 3;
+		final int hero = 5;
+		this.units.targetClass[own] = UnitFrameState.TARGET_OWN | UnitFrameState.TARGET_ALLY;
+		this.units.targetClass[hero] = UnitFrameState.TARGET_OWN | UnitFrameState.TARGET_ALLY;
+		this.units.targetClass[enemy] = UnitFrameState.TARGET_ENEMY;
+		this.units.owner[enemy] = 1;
+		this.units.targetClass[neutral] = UnitFrameState.TARGET_ALLY | UnitFrameState.TARGET_NEUTRAL;
+		this.units.owner[neutral] = 15;
+		for (final int mode : new int[] { GameOptions.HEALTH_BARS_ALWAYS, GameOptions.HEALTH_BARS_DAMAGED }) {
+			GameOptions.get().setEnemyHealthBars(false);
+			assertTrue(barOf(own, mode, false));
+			assertFalse(barOf(enemy, mode, false));
+			assertFalse(barOf(neutral, mode, false));
+			GameOptions.get().setEnemyHealthBars(true);
+			GameOptions.get().setAllyHealthBars(false);
+			assertFalse(barOf(own, mode, false));
+			assertTrue(barOf(hero, mode, false));
+			assertTrue(barOf(enemy, mode, false));
+			assertTrue(barOf(neutral, mode, false));
+			GameOptions.get().setAllyHealthBars(true);
+			assertTrue(barOf(own, mode, false));
+		}
+	}
+
+	@Test
+	void theBarsOfTheDamagedUnitsAllocateNothing() {
+		GameOptions.get().setHealthBarMode(GameOptions.HEALTH_BARS_DAMAGED);
+		assertEquals(0, AllocatedBytes.perRun(() -> {
+			this.ui.hpBarFrameIndex = 0;
+			this.ui.heroBarIndex = 0;
+			this.tooltips.showStatusBars(false);
+		}));
+		assertTrue(this.ui.hpBarFrameIndex > 0);
 	}
 }

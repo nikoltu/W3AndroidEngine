@@ -130,6 +130,11 @@ public final class MapFolders {
 			this.map = map;
 			this.left = left;
 		}
+
+		/** Whether this folder is the one come from, or on the way to it. */
+		public boolean leadsTo(final String from) {
+			return (this.kind == Kind.FOLDER) && (from.equals(this.target) || from.startsWith(this.target + "/"));
+		}
 	}
 
 	private MapFolders() {
@@ -286,6 +291,16 @@ public final class MapFolders {
 			rows.add(new Row(Kind.SKIPPED, MapSections.fileName(left.path), null, way.size(), -1, null, left));
 		}
 		return rows;
+	}
+
+	/** The row of the folder that leads to where one came from, for the way up; -1 when none of the rows does. */
+	public static int rowToward(final List<Row> rows, final String from) {
+		for (int i = 0; i < rows.size(); i++) {
+			if (rows.get(i).leadsTo(from)) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	/** Every map passes. */

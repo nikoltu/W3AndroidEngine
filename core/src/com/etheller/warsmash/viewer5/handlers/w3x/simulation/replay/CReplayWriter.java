@@ -79,6 +79,16 @@ public final class CReplayWriter implements Closeable {
 		this.body.write(command);
 	}
 
+	/** @param marks by what of the game a playback's checksum differs from this one, or null */
+	public void checksum(final int tick, final int checksum, final byte[] marks) throws IOException {
+		if (marks != null) {
+			record(CReplay.MARKS, tick);
+			writeVarInt(marks.length);
+			this.body.write(marks);
+		}
+		checksum(tick, checksum);
+	}
+
 	public void checksum(final int tick, final int checksum) throws IOException {
 		record(CReplay.CHECKSUM, tick);
 		this.body.writeInt(checksum);

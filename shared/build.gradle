@@ -16,6 +16,9 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // As in the core module: -PtestForks=3.
+    maxParallelForks = providers.gradleProperty('testForks').getOrElse('1') as int
+    jvmArgs '-XX:+UseSerialGC'
 }
 
 

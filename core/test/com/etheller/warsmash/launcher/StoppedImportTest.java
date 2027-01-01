@@ -2,6 +2,7 @@ package com.etheller.warsmash.launcher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -97,6 +98,90 @@ public class StoppedImportTest {
 			dataPackage.importInto(target(), (bytes, total, files, count) -> {
 			}, () -> false);
 		}
+	}
+
+	/** Imports a package that can go on later, and stops it once so many of its files are there. */
+	private void stopAfter(final File zip, final int stopAt) throws IOException {
+		try (DataPackage dataPackage = DataPackage.open(zip)) {
+			dataPackage.noteResumable(target(), zip.getName(), zip.getPath());
+			final int[] done = new int[1];
+			assertEquals(DataPackage.Problem.STOPPED, assertThrows(DataPackage.ImportException.class,
+					() -> dataPackage.importInto(target(), (bytes, total, files, count) -> done[0] = files,
+							() -> false, () -> done[0] >= stopAt)).problem);
+		}
+	}
+
+	private static long unpacked(final File folder) throws IOException {
+		return folder.isDirectory() ? contents(folder).size() : 0;
+	}
+
+	@Test
+	void aStoppedImportGoesOnWithWhatItHasUnpacked() throws IOException {
+		final File staging = new File(this.temp, "data.import-unpacking");
+		importZip(zip("one.zip", classic("1", 10)));
+		final Map<String, String> before = contents(target());
+		final File two = zip("two.zip", classic("2", 400));
+		stopAfter(two, 300);
+		assertEquals(before, contents(target()));
+		assertTrue(unpacked(staging) >= 300);
+
+		// the next start of the launcher
+		DataPackage.recover(target());
+		final DataPackage.Stopped stopped = DataPackage.stoppedImport(target());
+		assertEquals("two.zip", stopped.name);
+		assertEquals(two.getPath(), stopped.source);
+		// a file the power loss left without its bytes, and one that is the import's own
+		final File broken = new File(staging, "units/f0/a0.mdx");
+		Files.write(broken.toPath(), new byte[(int) broken.length()]);
+		final File whole = new File(staging, "units/f1/a1.mdx");
+		assertTrue(whole.setLastModified(1_000_000_000_000L));
+		try (DataPackage dataPackage = DataPackage.open(new File(stopped.source))) {
+			dataPackage.noteResumable(target(), stopped.name, stopped.source);
+			dataPackage.importInto(target(), (bytes, total, files, count) -> {
+			}, () -> false, () -> false);
+		}
+		assertEquals(1_000_000_000_000L, new File(target(), "units/f1/a1.mdx").lastModified(), "it was unpacked again");
+		assertEquals(classic("2", 400), new LinkedHashMap<>(contents(target())));
+		assertNull(DataPackage.stoppedImport(target()));
+		assertFalse(staging.exists());
+	}
+
+	@Test
+	void anotherPackageDoesNotGoOnWithTheFilesOfAStoppedOne() throws IOException {
+		stopAfter(zip("one.zip", classic("1", 400)), 300);
+		final File two = zip("two.zip", classic("2", 5));
+		importZip(two);
+		assertEquals(classic("2", 5), new LinkedHashMap<>(contents(target())));
+		assertFalse(new File(this.temp, "data.import-unpacking").exists());
+	}
+
+	@Test
+	void aStoppedGraphicsSetGoesOnToo() throws IOException {
+		importZip(zip("one.zip", classic("1", 10)));
+		final File set = zip("set.zip", set("new", 200));
+		stopAfter(set, 150);
+		DataPackage.recover(target());
+		assertTrue(unpacked(new File(this.temp, "data.import-unpacking")) >= 150);
+		try (DataPackage dataPackage = DataPackage.open(set)) {
+			dataPackage.noteResumable(target(), "set.zip", set.getPath());
+			dataPackage.importInto(target(), (bytes, total, files, count) -> {
+			}, () -> false, () -> false);
+		}
+		final Map<String, String> expected = new TreeMap<>(classic("1", 10));
+		expected.putAll(set("new", 200));
+		assertEquals(expected, contents(target()));
+	}
+
+	@Test
+	void aCancelledImportLeavesNothingToGoOnWith() throws IOException {
+		final File one = zip("one.zip", classic("1", 50));
+		try (DataPackage dataPackage = DataPackage.open(one)) {
+			dataPackage.noteResumable(target(), "one.zip", one.getPath());
+			assertThrows(DataPackage.ImportException.class,
+					() -> dataPackage.importInto(target(), (bytes, total, files, count) -> {
+					}, () -> true, () -> true));
+		}
+		assertFalse(new File(this.temp, "data.import-unpacking").exists());
 	}
 
 	private DataPackage.Problem problem(final File zip) {
@@ -213,7 +298,7 @@ public class StoppedImportTest {
 		try {
 			assertEquals("begun", ProgramLockTest.firstLine(other));
 			final Map<String, String> held = contents(this.temp);
-			assertEquals(DataPackage.Problem.IO, problem(two));
+			assertEquals(DataPackage.Problem.BUSY, problem(two));
 			DataPackage.recover(target());
 			assertEquals(held.keySet(), contents(this.temp).keySet());
 		}
@@ -223,6 +308,37 @@ public class StoppedImportTest {
 		importZip(two);
 		assertEquals(new TreeMap<>(classic("2", 10)), contents(target()));
 		assertNothingBeside();
+	}
+
+	/** Stops the import at each of the moments it can be stopped, until one of them is past its end. */
+	private void cancelledAtEveryMoment(final File zip) throws Exception {
+		final Map<String, String> before = contents(this.temp);
+		for (int moment = 1;; moment++) {
+			final int[] asked = { 0 };
+			final int last = moment;
+			try (DataPackage dataPackage = DataPackage.open(zip)) {
+				dataPackage.importInto(target(), (bytes, total, files, count) -> {
+				}, () -> ++asked[0] >= last);
+			}
+			catch (final DataPackage.ImportException e) {
+				assertEquals(DataPackage.Problem.CANCELLED, e.problem, "moment " + moment);
+				assertEquals(before, contents(this.temp), "moment " + moment);
+				continue;
+			}
+			assertTrue(moment > 5, "only " + moment);
+			assertTrue(asked[0] < moment, "asked and not heard at " + moment);
+			return;
+		}
+	}
+
+	@Test
+	void anImportCancelledAtAnyMomentLeavesTheOldDataAndNothingElse() throws Exception {
+		importZip(zip("old.zip", classic("1", 20)));
+		importZip(zip("oldset.zip", set("old", 10)));
+		cancelledAtEveryMoment(zip("newset.zip", set("new", 20)));
+		assertEquals("new19", contents(target()).get("_de.w3mod/f19/a19.blp"));
+		cancelledAtEveryMoment(zip("new.zip", classic("2", 20)));
+		assertTrue(contents(target()).get("units/UnitData.slk").contains("2"));
 	}
 
 	@Test
@@ -235,7 +351,7 @@ public class StoppedImportTest {
 			final DataPackage.ImportException e = assertThrows(DataPackage.ImportException.class,
 					() -> dataPackage.importInto(target(), (bytes, total, files, count) -> gone[0] = files > 10,
 							() -> false));
-			assertEquals(DataPackage.Problem.IO, e.problem);
+			assertEquals(DataPackage.Problem.SOURCE_LOST, e.problem);
 		}
 		assertEquals(before, contents(target()));
 		assertNothingBeside();
@@ -386,6 +502,8 @@ public class StoppedImportTest {
 			Files.write(new File(this.temp, left + "/units/x.slk").toPath(), new byte[] { 1 });
 		}
 		Files.write(new File(this.temp, "data.import-source").toPath(), "gone".getBytes(StandardCharsets.UTF_8));
+		Files.write(new File(this.temp, "data.import-merging.0c6f5bd1-7a3b-4a3e-9a55-0d3c0b6f1a2e.tmp").toPath(),
+				new byte[] { 1 });
 		// A folder of the player's own that is only named like one of an older build.
 		new File(this.temp, "data.old").mkdirs();
 		DataPackage.recover(target());

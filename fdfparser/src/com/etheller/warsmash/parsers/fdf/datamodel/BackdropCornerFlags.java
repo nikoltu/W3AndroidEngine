@@ -16,7 +16,7 @@ public enum BackdropCornerFlags {
 		final EnumSet<BackdropCornerFlags> set = EnumSet.noneOf(BackdropCornerFlags.class);
 		for (final String flag : cornerFlags.split("\\|")) {
 			if (!"".equals(flag)) {
-				set.add(BackdropCornerFlags.valueOf(flag));
+				FlagNames.add(set, BackdropCornerFlags.class, flag);
 			}
 		}
 		return set;

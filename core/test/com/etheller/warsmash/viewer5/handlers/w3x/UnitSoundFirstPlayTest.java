@@ -18,6 +18,8 @@ import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.files.FileHandle;
 import com.etheller.warsmash.datasources.CompoundDataSource;
 import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.units.DataTable;
+import com.etheller.warsmash.units.Element;
 import com.etheller.warsmash.viewer5.AudioContext;
 import com.etheller.warsmash.viewer5.gl.AudioExtension;
 import com.etheller.warsmash.viewer5.gl.Extensions;
@@ -115,6 +117,26 @@ class UnitSoundFirstPlayTest {
 	}
 
 	@Test
+	void aSoundWithoutAPitchTakesNoVoice() {
+		this.later = false;
+		for (final float pitch : new float[] { 0, -1, -5000 }) {
+			final UnitSound unitSound = label(false);
+			TestObjects.set(unitSound, "pitch", pitch);
+			assertEquals(-1, unitSound.play(this.context, 0, 0, 0, 0));
+		}
+		assertEquals(0, this.played.size());
+	}
+
+	@Test
+	void aLabelThatNamesNoPitchPlaysAsItsFileIs() {
+		final DataTable labels = new DataTable(null);
+		final Element row = new Element("Speech", labels);
+		row.setField("Volume", "127");
+		labels.put("Speech", row);
+		assertEquals(1f, UnitSound.create(null, labels, "Speech", "").getSettings().pitch);
+	}
+
+	@Test
 	void unreadableFileIsAskedForAgainAtTheNextPlay() {
 		final UnitSound unitSound = label(false);
 		assertEquals(-1, unitSound.play(this.context, 0, 0, 0, 0));
@@ -148,6 +170,40 @@ class UnitSoundFirstPlayTest {
 	}
 
 	@Test
+	void aUnitClickedAgainWhileItsAnswerIsReadGivesOne() {
+		final RenderUnit unit = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(unit, "location", new float[3]);
+		final UnitSound first = label(false);
+		final UnitSound second = label(false);
+		first.playUnitResponse(this.context, unit, 0);
+		first.playUnitResponse(this.context, unit, 0);
+		second.playUnitResponse(this.context, unit, 0);
+		this.pending.forEach(ready -> ready.accept(this.sound));
+		assertEquals(1, this.played.size());
+		// and it holds the next one off until it is over
+		assertFalse(first.playUnitResponse(this.context, unit, 0));
+		assertEquals(1, this.played.size());
+	}
+
+	@Test
+	void anAnswerStillBeingReadIsToldOnceItIsHeard() {
+		final RenderUnit unit = TestObjects.allocate(RenderUnit.class);
+		TestObjects.set(unit, "location", new float[3]);
+		final UnitSound voice = label(false);
+		final List<String> talks = new ArrayList<>();
+		assertEquals(UnitSound.Answer.COMING, voice.answer(this.context, unit, 0, () -> talks.add("talks")));
+		assertEquals(UnitSound.Answer.SILENT, voice.answer(this.context, unit, 0, () -> talks.add("again")));
+		assertEquals(0, talks.size());
+		this.pending.get(0).accept(this.sound);
+		assertEquals(List.of("talks"), talks);
+		assertEquals(0.5f, voice.getLastPlayedDuration());
+		// one that is heard at once is told by the answer alone
+		unit.lastUnitResponseEndTimeMillis = 0;
+		assertEquals(UnitSound.Answer.SPOKEN, voice.answer(this.context, unit, 0, () -> talks.add("twice")));
+		assertEquals(1, talks.size());
+	}
+
+	@Test
 	void soundsNotPlayedLatelyAreLetGoAndDecodedAgainAtTheNextPlay() {
 		final UnitSound unitSound = label(false);
 		unitSound.play(this.context, 0, 0, 0, 0);
@@ -168,5 +224,18 @@ class UnitSoundFirstPlayTest {
 		unitSound.play(this.context, 0, 0, 0, 0);
 		assertEquals(0, unitSound.releaseUnplayedFor(-1_000_000));
 		assertEquals(0, this.disposed);
+	}
+
+	@Test
+	void playsOutOfHearingTakeNothingFromTheNearOnes() {
+		this.later = false;
+		this.context.world = true;
+		final UnitSound hit = label(false);
+		TestObjects.set(hit, "distanceCutoff", 3000f);
+		for (int i = 0; i < 20; i++) {
+			assertEquals(-1, hit.play(this.context, 9000, 0, 0, 0));
+		}
+		assertEquals(0, this.played.size());
+		assertEquals(1, hit.play(this.context, 100, 0, 0, 0));
 	}
 }

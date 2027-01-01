@@ -60,6 +60,27 @@ class ScriptedGroundTest {
 		return game.getTerrainData().getLocationZ(x, y);
 	}
 
+	/** A script can give any number as the radius; such a deformation has no ground to move and harms no other. */
+	@Test
+	void aDeformationOfANegativeRadiusMovesNothing() throws IOException {
+		final CSimulation game = played(new ContinuedGame.Story(), 2).game;
+		final CTerrainDeformations ground = game.getTerrainDeformations();
+		final float flat = height(game, 1024, 1024);
+		ground.wave(game, 900, 900, 1, 0, 3, 0.5f, -900, 300, 1000, 2);
+		ground.crater(game, -900000, 1024, -300, 50, 200, true);
+		for (int step = 0; step < 10; step++) {
+			game.update();
+			assertEquals(flat, height(game, 1024, 1024));
+		}
+		ground.bowl(game, 1024, 1024, Float.NaN, 50, 100, 100, 100);
+		ground.crater(game, 1024, 1024, 300, 50, 200, true);
+		ground.ripple(game, 1024, 1024, -300, 50, 200, 1, 100, 0.5f, 0.5f, false);
+		for (int step = 0; step < 10; step++) {
+			game.update();
+		}
+		assertNotEquals(flat, height(game, 1024, 1024));
+	}
+
 	@Test
 	void deformationsStoppedInOneStepMoveTheGroundOnce() throws IOException {
 		final CSimulation game = played(new ContinuedGame.Story(), 2).game;
@@ -97,6 +118,26 @@ class ScriptedGroundTest {
 		game.update();
 		assertEquals(flat, game.getTerrainData().getLocationZ(1024, 1024));
 		assertEquals(flat, game.getTerrainData().getLocationZ(3000, 3000));
+	}
+
+	@Test
+	void aLastingCraterMadeAtOnceIsThereAtOnceAndAfterALoad() throws IOException {
+		final ContinuedGame whole = played(new ContinuedGame.Story(), 2);
+		final CSimulation game = whole.game;
+		final float flat = height(game, 1024, 1024);
+		game.getTerrainDeformations().crater(game, 1024, 1024, 300, 50, 0, true);
+		whole.playTo(4);
+		assertEquals(flat - 50, height(game, 1024, 1024));
+		// also beside one that still moves
+		game.getTerrainDeformations().crater(game, 3072, 3072, 300, 50, 5000, false);
+		whole.playTo(6);
+		game.getTerrainDeformations().crater(game, 2048, 1024, 300, 50, 50, true);
+		whole.playTo(8);
+		assertEquals(flat - 50, height(game, 2048, 1024));
+		final ContinuedGame loaded = whole.savedAndLoaded();
+		this.games.add(loaded);
+		assertEquals(flat - 50, height(loaded.game, 1024, 1024));
+		assertEquals(flat - 50, height(loaded.game, 2048, 1024));
 	}
 
 	/** A freed slot is the next one's, before and after a load. */

@@ -35,7 +35,7 @@ public class CBehaviorAttackMove implements CRangedBehavior {
 
 	public CBehavior reset(final AbilityPointTarget target) {
 		this.orderTime = -1;
-		this.group = null;
+		leaveGroup();
 		this.nextScanTick = Integer.MIN_VALUE;
 		// Measured on 1.29: an attack-move given again to the same point walks on along its way, as a repeated move
 		// does; starting the path search over at every repeat left the unit walking straight into the nearest pocket.
@@ -124,6 +124,25 @@ public class CBehaviorAttackMove implements CRangedBehavior {
 		this.group = group;
 		this.laneX = laneX;
 		this.laneY = laneY;
+	}
+
+	/** The attack-move is no longer one of the group. */
+	public void leaveGroup() {
+		final CGroupMove left = this.group;
+		if (left != null) {
+			this.group = null;
+			left.letGo(this.unit);
+		}
+	}
+
+	/** Where the group's formation has its place for the unit at the end of the way. */
+	void setPlace(final float x, final float y) {
+		this.target = new AbilityPointTarget(x, y);
+	}
+
+	/** For a unit that is gone: it is not to keep those it once went with. */
+	public void forgetGroup() {
+		this.group = null;
 	}
 
 	CGroupMove getGroup() {

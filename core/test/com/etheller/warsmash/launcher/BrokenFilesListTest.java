@@ -38,7 +38,9 @@ import com.etheller.warsmash.util.StringBundle;
 import com.etheller.warsmash.viewer5.handlers.w3x.replay.GameReplays;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CSaveStorage;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.mapsetup.MapListContainer;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.campaign.CCampaignProgress;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignCatalog;
+import com.etheller.warsmash.viewer5.handlers.w3x.ui.menu.CampaignMission;
 
 /** What the launcher's lists make of files that are named like the player's and are none, or only half of one. */
 class BrokenFilesListTest {
@@ -48,6 +50,7 @@ class BrokenFilesListTest {
 	File temp;
 	private File content;
 	private GameCatalog catalog;
+	private DataTable ini;
 	private com.badlogic.gdx.Files filesBefore;
 
 	@BeforeEach
@@ -59,16 +62,22 @@ class BrokenFilesListTest {
 		write(new File(data, "UI/List.txt"), ("[Index]\r\nCampaignList=\"Human\"\r\n[Human]\r\nHeader=\"One\"\r\n"
 				+ "Name=\"One\"\r\nDefaultOpen=1\r\nMission0=\"One\",\"One\",\"One.w3m\"\r\n")
 						.getBytes(StandardCharsets.UTF_8));
-		final DataTable ini = new DataTable(StringBundle.EMPTY);
-		ini.readTXT(new ByteArrayInputStream(("[DataSources]\nCount=1\nType00=Folder\nPath00=" + data.getPath()
+		this.ini = new DataTable(StringBundle.EMPTY);
+		this.ini.readTXT(new ByteArrayInputStream(("[DataSources]\nCount=1\nType00=Folder\nPath00=" + data.getPath()
 				+ "\n[CustomContent]\nFolder=" + this.content.getPath() + "\n").getBytes(StandardCharsets.UTF_8)),
 				true);
 		this.filesBefore = Gdx.files;
 		Gdx.files = (com.badlogic.gdx.Files) Proxy.newProxyInstance(BrokenFilesListTest.class.getClassLoader(),
 				new Class<?>[] { com.badlogic.gdx.Files.class }, (proxy, method, args) -> new FileHandle((String) args[0]));
 		StorageRoot.set(this.temp);
-		this.catalog = new GameCatalog(ini, GameCatalog.dataKey(ini), new File(this.temp, "Save"),
-				() -> "Player", new File(this.temp, "maps.txt"), Runnable::run, new FolderDataSource(data.toPath()));
+		openCatalog();
+	}
+
+	/** As a start of the launcher does. */
+	private void openCatalog() throws IOException {
+		this.catalog = new GameCatalog(this.ini, GameCatalog.dataKey(this.ini), new File(this.temp, "Save"),
+				() -> "Player", new File(this.temp, "maps.txt"), Runnable::run,
+				new FolderDataSource(new File(this.temp, "data").toPath()));
 	}
 
 	@AfterEach
@@ -207,6 +216,99 @@ class BrokenFilesListTest {
 		assertEquals(Arrays.asList("Named", "c.w3n", "d.w3n"), campaignNames());
 	}
 
+	/** A file that lacks something stays in the list, which says what; only a game can be started of none of it. */
+	@Test
+	void aCampaignThatCannotBePlayedTellsWhyInItsPlace() throws Exception {
+		final File folder = new File(this.content, "Campaigns");
+		write(new File(folder, "a.w3n"), campaign("Named", true));
+		write(new File(folder, "b.w3n"), campaign("Nothing to play", false));
+		final byte[] whole = campaign("Cut", true);
+		write(new File(folder, "c.w3n"), java.util.Arrays.copyOf(whole, whole.length / 2));
+		final com.etheller.warsmash.parsers.w3x.MadeUpMapFiles.Out info = new com.etheller.warsmash.parsers.w3x.MadeUpMapFiles.Out()
+				.i(1, 3, 6059).s("Short").s("").s("").s("").i(0, -1).s("").s("").i(-1).s("").i(0).f(0, 0, 0)
+				.b(0, 0, 0, 0).i(0, 2).i(1).s("One").s("Start").s("One.w3x").i(1).s("Chapter Two").s("The E");
+		write(new File(folder, "d.w3n"),
+				TestArchive.archive(java.util.Collections.singletonMap("war3campaign.w3f", info.build())));
+		write(new File(folder, "Old/d.w3n"), new byte[0]);
+		final List<String> expected = Arrays.asList("section", "folder old 1", "Named null",
+				"Nothing to play campaign_problem_no_missions", "c.w3n campaign_problem_unreadable",
+				"Short campaign_problem_incomplete");
+		for (int start = 0; start < 2; start++) {
+			final GameCatalog.Campaigns campaigns = answer(this.catalog::campaigns);
+			assertEquals(expected, lines(campaigns, ""));
+			assertEquals(Arrays.asList("section", "path", "up", "d.w3n campaign_problem_unreadable"),
+					lines(campaigns, "old").stream().map(line -> line.replaceFirst("^folder .*", "path"))
+							.collect(java.util.stream.Collectors.toList()));
+			assertEquals(2, campaigns.custom.size());
+			assertTrue(campaigns.isImported(campaigns.customFolders.view("").get(3).item));
+			this.catalog.close();
+			openCatalog();
+		}
+	}
+
+	private static List<String> lines(final GameCatalog.Campaigns campaigns, final String open) {
+		final List<String> lines = new ArrayList<>();
+		for (final CampaignChoice.ListLine line : CampaignChoice.customCampaignList(campaigns.customFolders, open)) {
+			lines.add(line.entry != null ? line.entry.getData().getName() + " " + line.entry.getProblem()
+					: line.folder == null ? "section" : line.folder.kind == MapFolders.Kind.UP ? "up"
+							: "folder " + line.folder.target + " " + line.folder.count);
+		}
+		return lines;
+	}
+
+	/** Other bytes of the same size and time are noticed only by a list that opens the file. */
+	private static void scramble(final File file) throws IOException {
+		final long time = file.lastModified();
+		Files.write(file.toPath(), new byte[(int) file.length()]);
+		assertTrue(file.setLastModified(time));
+	}
+
+	@Test
+	void campaignsAreReadOnceForAllStarts() throws Exception {
+		final File folder = new File(this.content, "Campaigns");
+		write(new File(folder, "a.w3n"), campaign("First", true));
+		write(new File(folder, "b.w3n"), campaign("Second", true));
+		write(new File(folder, "c.w3n"), campaign("No missions", false));
+		final List<String> names = Arrays.asList("First", "Second");
+		assertEquals(names, campaignNames());
+		final MapIssue issue = answer(this.catalog::campaigns).issue(answer(this.catalog::campaigns).custom.get(0), 0,
+				LaunchRequest.CAMPAIGN_MAPS_REFORGED);
+		for (final String name : new String[] { "a.w3n", "b.w3n", "c.w3n" }) {
+			scramble(new File(folder, name));
+		}
+		this.catalog.close();
+		openCatalog();
+		assertEquals(names, campaignNames());
+		final CampaignCatalog.Entry entry = answer(this.catalog::campaigns).custom.get(0);
+		assertEquals("Start", entry.getData().getMissions().get(0).getMissionName());
+		assertEquals("One", entry.getData().getMissions().get(0).getHeader());
+		assertEquals("One.w3x", entry.getData().getMissions().get(0).getMapFilename());
+		assertEquals(issue, answer(this.catalog::campaigns).issue(entry, 0,
+				LaunchRequest.CAMPAIGN_MAPS_REFORGED));
+
+		// Another size or another time: the file is asked again.
+		write(new File(folder, "a.w3n"), campaign("First, longer", true));
+		final byte[] other = campaign("Sevond", true);
+		final File second = new File(folder, "b.w3n");
+		assertEquals(second.length(), other.length);
+		final long time = second.lastModified();
+		write(second, other);
+		assertTrue(second.setLastModified(time + 2000));
+		this.catalog.close();
+		openCatalog();
+		assertEquals(Arrays.asList("First, longer", "Sevond"), campaignNames());
+
+		// A damaged index is made again from the files.
+		final File index = new File(this.temp, "launcher-campaigns.dat");
+		final byte[] kept = Files.readAllBytes(index.toPath());
+		kept[kept.length / 2] ^= 1;
+		Files.write(index.toPath(), kept);
+		this.catalog.close();
+		openCatalog();
+		assertEquals(Arrays.asList("First, longer", "Sevond"), campaignNames());
+		assertFalse(Arrays.equals(kept, Files.readAllBytes(index.toPath())));
+	}
+
 	private GameCatalog.LaunchCheck check(final LaunchRequest request) throws Exception {
 		return answer(done -> this.catalog.launchCheck(request, done));
 	}
@@ -321,6 +423,78 @@ class BrokenFilesListTest {
 		final long time = file.lastModified();
 		write(file, new byte[(int) file.length()]);
 		assertTrue(file.setLastModified(time));
+	}
+
+	private static byte[] campaignOf(final String name, final String... buttons) throws IOException {
+		final ByteArrayOutputStream info = new ByteArrayOutputStream();
+		info.write(new byte[] { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 });
+		info.write(name.getBytes(StandardCharsets.UTF_8));
+		info.write(new byte[4 + 8 + 1 + 1 + 4 + 1 + 16 + 4 + 4]);
+		info.write(new byte[] { (byte) buttons.length, 0, 0, 0 });
+		for (final String button : buttons) {
+			info.write(new byte[] { (byte) (button.startsWith("+") ? 1 : 0), 0, 0, 0 });
+			info.write((button.substring(1).replace('|', '\0') + "\0").getBytes(StandardCharsets.UTF_8));
+		}
+		info.write(new byte[4]);
+		final Map<String, byte[]> files = new LinkedHashMap<>();
+		files.put("war3campaign.w3f", info.toByteArray());
+		return TestArchive.archive(files);
+	}
+
+	@Test
+	void aMissionWithoutATitleShowsItsMap() throws Exception {
+		write(new File(this.content, "Campaigns/a.w3n"), campaignOf("No texts", "+TRIGSTR_004|TRIGSTR_005|Maps\\One.w3x",
+				"+|  |Two.w3x", "+Глава|Слава 中文|Three.w3x"));
+		final List<String> shown = new ArrayList<>();
+		for (final CampaignMission mission : answer(this.catalog::campaigns).custom.get(0).getMissions(false)) {
+			shown.add(mission.getHeader() + "/" + mission.getMissionName());
+		}
+		assertEquals(Arrays.asList("/One.w3x", "/Two.w3x", "Глава/Слава 中文"), shown);
+	}
+
+	private static String open(final CampaignCatalog.Entry entry) {
+		final StringBuilder open = new StringBuilder();
+		for (int i = 0; i < entry.getMissions(false).size(); i++) {
+			open.append(!CampaignCatalog.isMissionOpen(entry, i, null) ? '-'
+					: CampaignCatalog.isMissionWon(entry, i, null) ? 'w' : 'o');
+		}
+		return open.toString();
+	}
+
+	/** Two campaigns with the same buttons beside a broken one; one is taken away and comes back. */
+	@Test
+	void severalCampaignsOpenTheirMissionsEachForItselfAndOneThatComesBackGoesOn() throws Exception {
+		final File folder = new File(this.content, "Campaigns");
+		final byte[] first = campaignOf("First", "+One|A|a.w3x", "-Two|B|b.w3x", "-Secret|C|c.w3x");
+		write(new File(folder, "a.w3n"), first);
+		write(new File(folder, "b.w3n"), campaignOf("Second", "+One|A|a.w3x", "-Two|B|b.w3x", "-Secret|C|c.w3x"));
+		write(new File(folder, "broken.w3n"), new byte[2000]);
+		CSaveStorage.setProfile("Player");
+		try {
+			List<CampaignCatalog.Entry> custom = answer(this.catalog::campaigns).custom;
+			assertEquals("o-- o--", open(custom.get(0)) + " " + open(custom.get(1)));
+			CCampaignProgress.setCustomCampaign("a.w3n");
+			CCampaignProgress.setCustomMissionWon(CampaignCatalog.CUSTOM_CAMPAIGN, 0, "a.w3x", 2);
+			CCampaignProgress.setCustomCampaignButtonVisible(1, true);
+			CCampaignProgress.setCustomCampaign("b.w3n");
+			CCampaignProgress.setCustomCampaignButtonVisible(2, true);
+			CCampaignProgress.setCustomCampaign(null);
+			this.catalog.close();
+			openCatalog();
+			custom = answer(this.catalog::campaigns).custom;
+			assertEquals(2, custom.size());
+			assertEquals("wo- o-o", open(custom.get(0)) + " " + open(custom.get(1)));
+			assertTrue(new File(folder, "a.w3n").delete());
+			custom = answer(this.catalog::campaigns).custom;
+			assertEquals("o-o", open(custom.get(0)));
+			assertEquals(1, custom.size());
+			write(new File(folder, "a.w3n"), first);
+			assertEquals("wo-", open(answer(this.catalog::campaigns).custom.get(0)));
+		}
+		finally {
+			CCampaignProgress.setCustomCampaign(null);
+			CSaveStorage.finishSmallWrites();
+		}
 	}
 
 	/** A page that is opened or comes back asks again; what is as it was is neither read nor drawn again. */

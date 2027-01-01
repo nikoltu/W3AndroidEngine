@@ -93,6 +93,11 @@ final class SkippedArt {
 		}
 	}
 
+	/** What was made for a stand-in the simulation holds since a skip, or null; any other component itself. */
+	static SimulationRenderComponent made(final SimulationRenderComponent held) {
+		return held instanceof Component ? ((Component<?>) held).made : held;
+	}
+
 	private final class Model extends Component<SimulationRenderComponentModel> implements SimulationRenderComponentModel {
 		private float height = Float.NaN;
 

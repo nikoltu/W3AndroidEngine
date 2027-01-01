@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5;
 
 import java.util.ArrayList;
 
+import com.badlogic.gdx.math.Quaternion;
 import com.badlogic.gdx.math.Vector3;
 
 public class Grid {
@@ -80,14 +81,33 @@ public class Grid {
 			return;
 		}
 		final Bounds bounds = instance.model.bounds;
-		final float x = (upcomingX + bounds.x) - this.x;
-		final float y = (upcomingY + bounds.y) - this.y;
-		final float r = bounds.r;
-		final Vector3 s = instance.worldScale;
-		final int left = cellAt(x - (r * s.x), this.cellWidth, this.columns);
-		final int right = cellAt(x + (r * s.x), this.cellWidth, this.columns);
-		final int bottom = cellAt(y - (r * s.y), this.cellDepth, this.rows);
-		final int top = cellAt(y + (r * s.y), this.cellDepth, this.rows);
+		final float x = upcomingX - this.x;
+		final float y = upcomingY - this.y;
+		final Vector3 s = instance.dirty ? instance.localScale : instance.worldScale;
+		final Quaternion turned = instance.dirty ? instance.localRotation : instance.worldRotation;
+		float across = bounds.acrossGround();
+		if ((turned.x != 0) || (turned.y != 0)) {
+			// tilted, its middle lies beside where it stands
+			across += Math.abs(bounds.z);
+		}
+		final float scale = Math.max(Math.max(Math.abs(s.x), Math.abs(s.y)), Math.abs(s.z));
+		final float r = (across + instance.childrenReach) * scale;
+		final float z = instance.dirty ? instance.localLocation.z : instance.worldLocation.z;
+		final float tall = r + (Math.abs(bounds.z) * scale);
+		if ((instance.left != -1) && (instance.placedX == x) && (instance.placedY == y) && (instance.placedZ == z)
+				&& (instance.placedReach == r) && (instance.placedTall == tall)) {
+			// what moves is told of when it is put there, and again when its place in the world is worked out
+			return;
+		}
+		instance.placedX = x;
+		instance.placedY = y;
+		instance.placedZ = z;
+		instance.placedReach = r;
+		instance.placedTall = tall;
+		final int left = cellAt(x - r, this.cellWidth, this.columns);
+		final int right = cellAt(x + r, this.cellWidth, this.columns);
+		final int bottom = cellAt(y - r, this.cellDepth, this.rows);
+		final int top = cellAt(y + r, this.cellDepth, this.rows);
 
 		// If the values actually changed, update the cells.
 		if ((left != instance.left) || (right != instance.right) || (bottom != instance.bottom)
@@ -100,6 +120,17 @@ public class Grid {
 			instance.top = top;
 
 			this.add(instance);
+		}
+		for (int row = bottom; row <= top; row++) {
+			for (int column = left; column <= right; column++) {
+				final GridCell cell = this.cells[(row * this.columns) + column];
+				if ((z - tall) < cell.lowest) {
+					cell.lowest = z - tall;
+				}
+				if ((z + tall) > cell.highest) {
+					cell.highest = z + tall;
+				}
+			}
 		}
 	}
 
@@ -114,12 +145,13 @@ public class Grid {
 	/** Puts it into the cells its instance would be in. */
 	void add(final UnmadeInstance unmade, final Bounds bounds, final float worldX, final float worldY,
 			final float scaleX, final float scaleY) {
-		final float x = (worldX + bounds.x) - this.x;
-		final float y = (worldY + bounds.y) - this.y;
-		final int right = cellAt(x + (bounds.r * scaleX), this.cellWidth, this.columns);
-		final int top = cellAt(y + (bounds.r * scaleY), this.cellDepth, this.rows);
-		for (int row = cellAt(y - (bounds.r * scaleY), this.cellDepth, this.rows); row <= top; row++) {
-			for (int column = cellAt(x - (bounds.r * scaleX), this.cellWidth, this.columns); column <= right; column++) {
+		final float x = worldX - this.x;
+		final float y = worldY - this.y;
+		final float r = bounds.acrossGround() * Math.max(Math.abs(scaleX), Math.abs(scaleY));
+		final int right = cellAt(x + r, this.cellWidth, this.columns);
+		final int top = cellAt(y + r, this.cellDepth, this.rows);
+		for (int row = cellAt(y - r, this.cellDepth, this.rows); row <= top; row++) {
+			for (int column = cellAt(x - r, this.cellWidth, this.columns); column <= right; column++) {
 				final GridCell cell = this.cells[(row * this.columns) + column];
 				if (cell.unmade == null) {
 					cell.unmade = new ArrayList<>();

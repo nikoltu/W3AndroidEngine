@@ -25,6 +25,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
+import com.etheller.warsmash.launcher.LauncherOptions;
 import com.etheller.warsmash.parsers.fdf.GameUI;
 import com.etheller.warsmash.parsers.fdf.frames.AbstractRenderableFrame;
 import com.etheller.warsmash.parsers.fdf.frames.SimpleFrame;
@@ -39,8 +40,11 @@ import com.etheller.warsmash.viewer5.handlers.w3x.War3MapViewer;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.PresentationClock;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrame;
+import com.etheller.warsmash.viewer5.handlers.w3x.simthread.SimFrameWriter;
 import com.etheller.warsmash.viewer5.handlers.w3x.simthread.UnitFrameState;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayer;
 
 /** The bars over the units of the world: where they stand, and what they cost while nothing on the screen changes. */
 class WorldStatusBarsTest {
@@ -120,7 +124,7 @@ class WorldStatusBarsTest {
 				return screenCoords.set(screenCoords.x, 100 - screenCoords.y);
 			}
 		};
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", viewer);
 		TestObjects.set(this.ui, "rootFrame", this.root);
 		TestObjects.set(this.ui, "uiViewport", viewport);
@@ -246,6 +250,86 @@ class WorldStatusBarsTest {
 		frame();
 		assertEquals(1f, barColor(0).b, 0.01f);
 		assertEquals(0f, barColor(0).r, 0.01f);
+	}
+
+	private void assertColor(final float red, final float green, final float blue, final int unit) {
+		final com.badlogic.gdx.graphics.Color color = barColor(2 * unit);
+		assertEquals(red, color.r, 0.001f);
+		assertEquals(green, color.g, 0.001f);
+		assertEquals(blue, color.b, 0.001f);
+	}
+
+	private void assertFriend(final int unit) {
+		assertColor(0, 0.82f, 0, unit);
+	}
+
+	private void assertFoe(final int unit) {
+		assertColor(0.86f, 0.08f, 0.08f, unit);
+	}
+
+	private void bySide() {
+		final CSimulation game = TestObjects.allocate(CSimulation.class);
+		TestObjects.set(game, "players", new ArrayList<>(java.util.Collections.nCopies(16, null)));
+		TestObjects.set(this.ui.war3MapViewer, "simulation", game);
+		TestObjects.set(this.ui.war3MapViewer, "replayVisionPlayer", SimFrameWriter.VISION_NONE);
+		// own, an ally's, an enemy's, a creep, and a neutral one allied to every player
+		for (int i = 0; i < 5; i++) {
+			this.frame.units.owner[i] = new int[] { 0, 1, 2, 12, 15 }[i];
+		}
+		this.frame.ui.alliancePassive[0] = (1 << 1) | (1 << 15);
+		this.frame.ui.alliancePassive[1] = 1 | (1 << 15);
+		this.frame.ui.alliancePassive[2] = 1 << 15;
+		GameOptions.get().setHealthBarColors(LauncherOptions.HEALTH_BAR_COLORS_BY_SIDE);
+	}
+
+	@Test
+	void barsBySideAreGreenForOwnAndAlliedUnitsAndRedForAllOthersAtAnyLife() {
+		frame();
+		final com.badlogic.gdx.graphics.Color mana = new com.badlogic.gdx.graphics.Color(barColor(1));
+		bySide();
+		for (final float life : new float[] { 1, 0.5f, 0.1f }) {
+			Arrays.fill(this.frame.units.hpFraction, life);
+			frame();
+			assertFriend(0);
+			assertFriend(1);
+			assertFoe(2);
+			assertFoe(3);
+			assertFoe(4);
+			assertEquals(mana, barColor(1));
+		}
+		// a script allies the players
+		this.frame.ui.alliancePassive[0] |= 1 << 2;
+		frame();
+		assertFriend(2);
+	}
+
+	@Test
+	void barsBySideAreThoseOfTheShownPlayerAndOfTheTeamsWhereEveryoneIsShown() {
+		TestObjects.set(this.tooltips, "teamBarColors", new TeamBarColors(index -> new float[] { 0, 0.42f, 1 }));
+		bySide();
+		TestObjects.set(this.ui.war3MapViewer, "replayVisionPlayer", 2);
+		frame();
+		assertFoe(0);
+		assertFoe(1);
+		assertFriend(2);
+
+		TestObjects.set(this.ui.war3MapViewer, "replayVisionPlayer", War3MapViewer.REPLAY_VISION_ALL_PLAYERS);
+		frame();
+		assertEquals(1, barColor(0).b, 0.001f);
+		assertEquals(barColor(0), barColor(4));
+
+		TestObjects.set(this.ui.war3MapViewer, "replayVisionPlayer", SimFrameWriter.VISION_NONE);
+		final CPlayer observer = TestObjects.allocate(CPlayer.class);
+		TestObjects.set(observer, "observer", true);
+		TestObjects.set(this.ui, "localPlayer", observer);
+		frame();
+		assertEquals(1, barColor(0).b, 0.001f);
+	}
+
+	@Test
+	void theBarsBySideLeaveNoGarbage() {
+		bySide();
+		theBarsLeaveNoGarbage();
 	}
 
 	@Test

@@ -115,6 +115,19 @@ class CustomKeysFileTest {
 	}
 
 	@Test
+	void theKeyOfAMapCountsUntilThePlayerChoosesOneForThatCommand(@TempDir final Path folder) throws IOException {
+		final File file = folder.resolve("CustomKeys.txt").toFile();
+		Files.writeString(file.toPath(), "[AHtb]\nHotkey=Q\n");
+		for (final boolean grid : new boolean[] { false, true }) {
+			final CustomKeys keys = CustomKeys.read(file, grid);
+			assertEquals("Q", keys.key("AHtb", CustomKeys.HOTKEY, "J", 1, 2));
+			// The map's own ability made from it has a section of its own, and learning it a key of its own.
+			assertEquals(grid ? CustomKeys.gridKey(1, 2) : "J", keys.key("A000", CustomKeys.HOTKEY, "J", 1, 2));
+			assertEquals(grid ? CustomKeys.gridKey(1, 2) : "J", keys.key("AHtb", CustomKeys.RESEARCH, "J", 1, 2));
+		}
+	}
+
+	@Test
 	void aMoveLeavesTheOtherPlaceAsTheOneInUse() throws IOException {
 		final File from = this.temp.resolve("from/CustomKeys.txt").toFile();
 		final File to = this.temp.resolve("to/CustomKeys.txt").toFile();

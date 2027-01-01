@@ -133,7 +133,7 @@ final class SimulationClassPrewarm {
 				"region.CRegion$EnterRegistration", "region.CRegion$LeaveRegistration", "region.CRegionTriggerEnter",
 				"timers.CTimerNativeEvent", "region.CRegionTriggerLeave", "campaign.CSaveStorage$Writer",
 				"com.etheller.interpreter.ast.scope.variableevent.VariableEvent$1",
-				"sound.CStackedSounds$Stack", "sound.CStackedSounds$Area",
+				"sound.CStackedSounds$Stack", "sound.CStackedArea",
 				"com.etheller.warsmash.util.JassRandom", "timers.CTimerSleepAction",
 				"util.BooleanAbilityActivationReceiver",
 				"abilitybuilder.behavior.CBehaviorAbilityBuilderNoTarget", "CUnitEvents",

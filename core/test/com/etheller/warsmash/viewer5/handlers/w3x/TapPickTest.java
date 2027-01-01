@@ -61,7 +61,8 @@ class TapPickTest {
 
 		@Override
 		public Vector3 worldToCamera(final Vector3 out, final Vector3 v) {
-			return out.set(v.x, v.y, 1000 - v.z);
+			// a camera looks along -z of its own space
+			return out.set(v.x, v.y, v.z - 1000);
 		}
 	}
 
@@ -115,6 +116,11 @@ class TapPickTest {
 		@Override
 		public boolean shown() {
 			return this.isShown;
+		}
+
+		@Override
+		public boolean hasPickMesh() {
+			return true;
 		}
 
 		@Override
@@ -315,6 +321,19 @@ class TapPickTest {
 		TestObjects.set(render, "instance", Ball.of(x, y, 40, 36));
 		this.viewer.widgets.add(render);
 		return render;
+	}
+
+	@Test
+	void ofTwoWidgetsUnderTheClickTheNearerIsTaken() {
+		final RenderItem low = item(500, 500);
+		final RenderItem high = item(500, 500);
+		TestObjects.set(high, "instance", Ball.of(500, 500, 300, 36));
+		assertSame(high, pick(500, 500, CWidgetFilterFunction.ACCEPT_ALL));
+		this.viewer.widgets.remove(high);
+		this.viewer.widgets.add(0, high);
+		this.viewer.pickFrame++;
+		assertSame(high, pick(500, 500, CWidgetFilterFunction.ACCEPT_ALL));
+		assertNotNull(low);
 	}
 
 	@Test

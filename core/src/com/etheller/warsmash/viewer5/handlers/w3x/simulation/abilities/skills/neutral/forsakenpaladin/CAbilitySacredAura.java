@@ -62,6 +62,15 @@ public class CAbilitySacredAura extends CAbilityAuraBase {
 		return createFriendBuff(handleId);
 	}
 
+	@Override
+	protected boolean isForOtherSide(final CSimulation game, final CUnit source, final CUnit enumUnit,
+			final CBuffAuraBase buff) {
+		final boolean friend = CSpellArea.isFriend(game, source, enumUnit);
+		return (buff instanceof CBuffSacredAura) && !((CBuffSacredAura) buff).gives(
+				friend ? this.magicResistance : -this.enemyMagicWeakness,
+				friend ? this.healingFactor : this.enemyHealingFactor);
+	}
+
 	private CBuffAuraBase createFriendBuff(final int handleId) {
 		return new CBuffSacredAura(handleId, getBuffId(), this.magicResistance, this.healingFactor,
 				new CStatChanges().bonus(CUnitBonus.COOLDOWN_SHARE, this.abilitySpeed)

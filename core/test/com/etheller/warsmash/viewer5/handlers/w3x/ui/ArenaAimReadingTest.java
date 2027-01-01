@@ -70,7 +70,7 @@ class ArenaAimReadingTest {
 				return 600;
 			}
 		});
-		this.ui = TestObjects.allocate(MeleeUI.class);
+		this.ui = MadeInterface.ui();
 		TestObjects.set(this.ui, "war3MapViewer", this.viewer);
 		TestObjects.set(this.ui, "localPlayer", this.game.getPlayer(0));
 		TestObjects.set(this.ui, "unitView", new UnitFrameView(this.viewer));

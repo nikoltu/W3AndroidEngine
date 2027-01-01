@@ -430,6 +430,18 @@ class BufferingRenderControllerTest {
 		}
 
 		@Override
+		public void unitHurt(final CUnit target, final int hurtPlayer, final int strikingPlayer, final float damage,
+				final boolean critical) {
+			this.log.add("unitHurt " + h(target) + " " + hurtPlayer + " " + strikingPlayer + " " + damage + " "
+					+ critical);
+		}
+
+		@Override
+		public void unitHealed(final CUnit unit, final int playerIndex, final float life) {
+			this.log.add("unitHealed " + h(unit) + " " + playerIndex + " " + life);
+		}
+
+		@Override
 		public void spawnEffectOnUnit(final CUnit unit, final String effectPath) {
 			this.log.add("spawnEffectOnUnit " + h(unit) + " " + effectPath);
 		}
@@ -670,6 +682,9 @@ class BufferingRenderControllerTest {
 		c.spawnTemporarySpellEffectOnPoint(4f, 5f, 6f, ALIAS, CEffectType.SPECIAL, 2);
 		c.spawnEffectOnUnit(unit, "Effect.mdx");
 		c.spawnBountyEffect(1, 2, 3);
+		c.unitHurt(unit, 4, -1, 12.5f, false);
+		c.unitHurt(unit, 4, 3, 30, true);
+		c.unitHealed(unit, 4, 7.5f);
 
 		final SimulationRenderComponent sound = c.spawnAbilitySoundEffect(unit, ALIAS);
 		final SimulationRenderComponent loop = c.loopAbilitySoundEffect(unit, ALIAS);

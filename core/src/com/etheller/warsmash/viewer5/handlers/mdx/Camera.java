@@ -19,8 +19,11 @@ public class Camera extends AnimatedObject {
 		this.name = camera.getName();
 		this.position = camera.getPosition();
 		this.fieldOfView = camera.getFieldOfView();
-		this.farClippingPlane = camera.getFarClippingPlane();
-		this.nearClippingPlane = camera.getNearClippingPlane();
+		final float near = camera.getNearClippingPlane();
+		final float far = camera.getFarClippingPlane();
+		// Exporters leave a near plane of 0, with which nothing in the picture is in front of anything else.
+		this.nearClippingPlane = near > 0 ? near : 1;
+		this.farClippingPlane = far > this.nearClippingPlane ? far : this.nearClippingPlane + 1;
 		this.targetPosition = camera.getTargetPosition();
 	}
 

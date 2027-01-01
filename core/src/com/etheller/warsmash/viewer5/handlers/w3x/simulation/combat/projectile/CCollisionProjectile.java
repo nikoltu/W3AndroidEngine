@@ -18,6 +18,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.timers.CTimer;
 public class CCollisionProjectile extends CProjectile {
 
 	private static final Rectangle recycleRect = new Rectangle();
+	private static final float LONGEST_MOVE = 64;
 
 	private final CAbilityCollisionProjectileListener projectileListener;
 
@@ -98,6 +99,30 @@ public class CCollisionProjectile extends CProjectile {
 			this.nextCollisionTick = game.getGameTurnTick();
 		}
 
+		// A fast one would pass over those between its two places.
+		final float way = this.getSpeed() * WarsmashConstants.SIMULATION_STEP_TIME;
+		if ((way <= LONGEST_MOVE) || (game.getGameTurnTick() < this.nextCollisionTick)) {
+			flyOn(game, way);
+		}
+		else {
+			float left = way;
+			while (!this.done && (left > 0)) {
+				flyOn(game, Math.min(left, LONGEST_MOVE));
+				left -= LONGEST_MOVE;
+				if (!this.done && (left > 0)) {
+					this.nextCollisionTick = game.getGameTurnTick();
+				}
+			}
+		}
+		if (this.done) {
+			this.projectileListener.onEnd(game, this);
+		}
+
+		return this.done;
+	}
+
+	/** So far on the way, and what is there then. */
+	private void flyOn(final CSimulation game, final float way) {
 		final float dtsx = getTargetX() - this.x;
 		final float dtsy = getTargetY() - this.y;
 		final float c = (float) Math.sqrt((dtsx * dtsx) + (dtsy * dtsy));
@@ -105,7 +130,7 @@ public class CCollisionProjectile extends CProjectile {
 		final float d1x = dtsx / c;
 		final float d1y = dtsy / c;
 
-		float travelDistance = Math.min(c, this.getSpeed() * WarsmashConstants.SIMULATION_STEP_TIME);
+		float travelDistance = Math.min(c, way);
 		this.done = c <= travelDistance;
 		if (this.done) {
 			travelDistance = c;
@@ -189,10 +214,5 @@ public class CCollisionProjectile extends CProjectile {
 			this.nextCollisionTick = game.getGameTurnTick() + this.collisionInterval;
 		}
 		this.done |= hits >= maxHits;
-		if (this.done) {
-			this.projectileListener.onEnd(game, this);
-		}
-
-		return this.done;
 	}
 }

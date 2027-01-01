@@ -25,8 +25,10 @@ import com.etheller.warsmash.launcher.MenuScene;
 import com.etheller.warsmash.launcher.BuildOrigin;
 import com.etheller.warsmash.launcher.CampaignResult;
 import com.etheller.warsmash.launcher.DataFolderCheck;
+import com.etheller.warsmash.launcher.LaunchRequest;
 import com.etheller.warsmash.launcher.LauncherBoard;
 import com.etheller.warsmash.launcher.LauncherKeys;
+import com.etheller.warsmash.launcher.LauncherText;
 import com.etheller.warsmash.launcher.SkinArt;
 
 /**
@@ -432,9 +434,35 @@ final class HomePage extends LauncherViews {
 	void showHome() {
 		final FrameLayout view = shell(-1);
 		this.activity.setPage(view, LauncherActivity.PAGE_HOME);
+		offerLeftGame(view);
 		if (!this.activity.profiles.any()) {
 			this.activity.profilePage.showFirstProfile();
 		}
+	}
+
+	/** The game left by leaving the program, in one line at the bottom of Home, read once the page is shown. */
+	private void offerLeftGame(final FrameLayout view) {
+		final int generation = this.activity.generation;
+		this.activity.catalog.leftGame(found -> {
+			if ((found == null) || (generation != this.activity.generation)) {
+				return;
+			}
+			final LauncherBoard b = this.activity.board;
+			final boolean loadable = found.save.loadable();
+			final TextView line = text(getString(R.string.launcher_go_on) + ": " + found.line(LauncherText::get),
+					b.leftGameH * 0.38f, loadable ? this.activity.art.gold() : LauncherKit.DISABLED);
+			line.setSingleLine(true);
+			line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+			line.setGravity(Gravity.CENTER_VERTICAL);
+			line.setPadding(px(b.pageInset + 8), 0, px(b.pageInset + 8), 0);
+			line.setBackground(panelFrame(b.pageFrame * 0.6f, Color.argb(0xC7, 0, 0, 0)));
+			if (loadable) {
+				onTap(line, true, v -> this.activity.launchGame(LaunchRequest.load(found.save,
+						this.activity.campaigns == null ? null : this.activity.campaigns.catalog),
+						LauncherActivity.PAGE_HOME));
+			}
+			place(view, fitWidth(line, 0.6f), b.leftGameX, b.leftGameY, b.leftGameW, b.leftGameH);
+		});
 	}
 
 	private void addProfile(final FrameLayout parent) {

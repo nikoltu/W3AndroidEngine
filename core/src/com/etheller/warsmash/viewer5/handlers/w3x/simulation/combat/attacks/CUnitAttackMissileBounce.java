@@ -24,9 +24,9 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.combat.attacks.repl
 public class CUnitAttackMissileBounce extends CUnitAttackMissile {
 	private float damageLossFactor;
 	private int maximumNumberOfTargets;
-	private final int areaOfEffectFullDamage;
-	private final EnumSet<CTargetType> areaOfEffectTargets;
-	private final EnumSet<CTargetType> bounceTargets;
+	private int areaOfEffectFullDamage;
+	private EnumSet<CTargetType> areaOfEffectTargets;
+	private EnumSet<CTargetType> bounceTargets;
 
 	public CUnitAttackMissileBounce(final float animationBackswingPoint, final float animationDamagePoint,
 			final CAttackType attackType, final float cooldownTime, final int damageBase, final int damageDice,
@@ -42,11 +42,25 @@ public class CUnitAttackMissileBounce extends CUnitAttackMissile {
 		this.damageLossFactor = damageLossFactor;
 		this.maximumNumberOfTargets = maximumNumberOfTargets;
 		this.areaOfEffectFullDamage = areaOfEffectFullDamage;
+		takeAreaOfEffectTargets(areaOfEffectTargets);
+		initialSettings();
+	}
+
+	private void takeAreaOfEffectTargets(final EnumSet<CTargetType> areaOfEffectTargets) {
 		this.areaOfEffectTargets = areaOfEffectTargets;
 		// Measured on 1.29: with the field empty (DotA's Luna) a bounce goes to enemies of any kind (ground, air,
 		// structure), never to allies or the attacker.
 		this.bounceTargets = areaOfEffectTargets.isEmpty() ? EnumSet.of(CTargetType.ENEMIES) : areaOfEffectTargets;
-		initialSettings();
+	}
+
+	@Override
+	public EnumSet<CTargetType> getAreaOfEffectTargets() {
+		return this.areaOfEffectTargets;
+	}
+
+	@Override
+	public void setAreaOfEffectTargets(final EnumSet<CTargetType> areaOfEffectTargets) {
+		takeAreaOfEffectTargets(areaOfEffectTargets);
 	}
 
 	@Override
@@ -67,6 +81,15 @@ public class CUnitAttackMissileBounce extends CUnitAttackMissile {
 		return this.maximumNumberOfTargets;
 	}
 
+	/** How far from the unit it has hit a bounce looks for the next. */
+	public int getAreaOfEffectFullDamage() {
+		return this.areaOfEffectFullDamage;
+	}
+
+	public void setAreaOfEffectFullDamage(final int areaOfEffectFullDamage) {
+		this.areaOfEffectFullDamage = areaOfEffectFullDamage;
+	}
+
 	public void setDamageLossFactor(final float damageLossFactor) {
 		this.damageLossFactor = damageLossFactor;
 	}
@@ -79,19 +102,20 @@ public class CUnitAttackMissileBounce extends CUnitAttackMissile {
 	public void doDamage(final CSimulation cSimulation, final CUnit source, final AbilityTarget target,
 			final float damage, final float x, final float y, final int bounceIndex,
 			final CUnitAttackListener attackListener, final CUnitAttackSettings settings) {
-		doDamage(cSimulation, source, target, damage, x, y, bounceIndex, attackListener, settings, null);
+		doDamage(cSimulation, source, target, damage, x, y, bounceIndex, attackListener, settings, null, x, y);
 	}
 
 	@Override
 	public void doDamage(final CSimulation cSimulation, final CUnit source, final AbilityTarget target,
 			final float damage, final float x, final float y, final int bounceIndex,
 			final CUnitAttackListener attackListener, final CUnitAttackSettings settings,
-			final List<CWidget> chainTargets) {
+			final List<CWidget> chainTargets, final float fromX, final float fromY) {
 		super.doDamage(cSimulation, source, target, damage, x, y, bounceIndex, attackListener, settings);
 		final CWidget widget = target.visit(AbilityTargetWidgetVisitor.INSTANCE);
 		if ((widget != null) && !CAbilityBouncingMissileFilter.isBounceFiltered(cSimulation, source, widget)) {
 			final int nextBounceIndex = bounceIndex + 1;
-			if (nextBounceIndex != this.maximumNumberOfTargets) {
+			// A script can lower the number below what the chain has hit already.
+			if ((this.maximumNumberOfTargets <= 0) || (nextBounceIndex < this.maximumNumberOfTargets)) {
 				// Measured on 1.29: a chain never comes back to a unit it has hit.
 				final List<CWidget> hit = (chainTargets != null) ? chainTargets : new ArrayList<>();
 				hit.add(widget);
@@ -171,7 +195,7 @@ public class CUnitAttackMissileBounce extends CUnitAttackMissile {
 				final float dy = enumUnit.getY() - this.y;
 				final float angle = (float) StrictMath.atan2(dy, dx);
 				final CAttackProjectile projectile = this.simulation.createProjectile(this.source, this.x, this.y,
-						angle, this.attack, enumUnit, this.damage * (1.0f - this.attack.damageLossFactor),
+						angle, this.attack, enumUnit, this.damage * Math.max(0, 1.0f - this.attack.damageLossFactor),
 						this.bounceIndex, this.attackListener, this.settings);
 				if (projectile instanceof CAttackProjectileMissile) {
 					((CAttackProjectileMissile) projectile).setChainTargets(this.chainTargets);

@@ -2,6 +2,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.ui.command;
 
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.data.CUnitRace;
 
 public interface CommandErrorListener {
 	void showInterfaceError(int playerIndex, String message);
@@ -20,5 +21,8 @@ public interface CommandErrorListener {
 
 	/** A hero died; its owner is told so. */
 	void heroDied(CUnit hero);
+
+	/** A miner of the player took a gold mine low, or took its last gold. */
+	void goldMineWarning(int playerIndex, CUnitRace minerRace, float x, float y, boolean collapsed);
 
 }

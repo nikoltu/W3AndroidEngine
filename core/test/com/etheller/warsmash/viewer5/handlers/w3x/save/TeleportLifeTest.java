@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import com.badlogic.gdx.math.Rectangle;
 import com.etheller.interpreter.ast.scope.TriggerExecutionScope;
+import com.etheller.warsmash.parsers.jass.scope.CommonTriggerExecutionScope;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CSimulation;
@@ -88,8 +89,10 @@ class TeleportLifeTest extends LifeWorld {
 		region.addRect(new Rectangle(x - 300, y - 300, 600, 600), this.world.game.getRegionManager());
 		region.getEnterTriggers().add(new CRegionTriggerEnter(null, null, null) {
 			@Override
-			public void fire(final CUnit unit, final CRegion entered) {
+			public CommonTriggerExecutionScope fire(final CUnit unit, final CRegion entered,
+					final CommonTriggerExecutionScope previous) {
 				then.accept(unit);
+				return previous;
 			}
 		});
 		return region;

@@ -12,6 +12,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 
@@ -93,6 +96,12 @@ final class HudStage implements AutoCloseable {
 	}
 
 	private static final float DENSITY = 2.625f;
+	private static final AtomicInteger STAGES = new AtomicInteger();
+	/** The files of the stages nobody has closed; asked for one by one at the end, thousands would take minutes. */
+	private static final Set<File> OPEN = ConcurrentHashMap.newKeySet();
+	static {
+		Runtime.getRuntime().addShutdownHook(new Thread(() -> OPEN.forEach(File::delete)));
+	}
 
 	final InterfaceStage stage;
 	final Data data;
@@ -106,7 +115,9 @@ final class HudStage implements AutoCloseable {
 
 	private final float[] screen = new float[HudScreen.SIZE];
 	private final Input inputBefore = Gdx.input;
-	private final Object optionsBefore = TestObjects.get(plainOptions(), "current");
+	private final Object optionsBefore = TestObjects.get(TestObjects.allocate(GameOptions.class), "current");
+	private final File optionsFile = new File(System.getProperty("java.io.tmpdir"),
+			"options-" + ProcessHandle.current().pid() + "-" + STAGES.incrementAndGet() + ".ini");
 	private HeroArenaBar arenaBar;
 	private HeroArenaRoster arenaRoster;
 
@@ -146,9 +157,6 @@ final class HudStage implements AutoCloseable {
 		TestObjects.set(router, "hudScale", Math.max(1, sizePercent / 100f));
 		TouchInputRouter.install(router);
 		TouchHudLayout.install(new TouchHudLayout());
-		TestObjects.set(ui, "commands", new MeleeUICommands(ui));
-		TestObjects.set(ui, "infoPanel", new MeleeUIInfoPanel(ui));
-		TestObjects.set(ui, "tooltips", new MeleeUITooltips(ui));
 		final MeleeUIMinimapPanel minimapPanel = new MeleeUIMinimapPanel(ui);
 		TestObjects.set(ui, "minimapPanel", minimapPanel);
 		TestObjects.set(ui, "commandCard", new CommandCardIcon[MeleeUI.COMMAND_CARD_HEIGHT][MeleeUI.COMMAND_CARD_WIDTH]);
@@ -223,8 +231,6 @@ final class HudStage implements AutoCloseable {
 		source.present(state);
 		TestObjects.set(ui.commands, "frames", source);
 		TestObjects.set(ui, "selectedUnits", new ArrayList<>());
-		TestObjects.set(ui, "subMenuOrderIdStack", new ArrayList<>());
-		TestObjects.set(ui, "controlGroups", new ArrayList<>());
 		ui.groups.updateHeroBar();
 		collect();
 	}
@@ -242,14 +248,16 @@ final class HudStage implements AutoCloseable {
 		TestObjects.set(ui, "cameraManager", camera);
 		portrait();
 		TestObjects.set(ui, "timerDialogSlots", new IdentityHashMap<>());
-		TestObjects.set(ui, "input", new MeleeUIInput(ui));
 		// as WarsmashGdxMapScreen does
 		this.stage.viewport.update(width, height);
 		this.stage.viewport.centerOnDesign(this.stage.viewport.getCamera());
-		TestObjects.set(this.stage.root, "autoPosition", true);
 		ui.resize(width, height);
 		if (TestObjects.get(ui.commands, "frames") != null) {
 			ui.groups.updateHeroBar();
+		}
+		if (this.arena) {
+			// as in every frame
+			arenaHud().layout();
 		}
 		collect();
 	}
@@ -288,7 +296,7 @@ final class HudStage implements AutoCloseable {
 		}
 		final Scene scene = TestObjects.allocate(SimpleScene.class);
 		TestObjects.set(scene, "camera", new Camera());
-		final MeleeUIInfoPanel.Portrait portrait = TestObjects.allocate(MeleeUIInfoPanel.Portrait.class);
+		final MeleeUIInfoPanel.Portrait portrait = MadeInterface.portrait();
 		TestObjects.set(portrait, "portraitScene", scene);
 		ui.portrait = portrait;
 		TestObjects.set(ui, "tempRect", new Rectangle());
@@ -314,6 +322,8 @@ final class HudStage implements AutoCloseable {
 		TouchInputRouter.install(null);
 		Gdx.input = this.inputBefore;
 		useOptions(this.optionsBefore);
+		this.optionsFile.delete();
+		OPEN.remove(this.optionsFile);
 		this.stage.close();
 	}
 
@@ -377,24 +387,23 @@ final class HudStage implements AutoCloseable {
 		return frame;
 	}
 
-	/** The player's options at their defaults, kept in a file of the test run. */
-	private static GameOptions plainOptions() {
+	/** The player's options at their defaults; their file is only there once a test has them saved. */
+	private GameOptions plainOptions() {
 		try {
 			final Constructor<GameOptions> constructor = GameOptions.class.getDeclaredConstructor();
 			constructor.setAccessible(true);
 			final GameOptions options = constructor.newInstance();
-			final File file = File.createTempFile("options", ".ini");
-			file.deleteOnExit();
-			TestObjects.set(options, "file", new OptionsFile(file));
+			TestObjects.set(options, "file", new OptionsFile(this.optionsFile));
+			OPEN.add(this.optionsFile);
 			return options;
 		}
-		catch (final ReflectiveOperationException | IOException exc) {
+		catch (final ReflectiveOperationException exc) {
 			throw new IllegalStateException(exc);
 		}
 	}
 
 	private static void useOptions(final Object options) {
-		TestObjects.set(plainOptions(), "current", options);
+		TestObjects.set(TestObjects.allocate(GameOptions.class), "current", options);
 	}
 
 	/** A phone, or a tablet where the screen has the shape of one. */
@@ -417,6 +426,8 @@ final class HudStage implements AutoCloseable {
 						return ppi / 160;
 					case "supportsExtension":
 						return false;
+					case "getFrameId":
+						return 0L;
 					default:
 						throw new UnsupportedOperationException(method.getName());
 					}
@@ -530,7 +541,7 @@ final class HudStage implements AutoCloseable {
 	/** Where a text of one line of this many letters stands in the frame rate's place, in the design's units. */
 	Rectangle fpsText(final int letters) {
 		final HudViewport viewport = this.stage.viewport;
-		final float left = GameUI.convertX(viewport, this.screen[0]);
+		final float left = GameUI.convertX(viewport, this.screen[0]) + HudScreen.corner(viewport);
 		final float textLeft = left + 8;
 		final float width = letters * 14 * 0.6f;
 		final float barsLeft = viewport.getScale() > 1 ? left

@@ -214,6 +214,7 @@ public final class CTerrainDeformations {
 				remove(i);
 				if (deformation.leavesShape()) {
 					bake(deformation);
+					moveAgain(deformation);
 				}
 			}
 		}
@@ -230,6 +231,15 @@ public final class CTerrainDeformations {
 				this.permanent[(j * this.columns) + i] += (float) Math.floor(offset * 4) / 4;
 			}
 		}
+	}
+
+	/** One that ends in the step after it was made has not moved its ground yet. */
+	private void moveAgain(final Deformation deformation) {
+		final boolean none = this.pushedRect[2] < this.pushedRect[0];
+		this.pushedRect[0] = none ? deformation.x0 : Math.min(this.pushedRect[0], deformation.x0);
+		this.pushedRect[1] = none ? deformation.y0 : Math.min(this.pushedRect[1], deformation.y0);
+		this.pushedRect[2] = none ? deformation.x1 : Math.max(this.pushedRect[2], deformation.x1);
+		this.pushedRect[3] = none ? deformation.y1 : Math.max(this.pushedRect[3], deformation.y1);
 	}
 
 	private void push(final CSimulation simulation) {
@@ -334,6 +344,14 @@ public final class CTerrainDeformations {
 
 		protected void bounds(final CTerrainDeformations owner, final float minX, final float minY, final float maxX,
 				final float maxY) {
+			if (!(maxX >= minX) || !(maxY >= minY)) {
+				// A script's negative radius: no ground at all, which joined with the ground of others leaves that as it is.
+				this.x0 = Integer.MAX_VALUE;
+				this.y0 = Integer.MAX_VALUE;
+				this.x1 = Integer.MIN_VALUE;
+				this.y1 = Integer.MIN_VALUE;
+				return;
+			}
 			this.x0 = owner.clampColumn(minX);
 			this.y0 = owner.clampRow(minY);
 			this.x1 = Math.min(owner.columns - 1, owner.clampColumn(maxX) + 1);
@@ -659,6 +677,11 @@ public final class CTerrainDeformations {
 
 		UpdateTimer(final CTerrainDeformations owner) {
 			this.owner = owner;
+		}
+
+		@Override
+		public boolean isScripted() {
+			return true;
 		}
 
 		@Override

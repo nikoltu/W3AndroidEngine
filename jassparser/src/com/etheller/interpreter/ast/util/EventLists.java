@@ -16,12 +16,19 @@ public final class EventLists {
 	}
 
 	public static <E> Iterable<E> firing(final List<E> registered) {
+		return firing(registered, registered);
+	}
+
+	/** Like {@link #firing(List)}, for an event that was for the registrations of an earlier time. */
+	public static <E> Iterable<E> firing(final List<E> earlier, final List<E> registered) {
 		if (registered.isEmpty()) {
 			return Collections.emptyList();
 		}
-		final List<E> atFiring = new ArrayList<>(registered);
+		final List<E> atFiring = new ArrayList<>(earlier);
 		return () -> new Iterator<E>() {
 			private int index;
+			/** How far the registrations moved up because earlier ones were removed. */
+			private int shift;
 			private E upcoming;
 
 			@Override
@@ -29,9 +36,12 @@ public final class EventLists {
 				while ((this.upcoming == null) && (this.index < atFiring.size())) {
 					final int position = this.index++;
 					final E candidate = atFiring.get(position);
-					// unchanged lists are the rule: the entry is still where it was
-					if (((position < registered.size()) && (registered.get(position) == candidate))
-							|| registered.contains(candidate)) {
+					int found = position - this.shift;
+					if ((found < 0) || (found >= registered.size()) || (registered.get(found) != candidate)) {
+						found = registered.indexOf(candidate);
+					}
+					if (found >= 0) {
+						this.shift = position - found;
 						this.upcoming = candidate;
 					}
 				}

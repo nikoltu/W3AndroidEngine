@@ -23,6 +23,7 @@ import com.badlogic.gdx.utils.Align;
 import com.badlogic.gdx.utils.TimeUtils;
 import com.etheller.warsmash.WarsmashGdxGame;
 import com.etheller.warsmash.util.LineBreaks;
+import com.etheller.warsmash.util.LastDeeds;
 import com.etheller.warsmash.util.Log;
 import com.etheller.warsmash.viewer5.handlers.w3x.ui.GameOptions;
 
@@ -37,6 +38,9 @@ public final class GdxMoviePlayer implements Movies.Player {
 	private static final int PICTURES = 4;
 	private static final int SOUND_SAMPLES = 4096;
 	private static final long STOP_WAIT_MILLIS = 1000;
+	/** A picture this far behind the sound is caught up with by passing frames over, looked for this often. */
+	private static final long BEHIND_MICROS = 500_000;
+	private static final long LOOK_AGAIN_MICROS = 1_000_000;
 
 	private final MovieDecoders decoders;
 	private final InputProcessor skipInput = new InputAdapter() {
@@ -108,6 +112,7 @@ public final class GdxMoviePlayer implements Movies.Player {
 			done.run();
 			return;
 		}
+		LastDeeds.note("playing a film");
 		this.active = true;
 		this.movies = movies;
 		this.next = 0;
@@ -134,7 +139,8 @@ public final class GdxMoviePlayer implements Movies.Player {
 			return true;
 		}
 		final Playback playback = this.playing;
-		final long now = TimeUtils.millis();
+		// not the time of day, which the system may set while the movie plays
+		final long now = TimeUtils.nanosToMillis(TimeUtils.nanoTime());
 		final MoviePicture picture = playback.pictureDue(now);
 		draw(picture, playback, now);
 		if (picture != null) {
@@ -401,8 +407,13 @@ public final class GdxMoviePlayer implements Movies.Player {
 		private final BlockingQueue<MoviePicture> free = new ArrayBlockingQueue<>(PICTURES);
 		private volatile boolean cancelled;
 		private volatile boolean decoded;
-		private long startedAt = -1;
+		/** The picture ended before the movie does: the sound does not go on without it. */
+		private volatile boolean cutShort;
+		private volatile long startedAt = -1;
 		private long dropped;
+		private long passedOver;
+		private long lookAgainMicros;
+		private boolean damaged;
 
 		Playback(final Movie movie, final AviReader reader, final MovieDecoders.VideoDecoder decoder,
 				final MovieCaptions captions, final Sound sound) {
@@ -471,10 +482,10 @@ public final class GdxMoviePlayer implements Movies.Player {
 			return this.startedAt < 0 ? null : this.captions.at(now - this.startedAt);
 		}
 
-		/** @return true once the last picture has been shown and the sound has played out */
+		/** @return true once the last picture has been shown and the sound has played out, if the picture did not break off */
 		boolean isOver() {
 			return this.decoded && this.ready.isEmpty() && ((this.sound == null) || this.sound.isFinished()
-					|| (this.startedAt < 0));
+					|| this.cutShort || (this.startedAt < 0));
 		}
 
 		void stop() {
@@ -496,6 +507,9 @@ public final class GdxMoviePlayer implements Movies.Player {
 			if (this.dropped > 0) {
 				Log.info("Movie " + this.movie.getName() + ": " + this.dropped + " late frames not shown");
 			}
+			if (this.passedOver > 0) {
+				Log.info("Movie " + this.movie.getName() + ": decoded too slowly, caught up " + this.passedOver + " times");
+			}
 		}
 
 		@Override
@@ -504,6 +518,7 @@ public final class GdxMoviePlayer implements Movies.Player {
 				decode();
 			}
 			catch (final IOException | RuntimeException e) {
+				this.cutShort = true;
 				if (!this.cancelled) {
 					Log.warn("The movie stopped: " + this.movie + ": " + e);
 				}
@@ -518,6 +533,37 @@ public final class GdxMoviePlayer implements Movies.Player {
 			}
 		}
 
+		/**
+		 * The decoder slower than the movie would leave the picture further behind the sound with every frame: from the
+		 * last key frame that is due it goes on beside it again.
+		 */
+		private void catchUp(final long decoded) throws IOException {
+			if (this.startedAt < 0) {
+				return;
+			}
+			final long due = (TimeUtils.nanosToMillis(TimeUtils.nanoTime()) - this.startedAt) * 1000;
+			if (((due - this.reader.frameTimeMicros(decoded)) < BEHIND_MICROS) || (due < this.lookAgainMicros)) {
+				return;
+			}
+			this.lookAgainMicros = due + LOOK_AGAIN_MICROS;
+			if (this.reader.skipToKeyFrame(due / Math.max(1, this.reader.frameTimeMicros(1)))) {
+				this.passedOver++;
+			}
+		}
+
+		private void send(final ByteBuffer data, final long frame) {
+			try {
+				this.decoder.send(data, frame);
+			}
+			catch (final IOException e) {
+				// The frames behind a damaged one show again, at the latest from the next key frame.
+				if (!this.damaged) {
+					this.damaged = true;
+					Log.warn("Damaged frame " + frame + " in the movie " + this.movie + ": " + e);
+				}
+			}
+		}
+
 		private void decode() throws IOException, InterruptedException {
 			final ByteBuffer data = ByteBuffer.allocateDirect(MAX_FRAME_BYTES);
 			while (!this.cancelled) {
@@ -525,6 +571,7 @@ public final class GdxMoviePlayer implements Movies.Player {
 				final long frame = this.reader.readFrame(data);
 				final boolean end = frame < 0;
 				if (end) {
+					this.cutShort = this.reader.isCutShort();
 					this.decoder.send(null, -1);
 				}
 				else if (data.position() == 0) {
@@ -532,7 +579,8 @@ public final class GdxMoviePlayer implements Movies.Player {
 				}
 				else {
 					data.flip();
-					this.decoder.send(data, frame);
+					send(data, frame);
+					catchUp(frame);
 				}
 				while (!this.cancelled) {
 					final MoviePicture picture = this.free.take();

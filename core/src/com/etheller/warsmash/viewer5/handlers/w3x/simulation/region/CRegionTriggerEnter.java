@@ -20,12 +20,24 @@ public class CRegionTriggerEnter {
 		this.filter = filter;
 	}
 
-	public void fire(final CUnit unit, final CRegion region) {
-		final CommonTriggerExecutionScope eventScope = CommonTriggerExecutionScope.unitEnterRegionScope(
-				JassGameEventsWar3.EVENT_GAME_ENTER_REGION, this.trigger, TriggerExecutionScope.EMPTY, unit, region);
+	/**
+	 * @param previous what the trigger before this one was told of the same event, or null
+	 * @return what this one was told
+	 */
+	public CommonTriggerExecutionScope fire(final CUnit unit, final CRegion region,
+			final CommonTriggerExecutionScope previous) {
+		if (!this.trigger.isEnabled()) {
+			return previous;
+		}
+		CommonTriggerExecutionScope eventScope = CommonTriggerExecutionScope.forNextTrigger(previous, this.trigger);
+		if (eventScope == null) {
+			eventScope = CommonTriggerExecutionScope.unitEnterRegionScope(JassGameEventsWar3.EVENT_GAME_ENTER_REGION,
+					this.trigger, TriggerExecutionScope.EMPTY, unit, region);
+		}
 		this.globalScope.queueTrigger(this.filter,
-				CommonTriggerExecutionScope.filterScope(TriggerExecutionScope.EMPTY, unit), this.trigger, eventScope,
-				eventScope);
+				this.filter == null ? null : CommonTriggerExecutionScope.filterScope(TriggerExecutionScope.EMPTY, unit),
+				this.trigger, eventScope, eventScope);
+		return eventScope;
 	}
 
 	public Trigger getTrigger() {

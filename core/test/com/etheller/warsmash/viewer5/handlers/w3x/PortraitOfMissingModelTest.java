@@ -1,5 +1,6 @@
 package com.etheller.warsmash.viewer5.handlers.w3x;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -16,10 +17,12 @@ import com.etheller.warsmash.testing.TestObjects;
 import com.etheller.warsmash.viewer5.Scene;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxComplexInstance;
 import com.etheller.warsmash.viewer5.handlers.mdx.MdxModel;
+import com.etheller.warsmash.viewer5.handlers.w3x.AnimationTokens.SecondaryTag;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderDestructable;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderItem;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnitType;
+import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderWidget.UnitAnimationListenerImpl;
 import com.hiveworkshop.rms.parsers.mdlx.MdlxModel;
 
 /** The portrait of a unit, an item or a destructable whose model there is no file of stays empty. */
@@ -113,5 +116,43 @@ class PortraitOfMissingModelTest extends WorldFrameRig {
 		assertNull(before.scene);
 		assertNull(shown());
 		nextFrame();
+	}
+
+	@Test
+	void theSelectedUnitChangesIntoOneWithoutAModelAndBack() {
+		final MdxComplexInstance before = selectAFace();
+		unit(0, null);
+		nextFrame();
+		assertNull(before.scene);
+		assertNull(shown());
+		unit(0, this.face);
+		nextFrame();
+		assertNotNull(shown());
+		assertEquals(this.face, shown().model);
+	}
+
+	@Test
+	void theSelectedUnitTakesAnotherFormOfTheSameModel() throws Exception {
+		final String[] names = { "Portrait", "Portrait Upgrade" };
+		final MdlxModel parsed = new MdlxModel();
+		for (int i = 0; i < names.length; i++) {
+			parsed.getSequences().add(sequence(names[i], i * 2000));
+		}
+		final RenderUnit hall = unit(0, build(parsed));
+		select("Unit", RenderUnit.class, hall);
+		assertEquals(0, shown().sequence);
+		final UnitAnimationListenerImpl form = new UnitAnimationListenerImpl(hall.instance, 0, 0);
+		form.addSecondaryTag(SecondaryTag.UPGRADE);
+		TestObjects.set(hall, "unitAnimationListenerImpl", form);
+		TestObjects.call(this.portrait, "update", new Class<?>[] { float.class }, 0.05f);
+		assertEquals(1, shown().sequence);
+	}
+
+	@Test
+	void theFaceTakesTheTintAScriptGivesTheSelectedUnit() {
+		selectAFace();
+		this.map.units.get(0).setVertexColoring(this.map, 0.5f, 1, 0.25f, 1);
+		nextFrame();
+		assertArrayEquals(new float[] { 0.5f, 1, 0.25f, 1 }, shown().vertexColor, 0.01f);
 	}
 }

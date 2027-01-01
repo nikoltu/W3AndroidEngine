@@ -38,6 +38,14 @@ class PalmFilterTest {
 	}
 
 	@Test
+	void aFingerIsKeptWhenThePalmBeforeItNeverLifted() {
+		final PalmFilter filter = new PalmFilter(100, PalmFilter.PenFingerPolicy.ALLOW, PalmFilter.SizeRejection.ON);
+		assertFalse(filter.accept(down(PointerEvent.Tool.FINGER, 101, 0)));
+		assertTrue(filter.accept(down(PointerEvent.Tool.FINGER, 20, 100)));
+		assertTrue(filter.accept(up(PointerEvent.Tool.FINGER, 200)));
+	}
+
+	@Test
 	void offAndZeroNeverDrop() {
 		final PalmFilter off = new PalmFilter(100, PalmFilter.PenFingerPolicy.ALLOW, PalmFilter.SizeRejection.OFF);
 		off.setPenCapable(true);

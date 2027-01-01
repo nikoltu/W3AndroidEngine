@@ -29,12 +29,25 @@ public final class ReplayProblemText {
 		case OTHER_VERSION:
 			return otherVersion;
 		case MAP_MISSING:
-			return words.get("replay_unplayable", mapName(mapPath) + " – " + words.get("map_issue_missing"));
+			return words.get("replay_unplayable", words.get("replay_map_missing", mapName(mapPath)));
+		case MAP_UNREADABLE:
+			return words.get("replay_unplayable", words.get("replay_map_unreadable", mapName(mapPath)));
+		case MAP_CHANGED:
+			return words.get("replay_unplayable", words.get("replay_map_changed", mapName(mapPath)));
+		case DATA_UNREADABLE:
+			return words.get("replay_unplayable", words.get("replay_data_unreadable"));
 		case OTHER_DATA:
-			return words.get("replay_unplayable", words.get("lan_reject_data"));
+			return words.get("replay_unplayable", words.get("replay_other_data"));
 		default:
 			return words.get("replay_unplayable", reason);
 		}
+	}
+
+	/** The text for a replay that a start refused. */
+	public static String of(final LauncherText.Source words, final GameReplays.Unplayable why,
+			final CReplayHeader header) {
+		return of(words, why.problem, why.reason, header.getEngineVersion(), header.getMapPath(),
+				words.get("replay_other_version"));
 	}
 
 	/** The text for a replay file, or null when it can be played. */
@@ -45,7 +58,7 @@ public final class ReplayProblemText {
 			replay = GameReplays.load(file);
 		}
 		catch (final CReplayFormatException e) {
-			return words.get("replay_other_version");
+			return words.get(e.isNewer() ? "replay_newer_version" : "replay_other_version");
 		}
 		catch (final IOException | RuntimeException e) {
 			return words.get("replay_damaged");

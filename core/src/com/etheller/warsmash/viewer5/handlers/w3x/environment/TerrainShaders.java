@@ -10,9 +10,15 @@ public class TerrainShaders {
 	 * The colour balance of the Reforged ground, see {@link Shaders#HD_GRADE}; u_grade is 0 for the other graphics. It
 	 * also turns on the light of that ground, which is multiplied in linear space as on the models standing on it.
 	 */
-	private static final String GRADE = "	if (u_grade > 0.5) {\r\n" + //
+	static final String GRADE = "	if (u_grade > 0.5) {\r\n" + //
 			"		color.rgb = " + Shaders.HD_GRADE + " * color.rgb;\r\n" + //
 			"	}\r\n";
+
+	/** The textures the pixel shader of the ground reads: its images, the shadow map and the fog of war. */
+	public static final int GROUND_PIXEL_TEXTURES = GroundBanks.MAX_BANKS + 2;
+	/** The textures the pixel shader of the water reads with its waves, and those of both its shaders together. */
+	public static final int WATER_PIXEL_TEXTURES = 6;
+	public static final int WATER_TEXTURES = WATER_PIXEL_TEXTURES + 4;
 
 	public static final class Cliffs {
 		private Cliffs() {
@@ -67,10 +73,12 @@ public class TerrainShaders {
 					"\r\n" + //
 					"	ivec2 height_pos = ivec2(vOffset.xy + vec2(vPosition.y, -vPosition.x) / 128.0);\r\n" + //
 					"	ivec3 off = ivec3(1, 1, 0);\r\n" + //
-					"	float hL = texelFetch(height_texture, height_pos - off.xz, 0).r;\r\n" + //
-					"	float hR = texelFetch(height_texture, height_pos + off.xz, 0).r;\r\n" + //
-					"	float hD = texelFetch(height_texture, height_pos - off.zy, 0).r;\r\n" + //
-					"	float hU = texelFetch(height_texture, height_pos + off.zy, 0).r;\r\n" + //
+					// past the edge of the map a texel has no value of its own
+					"	ivec2 last = textureSize(height_texture, 0) - 1;\r\n" + //
+					"	float hL = texelFetch(height_texture, clamp(height_pos - off.xz, ivec2(0), last), 0).r;\r\n" + //
+					"	float hR = texelFetch(height_texture, clamp(height_pos + off.xz, ivec2(0), last), 0).r;\r\n" + //
+					"	float hD = texelFetch(height_texture, clamp(height_pos - off.zy, ivec2(0), last), 0).r;\r\n" + //
+					"	float hU = texelFetch(height_texture, clamp(height_pos + off.zy, ivec2(0), last), 0).r;\r\n" + //
 					"	bool edgeX = (vPosition.y) == float((int(vPosition.y))/128*128);\r\n" + //
 					"	bool edgeY = (vPosition.x) == float((int(vPosition.x))/128*128);\r\n" + //
 					"	bool edgeZ = (vPosition.z) == float((int(vPosition.z))/128*128);\r\n" + //
@@ -108,6 +116,7 @@ public class TerrainShaders {
 				"    uniform vec2 u_fogTexel;\r\n" + //
 				"    float softFog(sampler2D map, vec2 uv) {\r\n" + //
 				"      vec2 t = u_fogTexel;\r\n" + //
+				"      uv *= " + Shaders.FOG_CELLS_IN_MAP + ";\r\n" + //
 				"      float m = texture(map, uv).r * 0.25;\r\n" + //
 				"      m += (texture(map, uv + vec2(t.x, 0.0)).r + texture(map, uv - vec2(t.x, 0.0)).r\r\n" + //
 				"          + texture(map, uv + vec2(0.0, t.y)).r + texture(map, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
@@ -143,7 +152,7 @@ public class TerrainShaders {
 				"	} else {\r\n" + //
 				"		color.rgb *= (1.0 - shadow);\r\n" + //
 				"		if (show_lighting) {\r\n" + //
-				"			color.rgb *=  shadeColor;\r\n" + //
+				"			color.rgb = (color.rgb + shadowTint(ground, fog)) * shadeColor;\r\n" + //
 				"		}\r\n" + //
 				"	}\r\n" + //
 				"   color.rgb += groundTint(ground, fog);\r\n" + //
@@ -210,10 +219,12 @@ public class TerrainShaders {
 					"	vec4 height = texelFetch(height_cliff_texture, height_pos, 0);\r\n" + //
 					"\r\n" + //
 					"	ivec3 off = ivec3(1, 1, 0);\r\n" + //
-					"	float hL = texelFetch(height_texture, height_pos - off.xz, 0).r;\r\n" + //
-					"	float hR = texelFetch(height_texture, height_pos + off.xz, 0).r;\r\n" + //
-					"	float hD = texelFetch(height_texture, height_pos - off.zy, 0).r;\r\n" + //
-					"	float hU = texelFetch(height_texture, height_pos + off.zy, 0).r;\r\n" + //
+					// past the edge of the map a texel has no value of its own
+					"	ivec2 last = textureSize(height_texture, 0) - 1;\r\n" + //
+					"	float hL = texelFetch(height_texture, clamp(height_pos - off.xz, ivec2(0), last), 0).r;\r\n" + //
+					"	float hR = texelFetch(height_texture, clamp(height_pos + off.xz, ivec2(0), last), 0).r;\r\n" + //
+					"	float hD = texelFetch(height_texture, clamp(height_pos - off.zy, ivec2(0), last), 0).r;\r\n" + //
+					"	float hU = texelFetch(height_texture, clamp(height_pos + off.zy, ivec2(0), last), 0).r;\r\n" + //
 					"	vec3 normal = normalize(vec3(hL - hR, hD - hU, 2.0));\r\n" + //
 					"\r\n" + //
 					" UV = vec2(vPosition.x, 1.0 - vPosition.y);\r\n" + //
@@ -278,6 +289,7 @@ public class TerrainShaders {
 				"    uniform vec2 u_fogTexel;\r\n" + //
 				"    float softFog(sampler2D map, vec2 uv) {\r\n" + //
 				"      vec2 t = u_fogTexel;\r\n" + //
+				"      uv *= " + Shaders.FOG_CELLS_IN_MAP + ";\r\n" + //
 				"      float m = texture(map, uv).r * 0.25;\r\n" + //
 				"      m += (texture(map, uv + vec2(t.x, 0.0)).r + texture(map, uv - vec2(t.x, 0.0)).r\r\n" + //
 				"          + texture(map, uv + vec2(0.0, t.y)).r + texture(map, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
@@ -336,7 +348,7 @@ public class TerrainShaders {
 				"	if (show_lighting && u_grade > 0.5) {\r\n" + //
 				"     color = vec4(toDisplay(toLight(color.xyz) * toLight(shadeColor)) * (1.0 - shadow), 1.0);\r\n" + //
 				"	} else if (show_lighting) {\r\n" + //
-				"     color = vec4(color.xyz * (1.0 - shadow) * shadeColor, 1.0);\r\n" + //
+				"     color = vec4((color.xyz * (1.0 - shadow) + shadowTint(ground, fog)) * shadeColor, 1.0);\r\n" + //
 				"	} else {\r\n" + //
 				"     color = vec4(color.xyz * (1.0 - shadow), 1.0);\r\n" + //
 				"	}\r\n" + //
@@ -365,6 +377,11 @@ public class TerrainShaders {
 		}
 
 		public static final String vert() {
+			return vert(true);
+		}
+
+		/** @param detail whether it has room for {@link WaterDetail} */
+		public static String vert(final boolean detail) {
 			return "#version 330 core\r\n" + //
 					"\r\n" + //
 					"in vec2 vPosition;\r\n" + //
@@ -385,11 +402,7 @@ public class TerrainShaders {
 					"uniform sampler2D lightTexture;\r\n" + //
 					"uniform float lightCount;\r\n" + //
 					"uniform float lightTextureHeight;\r\n" + //
-					"uniform sampler2D fogOfWarMap;\r\n" + //
 					"uniform float u_objectFog;\r\n" + //
-					// The colour objects have in fog and under the mask, and the value of the fog map that stands for each.
-					"uniform vec4 u_foggedObject;\r\n" + //
-					"uniform vec4 u_maskedObject;\r\n" + //
 					"\r\n" + //
 					"out vec2 UV;\r\n" + //
 					"out vec4 vertexColor;\r\n" + //
@@ -399,6 +412,7 @@ public class TerrainShaders {
 					"out vec2 v_suv;\r\n" + //
 					"out vec3 v_clip;\r\n" + //
 					"out float v_depth;\r\n" + //
+					(detail ? WaterDetail.VERTEX_DECLARATIONS : "") + //
 					"\r\n" + //
 					"const float min_depth = 10.0 / 128.0;\r\n" + //
 					"const float deeplevel = 64.0 / 128.0;\r\n" + //
@@ -439,19 +453,16 @@ public class TerrainShaders {
 					+ "\r\n" + //
 					// The Classic water takes light above full, limited only once it is on the water's colour.
 					"        shadeColor = u_objectFog > 0.5 ? max(lightFactor, 0.0) : clamp(lightFactor, 0.0, 1.0);\r\n" + //
-					"        if (u_objectFog > 0.5) {\r\n" + //
-					"          float shade = texelFetch(fogOfWarMap, pos, 0).r;\r\n" + //
-					"          shadeColor *= shade <= u_foggedObject.a\r\n" + //
-					"            ? mix(vec3(1.0), u_foggedObject.rgb, shade / u_foggedObject.a)\r\n" + //
-					"            : mix(u_foggedObject.rgb, u_maskedObject.rgb, (shade - u_foggedObject.a) / (u_maskedObject.a - u_foggedObject.a));\r\n"
-					+ //
-					"        }\r\n" + //
 					"        v_suv = (vPosition + vec2(pos)) / vec2(size);\r\n" + //
 					"        v_clip = gl_Position.xyw;\r\n" + //
+					(detail ? WaterDetail.VERTEX_MAIN : "") + //
 					" }";
 		}
 
-		public static final String frag = "#version 330 core\r\n" + //
+		public static final String frag = frag(true);
+
+		public static String frag(final boolean detail) {
+			return "#version 330 core\r\n" + //
 				"\r\n" + //
 				"uniform sampler2DArray water_textures;\r\n" + //
 				"uniform sampler2D water_exists_texture;\r\n" + //
@@ -459,6 +470,7 @@ public class TerrainShaders {
 				"    uniform vec2 u_fogTexel;\r\n" + //
 				"    float softFog(sampler2D map, vec2 uv) {\r\n" + //
 				"      vec2 t = u_fogTexel;\r\n" + //
+				"      uv *= " + Shaders.FOG_CELLS_IN_MAP + ";\r\n" + //
 				"      float m = texture(map, uv).r * 0.25;\r\n" + //
 				"      m += (texture(map, uv + vec2(t.x, 0.0)).r + texture(map, uv - vec2(t.x, 0.0)).r\r\n" + //
 				"          + texture(map, uv + vec2(0.0, t.y)).r + texture(map, uv - vec2(0.0, t.y)).r) * 0.125;\r\n" + //
@@ -470,6 +482,9 @@ public class TerrainShaders {
 				"\r\n" + //
 				"uniform int current_texture;\r\n" + //
 				"uniform float u_objectFog;\r\n" + //
+				// The colour objects have in fog and under the mask, and the value of the fog map that stands for each.
+				"uniform vec4 u_foggedObject;\r\n" + //
+				"uniform vec4 u_maskedObject;\r\n" + //
 				"uniform vec4 mapBounds;\r\n" + //
 				// 0 while a script has the boundary off (every cinematic does): the sea outside the playable area shows.
 				"uniform float u_worldFogBoundary;\r\n" + //
@@ -495,29 +510,68 @@ public class TerrainShaders {
 				"const float FULL_DEPTH = 72.0 / 128.0;\r\n" + //
 				"const float RIPPLE_MEAN = 0.53;\r\n" + //
 				"const vec3 MIRRORED_SKY = vec3(0.62, 0.7, 0.72);\r\n" + //
+				(detail ? WaterDetail.PIXEL_DECLARATIONS : "") + //
 				"\r\n" + //
 				"out vec4 color;\r\n" + //
 				"\r\n" + //
 				"void main() {\r\n" + //
 				"   vec2 d2 = min(position - mapBounds.xy, mapBounds.zw - position);\r\n" + //
 				"   float d1 = max(clamp(min(d2.x, d2.y) / 64.0 + 1.0, 0.0, 1.0), 1.0 - u_worldFogBoundary);\r\n" + //
-				"   float fogOfWarData = u_objectFog > 0.5 ? 0.0 : softFog(fogOfWarMap, v_suv);\r\n" + //
-				"	color = texture(water_textures, vec3(UV, current_texture)) * vec4(min(vertexColor.rgb * shadeColor, 1.0) * d1 * (1.0 - fogOfWarData), vertexColor.a);\r\n"
+				"   float fogOfWarData = softFog(fogOfWarMap, v_suv);\r\n" + //
+				"   vec3 lit = shadeColor;\r\n" + //
+				// Water lit as objects are is tinted as they are, by the pixel: a tint for the whole cell has hard edges.
+				"   if (u_objectFog > 0.5) {\r\n" + //
+				"     lit *= fogOfWarData <= u_foggedObject.a\r\n" + //
+				"       ? mix(vec3(1.0), u_foggedObject.rgb, fogOfWarData / u_foggedObject.a)\r\n" + //
+				"       : mix(u_foggedObject.rgb, u_maskedObject.rgb, (fogOfWarData - u_foggedObject.a) / (u_maskedObject.a - u_foggedObject.a));\r\n"
 				+ //
+				"     fogOfWarData = 0.0;\r\n" + //
+				"   }\r\n" + //
+				"	color = texture(water_textures, vec3(UV, current_texture)) * vec4(min(vertexColor.rgb * lit, 1.0) * d1 * (1.0 - fogOfWarData), vertexColor.a);\r\n"
+				+ //
+				"   vec3 mirrored = MIRRORED_SKY;\r\n" + //
+				"   vec3 glint = vec3(0.0);\r\n" + //
+				"   float mirrorShare = 1.0;\r\n" + //
+				(detail ? "   if (u_waterDetail > 0.5) {\r\n" + //
+				"     vec3 n = waveNormal(position / " + WaterDetail.CELL + ", vertexColor.a);\r\n" + //
+				"     mirrorShare = shoreMirror(v_depth);\r\n" + //
+				"     vec3 toEye = normalize(u_waterEye - v_fogPos);\r\n" + //
+				"     if (u_waterMirror > 0.5) {\r\n" + //
+				"       mirrored = mirroredSky(reflect(-toEye, n));\r\n" + //
+				"     }\r\n" + //
+				"     glint = v_sunColor * (step(0.0, v_sunDirection.z) * u_waterGlint * mirrorShare * pow(max(dot(n, normalize(v_sunDirection + toEye)), 0.0), "
+				+ WaterDetail.GLINT_EXPONENT + "));\r\n" + //
+				"     if (u_hdWater < 0.5) {\r\n" + //
+				"       color.rgb = mix(color.rgb, mirrored * min(lit, 1.0) * d1 * (1.0 - fogOfWarData), u_waterReflection * mirrorShare);\r\n" + //
+				"     }\r\n" + //
+				"   }\r\n" : "") + //
 				"   if (u_hdWater > 0.5) {\r\n" + //
 				"     float ripple = dot(texture(water_textures, vec3(UV, current_texture)).rgb, vec3(1.0 / 3.0)) / RIPPLE_MEAN;\r\n"
 				+ //
-				"     color.rgb = mix(vertexColor.rgb, MIRRORED_SKY, u_hdWaterReflection) * ripple\r\n" + //
-				"       * max(shadeColor, vec3(u_hdWaterEmission)) * d1 * (1.0 - fogOfWarData);\r\n" + //
+				(detail ? "     if (u_waterDetail > 0.5) {\r\n" + //
+				"       mirrored /= max(ripple, 1.0);\r\n" + //
+				"     }\r\n" : "") + //
+				"     color.rgb = mix(vertexColor.rgb, mirrored, u_hdWaterReflection * mirrorShare) * ripple\r\n" + //
+				"       * max(lit, vec3(u_hdWaterEmission)) * d1 * (1.0 - fogOfWarData);\r\n" + //
 				// By the depth of each pixel: faded from corner to corner, a wall under water shows a cell far out.
 				"     color.a = mix(u_hdWaterOpacity.x, u_hdWaterOpacity.y, clamp(v_depth / FULL_DEPTH, 0.0, 1.0));\r\n" + //
 				"   }\r\n" + //
+				(detail ? "   if (u_waterDetail > 0.5) {\r\n" + //
+				"     color.rgb += glint * d1 * (1.0 - fogOfWarData);\r\n" + //
+				"     color.rgb = mix(color.rgb, FOAM * min(lit, 1.0) * d1 * (1.0 - fogOfWarData), shoreFoam(position / "
+				+ WaterDetail.CELL + ", v_depth));\r\n" + //
+				"     color.a *= shoreEdge(v_depth);\r\n" + //
+				"   }\r\n" : "") + //
+				// The mask has the share of the fog taken off already.
+				"   vec3 shadowed = vec3(0.0);\r\n" + //
 				"   if (u_shadowMaskStrength > 0.0) {\r\n" + //
 				"     vec2 screen = v_clip.xy / v_clip.z * 0.5 + 0.5;\r\n" + //
-				"     color.rgb *= 1.0 - u_shadowMaskStrength * texture(u_shadowMask, screen).r;\r\n" + //
+				"     shadowed = color.rgb * u_shadowMaskStrength * texture(u_shadowMask, screen).r;\r\n" + //
 				"   }\r\n" + //
 				"   color.rgb += groundTint(vec2(0.0), fogOfWarData);\r\n" + //
 				Shaders.fogSystem(false, null) + //
+				"   color.rgb -= shadowed;\r\n" + //
 				"}";
+		}
 	}
 }

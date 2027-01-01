@@ -13,6 +13,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.etheller.warsmash.testing.TestObjects;
+import com.etheller.warsmash.viewer5.handlers.w3x.replay.ReplayRecording;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerCommandCodec;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.players.CPlayerUnitOrderListener;
 
@@ -186,9 +188,13 @@ class LockstepTurnManagerTest {
 		this.manager.setRestarter(() -> restarts[0]++);
 		this.turns.queue.add(turn(0, 2));
 		assertEquals(2, frame());
+		final ReplayRecording recording = TestObjects.allocate(ReplayRecording.class);
+		this.manager.setRecording(recording);
 		play.onResync(LanProtocol.RESYNC_DESYNC, 40);
 		this.turns.queue.add(turn(1, 2));
 		assertEquals(0, frame(), "no step after the request");
+		assertEquals(true, TestObjects.get(recording, "notSaved"), "a replay of the dropped game stays beside the real one");
+		this.manager.setRecording(null);
 		assertEquals(1, restarts[0]);
 		assertEquals(1, this.turns.queue.size(), "the turn belongs to the new game");
 		frame();
@@ -560,8 +566,28 @@ class LockstepTurnManagerTest {
 		assertEquals(2, this.manager.backlogSteps());
 		assertEquals(0, this.manager.extraSteps());
 		assertFalse(this.manager.isBehind());
-		waitMillis(60_000);
-		assertEquals(0, this.manager.extraSteps(), "two steps may wait for good");
+		waitMillis(3990);
+		assertEquals(0, this.manager.extraSteps(), "two steps may be what the network needs");
+		waitMillis(250);
+		assertEquals(1, this.manager.extraSteps(), "nobody needed them in four seconds");
+		step();
+		assertEquals(1, this.manager.backlogSteps());
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(4000);
+		assertEquals(1, this.manager.extraSteps());
+	}
+
+	@Test
+	void anExtraStepTheFrameHadNoTimeForIsMadeInTheNextOne() {
+		this.turns.queue.add(turn(0, 2));
+		this.turns.queue.add(turn(1, 2));
+		step();
+		assertEquals(0, this.manager.extraSteps());
+		waitMillis(600);
+		assertEquals(1, this.manager.extraSteps());
+		this.manager.extraStepsLeftOut();
+		assertEquals(1, this.manager.extraSteps());
+		assertEquals(0, this.manager.extraSteps(), "once");
 	}
 
 	@Test

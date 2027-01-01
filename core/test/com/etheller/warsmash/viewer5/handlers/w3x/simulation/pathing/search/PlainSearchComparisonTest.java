@@ -3,6 +3,7 @@ package com.etheller.warsmash.viewer5.handlers.w3x.simulation.pathing.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,12 +26,28 @@ class PlainSearchComparisonTest {
 		int placeX;
 		int placeY;
 		int cost;
+		int puts;
 		Node parent;
+	}
+
+	private static final class Entry {
+		final Node node;
+		final int cost;
+		final int put;
+
+		Entry(final Node node, final int cost, final int put) {
+			this.node = node;
+			this.cost = cost;
+			this.put = put;
+		}
 	}
 
 	private abstract static class PlainSearch {
 		final Map<Integer, Node> nodes = new LinkedHashMap<>();
-		final List<Node> open = new ArrayList<>();
+		/** A heap from index 1 on; a node put in again stays in it with its old cost as well. */
+		final List<Entry> open = new ArrayList<>(Collections.singletonList(null));
+		Node nearest;
+		long nearestDistance = Long.MAX_VALUE;
 		int goalX;
 		int goalY;
 		int taken;
@@ -53,50 +70,80 @@ class PlainSearchComparisonTest {
 			Node node = this.nodes.get(key);
 			if (node == null) {
 				node = at;
-				node.placeX = x;
-				node.placeY = y;
+				final boolean atGoal = (from != null) && isGoal(node);
+				node.placeX = atGoal ? this.goalX : x;
+				node.placeY = atGoal ? this.goalY : y;
 				node.cost = Integer.MAX_VALUE;
 				this.nodes.put(key, node);
+				final long dx = node.placeX - this.goalX;
+				final long dy = node.placeY - this.goalY;
+				if (((dx * dx) + (dy * dy)) < this.nearestDistance) {
+					this.nearestDistance = (dx * dx) + (dy * dy);
+					this.nearest = node;
+				}
 			}
 			final int cost = from == null ? 0
 					: from.cost + measure(node.placeX - from.placeX, node.placeY - from.placeY);
 			if (cost < node.cost) {
 				node.cost = cost;
 				node.parent = from;
-				this.open.remove(node);
-				this.open.add(node);
+				put(node);
 			}
 		}
 
-		String search(final int startX, final int startY, final int limit) {
-			Node nearest = null;
-			long nearestDistance = Long.MAX_VALUE;
-			Node end = null;
-			while (!this.open.isEmpty() && (this.taken < limit) && (end == null)) {
-				Node best = null;
-				for (final Node node : this.open) {
-					if ((best == null) || (total(node) <= total(best))) {
-						best = node;
+		private boolean isGoal(final Node node) {
+			return (this.goalX >= node.x) && (this.goalY >= node.y) && (this.goalX < (node.x + node.size))
+					&& (this.goalY < (node.y + node.size));
+		}
+
+		private void put(final Node node) {
+			this.open.add(new Entry(node, total(node), ++node.puts));
+			for (int i = this.open.size() - 1; (i > 1)
+					&& (this.open.get(i).cost <= this.open.get(i / 2).cost); i /= 2) {
+				Collections.swap(this.open, i, i / 2);
+			}
+		}
+
+		private Entry take() {
+			final Entry first = this.open.get(1);
+			final Entry last = this.open.remove(this.open.size() - 1);
+			final int count = this.open.size() - 1;
+			if (count > 0) {
+				this.open.set(1, last);
+				for (int i = 1; (i * 2) <= count;) {
+					int below = i * 2;
+					if ((below < count) && (this.open.get(below + 1).cost <= this.open.get(below).cost)) {
+						below++;
 					}
+					if (last.cost <= this.open.get(below).cost) {
+						break;
+					}
+					Collections.swap(this.open, i, below);
+					i = below;
 				}
-				this.open.remove(best);
+			}
+			return first;
+		}
+
+		String search(final int startX, final int startY, final int limit) {
+			Node end = null;
+			while ((this.open.size() > 1) && (this.taken < limit) && (end == null)) {
+				final Entry entry = take();
+				final Node best = entry.node;
 				this.taken++;
-				if ((nodeAt(this.goalX, this.goalY) != null) && (this.goalX >= best.x) && (this.goalY >= best.y)
-						&& (this.goalX < (best.x + best.size)) && (this.goalY < (best.y + best.size))) {
+				if (entry.put != best.puts) {
+					continue;
+				}
+				best.puts++;
+				if (isGoal(best)) {
 					end = best;
 				}
-				final long dx = best.placeX - this.goalX;
-				final long dy = best.placeY - this.goalY;
-				if (((dx * dx) + (dy * dy)) < nearestDistance) {
-					nearestDistance = (dx * dx) + (dy * dy);
-					nearest = best;
-				}
-				if (end == null) {
+				else {
 					neighbours(best);
 				}
 			}
 			final StringBuilder way = new StringBuilder();
-			for (Node node = end != null ? end : nearest; node != null; node = node.parent) {
+			for (Node node = end != null ? end : this.nearest; node != null; node = node.parent) {
 				way.insert(0, node.placeX + "," + node.placeY + " ");
 			}
 			return way + "after " + this.taken + (end != null ? " reached" : "");
@@ -118,7 +165,7 @@ class PlainSearchComparisonTest {
 
 		@Override
 		int measure(final int dx, final int dy) {
-			return (int) Math.floor(Math.sqrt((576 * dx * dx) + (576 * dy * dy)));
+			return LongSearch.measure(dx, dy);
 		}
 
 		@Override
@@ -158,26 +205,34 @@ class PlainSearchComparisonTest {
 		void neighbours(final Node node) {
 			final int endX = node.x + node.size;
 			final int endY = node.y + node.size;
-			for (int i = 0; i < node.size; i++) {
-				enter(node, node.x + i, node.y - 1);
-			}
-			for (int i = 0; i < node.size; i++) {
-				enter(node, endX, node.y + i);
-			}
-			for (int i = 0; i < node.size; i++) {
-				enter(node, node.x + i, endY);
-			}
-			for (int i = 0; i < node.size; i++) {
-				enter(node, node.x - 1, node.y + i);
-			}
+			side(node, node.y - 1, true);
+			side(node, endX, false);
+			side(node, endY, true);
+			side(node, node.x - 1, false);
 			corner(node, endX, node.y - 1, -1, 1);
 			corner(node, endX, endY, -1, -1);
 			corner(node, node.x - 1, endY, 1, -1);
 			corner(node, node.x - 1, node.y - 1, 1, 1);
 		}
 
+		/** Every node along the side, at its place nearest to that of the node before. */
+		private void side(final Node node, final int across, final boolean alongX) {
+			final int from = alongX ? node.x : node.y;
+			final int place = alongX ? node.placeX : node.placeY;
+			for (int i = from; i < (from + node.size);) {
+				final Node next = nodeAt(alongX ? i : across, alongX ? across : i);
+				final int end = next == null ? i + 1 : Math.min(i + next.size, from + node.size);
+				final int nearest = Math.max(i, Math.min(place, end - 1));
+				enter(node, alongX ? nearest : across, alongX ? across : nearest);
+				i = end;
+			}
+		}
+
 		private void corner(final Node node, final int x, final int y, final int inX, final int inY) {
-			if (open(x + inX, y) && open(x, y + inY)) {
+			final Node besideX = nodeAt(x + inX, y);
+			final Node besideY = nodeAt(x, y + inY);
+			final int least = node.size == 1 ? 1 : 2;
+			if ((besideX != null) && (besideY != null) && (besideX.size >= least) && (besideY.size >= least)) {
 				enter(node, x, y);
 			}
 		}
